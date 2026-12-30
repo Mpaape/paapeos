@@ -97,6 +97,17 @@ What it rests on, which paapeOS cannot see:
 - **The proxy removes `Remote-*` from what the browser sent**, also written with `_` or `.`, and refuses when paapeOS does not answer. The lines in [the guide](../how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask) for Traefik, Caddy and nginx are tried against the real proxies.
 - **The state file is the server's alone.** It holds the key of the passes and the ids of the sessions: whoever reads it, or a copy, can enter the applications as anybody signed in.
 
+### Applications that sign people in with paapeOS
+
+With [`[openid_provider]`](../reference/configuration.md#openid_provider) paapeOS is an OpenID Connect provider for the applications an operator declares ([ADR 85](../adr/0085-forward-authentication.md#an-openid-connect-provider)).
+
+- A browser is sent back only to an address written in the configuration, compared letter by letter, and only for a user who is signed in, is granted `open` by the rule of `[access]`, and typed a code of an authenticator app within the hours the entry says: one of the second factor they have now, and since the browser was last opened again after a sign-out.
+- A code is good for a minute and once, for one application with its secret and for the browser it was made for (PKCE). A code and an access token are worth nothing once the session they came of ended or the rule changed.
+- An application is told a name, an address and a role. Its secret and tokens open nothing of the API, and a token of the API is none of its own.
+- Each entry is audited before it is given (`openid.enter`), and each refusal (`openid.refused`) within the limits of the sign-in.
+
+What it rests on: **the application keeps its own session**, which paapeOS cannot end; **the state file is the server's alone**, since it holds the keys that sign, and whoever reads them can enter these applications as anybody; and what opens a password vault is still its master password, which paapeOS never sees.
+
 ### Actions
 
 - There is one action on workloads: a rolling restart. It needs the `operator` role, a scope allowed for that source in `[actions.allowed_scopes]` (empty by default, so off; the older `restart_namespaces` still applies to every source), a source whose adapter can restart (the Docker adapter cannot), and for Kubernetes a role that grants `patch` in that namespace, which the shipped manifests do not.

@@ -17,24 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A copy says how far it got and can be stopped**: `files_copy` and `files_move` go on in the operation, which counts files and bytes.
 - **Small pictures of the pictures in a folder**, made by the server (`GET /api/v1/files/{source}/thumb`), and **your recent files** (`GET /api/v1/files/recent`), which nobody else reads.
 - `paapeos files` has `put`, `uploads`, `mkdir`, `rename`, `mv`, `cp`, `stop`, `rm`, `trash`, `restore`, `erase`, `recent` and `thumb`, and `get` takes `--offset` and `--length`. MCP has the same: twelve actions, listed only to whoever may do them, and `files_recent`, `files_trash_list`, `files_uploads` and `files_thumb`; `files_read_text` goes on from an `offset`.
-- **The map of the network** ([ADR 92](docs/adr/0092-one-place-each.md), [what it reads](docs/explanation/visual-shell.md#the-network)): the internet, the router, what joins the cables, the machines and what runs on each, drawn from the inventory, the pool, the monitoring, the clusters and the registry. A machine opens its screen, a service its sheet. A machine whose cable nobody told hangs by a dashed line, and the list says what is missing. With nothing connected, the screen says what to connect.
-- `place` on a [service](docs/reference/configuration.md#services) and on a [link](docs/reference/configuration.md#apps) moves it in the launcher: `everyday`, `system`, `tools` or `hidden`. It is also in Settings > Services, in `paapeos settings service --place` and in `settings_service_set`.
-- The place `network` of the [screens of the API](docs/reference/blocks.md#target), the figure `map`, and `network` in `GET /shell/figure`.
 
 ### Changed
 
 - **Breaking:** a source of files cannot have the id `recent`: `/api/v1/files/recent` is a route of its own. Give such a service another id.
 - A folder named `.paapeos` in a source of files is paapeOS's own, and is no longer listed.
 - **Breaking (Rust API):** `FileSource` has the field `writing`, `FileRoot` has `rights`, `Listing` has `left_out`, and `Service::file_text` takes where to start and returns `FileText`.
-- **All apps covers the whole screen** ([the launcher](docs/explanation/visual-shell.md#the-home-screen)), over the wallpaper blurred, and no longer a box: what is used every day, the system, and the folder of the tools, which opens in its own place with the programs by what they are for. Its search shows the best result first; the arrows, Enter and Esc do all of it, and on a phone the search is under the thumb. Its controls are those of GlassKit (MIT).
-- **The icons are one family**: a rounded plate of glass in the colours of the thing, with a figure of its own, the same in every theme. Six more programs have their logo: cert-manager, Debian, Docker, FlareSolverr, GitHub and Kubernetes.
-- **All apps and the home show the places of the system** ([ADR 92](docs/adr/0092-one-place-each.md), [where a thing stands](docs/explanation/visual-shell.md#where-a-thing-stands)): what is used every day, then the system. The programs of the registry and the links are in one folder, **Tools**, a shared folder is inside the files, and films, series and requests are inside the media. A section and its application are one icon, and a link that is a service is told once. The search finds everything. What you arranged by hand stays.
-- **The network is one place with five tabs**: the map, the machines, the addresses, the connection and the alerts, in place of Infrastructure, Lab topology, Network, Networking and Monitoring. The old addresses lead to their tabs.
-- **Files have a section of their own as soon as a source of files is configured** ([how to](docs/how-to/set-up-files.md#show-it)), for members too. One you declared stays as it is.
-- What two monitoring programs report of the same machine, disk, pool, interface or alert is told once, in the network, in the storage and on the home.
-- The number of the machines screen says that it counts the measured ones.
-- The module Machine pool is called **Tasks**, and Machine learning **Models**. Their addresses are the same.
-- **Breaking (Rust API):** `App`, `ServiceInfo`, `AppEntry` and `ServiceEntry` have the field `place`, `Target` the variant `Network`, and `Figure` the variant `Map`: write `place: None`.
 - **Breaking (Rust API):** an adapter of `FileLibrary` implements `view`, which is given the order and the filter, in place of `list`, which calls it.
 - Files and folders are in the order people expect: `photo 2` before `photo 10`, and accents where the letter is.
 - **Breaking (Rust API):** an adapter of files answers `View::whole()`, all of a folder at once; `Listing::view` cuts at `LIST_MAX` and no longer at `PAGE_MAX`.
@@ -44,6 +32,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An upload whose bytes were removed on the storage can be cancelled.
 - A search of files finds a name with accents typed without them, and one that macOS wrote; it reads each folder once, so a folder of thousands of files no longer ends it early.
+
+## [0.20.0] - 2026-12-30
+
+The shell is made of glass, in four themes. Windows open over the whole width
+and stand side by side, All apps covers the whole screen, and the icons are one
+family. Each thing has one place: the network is one screen with a map, and
+the programs behind the system are in one folder. Other apps can sign in with
+the account of paapeOS.
+
+### Added
+
+- **The map of the network** ([ADR 92](docs/adr/0092-one-place-each.md), [what it reads](docs/explanation/visual-shell.md#the-network)): the internet, the router, what joins the cables, the machines and what runs on each, drawn from the inventory, the pool, the monitoring, the clusters and the registry. A machine opens its screen, a service its sheet. A machine whose cable nobody told hangs by a dashed line, and the list says what is missing. With nothing connected, the screen says what to connect.
+- `place` on a [service](docs/reference/configuration.md#services) and on a [link](docs/reference/configuration.md#apps) moves it in the launcher: `everyday`, `system`, `tools` or `hidden`. It is also in Settings > Services, in `paapeos settings service --place` and in `settings_service_set`.
+- The place `network` of the [screens of the API](docs/reference/blocks.md#target), the figure `map`, and `network` in `GET /shell/figure`.
+- **Four themes of one glass** ([the themes](docs/explanation/visual-shell.md#themes), [reference](docs/reference/theme-format.md#built-in-themes)): Cyberpunk, still the default, Clear for the day, Deep blue and Graphite, on the same picture, each in its own light.
+- **The control centre** ([what it has](docs/explanation/visual-shell.md#the-home-screen)): in the bar, on a computer and on a phone. The four themes, less motion and no blur for this device, the full screen, what plays, adding a device and inviting a user.
+- **The glasses of the home**: what plays now, how many machines answer and what is worst among them, and the first number of the apps you use every day. One with nothing to say is not there.
+- **Windows side by side** ([how to place one](docs/explanation/visual-shell.md#windows-and-services)): take a window by its bar to an edge, use its controls, Ctrl Alt and an arrow, or **Window** in the bar. A loose window cannot be left under the dock or out of the screen.
+- **The map of the network fits its window** ([how](docs/explanation/visual-shell.md#the-network)): on a computer the whole way from the internet to the machines is in sight at once, in one column of machines and then in two; it scrolls only beyond that, and no text of it is under 12 pixels. A machine that only its address names stands after those with a name. `GET /shell/figure` takes the box of a wide figure, `&w=&h=`.
+- **A page in a wide window uses its width**: its first number stands large at the left, with its sentence, and its lists beside it, in place of a few lines at the top of an empty window.
+- A program or a link without a logo and without a figure of what it does has **its letter on a plate of its own colour**, and no longer the same grey square as the others.
+- `GET /shell/figure?home=glasses`, `undocked` in the [preferences](docs/reference/theme-format.md#a-persons-preferences) of a person, and the wallpapers `city-day`, `city-blue` and `city-graphite`.
+
+### Changed
+
+- **The shell is made of glass** ([the material](docs/explanation/visual-shell.md#the-glass)): the bar, the dock, the windows, the sheets and the home blur the picture behind them and stay readable over any of it. In Chrome and Edge on a computer their edges bend it as a lens. Weak devices, and whoever asks, have a plain tint; less motion is respected.
+- **A window opens over the whole width**, between the bar and the dock, and no longer as a small box over the home. A screen with a figure is in a window as any other, beside the dock.
+- **The dock has the places of every day**, then what you put there, up to 16, and what is open. **The home shows only the groups you made something of**: the others repeated All apps. What you arranged by hand stays.
+- On a phone the places of every day are on the home and the search is at the foot, under the thumb. The window of an app has its icon beside its title.
+- The small dial of an app and the lit part of a figure wear the light of the theme in every browser: in Deep blue and Graphite a current Chrome, and Firefox, drew them in the pink of the night. The letter of a plate, what plays in the bar and the note of a glass by day on a phone are read with the contrast of AA.
+- The menus of the bar and of an icon are of the same glass as the sheets. The ring round the moon fades under the bar, where a mark of it was cut by the edge of the screen or stood on a word.
+- **Add device** and **Invite user** moved from the bar to the control centre. "Dark theme" and "Light theme" in the search choose Cyberpunk and Clear.
+- The picture of the city in the shell weighs 0.2 MB, and no longer 2.3.
+- The same **transparency** of a theme is a thinner tint than before.
+- **All apps covers the whole screen** ([the launcher](docs/explanation/visual-shell.md#the-home-screen)), over the wallpaper blurred, and no longer a box: what is used every day, the system, and the folder of the tools, which opens in its own place with the programs by what they are for. Its search shows the best result first; the arrows, Enter and Esc do all of it, and on a phone the search is under the thumb. Its controls are those of GlassKit (MIT).
+- **The icons are one family**: a rounded plate of glass in the colours of the thing, with a figure of its own, the same in every theme. Six more programs have their logo: cert-manager, Debian, Docker, FlareSolverr, GitHub and Kubernetes.
+- **All apps and the home show the places of the system** ([ADR 92](docs/adr/0092-one-place-each.md), [where a thing stands](docs/explanation/visual-shell.md#where-a-thing-stands)): what is used every day, then the system. The programs of the registry and the links are in one folder, **Tools**, a shared folder is inside the files, and films, series and requests are inside the media. A section and its application are one icon, and a link that is a service is told once. The search finds everything. What you arranged by hand stays.
+- **The network is one place with five tabs**: the map, the machines, the addresses, the connection and the alerts, in place of Infrastructure, Lab topology, Network, Networking and Monitoring. The old addresses lead to their tabs.
+- **Files have a section of their own as soon as a source of files is configured** ([how to](docs/how-to/set-up-files.md#show-it)), for members too. One you declared stays as it is.
+- What two monitoring programs report of the same machine, disk, pool, interface or alert is told once, in the network, in the storage and on the home.
+- The number of the machines screen says that it counts the measured ones.
+- The module Machine pool is called **Tasks**, and Machine learning **Models**. Their addresses are the same.
+- **Breaking (Rust API):** `Arrangement` has the field `undocked`, and `BUILT_IN_IDS` and `WallpaperName::ALL` are longer.
+- **Breaking (Rust API):** `App`, `ServiceInfo`, `AppEntry` and `ServiceEntry` have the field `place`, `Target` the variant `Network`, and `Figure` the variant `Map`: write `place: None`.
 
 ## [0.19.0] - 2026-12-30
 
@@ -56,6 +88,7 @@ macOS.
 
 ### Added
 
+- **Sign in to your apps with paapeOS** ([how to](docs/how-to/sign-in-to-apps-with-paapeos.md), with the settings of Hangar, Forgejo and Vaultwarden, [ADR 85](docs/adr/0085-forward-authentication.md#an-openid-connect-provider)): an app that supports OpenID Connect sends its people to paapeOS, which asks for a code of their authenticator app, again after the hours you say. You declare each app in [`[openid_provider]`](docs/reference/configuration.md#openid_provider), and its rule of `[access]` says who enters. `git`, tokens, agents and the apps of the password vault go on as before, and each app keeps its own way in. Off until an app is declared.
 - **A screen with a figure has a frame of its own** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the measures](docs/explanation/visual-shell.md#the-frame)): the title, the figure and its answer, with the list one step behind. On a phone, back, the list and the action are in one row at the foot; on a computer the answer is at the left and the list is open at the right, the wordmark in the bar opens the menu and the dock holds All apps alone. The classic pages draw it too.
 - **The terminal shows a figure, not a table** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [design](docs/explanation/tui-design.md)): `paapeos tui` opens on what is worst in large figures, the last 24 hours and one area a module, each with its own drawing; a screen is its figure, with the list one key behind (`Tab`) and, on a wide terminal, the chosen thing beside it. `0` to `9` open an area, `/` searches applications, machines and actions, `x` shows what may be done. Every state has a character of its own, so it reads the same without colour, and it is whole at 80 by 24 and on the Linux console. In kitty, Ghostty, foot and Windows Terminal the overview has the night city beside it. The figures appear as the server's modules send them; until then a screen is its answer and its list.
 - **`paapeos status` draws the overview** on a terminal when the server's screens have figures. A pipe gets the same lines of text as before.
@@ -91,6 +124,7 @@ macOS.
 - **Your password confirms who you are**, wherever a token or the identity provider did: before an account or a higher role is given, a credential that acts is issued, or a program is approved as an administrator. The page asks for it first. A password chosen on a device that was already signed in does not until it is chosen again after another proof.
 - **Breaking (API):** `POST /api/v1/session/password` answers `415` to a body that is not sent as `application/json`.
 - **Breaking (Rust API):** `EventKind` has the variant `PasswordChanged`, `SessionRecord`, `NewSession` and `Grant` the field `unproven`, `Approver` the field `proved`, and `DeviceError` the variant `NeedsProof`; `DeviceLogins::redeem` also returns what gives the invitation back; `Passwords::set` takes where the password was chosen from, and `Passwords::any` the users; `Approvals::note` takes the approval.
+- **Breaking (Rust API):** `Config` has the field `openid_provider`: write `None`.
 - **Breaking (Rust API):** `ApiVersion` has the field `android`: write `..ApiVersion::current(version)`.
 - **Breaking (Rust API):** `EventKind` has the variant `SecondFactorChanged`, `PasswordRefusal` has `SecondFactor`, `WrongCode` and `SignInOver`, `PasswordRefusalBody` the field `ticket`, and `Passwords::look` leaves the attempt counted until `Passwords::came_in`.
 - **Breaking (Rust API):** `Roster::lets_in_more_than` takes who signs in by what the roster does not say, and `paapeos_app::settings::Apply` has `signs_in_alone`, which says nobody unless it is written.
@@ -1230,7 +1264,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/Mpaape/paapeos/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Mpaape/paapeos/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Mpaape/paapeos/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Mpaape/paapeos/compare/v0.17.0...v0.18.0

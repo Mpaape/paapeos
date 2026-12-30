@@ -14,16 +14,16 @@ const KEPT: &str = "second-factor/ana";
 
 /// The telephone of a user, with their authenticator app and what they wrote
 /// down.
-struct Phone {
+pub(super) struct Phone {
     app: Totp,
     key: String,
-    recovery: Vec<String>,
+    pub(super) recovery: Vec<String>,
 }
 
 impl Phone {
     /// The code it shows now. The step before it is forgotten first: each is
     /// good once, and a test does not wait half a minute.
-    async fn shows(&self, store: &MemoryStore) -> String {
+    pub(super) async fn shows(&self, store: &MemoryStore) -> String {
         let kept = store.get(KEPT).await.unwrap().unwrap();
         let mut kept: Value = serde_json::from_slice(&kept).unwrap();
         kept["last_step"] = 0.into();
@@ -32,7 +32,7 @@ impl Phone {
     }
 }
 
-async fn send(server: &Router, cookie: &str, path: &str, fields: &str) -> Answer {
+pub(super) async fn send(server: &Router, cookie: &str, path: &str, fields: &str) -> Answer {
     let headers = [("cookie", cookie), FORM, SECURE_PAGE, ("user-agent", PHONE)];
     call_from(server, NEAR, "POST", path, &headers, fields).await
 }
@@ -56,7 +56,7 @@ fn address_in(shown: &str) -> String {
 }
 
 /// Turns the second factor of whoever holds `cookie` on.
-async fn turns_on(server: &Router, cookie: &str, password: &str) -> Phone {
+pub(super) async fn turns_on(server: &Router, cookie: &str, password: &str) -> Phone {
     let asked = step(server, cookie, &password_step(password)).await;
     assert_eq!(asked.location(), "/second-factor", "{}", asked.body);
     let shown = page(server, "/second-factor", cookie).await.body;

@@ -4,7 +4,7 @@
 //! one step further.
 
 use super::home::{is_service, worst, Home, Item, TOOLS};
-use super::icons::{line, tile};
+use super::icons::{line, tile_of};
 use super::page::{badge, place, state_label, PageInput, Tx};
 use maud::{html, Html};
 use paapeos_core::model::Module;
@@ -146,7 +146,7 @@ pub(super) fn icon(tx: &Tx<'_>, home: &Home) -> Html {
         button class="gi tools" type="button" data-key=(folder.key) data-open="services" data-name=(folder.name)
             data-words=(folder.words.join(" ")) aria-expanded="false" aria-controls="lp-tools"
             aria-label=(format!("{}, {count}{}", folder.name, state_label(tx, mark))) {
-            span class="ic pack" { @for item in some { (tile(&item.icon)) } }
+            span class="ic pack" { @for item in some { (tile_of(&item.icon, &item.name)) } }
             (badge(mark))
             span class={ "nm" @if folder.name.chars().count() > 10 { " long" } } { (folder.name) }
         }

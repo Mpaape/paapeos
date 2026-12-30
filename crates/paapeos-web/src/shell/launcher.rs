@@ -15,6 +15,10 @@ use paapeos_core::shell::launcher::{rank, Shelf};
 /// What stands on `shelf`: in the order of the sections, and the system in
 /// its own, with the settings last.
 pub(super) fn places(home: &Home, shelf: Shelf) -> Vec<&Item> {
+    if shelf == Shelf::Everyday {
+        // In the order the dock and a phone's home have them too.
+        return home.every_day().iter().map(|i| &home.items[*i]).collect();
+    }
     let on = home.items.iter().filter(|i| i.stand == Stand::On(shelf));
     let mut places: Vec<&Item> = on.collect();
     if shelf == Shelf::System {
@@ -25,13 +29,6 @@ pub(super) fn places(home: &Home, shelf: Shelf) -> Vec<&Item> {
                 _ => None,
             };
             (item.open == Open::Settings, rank(module))
-        });
-    }
-    if shelf == Shelf::Everyday {
-        // An app stands where its section does, and what is of none is last.
-        places.sort_by_key(|item| {
-            let of = |id: &String| home.groups.iter().position(|group| &group.id == id);
-            item.section.as_ref().and_then(of).unwrap_or(usize::MAX)
         });
     }
     places

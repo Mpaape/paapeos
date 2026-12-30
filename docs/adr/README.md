@@ -75,7 +75,7 @@ a new status.
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
 | [84](0084-provider-accounts-belong-to-people.md) | An account of the identity provider belongs to a person | 2026-12-23 | Proposed |
-| [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
+| [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy, and an OpenID Connect provider | 2026-12-23 | Proposed; amended on 2026-12-30 |
 | [86](0086-signing-in-without-a-token.md) | Signing in without a token: the verification code, the server's own approval, and what a device may be given | 2026-12-24 | Accepted |
 | [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed; amended by 88 |
 | [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed; amended by 92 |

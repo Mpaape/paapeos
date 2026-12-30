@@ -503,6 +503,12 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/login/provider/{file}` | system | public | What a page of signing in draws the provider's own button with, when it prescribes one: button.css, mark.png, font.woff2 and its licence, font-OFL.txt |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
+| `GET` | `/openid/authorize` | page | public | Sign in to an [application that signs people in with paapeOS](#openid-connect-provider): a page that moves on there with a code, else to sign in or type a code first |
+| `POST` | `/openid/authorize` | page | public | The same, asked with a form of the application's page |
+| `GET` | `/openid/confirm` | page | public | The code of an authenticator app that such an application asks for |
+| `POST` | `/openid/confirm` | page | public | That code (form: `csrf`, `code`, `with` = `recovery`): on to the application, or another one; same site only |
+| `GET` | `/openid/sign-out` | page | public | Such an application sends its person here to sign out (`post_logout_redirect_uri`, `client_id`, `state`): they are asked |
+| `POST` | `/openid/sign-out` | page | public | Sign out (form: `csrf`) and go on to where the application said, when it is declared; same site only |
 | `GET` | `/login/continue` | page | public | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) (`to`, `try`): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first |
 | `GET` | `/login/device` | page | public | The page of a browser that waits to be let in: its verification code, looked at again until answered (`every`: the command for each kind of installation) |
 | `GET` | `/login/device/state` | page | public | How the request of this browser stands, for the waiting page's script: `{"state": "waiting"}`, `quiet` (nobody answered for a minute), `answered`, `none`, or `removed` for a browser whose approval was undone |
@@ -697,16 +703,16 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
-| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?app=&screen=&item=`, `?network=` with a tab, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`), or the ring of their home (`?home=ring`); 404 when it has none (ADR 88) |
+| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?app=&screen=&item=`, `?network=` with a tab, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`, and for a wide one the box it is shown in, `&w=&h=`), or, of their home, the ring (`?home=ring`) or the glasses as a piece of the page (`?home=glasses`); 404 when it has none (ADR 88) |
 | `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
 | `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
-| `GET` | `/shell/assets/{file}` | system | public | The shell's scripts, stylesheets and the picture behind its launcher |
+| `GET` | `/shell/assets/{file}` | system | public | The shell's scripts, stylesheets, the picture behind its launcher and the map of its lens |
 | `GET` | `/shell/logos/{file}` | system | public | A logo of the dashboard-icons collection (Apache-2.0), for the shell |
 
 `PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
-`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. A map of many things is taller than its box, never wider. The wide one of a machine has the other machines beside it. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words. With `home=ring` it is the ring of the caller's home, over the approved wallpaper in its own units (1672 by 941): one piece for each thing the home watches, with the count of each state as its `aria-label`.
+`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. A map of many things is taller than its box, never wider. With `frame=wide&w=&h=`, the width and the height of the box in the units of the screen (560 to 2400 by 320 to 1600), a map is laid out for that box: every machine in sight while a line of it can be read, one column of them and then two, and only after that taller than the box; no text of it is under 12 units. The wide one of a machine has the other machines beside it. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words. With `home=ring` it is the ring of the caller's home, over the approved wallpaper in its own units (1672 by 941): one piece for each thing the home watches, with the count of each state as its `aria-label`. With `home=glasses` the answer is `text/html`: the glasses of the caller's home (what plays, the machines, the first number of the apps of every day), as the page holds them, for a page that is open to put in place.
 
 ### Communications
 
@@ -958,6 +964,11 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/forward-auth` | system | public | Asked by a reverse proxy: whether a request may go on to its application ([below](#applications-behind-the-reverse-proxy)); `404` without `[forward_auth]` |
+| `GET` | `/.well-known/openid-configuration` | system | public | OpenID Connect discovery ([below](#openid-connect-provider)); `404` without `[openid_provider]`, as the four after it |
+| `GET` | `/openid/keys` | system | public | The public keys that ID tokens are signed with |
+| `POST` | `/openid/token` | system | public | An application changes a code for an ID token and an access token |
+| `GET` | `/openid/userinfo` | system | public | Who signed in, for the access token of an application |
+| `POST` | `/openid/userinfo` | system | public | The same |
 | `GET` | `/healthz` | system | public | Liveness probe |
 | `GET` | `/assets/{file}` | system | public | Files of the web interface: app.css, pwa.js, icon.svg and the app icons |
 | `GET` | `/tv/` | system | public | The television client when `PAAPEOS_TV_ASSETS` is set |
@@ -1061,6 +1072,41 @@ A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: n
 ### How the sign-in of an application stands
 
 `GET /api/v1/apps` gives `sign_in` for the apps an entry of [`[forward_auth.apps]`](configuration.md#forward_auth) names: `state` is `required`, `beside` or `unknown` ([what each means](../adr/0085-forward-authentication.md#what-is-seen)). With `beside`, `address` is the one that answers without the sign-in, for whom may open the application, and `direct` is `true` when that address asks for a sign-in of its own and the application, told who asks, is open there all the same. What a caller is not granted is not in the answer. The overview's list of what needs attention has an item of kind `sign_in` for each one open beside.
+
+## OpenID Connect provider
+
+The applications of [`[openid_provider]`](configuration.md#openid_provider) sign people in with paapeOS ([how](../how-to/sign-in-to-apps-with-paapeos.md), [ADR 85](../adr/0085-forward-authentication.md#an-openid-connect-provider)), with the authorization code flow of [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html). `GET /.well-known/openid-configuration` says where everything is; its `issuer` is `server.public_url`. The secret and the tokens of an application open no other route, and a credential of the API opens none of these.
+
+`GET /openid/authorize` takes `client_id`, `redirect_uri`, `response_type=code`, `scope` (with `openid`; also `profile`, `email` and `groups`), `code_challenge` with `code_challenge_method=S256`, and may take `state`, `nonce`, `max_age`, and `prompt` = `none`, `login` or `select_account`. The first row that applies answers:
+
+| When | Answer |
+|---|---|
+| The `client_id` is not declared, or the `redirect_uri` is not one of its addresses, letter by letter | `400`, a page. The browser goes nowhere |
+| Anything else is missing, sent twice or not answered here | Back to the application with `error` = `invalid_request`, `invalid_scope`, `unsupported_response_type`, `request_not_supported` or `request_uri_not_supported` |
+| Nobody is signed in | To `/login`, and back here; with `prompt=none`, `error=login_required` |
+| A bearer token | `403 {"error":"browser_session_required"}` |
+| They are not granted the application, or are no user of this server | `403`, a page; with `prompt=none`, `error=access_denied` |
+| The application asks for a code, and the last one is older than `ask_again_hours` or `max_age`, or `prompt=login` | To `/openid/confirm`, and back here; `403`, a page, for who has no second factor; with `prompt=none`, `error=login_required` |
+| Else | Back to the application with `code`, `state` and `iss` |
+
+`POST /openid/token` takes a form with `grant_type=authorization_code`, `code`, `redirect_uri` and `code_verifier`, and the secret in `Authorization: Basic` or as `client_id` and `client_secret`. A code is good for 60 seconds and once; one that comes again ends the token given for it. The answer has `id_token` (RS256, ten minutes), `access_token` (one hour, for `/openid/userinfo` alone), `token_type`, `expires_in` and `scope`. There is no refresh token.
+
+| Error | Status | Why |
+|---|---|---|
+| `invalid_client` | 401 | The application is not declared, its secret is not right, or the header and the form name two |
+| `invalid_grant` | 400 | The code is not known, was used, is older than a minute, is another application's, address's or browser's, or its session ended or lost the application |
+| `invalid_request`, `unsupported_grant_type` | 400 | No form, or another kind of grant |
+| `temporarily_unavailable` | 503 | The state store or the audit log could not be used. Nobody entered |
+
+`GET /openid/userinfo`, with the access token in `Authorization: Bearer`, answers while the session it was given in lives and its user is granted the application; else `401`.
+
+| Claim | With the scope | What it is |
+|---|---|---|
+| `sub` | `openid` | The user's name; with `#` and a number for one added in Settings. It never goes to another user |
+| `name`, `preferred_username` | `profile` | The name people read, and the name everything records |
+| `email`, `email_verified` | `email` | The first of the user's `accounts`, which an administrator wrote; neither when there is none |
+| `groups` | `groups` | One word, the role of the session: `operator`, `viewer` or `member` |
+| `auth_time`, `amr` | in the ID token | When they last proved who they are, and `["otp"]` when it was with a code of an authenticator app |
 
 ## Machine pool
 

@@ -159,6 +159,31 @@ fn without_a_router_the_machines_hang_from_the_network() {
 }
 
 #[test]
+fn a_machine_only_its_address_names_stands_after_those_with_a_name() {
+    let up = Health::Up;
+    let map = topology(
+        vec![
+            machine("192.0.2.20", None, up),
+            machine("192.0.2.30:9100", None, up),
+            machine("2001:db8::7", None, up),
+            machine("alfa", None, up),
+            machine("beta", None, up),
+        ],
+        Vec::new(),
+    );
+    let names: Vec<String> = drawn(&map, &[])
+        .spots
+        .into_iter()
+        .skip(1)
+        .map(|spot| spot.name)
+        .collect();
+    assert_eq!(
+        names,
+        ["alfa", "beta", "192.0.2.20", "192.0.2.30", "2001:db8::7"]
+    );
+}
+
+#[test]
 fn a_service_stands_on_its_machine_or_on_the_one_that_holds_its_address() {
     let devices = vec![
         machine("alfa", None, Health::Up),

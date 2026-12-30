@@ -311,6 +311,26 @@ pub enum Resource<'a> {
     Television(&'a str),
 }
 
+impl<'a> Resource<'a> {
+    /// The one that an entry of the configuration names, by one of a link's
+    /// slug, a service's id and an installed app's; `None` for none or several.
+    #[must_use]
+    pub fn named(
+        link: Option<&'a str>,
+        service: Option<&'a str>,
+        app: Option<&'a str>,
+    ) -> Option<Resource<'a>> {
+        match (link, service, app) {
+            (Some(link), None, None) => Some(Resource::Link(link)),
+            (None, Some(service), None) => Some(Resource::Service(service)),
+            // Whoever names one checks that it has a rule, so this audience
+            // is never asked; were it, it is the narrowest.
+            (None, None, Some(app)) => Some(Resource::App(app, Audience::Operator)),
+            _ => None,
+        }
+    }
+}
+
 /// Who asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Subject<'a> {
