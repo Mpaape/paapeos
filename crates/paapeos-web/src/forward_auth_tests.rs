@@ -1205,6 +1205,141 @@ async fn a_programs_credential_gets_no_ticket() {
     assert!(!answer.body.contains("ticket"));
 }
 
+/// A program signed in on a device as `name`, somebody of the roster or, with
+/// a name of its own after theirs, one that acts for them: the id of its
+/// session and its credential.
+async fn device_of(lab: &Lab, name: &str) -> (String, String) {
+    let person = paapeos_core::credentials::holder(name);
+    let table = toml::from_str(&format!("[people.{person}]\nrole = \"viewer\"\n")).unwrap();
+    lab.auth.set_roster(Roster::from_table(&table).unwrap());
+    lab.auth.opened_on_a_device(name, Role::Viewer).await
+}
+
+/// What the program of a device is answered when the window of an application
+/// was sent to sign in at `sent`.
+async fn asks_to_enter(router: &Router, bearer: &str, to: &str, attempt: &str) -> Answer {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/session/application")
+        .header(HTTPS.0, HTTPS.1)
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {bearer}"));
+    let body = serde_json::json!({ "to": to, "try": attempt }).to_string();
+    send(router, "198.51.100.7:5000", request, body).await
+}
+
+/// The window of an application on somebody's own telephone: the application
+/// sends it to sign in, the program answers with its credential, and only that
+/// window, at that host, is let in.
+#[tokio::test]
+async fn a_window_of_a_persons_own_device_signs_in_once() {
+    let lab = Lab::new();
+    let router = lab.router();
+    let (id, credential) = device_of(&lab, "ana").await;
+
+    // The window has no session of paapeOS, and never the credential.
+    let window = Browser::default();
+    let sent = window.visit(&router, WIKI, "/page?x=1").await;
+    assert_eq!(sent.status, StatusCode::FOUND, "{}", sent.body);
+    let attempt = challenge_of(&window.cookie(WIKI, TRY).unwrap());
+    let to = format!("https://{WIKI}/page?x=1");
+    assert!(sent.location().ends_with(&format!("&try={attempt}")));
+    let answer = asks_to_enter(&router, &credential, &to, &attempt).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.header("cache-control"), "no-store");
+    let enter: Value = serde_json::from_str(&answer.body).unwrap();
+    let enter = enter["enter"].as_str().unwrap();
+    let enter = enter.strip_prefix(&format!("https://{WIKI}")).unwrap();
+    assert!(enter.starts_with("/.paapeos/enter?ticket="), "{enter}");
+
+    // Not in another window, nor at another host.
+    let copy = ask(&router, WIKI, enter, &[]).await;
+    assert!(copy.cookie(PASS).is_none(), "{}", copy.location());
+    let answer = asks_to_enter(&router, &credential, &to, &attempt).await;
+    let enter: Value = serde_json::from_str(&answer.body).unwrap();
+    let enter = enter["enter"].as_str().unwrap().to_string();
+    let enter = enter.strip_prefix(&format!("https://{WIKI}")).unwrap();
+    let entered = window.visit(&router, WIKI, enter).await;
+    assert_eq!(entered.location(), to);
+    let seen = window.visit(&router, WIKI, "/page?x=1").await;
+    assert_eq!(seen.status, StatusCode::OK);
+    assert_eq!(seen.header("remote-user"), "ana");
+    assert_eq!(seen.header("remote-groups"), "viewer");
+    assert_eq!(
+        window.visit(&router, NOTES, "/").await.status,
+        StatusCode::FOUND
+    );
+
+    // Signing the device out closes it.
+    lab.auth.end_session(&id).await;
+    assert_eq!(
+        window.visit(&router, WIKI, "/page?x=1").await.status,
+        StatusCode::FOUND
+    );
+    let answer = asks_to_enter(&router, &credential, &to, &attempt).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+/// Nobody else is given a way in: not a program that acts for somebody, a
+/// token of the file, nor a browser; and none leads to a host that no entry
+/// names, or that the person is not granted.
+#[tokio::test]
+async fn only_a_persons_own_device_is_let_into_an_application() {
+    let lab = Lab::new();
+    let router = lab.ruled("[access.services.notes]\npeople = { ana = \"none\" }");
+    let attempt = challenge_of("x");
+    let wiki = format!("https://{WIKI}/");
+
+    let refused = asks_to_enter(&router, &token("ops"), &wiki, &attempt).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.error(), "device_session_required");
+    let browser = signed_in(&router, "eva").await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/session/application")
+        .header(HTTPS.0, HTTPS.1)
+        .header("content-type", "application/json")
+        .header("cookie", browser.cookies("paapeos"));
+    let body = serde_json::json!({ "to": wiki, "try": attempt }).to_string();
+    let refused = send(&router, "198.51.100.7:5000", request, body).await;
+    assert!(!refused.body.contains("ticket"), "{}", refused.body);
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+
+    let (_, program) = device_of(&lab, "ana/laptop").await;
+    let refused = asks_to_enter(&router, &program, &wiki, &attempt).await;
+    assert_eq!(refused.error(), "device_session_required");
+
+    let (_, own) = device_of(&lab, "ana").await;
+    let notes = format!("https://{NOTES}/");
+    for (to, attempt, status, error) in [
+        (
+            "https://evil.example/",
+            &attempt[..],
+            404,
+            "unknown_application",
+        ),
+        (
+            "https://wiki.home.example.org@evil.example/",
+            &attempt,
+            404,
+            "unknown_application",
+        ),
+        (
+            "http://wiki.home.example.org/",
+            &attempt,
+            404,
+            "unknown_application",
+        ),
+        (&wiki, "short", 400, "bad_try"),
+        (&notes, &attempt, 403, "not_granted"),
+    ] {
+        let answer = asks_to_enter(&router, &own, to, attempt).await;
+        assert_eq!(answer.status.as_u16(), status, "{to}");
+        assert_eq!(answer.error(), error, "{to}");
+    }
+    assert!(lab.audited("forward_auth_enter").await.is_empty());
+}
+
 #[tokio::test]
 async fn an_old_pass_is_renewed_when_a_page_is_opened_and_ends_at_its_time() {
     let lab = Lab::new();

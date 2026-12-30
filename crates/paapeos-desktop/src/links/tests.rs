@@ -786,3 +786,60 @@ fn a_service_signs_nobody_out_and_downloads_nothing() {
         );
     }
 }
+
+/// An application that sends its window to sign in is answered for itself
+/// alone, and only from the page of the person's own server.
+#[test]
+fn a_window_asks_to_be_let_in_only_at_its_own_application() {
+    let server = url("https://paapeos.homelab.example/");
+    let below = url("https://homelab.example/os/");
+    let tasks = DeclaredApp {
+        name: "Tasks".into(),
+        url: url("https://tasks.homelab.example"),
+        logo_names: Vec::new(),
+    };
+    let own = "to=https%3A//tasks.homelab.example/week%3Fday%3D2&try=abc";
+    let page = "https://paapeos.homelab.example/login/continue";
+    let asked = sign_in_asked(&tasks, &format!("{page}?{own}"), &server).unwrap();
+    assert_eq!(asked.to, "https://tasks.homelab.example/week?day=2");
+    assert_eq!(asked.attempt, "abc");
+    let under = format!("https://homelab.example/os/login/continue?{own}");
+    assert!(sign_in_asked(&tasks, &under, &below).is_some());
+    for address in [
+        // Another page of the server, or a page like it somewhere else.
+        format!("https://paapeos.homelab.example/login?{own}"),
+        format!("https://paapeos.homelab.example/login/continued?{own}"),
+        format!("https://evil.example/login/continue?{own}"),
+        format!("http://paapeos.homelab.example/login/continue?{own}"),
+        // For another application, or for none.
+        format!("{page}?to=https%3A//notes.homelab.example/&try=abc"),
+        format!("{page}?to=https%3A//tasks.homelab.example%40evil.example/&try=abc"),
+        format!("{page}?to=http%3A//tasks.homelab.example/&try=abc"),
+        format!("{page}?{own}&to=https%3A//notes.homelab.example/"),
+        format!("{page}?try=abc"),
+        // Without the try nothing would be tied to the window, and one that
+        // keeps no cookie would go round for ever.
+        format!("{page}?to=https%3A//tasks.homelab.example/"),
+        format!("{page}?{own}&problem=cookie"),
+        "not a url".to_string(),
+    ] {
+        assert_eq!(sign_in_asked(&tasks, &address, &server), None, "{address}");
+    }
+    // Asked for or not, the window itself shows none of these pages.
+    for ask in [
+        Ask::Navigation(Gesture::Page),
+        Ask::Navigation(Gesture::Person),
+    ] {
+        let local = url("paapeos://localhost/");
+        let nothing = Declared::default();
+        let step = in_service(
+            &tasks,
+            &format!("{page}?{own}"),
+            ask,
+            &server,
+            &local,
+            &nothing,
+        );
+        assert_eq!(step, Step::Cancel);
+    }
+}

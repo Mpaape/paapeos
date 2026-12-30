@@ -165,6 +165,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/session/password` | `paapeos login` | Gap | sign in with paapeos login --user |
 | `POST` | `/api/v1/session/code` | `paapeos login` | Gap | paapeos login --user asks for the code |
+| `POST` | `/api/v1/session/application` | — | Gap | a window of the desktop or phone client on its way to an application |
 | `GET` | `/api/v1/settings` | `paapeos settings show` | TUI | tab **settings** |
 | `GET` | `/api/v1/settings/history` | `paapeos settings history` | TUI | tab **settings**: the History part |
 | `GET` | `/api/v1/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |

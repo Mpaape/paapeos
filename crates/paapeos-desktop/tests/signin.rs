@@ -11,7 +11,8 @@ use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::config::Config;
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::roster::Roster;
-use paapeos_core::session::{CodeSignIn, PasswordSignIn};
+use paapeos_core::session::{ApplicationSignIn, CodeSignIn, PasswordSignIn};
+use paapeos_desktop::links::{Declared, DeclaredApp};
 use paapeos_desktop::signin::{
     self, AsksCode, CodeError, CodeRefused, Credential, PasswordError, Refused, Standing, Start,
     TypedCode, Wake,
@@ -555,6 +556,68 @@ async fn a_code_is_sent_with_the_ticket_of_its_sign_in() {
 
 /// The telephone keeps it while the person reads the code in another
 /// application, and no longer than the server does.
+/// The window of an application goes only where that application takes a
+/// ticket, whatever a server answers, and the credential goes to the server.
+#[tokio::test]
+async fn a_window_is_let_in_at_its_own_application_alone() {
+    let apps = [paapeos_core::model::App {
+        place: None,
+        name: "Tasks".into(),
+        url: "https://tasks.homelab.example".into(),
+        category: "apps".into(),
+        source: paapeos_core::model::AppSource::Declared,
+        health: paapeos_core::model::Health::Up,
+        sign_in: None,
+    }];
+    let page = "https://tasks.homelab.example/week";
+    let server = "https://paapeos.homelab.example".parse().unwrap();
+    let declared = Declared::from_lists(&server, &[], &apps);
+    let app: DeclaredApp = declared.find(&page.parse().unwrap()).unwrap().clone();
+    let asked = ApplicationSignIn {
+        to: page.into(),
+        attempt: "A".repeat(43),
+    };
+    let own = "https://tasks.homelab.example/.paapeos/enter?ticket=x";
+    for (answer, taken) in [
+        (own, true),
+        (
+            "https://notes.homelab.example/.paapeos/enter?ticket=x",
+            false,
+        ),
+        ("https://tasks.homelab.example/other?ticket=x", false),
+        (
+            "http://tasks.homelab.example/.paapeos/enter?ticket=x",
+            false,
+        ),
+        ("javascript:alert(1)", false),
+        ("", false),
+    ] {
+        let heard: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+        let kept = heard.clone();
+        let hears = move |headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+            let who = headers["authorization"].to_str().unwrap().to_string();
+            kept.lock().unwrap().push((who, body));
+            Json(json!({ "enter": answer }))
+        };
+        let routes = Router::new().route("/api/v1/session/application", post(hears));
+        let config = answers(routes).await.with_token("synthetic");
+        let entrance = signin::enter(config, &app, &asked).await;
+        assert_eq!(entrance.is_some(), taken, "{answer}");
+        let sent = json!({ "to": page, "try": asked.attempt });
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [("Bearer synthetic".to_string(), sent)]
+        );
+    }
+    // A server that refuses, or is older than the question, lets nobody in.
+    for status in [StatusCode::FORBIDDEN, StatusCode::NOT_FOUND] {
+        let refuses = move || async move { (status, Json(json!({ "error": "no" }))) };
+        let routes = Router::new().route("/api/v1/session/application", post(refuses));
+        let config = answers(routes).await.with_token("synthetic");
+        assert_eq!(signin::enter(config, &app, &asked).await, None);
+    }
+}
+
 #[test]
 fn a_sign_in_that_waits_for_a_code_is_kept_for_five_minutes() {
     let now = 1_800_000_000;

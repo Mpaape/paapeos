@@ -10,8 +10,10 @@
 
 use crate::download::is_download;
 use paapeos_client::Url;
+use paapeos_core::forward_auth::ENTER;
 use paapeos_core::model::App;
 use paapeos_core::service::ServiceStatus;
+use paapeos_core::session::ApplicationSignIn;
 
 /// The path of the shell's link that signs this device out. The shell draws it
 /// only for a client; the server serves nothing there, and no client asks it.
@@ -19,6 +21,10 @@ pub const SIGN_OUT: &str = "/shell/client/sign-out";
 
 /// The path of the shell's link that changes the server, like [`SIGN_OUT`].
 pub const CHANGE_SERVER: &str = "/shell/client/server";
+
+/// The page of the server to which an application behind the reverse proxy
+/// sends whoever has to sign in (ADR 85).
+const CONTINUE: &str = "/login/continue";
 
 /// The scheme of the address that hands a key to an authenticator app.
 pub const AUTHENTICATOR: &str = "otpauth";
@@ -374,6 +380,63 @@ pub fn in_service(
         Destination::Browser(url) if url.scheme() == AUTHENTICATOR => Destination::Refused,
         other => other,
     })
+}
+
+/// What the window of `app` asks to be let in with, when the application sent
+/// it to sign in at `server`: `address` is the server's own page for that, and
+/// the page to come back to is of the application itself. `None` for any other
+/// address, which the window may not show.
+///
+/// The window never shows a page of the server, nor holds its credential: the
+/// program asks for it (`POST /api/v1/session/application`), and loads the
+/// answer when it is an [`entrance`] of the same application.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_desktop::links::{sign_in_asked, DeclaredApp};
+/// use paapeos_client::Url;
+///
+/// let server = Url::parse("https://paapeos.homelab.example/")?;
+/// let app = DeclaredApp {
+///     name: "Tasks".into(),
+///     url: Url::parse("https://tasks.homelab.example/")?,
+///     logo_names: Vec::new(),
+/// };
+/// let page = "https://paapeos.homelab.example/login/continue?try=abc&to=https%3A//";
+/// let own = sign_in_asked(&app, &format!("{page}tasks.homelab.example/week"), &server);
+/// assert_eq!(own.unwrap().to, "https://tasks.homelab.example/week");
+/// assert!(sign_in_asked(&app, &format!("{page}notes.homelab.example/"), &server).is_none());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn sign_in_asked(app: &DeclaredApp, address: &str, server: &Url) -> Option<ApplicationSignIn> {
+    let url = Url::parse(address.trim()).ok()?;
+    let page = url.path().strip_prefix(server.path().trim_end_matches('/'));
+    if !same_origin(&url, server) || page != Some(CONTINUE) {
+        return None;
+    }
+    // One that is there twice says nothing.
+    let said = |name: &str| {
+        let mut values = url.query_pairs().filter(|(key, _)| key == name);
+        let (_, value) = values.next()?;
+        values.next().is_none().then(|| value.into_owned())
+    };
+    // A window that keeps no cookie would go round for ever.
+    if url.query_pairs().any(|(key, _)| key == "problem") {
+        return None;
+    }
+    let (to, attempt) = (said("to")?, said("try")?);
+    let own = app.same_origin(&acceptable(&to)?);
+    own.then_some(ApplicationSignIn { to, attempt })
+}
+
+/// `address`, which the server answered to [`sign_in_asked`], when the window
+/// of `app` may go there: the path of its own host that takes a ticket.
+#[must_use]
+pub fn entrance(app: &DeclaredApp, address: &str) -> Option<Url> {
+    let url = acceptable(address)?;
+    (url.scheme() == "https" && app.same_origin(&url) && url.path() == ENTER).then_some(url)
 }
 
 /// Whether `url` is a document a service's window shows in place: its own
