@@ -1439,8 +1439,9 @@
   function block(b, ctx, alone) {
     switch (b && b.type) {
       case 'secret': return secret(b, ctx, alone);
+      /* its first number is there twice: among the others, and large for a window that is wide (the style shows one) */
       case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
-        (b.facts || []).length ? factsOf(b.facts) : null);
+        (b.facts || []).length ? [h('div', { class: 'hv' }, valueOf(b.facts[0]), h('p', { class: 'nt' }, b.facts[0].label)), factsOf(b.facts)] : null);
       case 'table': return table(b, ctx);
       /* never a picture without its numbers in words */
       case 'chart': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
