@@ -491,6 +491,7 @@ impl Browser {
     }
 
     /// Waits until `condition`, a script, is true on the page.
+    #[track_caller]
     fn wait_for(&mut self, what: &str, condition: &str) {
         let started = Instant::now();
         loop {
@@ -502,7 +503,9 @@ impl Browser {
             if started.elapsed() >= PATIENCE {
                 let there = self.eval_unless_it_left(
                     "location.href + ' | ' + document.readyState + ' | ' \
-                     + (document.querySelector('h1')?.textContent || 'no title')",
+                     + (document.querySelector('h1')?.textContent || 'no title') + ' | windows: ' \
+                     + [...document.querySelectorAll('#wins>*')].map(w => w.innerText.slice(0, 80)).join(' / ') \
+                     + ' | focus: ' + (document.activeElement?.outerHTML || '').slice(0, 160)",
                 );
                 panic!("the page never showed {what} ({condition}): {there:?}");
             }
@@ -3800,6 +3803,7 @@ fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'stati
 }
 
 /// Waits for the screen called `title`, with its figure, to be at rest.
+#[track_caller]
 fn shows(browser: &mut Browser, title: &str) {
     browser.wait_for(
         title,
@@ -3962,6 +3966,7 @@ fn open_machines(browser: &mut Browser, base: &str) {
 
 /// Waits for the screen of the machine `name`, its drawing with it: `parts`
 /// controls stand over it.
+#[track_caller]
 fn one_machine(browser: &mut Browser, name: &str, parts: usize) {
     browser.wait_for(
         &format!("{name} with its {parts} parts"),
