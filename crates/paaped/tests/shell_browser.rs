@@ -3711,7 +3711,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     let controls = "(c => c.length === 3 && c.every(e => { const r = e.getBoundingClientRect(); return r.height >= 56 && Math.abs(r.top - c[0].getBoundingClientRect().top) < 1 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }))([...document.querySelectorAll('.fr .pe button')])";
     holds(browser, "three controls on one line", controls);
     assert_eq!(
-        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
+        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .resp .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
         serde_json::json!(["Monitoramento", "3h40", "Fotos não responde", "Sem resposta desde 18:36. As outras 21 respondem.", "Fotos não responde há 3 horas e 40 minutos."])
     );
     holds(
@@ -3811,7 +3811,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "nothing is cut",
-        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
+        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .resp .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
     );
 
     // A computer: the list is open at the right, the action under the answer.
@@ -4103,7 +4103,7 @@ fn one_machine(browser: &mut Browser, name: &str, parts: usize) {
 /// rows of both (ADR 88), in Portuguese, on a telephone and on a computer.
 fn walk_machines(browser: &mut Browser, base: &str) {
     let answer =
-        "[...document.querySelectorAll('.fr .val,.fr .s,.fr .resp .nt')].map(e => e.textContent)";
+        "[...document.querySelectorAll('.fr .val,.fr .resp .s,.fr .resp .nt')].map(e => e.textContent)";
     let focus = "document.activeElement.dataset.open || document.activeElement.className";
     let sheet = "document.querySelector('.fr>.tray[data-tray=one].open')";
 
@@ -4198,7 +4198,7 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.key("ArrowRight", 39, 0);
     browser.wait_for(
         "the disk",
-        "document.querySelector('.fr .s').textContent === 'Disco dentro do limite' && document.querySelector('.fr .tps [aria-checked=true]') === document.activeElement",
+        "document.querySelector('.fr .resp .s').textContent === 'Disco dentro do limite' && document.querySelector('.fr .tps [aria-checked=true]') === document.activeElement",
     );
     browser.wait_for("its figure", "!document.querySelector('.fr .alvos [role]')");
     browser.shot("390-machine-disk");
@@ -4394,7 +4394,7 @@ fn the_machines_are_drawn_against_their_limits() {
         browser.emulate(390, 844, true, true);
         open_machines(&mut browser, &lab.url);
         browser.shot(&format!("390-machines-{day}"));
-        let marks = "[document.querySelectorAll('.fr .desenho [fill=\"#ffc24b\"]').length, document.querySelectorAll('.fr .desenho [stroke=\"#ff6b78\"]').length, document.querySelector('.fr .s').textContent]";
+        let marks = "[document.querySelectorAll('.fr .desenho [fill=\"#ffc24b\"]').length, document.querySelectorAll('.fr .desenho [stroke=\"#ff6b78\"]').length, document.querySelector('.fr .resp .s').textContent]";
         let said = if day == "calm" {
             serde_json::json!([0, 0, "Dentro do limite"])
         } else {

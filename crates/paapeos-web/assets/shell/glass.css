@@ -58,7 +58,7 @@
 #clock{display:flex;gap:6px;padding:0 10px 0 7px;white-space:nowrap;font-variant-numeric:tabular-nums}#clock b{font-weight:750}
 /* what plays, where the home does not say it */
 #os[data-base="light"] .isl{background:rgb(var(--shade)/.08)}
-.isl{display:flex;align-items:center;gap:7px;height:26px;max-width:200px;margin:0 3px 0 0;padding:0 11px 0 9px;border-radius:13px;background:rgb(var(--edge-l)/.13);font-size:12.5px;font-weight:650}
+.isl{display:flex;align-items:center;gap:7px;height:26px;max-width:200px;margin:0 3px 0 0;padding:0 11px 0 9px;border-radius:13px;background:rgb(var(--edge-l)/.08);font-size:12.5px;font-weight:650}
 .isl span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .eq{flex:none;display:flex;align-items:flex-end;gap:2px;height:11px}.eq i{width:2.5px;height:6px;border-radius:1px;background:var(--acc-hi)}.eq i:nth-child(2){height:11px}.eq i:nth-child(3){height:8px}
 #os:not(.busy) .isl{display:none}
@@ -175,7 +175,7 @@
 #os.mobile #glasses{gap:10px;margin:0}
 #os.mobile .wdg{height:98px;padding:12px 14px;--rd:calc(24px*var(--r,1))}
 #os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:16px}#os.mobile .wdg:has(.long) .wd-f .ic{--s:26px}#os.mobile .wd-n{font-size:12.5px}
-#os.mobile[data-base="light"] .wdg{--a:calc(var(--ga) + .14)}
+#os.mobile[data-base="light"] .wdg{--a:calc(var(--ga) + .14)}#os.mobile[data-base="light"] .wd-n{color:var(--ink)}
 #os.mobile .wd-f{right:11px;top:10px}#os.mobile .wd-f>svg{width:36px;height:36px}#os.mobile .wd-f .ic{--s:32px}
 #os.mobile #everyday{--rd:calc(30px*var(--r,1));position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0;margin-top:10px;padding:10px 8px 8px}
 #everyday .gi .ic{--s:56px}#everyday .gi{padding:6px 0 5px;gap:6px;border-radius:18px}#everyday .gi .nm{font-stretch:94%;font-size:12.5px;line-height:15px;font-weight:650}#everyday .gi .nm.long{font-stretch:78%}
