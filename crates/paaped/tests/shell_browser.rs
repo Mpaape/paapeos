@@ -52,7 +52,7 @@ struct Lab {
     /// Held open: the lab stops when it closes.
     input: Option<ChildStdin>,
     /// Where the server keeps its state: removed once the lab has ended.
-    dir: testdir::TestDir,
+    dir: test_dir::TestDir,
     url: String,
     token: String,
     /// The tokens of the members ana and bo.
@@ -4737,6 +4737,22 @@ fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "{FILES}.deeds({FILES}.entries.filter(one => one.entry.name.endsWith('.md'))).trash.run()"
     ));
     browser.wait_for("the folder as it was", &holds(MANY_FILES));
+
+    // A phone turned on its side is as wide as a computer, and back.
+    if phone {
+        browser.emulate(851, 393, true, true);
+        browser.wait_for(
+            "the window of a computer",
+            "document.querySelector('.win.fxw .fx-cab')?.offsetWidth > 0 && !document.querySelector('.fx-top')",
+        );
+        browser.wait_for("the same folder", &holds(MANY_FILES));
+        browser.emulate(393, 851, true, true);
+        browser.wait_for(
+            "the screen of a phone",
+            "document.querySelector('.mapp.fxw .fx-top')?.offsetWidth > 0 && !document.querySelector('.fx-cab')",
+        );
+        browser.wait_for("the same folder", &holds(MANY_FILES));
+    }
     browser.nothing_went_wrong(&format!("{size}: many files"));
 }
 

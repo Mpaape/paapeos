@@ -540,9 +540,8 @@ async fn an_upload_whose_bytes_are_gone_is_not_told_as_sent() {
     let half = incoming(&upload.id).unwrap();
     lab.home.erase(&half).await.unwrap();
     let theirs = Node::File(b"abc".to_vec(), 1_700_000_000);
-    let mut nodes = lab.home.nodes.lock().unwrap();
-    nodes.insert("docs/new.txt".into(), theirs);
-    drop(nodes);
+    let put = ("docs/new.txt".to_string(), theirs);
+    lab.home.nodes.lock().unwrap().extend([put]);
     let end = service
         .file_upload_finish(&ana, "home", &upload.id, None)
         .await;

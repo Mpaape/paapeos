@@ -213,7 +213,7 @@ that comes when several are chosen, and the keys.
 |---|---|
 | Arrows, Home, End, letters | Go to another; with Shift they choose all between, with Control they only go |
 | Enter, Space | Opens; shows a file over the window |
-| Control A, C, X, V, Z | Chooses all, copies, cuts, pastes, takes back what was done last |
+| Control A, C, X, V, Z | Chooses all there is in the folder, copies, cuts, pastes, takes back what was done last |
 | F2, Delete, Control I | The name in its place, the trash, the details |
 | Alt and an arrow, Backspace | Back, forward, up |
 | Control F | The search |
@@ -225,8 +225,10 @@ taken is asked about: keep both, replace, or skip, for one or for all. A long pr
 on a phone chooses, as elsewhere on it.
 
 Two files are sent at a time. One panel says how far each is and stops it, also after
-the window was closed; when the connection falls, it goes on from where the server
-says it got to. A picture, a video, sound, a PDF and text open over the window, from
+the window was closed. When the connection falls, every file waits for it and goes on
+from where the server says it got to; those that were refused are sent again with one
+press. Many things moved or thrown away have the same panel, and stop at the one they
+are at. A picture, a video, sound, a PDF and text open over the window, from
 the storage as they are, with the others of the folder one key or one finger away.
 
 ## Where a thing stands

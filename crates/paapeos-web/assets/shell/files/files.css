@@ -291,6 +291,7 @@
 #os .fone .fx-it .fx-ck{left:10px;top:10px;opacity:0}#os .fone .fx-it.sel .fx-ck,#os .fone .picking .fx-it .fx-ck,#os .fone.picking .fx-it .fx-ck{opacity:1}
 #os .fone .fx-note{flex-wrap:wrap;margin:0 12px 8px}#os .fone .fx-note p{flex:1 1 200px}
 .fx-pe{position:absolute;z-index:12;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between;gap:10px}
+@media (max-width:359px){.fx-pe{gap:6px}#os .fx-pe .fx-drop{width:46px;height:46px}#os .fx-pe .glass-segmented{min-width:0}#os .fx-pe .glass-segmented__item{min-width:0;padding:0 2px;font-size:13px}}
 .fx-drop{flex:none;display:grid;place-items:center;width:54px;height:54px;border-radius:50%;background:var(--float);box-shadow:var(--float-s)}.fx-drop.none{visibility:hidden}.fx-drop .gp{width:22px;height:22px}
 .fx-new{color:var(--on-acc);background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 82%,#fff),var(--acc) 55%);box-shadow:inset 0 1px 0 rgb(255 255 255/.6),0 10px 24px -10px var(--acc)}
 #os .fx-pe .glass-segmented{flex:1;justify-content:space-between;padding:5px;background:var(--float);box-shadow:var(--float-s)}#os .fx-pe .glass-segmented__item{flex:1;min-height:44px;padding:0 4px;font-size:14.5px;font-weight:680;text-align:center;justify-content:center}
@@ -314,3 +315,5 @@
 
 /* ---------- for whoever asks for less, or for other colours ---------- */
 @media (forced-colors:active){.fx-it.sel,.fx-ln.sel,.fx-r.sel td,.fx-place[aria-current]{outline:2px solid Highlight;outline-offset:-2px}.fx-acts,.fx-jobs,.fx-toast,.fx-pop .glass-menu,.fx-info{border:1px solid CanvasText}}
+/* a phone on its side: the picture needs the height, and the way back of a phone has no place */
+#os.desktop .fxw>.pe{display:none}@media (max-height:480px){#os.desktop .fx-see .fx-strip{display:none}}

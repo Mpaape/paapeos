@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An explorer of files** ([the files](docs/explanation/visual-shell.md#the-files)): one icon and one tree, whose first level is the shared folders. A grid with small pictures or a list whose columns sort, the way to the folder, what is known of a file, several chosen at once, dragging, moving and copying with the folder chosen in the tree, the name changed in its place, a trash with undo, sending with progress, the search and the recent files. Pictures, video, sound, PDF and text open over the window. It works by touch on a phone, by the keyboard and with a screen reader, and shows only what you may do in each folder.
 - `GET /api/v1/files/{source}` takes `sort` (`name`, `modified`, `size` or `kind`), `dir=desc` and `only` (`folders`, `pictures`, `videos`, `sound` or `documents`), over the whole folder. An upload that waits tells `modified`.
 - **Files can be changed, not only read** ([how to](docs/how-to/set-up-files.md#let-people-change-files), [ADR 93](docs/adr/0093-writing-files.md)): new folders, other names, moving and copying, also from one source to another, and sending files. Nothing changes until you write who may: `writers` in the options of a source gives each person each right, one by one, and `agents` says what a person's programs may do. A name that is taken is never replaced in silence, and nothing has its name before it is whole.
-- **A trash in each source of files**: what is thrown away stays there 30 days and goes back to where it was with one command or call. Only what is in the trash can be erased for good, by who has that right.
+- **A trash in each source of files**: what is thrown away stays there 30 days and goes back to where it was with one command or call. Only what is in the trash can be erased for good, by who has that right. It works on a full storage too: each source somebody writes keeps 256 KiB aside for it, in `.paapeos/spare`.
 - **An upload goes on where it stopped**, after the connection fell or the server restarted: `PUT /api/v1/files/{source}/uploads/{id}` takes a file in parts, and `paapeos files put` sends one, with `--resume`.
 - **A copy says how far it got and can be stopped**: `files_copy` and `files_move` go on in the operation, which counts files and bytes.
 - **Small pictures of the pictures in a folder**, made by the server (`GET /api/v1/files/{source}/thumb`), and **your recent files** (`GET /api/v1/files/recent`), which nobody else reads.
@@ -43,11 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - An upload whose bytes were removed on the storage can be cancelled.
-- **A folder on an SMB share moves to another source**, which was always refused, and no longer says that two of its entries are not shown.
-- **A full storage can be emptied**: throwing something away needed room for its note. Each source that somebody writes keeps 256 KiB aside for it, in `.paapeos/spare`, and an upload that finds the storage full leaves nothing there.
-- **What the storage did is told as done, though its answer was lost**: a file that was renamed, moved, thrown away or sent when the connection fell was reported as having failed.
-- Moving a file between two sources that show the same folder, replacing the one there, no longer leaves it in neither.
-- `keep_both` works for a name that is already as long as one may be.
 - A search of files finds a name with accents typed without them, and one that macOS wrote; it reads each folder once, so a folder of thousands of files no longer ends it early.
 
 ## [0.19.0] - 2026-12-30

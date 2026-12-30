@@ -167,8 +167,7 @@
       F.win = win; F.past = []; F.future = []; F.sel.clear(); F.picking = false; F.seeing = null; F.renaming = null; held = 0; F.place = { kind: 'home' };
       win.own = { back, steps: () => held, title: titleOf };
       win.el.classList.add('fxw');
-      /* the files take the width there is, where the shell does not place its windows by itself */
-      if (!phone() && !win.el.dataset.place) Object.assign(win.el.style, { width: 'auto', left: '16px', right: '16px', top: '52px', bottom: '104px', maxHeight: 'none' });
+      spread();
       build();
       if (!F.ready()) { win.body.replaceChildren(h('p', { class: 'note', role: 'status' }, S.T.loading)); await F.readGlyphs(); if (!shown()) return; }
       build();
@@ -184,10 +183,32 @@
     if (at && at.kind === 'folder') F.tree.reveal(at.source, at.path);
   };
 
+  /* the files take the width there is, where the shell does not place its windows by itself */
+  const SPREAD = { width: 'auto', left: '16px', right: '16px', top: '52px', bottom: '104px', maxHeight: 'none' };
+  function spread() {
+    const { el } = F.win;
+    if (!el.dataset.place) for (const [k, v] of Object.entries(SPREAD)) if (!phone()) el.style[k] = v; else if (el.style[k] === v) el.style[k] = '';
+  }
+  /* a phone on its side is as wide as a computer: the window is made for the other one, at the place where it was */
+  let drawnFor = null;
+  addEventListener('resize', () => requestAnimationFrame(() => {
+    if (!shown() || !F.ready() || drawnFor === null || drawnFor === phone()) return;
+    if (F.stopSeeing) F.stopSeeing();
+    F.renaming = null;
+    const { el } = F.win, small = phone();
+    el.classList.toggle('mapp', small);
+    for (const wide of ['win', 'glass']) el.classList.toggle(wide, !small);
+    for (const b of $$('.tb>.wc:not(.bk)', el)) b.hidden = small;
+    spread(); build();
+    if (F.drawJobs) F.drawJobs();
+    go(F.place, 'same');
+  }));
+
   const P = {};
   F.parts = P;
   function build() {
     const { win } = F;
+    drawnFor = phone();
     F.state = null;
     F.tree = makeTree({ label: t('home'), heads: true, pick: (source, path) => go({ kind: 'folder', source, path }), chosen: () => F.place.kind === 'folder' ? `${F.place.source}:${F.place.path}` : '' });
     P.crumbs = h('nav', { class: 'glass-breadcrumbs fx-crumbs', 'aria-label': t('path') });
