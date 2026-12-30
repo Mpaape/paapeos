@@ -243,7 +243,7 @@ to members.
 | `settings_service_set` | Add or change a service | `id`, `adapter` (a new one), `name`, `url`, `token_file`, `runs_on`, `category`, `place`, `health_path`, `options`, `private_to` (a new one), `version` ([ADR 30](../adr/0030-settings.md)). `token_file` must be given again when `url` or `adapter` changes. With `dry_run`, what would change and whether the service answers. Operators; an agent only when `[settings] agents` names it. A new service is private to whoever adds it, or to `private_to`, which a program must give ([ADR 49](../adr/0049-access-to-services.md)). |
 | `settings_service_disable` | Disable or enable a service | `id`, `disabled`, `version`. |
 | `settings_service_remove` | Remove a service | `id`, `version`: one added from paapeOS. |
-| `settings_network_set` | Change the DNS servers and names | `resolvers` (`[{name, address}]`), `names`, `version`. |
+| `settings_network_set` | Change the network settings | `resolvers` (`[{name, address}]`), `names`, `measure` (whether the [network measures itself](../how-to/measure-the-network.md)), `version`. |
 | `settings_comms_route_set` | Add or change a route | `index` (from 1; left out, adds), `kinds`, `min_priority`, `channels`, `digest`, `version`. The route is replaced whole. Needs `[comms] enabled`. |
 | `settings_comms_route_remove` | Remove a route | `index`, `version`. |
 | `settings_interface_set` | Change the interface | `default_lang`, `theme`, `shell`, `sections` (`{id: {order, hidden}}`), `version`. |

@@ -1,6 +1,7 @@
 # 92. One place each: the shell shows the places of the system
 
-Date: 2026-12-30. Status: proposed. Amends [ADR 27](0027-visual-shell.md) (what the home and "All apps" hold) and
+Date: 2026-12-30. Status: proposed; amended by [ADR 94](0094-the-network-measures-itself.md) (a cable may also be
+measured). Amends [ADR 27](0027-visual-shell.md) (what the home and "All apps" hold) and
 [ADR 88](0088-one-figure-a-screen.md) (one more kind of figure). Builds on [ADR 7](0007-service-registry.md),
 [ADR 19](0019-screens-are-the-front-end-contract.md) and [ADR 87](0087-the-screen-language-of-an-app.md).
 

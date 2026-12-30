@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The map shows where each device is joined, with nothing declared** ([how](docs/how-to/measure-the-network.md), [ADR 94](docs/adr/0094-the-network-measures-itself.md)): the machines of the pool time small echoes to the devices of the server's network, one machine at a time, and the server works out which are joined at the same point. It draws the switches it detects, the router, the machines, the printer, the television and the consoles, each by a measured line, or by a dashed one when its place is not known. Two enrolled machines on a cable are enough, and nothing is said before three rounds agree.
+- **The map says how sure it is**: a list of every device found, what it is, whether it likely has a cable, where it is joined and why when that is not known, with what no measurement can see always beside it. A cable you declared stays; when the measurement contradicts it, the map says since when.
+- **What moved is told once**: a device joined elsewhere is on the map for a week and is an event, `device_moved`, of the topic `attention`.
+- `[network] measure` (on by default, for the server's own network only) and `measure_networks`, in [the configuration](docs/reference/configuration.md#network). Also **Settings > Network and DNS**, `paapeos settings network --measure on|off` and `measure` of `settings_network_set`. Off, nothing is sent and what was measured is erased.
+- The graph of `GET /api/v1/infra/topology` has the measured relations, with the source `measured` and the points where branches meet.
+
+### Changed
+
+- **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
+- The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
+- **Breaking (Rust API):** `HeartbeatRequest` has the field `network`, and `HeartbeatResponse` has `wants_network` and `measure`. An older agent or server works as before.
+
 ## [0.21.0] - 2026-12-30
 
 An explorer of files: one window with the tree of the shared folders, small
