@@ -13,6 +13,7 @@ use paapeos_core::presentation::ui::{
 };
 use paapeos_core::service::{Capability, ServiceStatus};
 use paapeos_core::settings::SettingsPart;
+use paapeos_core::shell::launcher::is_folder;
 use paapeos_core::topology::{Device, Layer, Link, Topology};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
@@ -316,7 +317,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
     for one in src.services {
         let service = &one.service;
         // A shared folder is no program.
-        if service.capabilities == [Capability::Files] {
+        if is_folder(&service.capabilities) {
             continue;
         }
         let home = homes.get(service.id.as_str()).copied();
@@ -627,7 +628,7 @@ pub fn screen(tx: &Texts<'_>, src: &Sources<'_>) -> Screen {
         let programs = src
             .services
             .iter()
-            .filter(|one| one.service.capabilities != [Capability::Files]);
+            .filter(|one| !is_folder(&one.service.capabilities));
         let (up, all) = programs.fold((0, 0), |(up, all), one| {
             (up + usize::from(one.health == Health::Up), all + 1)
         });

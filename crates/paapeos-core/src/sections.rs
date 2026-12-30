@@ -286,7 +286,7 @@ pub struct SectionDeclaration {
 
 /// The sections the server adds by itself when what they show is configured
 /// and no section of that id is declared: the updates of the lab (ADR 34) and
-/// the projects (ADR 37). Their names are built in.
+/// the projects (ADR 37), in this order. Their names are built in.
 pub const IMPLICIT: [&str; 2] = ["updates", "projects"];
 
 /// The household's shared sections (ADR 31): the smart home, the game

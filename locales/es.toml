@@ -4286,3 +4286,4 @@
 "shell.tools" = "Herramientas"
 "shell.tools_count.one" = "{count} programa detrás de las aplicaciones"
 "shell.tools_count.other" = "{count} programas detrás de las aplicaciones"
+"shell.tools_all" = "Todas las herramientas"

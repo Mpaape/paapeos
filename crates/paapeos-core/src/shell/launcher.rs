@@ -16,6 +16,8 @@
 //! ```
 
 use crate::model::Module;
+use crate::sections::{SectionDeclaration, IMPLICIT};
+use crate::service::Capability;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -155,6 +157,26 @@ pub fn of_module(module: Module) -> Option<Shelf> {
         Module::Infra | Module::Network | Module::Networking | Module::Monitoring => None,
         Module::Overview | Module::Apps | Module::Services => None,
     }
+}
+
+/// Where a section stands: as its module does, and any other one among what
+/// is used every day, but the updates of the lab, which the server adds by
+/// itself ([`IMPLICIT`]).
+#[must_use]
+pub fn of_section(section: &SectionDeclaration) -> Option<Shelf> {
+    let updates = section.id.as_str() == IMPLICIT[0];
+    match section.module {
+        Some(module) => of_module(module),
+        None if updates => Some(Shelf::System),
+        None => Some(Shelf::Everyday),
+    }
+}
+
+/// Whether a service is a source of files and nothing else: what it holds is
+/// a folder among the files, and no program.
+#[must_use]
+pub fn is_folder(capabilities: &[Capability]) -> bool {
+    capabilities == [Capability::Files]
 }
 
 #[cfg(test)]
