@@ -4549,7 +4549,10 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         );
     };
     let undo = |browser: &mut Browser, what: &str, then: &str| {
-        browser.wait_for(&format!("{what}: the way back"), "document.querySelector('.fx-toast .glass-toast__action')");
+        browser.wait_for(
+            &format!("{what}: the way back"),
+            "document.querySelector('.fx-toast .glass-toast__action')",
+        );
         browser.click(what, ".fx-toast .glass-toast__action");
         browser.wait_for(what, then);
     };
@@ -4581,9 +4584,18 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let unnamed = browser.eval(
         "[...document.querySelectorAll('.fxw button, .fxw input, .fxw [role=option], .fxw [role=treeitem]')].filter(one => (one.getAttribute('aria-label') || one.textContent).trim() === '').map(one => one.outerHTML.slice(0, 90))",
     );
-    assert_eq!(unnamed, serde_json::json!([]), "{size}: a control has no name");
+    assert_eq!(
+        unnamed,
+        serde_json::json!([]),
+        "{size}: a control has no name"
+    );
     let wide = browser.eval("(fx => fx.scrollWidth > fx.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth)(document.querySelector('.fx'))");
-    assert_eq!(wide, false, "{}", step("the files are wider than the window"));
+    assert_eq!(
+        wide,
+        false,
+        "{}",
+        step("the files are wider than the window")
+    );
     browser.shot(&step("files-2-folder").replace(": ", "-"));
 
     // A file comes from the device, by a hand that lets it go.
@@ -4595,7 +4607,10 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
 
     // Its name is changed in its place, and changed back.
     browser.eval("window.paapeosShell.files.deeds([window.paapeosShell.files.entries.find(one => one.entry.name === 'sent.txt')]).rename.run()");
-    browser.wait_for("the name to write", "document.activeElement.matches('.fx-edit')");
+    browser.wait_for(
+        "the name to write",
+        "document.activeElement.matches('.fx-edit')",
+    );
     browser.type_text("renamed");
     browser.key("Enter", 13, 0);
     browser.wait_for("the new name", &item("renamed.txt"));
@@ -4613,13 +4628,19 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.shot(&step("files-3-trash").replace(": ", "-"));
     browser.eval("window.paapeosShell.files.deeds(window.paapeosShell.files.entries).erase.run(document.body)");
     browser.click("for good", ".fx-lay.ask .glass-btn--danger");
-    browser.wait_for("the empty trash", "document.querySelector('.fxw .fx-empty')");
+    browser.wait_for(
+        "the empty trash",
+        "document.querySelector('.fxw .fx-empty')",
+    );
 
     // A file over the window, and the way out of it.
     open(browser, "my-files", "documents");
     browser.wait_for("its files", &item("shopping.txt"));
     browser.eval("window.paapeosShell.files.see(window.paapeosShell.files.entries.find(one => one.entry.name === 'shopping.txt'))");
-    browser.wait_for("its text", "document.querySelectorAll('.fx-text li').length === 3");
+    browser.wait_for(
+        "its text",
+        "document.querySelectorAll('.fx-text li').length === 3",
+    );
     browser.shot(&step("files-4-text").replace(": ", "-"));
     browser.key("Escape", 27, 0);
     browser.wait_for("the folder again", "!document.querySelector('.fx-see') && document.querySelector('.fxw .fx-scroll [data-id]').offsetParent");
@@ -4633,7 +4654,10 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             browser.eval("history.back()");
             std::thread::sleep(Duration::from_millis(150));
         }
-        browser.wait_for("the home", "!document.querySelector('.fxw') && location.pathname === '/shell'");
+        browser.wait_for(
+            "the home",
+            "!document.querySelector('.fxw') && location.pathname === '/shell'",
+        );
     }
     browser.nothing_went_wrong(&step("the files"));
 }

@@ -290,7 +290,7 @@
         const seen = (name, icon, label) => { const b = h('button', { type: 'button', class: 'glass-segmented__item', 'aria-pressed': String(F.look === name), 'aria-label': label, title: label }, glyph(icon)); b.addEventListener('click', () => look(name)); return b; };
         kids.push(h('div', { class: 'glass-segmented fx-looks', role: 'group', 'aria-label': t('look') }, seen('grid', 'squares-four', t('as_grid')), seen('list', 'rows', t('as_list'))));
       }
-      if (p.kind !== 'home' && p.kind !== 'trash' && F.state !== 'failed' && (F.total || F.state === 'reading')) kids.push(button('sidebar-simple', t('details'), () => { F.info = !F.info; keep(); drawBar(); drawInfo(); }, { quiet: true, 'aria-pressed': String(F.info) }));
+      if (p.kind !== 'home' && p.kind !== 'trash' && F.state !== 'failed' && (F.total || F.state === 'reading')) kids.push(button('sidebar-simple', t('details'), () => { F.info = !F.info; keep(); drawBar(); drawInfo(); }, { quiet: true, 'aria-pressed': String(F.info), 'data-for': 'details' }));
       if (F.tools) kids.push(...F.tools());
     }
     P.bar.replaceChildren(...kids);

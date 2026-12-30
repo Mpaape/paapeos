@@ -45,7 +45,7 @@
 #os .win.fxw :is(.bk,.foot){display:none}
 .fx-cab{flex:1;min-width:0;display:flex;align-items:center;gap:6px}
 #os .fxw .fx-crumbs{min-width:0;margin-left:6px;overflow-x:auto;scrollbar-width:none}.fx-crumbs::-webkit-scrollbar{display:none}
-#os .fxw .glass-breadcrumbs__list{flex-wrap:nowrap;font-size:14.5px}
+#os .fxw .glass-breadcrumbs__list{flex-wrap:nowrap;width:max-content;font-size:14.5px}#os .fxw .glass-breadcrumbs__item{flex:none}
 #os .fxw :is(.glass-breadcrumbs__crumb,.glass-breadcrumbs__current){padding:5px 9px;border-radius:12px;font-weight:600;white-space:nowrap;color:var(--soft)}
 #os .fxw .glass-breadcrumbs__crumb:hover{color:var(--ink);background:rgb(var(--edge-l)/.1)}
 #os .fxw .glass-breadcrumbs__current{color:var(--ink);font-weight:740}
@@ -195,7 +195,7 @@
 /* ---------- a menu, and a question ---------- */
 .fx-pop{position:absolute;width:268px}
 #os .fx-pop .glass-menu{position:static;display:block;width:100%;max-width:none;max-height:none;padding:6px;border:0;border-radius:20px;background:var(--float);box-shadow:var(--float-s);opacity:1;transform:none;visibility:visible;font-family:var(--sans)}
-#os .fx-menu .glass-menu__item{min-height:34px;padding:4px 12px;border-radius:14px;font-size:14px;font-weight:600;color:var(--ink)}#os .fx-menu .glass-menu__item--danger{color:color-mix(in srgb,var(--stop) 70%,var(--ink))}
+#os .fx-menu .glass-menu__item{min-height:34px;padding:4px 12px;border-radius:14px;font-size:14px;font-weight:600;color:var(--ink)}#os .fx-menu .glass-menu__item--danger{color:color-mix(in srgb,var(--stop) 70%,var(--ink));background:none}
 #os .fx-menu .glass-menu__item:is(:hover,:focus){background:rgb(var(--edge-l)/.13);box-shadow:none}
 #os .fx-menu :is(.glass-menu__icon,.glass-menu__check){flex:none;display:grid;place-items:center;width:20px;height:20px;visibility:visible;color:inherit}#os .fx-menu .gp{width:18px;height:18px}
 #os .fx-menu .glass-menu__label{flex:1}#os .fx-menu hr{height:1px;margin:5px 10px;border:0;background:rgb(var(--edge-l)/.12)}
@@ -266,7 +266,7 @@
 .textLayer>:not(.markedContent),.textLayer .markedContent span:not(.markedContent){--font-height:0;--scale-x:1;--rotate:0deg;font-size:calc(var(--text-scale-factor)*var(--font-height));transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv))}
 
 /* ---------- a window that is not so wide ---------- */
-@media (min-width:721px) and (max-width:1180px){.fx.with{grid-template-columns:200px minmax(0,1fr)}.fx.with>.fx-info{display:none}.fx{grid-template-columns:200px minmax(0,1fr)}.fx-keys{display:none}}
+@media (min-width:721px) and (max-width:1180px){.fx.with{grid-template-columns:200px minmax(0,1fr)}.fx.with>.fx-info{display:none}.fx{grid-template-columns:200px minmax(0,1fr)}.fx-keys,#os .fx-bar [data-for="details"]{display:none}}
 
 /* ---------- a telephone ---------- */
 #os .mapp.fxw :is(.tb,.pe,.foot){display:none}

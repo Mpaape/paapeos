@@ -207,6 +207,8 @@
         const parts = path ? path.split('/') : [];
         for (let i = 0; i < parts.length; i++) { const n = node(source, parts.slice(0, i).join('/')); n.open = true; if (!n.kids) await kids(n); }
         paint();
+        const at = $('[aria-selected=true]>.glass-tree__row', el);
+        if (at) at.scrollIntoView({ block: 'nearest' });
       },
       async reread() { await Promise.all([...nodes.values()].filter(n => n.kids).map(kids)); paint(); },
     };
