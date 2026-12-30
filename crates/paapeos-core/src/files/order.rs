@@ -2,7 +2,8 @@
 //! folder before a page is cut, so that the first page of the largest files
 //! holds the largest of all, not the largest of the first hundred names.
 
-use super::{Entry, Listing, MediaKind, PAGE_MAX};
+use super::{Entry, Listing, MediaKind, LIST_MAX};
+use crate::plain::plain;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
@@ -11,7 +12,8 @@ use std::cmp::Ordering;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SortBy {
-    /// The name, whatever its case.
+    /// The name, whatever its case and its accents, its numbers as numbers:
+    /// `photo 2` before `photo 10`.
     #[default]
     Name,
     /// When it last changed.
@@ -96,7 +98,15 @@ impl View {
         }
     }
 
-    fn compare(&self, a: &Entry, b: &Entry) -> Ordering {
+    /// The whole of a folder, as far as an adapter reads it: for what walks
+    /// it, since every page is cut from a new reading of the folder.
+    #[must_use]
+    pub fn whole() -> View {
+        View::page(0, LIST_MAX)
+    }
+
+    /// Which of two entries is first, each with its name made [`plain`].
+    fn compare(&self, (plain_a, a): &(String, Entry), (plain_b, b): &(String, Entry)) -> Ordering {
         let by = match self.sort {
             SortBy::Name => Ordering::Equal,
             // RFC 3339 in UTC, which is in order as text.
@@ -108,10 +118,8 @@ impl View {
                 .cmp(b.media.slug())
                 .then_with(|| ending(&a.name).cmp(&ending(&b.name))),
         };
-        let named = || {
-            let (one, other) = (a.name.to_lowercase(), b.name.to_lowercase());
-            one.cmp(&other).then_with(|| a.name.cmp(&b.name))
-        };
+        let named =
+            || alphanumeric_sort::compare_str(plain_a, plain_b).then_with(|| a.name.cmp(&b.name));
         let turned = |order: Ordering| {
             if self.descending {
                 order.reverse()
@@ -132,7 +140,8 @@ impl Listing {
     /// The page `view` asks for of all the `entries` of a folder, so that
     /// pages are stable whatever order a source lists in. The folder paapeOS
     /// keeps for itself ([`OWN_FOLDER`](super::OWN_FOLDER)) is never among
-    /// them. `total` counts what the view shows.
+    /// them. `total` counts what the view shows. No more than [`LIST_MAX`]
+    /// come at once.
     ///
     /// ```
     /// use paapeos_core::files::{Entry, Listing, Only, RelPath, SortBy, View};
@@ -146,17 +155,22 @@ impl Listing {
     /// assert_eq!(Listing::view(entries, &pictures, false).total, 2);
     /// ```
     #[must_use]
-    pub fn view(mut entries: Vec<Entry>, view: &View, truncated: bool) -> Listing {
-        entries.retain(|entry| {
-            !super::is_own(&entry.name) && view.only.is_none_or(|only| only.admits(entry))
-        });
+    pub fn view(entries: Vec<Entry>, view: &View, truncated: bool) -> Listing {
+        let mut entries: Vec<(String, Entry)> = entries
+            .into_iter()
+            .filter(|entry| {
+                !super::is_own(&entry.name) && view.only.is_none_or(|only| only.admits(entry))
+            })
+            .map(|entry| (plain(&entry.name), entry))
+            .collect();
         entries.sort_by(|a, b| view.compare(a, b));
         let total = entries.len();
         Listing {
             entries: entries
                 .into_iter()
                 .skip(view.offset)
-                .take(view.limit.min(PAGE_MAX))
+                .take(view.limit.min(LIST_MAX))
+                .map(|(_, entry)| entry)
                 .collect(),
             total,
             truncated,
@@ -214,6 +228,86 @@ mod tests {
             by(SortBy::Kind, false),
             ["new", "old", "c.jpg", "sheet.xlsx", "A.txt", "b.mp4"]
         );
+    }
+
+    #[test]
+    fn names_are_in_the_order_people_put_them_in() {
+        let sorted = |names: &[&str]| -> Vec<String> {
+            let entries = names
+                .iter()
+                .map(|name| Entry::file(RelPath::parse(name).unwrap(), 1, None))
+                .collect();
+            let page = Listing::view(entries, &View::whole(), false);
+            page.entries.into_iter().map(|entry| entry.name).collect()
+        };
+        assert_eq!(
+            sorted(&[
+                "foto 10",
+                "zebra",
+                "Foto 2",
+                "\u{c1}gua",
+                "a\u{301}baco",
+                "foto 1",
+                "Ave"
+            ]),
+            [
+                "a\u{301}baco",
+                "\u{c1}gua",
+                "Ave",
+                "foto 1",
+                "Foto 2",
+                "foto 10",
+                "zebra"
+            ]
+        );
+        // One order whatever the names: sorting refuses one that is not.
+        let hard = [
+            "1",
+            "01",
+            "001",
+            "1a",
+            "01a",
+            "1-1",
+            "1\u{7ae0}",
+            "1-\u{7ae0}",
+            "a1",
+            "a01",
+            "a1b",
+            "a",
+            "A",
+            "\u{e1}",
+            "a\u{301}",
+            "12",
+            "\u{7ae0}1",
+            "0",
+            "00",
+            "",
+            "1.",
+            "1 ",
+            "-1",
+            "\u{ff11}",
+        ];
+        let compare = |a: &str, b: &str| {
+            let pair = |name: &str| {
+                let entry = Entry {
+                    name: name.into(),
+                    ..Entry::file(RelPath::root(), 1, None)
+                };
+                (plain(name), entry)
+            };
+            View::whole().compare(&pair(a), &pair(b))
+        };
+        for a in hard {
+            for b in hard {
+                assert_eq!(compare(a, b), compare(b, a).reverse(), "{a:?} {b:?}");
+                assert_eq!(compare(a, b) == Ordering::Equal, a == b, "{a:?} {b:?}");
+                for c in hard {
+                    if compare(a, b).is_lt() && compare(b, c).is_lt() {
+                        assert!(compare(a, c).is_lt(), "{a:?} {b:?} {c:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

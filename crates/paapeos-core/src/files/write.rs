@@ -8,7 +8,7 @@
 //! [`FileEditor::erase`] removes anything, which the use case calls on what
 //! it put aside itself ([`OWN_FOLDER`]), never on what a person points at.
 
-use super::{Entry, PathError, RelPath};
+use super::{Entry, PathError, RelPath, NAME_MAX};
 use crate::ports::ProviderError;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -364,7 +364,8 @@ pub fn check_new_name(name: &str) -> Result<(), String> {
 }
 
 /// `name` with a number before its extension, as the second of a name:
-/// `photo.jpg` and 2 give `photo (2).jpg`.
+/// `photo.jpg` and 2 give `photo (2).jpg`. A name that would be longer than
+/// one may be ([`NAME_MAX`]) loses the end of what comes before the number.
 ///
 /// ```
 /// use paapeos_core::files::numbered;
@@ -372,17 +373,26 @@ pub fn check_new_name(name: &str) -> Result<(), String> {
 /// assert_eq!(numbered("photo.jpg", 2), "photo (2).jpg");
 /// assert_eq!(numbered(".profile", 3), ".profile (3)");
 /// assert_eq!(numbered("Trip", 2), "Trip (2)");
+/// let long = numbered(&format!("{}.txt", "\u{e1}".repeat(125)), 2);
+/// assert!(long.len() <= 255 && long.ends_with("\u{e1} (2).txt"));
 /// ```
 #[must_use]
 pub fn numbered(name: &str, number: u32) -> String {
     let path = std::path::Path::new(name);
-    match (
+    let (mut stem, end) = match (
         path.file_stem().and_then(|stem| stem.to_str()),
         path.extension().and_then(|extension| extension.to_str()),
     ) {
-        (Some(stem), Some(extension)) => format!("{stem} ({number}).{extension}"),
-        _ => format!("{name} ({number})"),
+        (Some(stem), Some(extension)) => (stem, format!(" ({number}).{extension}")),
+        _ => (name, format!(" ({number})")),
+    };
+    while stem.len() + end.len() > NAME_MAX {
+        let Some((last, _)) = stem.char_indices().next_back() else {
+            break;
+        };
+        stem = stem[..last].trim_end();
     }
+    format!("{stem}{end}")
 }
 
 /// What a write did: where the thing is now.

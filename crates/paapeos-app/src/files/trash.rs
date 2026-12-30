@@ -10,7 +10,7 @@ use crate::Service;
 use paapeos_core::files::{
     Entry, EntryKind, FileEditor, FileLibrary, FileRight, FileSource, FilesRefusal,
     FilesRefusalKind, IfExists, Placed, RecentAct, RelPath, Trash, Trashed, WriteError,
-    PAGE_DEFAULT, PAGE_MAX, TRASH_DAYS, UPLOAD_DAYS,
+    WriteResult, PAGE_DEFAULT, PAGE_MAX, TRASH_DAYS, UPLOAD_DAYS,
 };
 use paapeos_core::model::{time, AuditOutcome};
 use paapeos_core::people::Asker;
@@ -107,25 +107,23 @@ impl Filing {
         };
         let bytes = serde_json::to_vec(&note)
             .map_err(|error| FilesRefusal::new(FilesRefusalKind::Failed, error.to_string()))?;
-        let (shell, thing, written) = (
-            own(&[TRASH, &id])?,
-            own(&[TRASH, &id, THING])?,
-            own(&[TRASH, &id, NOTE])?,
-        );
+        let shell = own(&[TRASH, &id])?;
         let to = thing_of(&id, name)?;
-        let put = async {
-            self.folders(editor, &thing).await?;
-            self.timed(editor.make_file(&written)).await?;
-            self.timed(editor.write(&written, 0, bytes)).await?;
-            self.timed(editor.rename(path, &to)).await
+        let mut put = self
+            .put(source, editor, &id, bytes.clone(), path, &to)
+            .await;
+        if matches!(put, Err(WriteError::Full)) && self.use_spare(source, editor).await {
+            // The way to make room must not need any.
+            let _ = editor.erase(&shell).await;
+            put = self.put(source, editor, &id, bytes, path, &to).await;
         }
-        .await;
         if let Err(error) = put {
             // Only the note was made, when the storage said no. When it did
-            // not say, the thing may be in there: then nothing is erased.
+            // not say, the thing may be in there: then nothing is erased
+            // unless the thing is seen where it was.
             let said_no = match &error {
                 WriteError::Source(ProviderError::NotFound(_)) => true,
-                WriteError::Source(_) => false,
+                WriteError::Source(_) => self.moved(source, path, &to).await == Some(false),
                 _ => true,
             };
             if said_no {
@@ -136,16 +134,36 @@ impl Filing {
         Ok(note.told(id, &source.service))
     }
 
+    /// Writes the note `bytes` of the thing `id`, then moves it from `path`
+    /// to its place `to` beside the note.
+    async fn put(
+        &self,
+        source: &FileSource,
+        editor: &dyn FileEditor,
+        id: &str,
+        bytes: Vec<u8>,
+        path: &RelPath,
+        to: &RelPath,
+    ) -> WriteResult<()> {
+        let at = |names: &[&str]| own(names).map_err(|_| WriteError::Name);
+        let written = at(&[TRASH, id, NOTE])?;
+        self.folders(editor, &at(&[TRASH, id, THING])?).await?;
+        self.timed(editor.make_file(&written)).await?;
+        self.timed(editor.write(&written, 0, bytes)).await?;
+        self.rename(source, editor, path, to).await
+    }
+
     /// Takes the thing `id` of the trash back to `to`, whose name is free,
     /// and drops its note.
     pub(super) async fn bring_back(
         &self,
+        source: &FileSource,
         editor: &dyn FileEditor,
         id: &str,
         to: &RelPath,
     ) -> Finished<()> {
         let name = to.name().unwrap_or_default();
-        self.timed(editor.rename(&thing_of(id, name)?, to))
+        self.rename(source, editor, &thing_of(id, name)?, to)
             .await
             .map_err(refused)?;
         self.drop_shell(editor, id).await;
@@ -183,26 +201,20 @@ impl Filing {
             })
     }
 
-    /// The ids in the folder `folder` of what paapeOS keeps: at most
-    /// [`PAGE_MAX`] from `offset`, the oldest first, and how many there are.
-    async fn ids(
-        &self,
-        library: &dyn FileLibrary,
-        folder: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Result<(Vec<String>, usize), ProviderError> {
-        let Ok(at) = own(&[folder]) else {
-            return Ok((Vec::new(), 0));
-        };
-        match timed(self.limit, library.list(&at, offset, limit)).await {
-            Ok(page) => {
-                let ids = page.entries.into_iter().map(|entry| entry.name);
-                Ok((ids.collect(), page.total))
+    /// The ids in the folder `folder` of what paapeOS keeps, the oldest
+    /// first.
+    async fn ids(&self, library: &dyn FileLibrary, folder: &str) -> Finished<Vec<String>> {
+        match timed(self.limit, library.whole(&own(&[folder])?)).await {
+            Ok(held) => {
+                let mut ids: Vec<String> =
+                    held.entries.into_iter().map(|entry| entry.name).collect();
+                // They sort by when they were made, letter by letter.
+                ids.sort_unstable();
+                Ok(ids)
             }
             // Nothing was kept there yet.
-            Err(ProviderError::NotFound(_)) => Ok((Vec::new(), 0)),
-            Err(error) => Err(error),
+            Err(ProviderError::NotFound(_)) => Ok(Vec::new()),
+            Err(error) => Err(failed(&error)),
         }
     }
 }
@@ -244,24 +256,9 @@ impl Service {
         let limit = limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
         let filing = self.filing();
         let library = &*source.library;
-        let unavailable = |error: ProviderError| failed(&error);
-        let (_, total) = filing
-            .ids(library, TRASH, 0, 1)
-            .await
-            .map_err(unavailable)?;
-        // The ids sort by when they were made: the last page is the newest.
-        let end = total.saturating_sub(offset);
-        let start = end.saturating_sub(limit);
-        let mut ids = if end == 0 {
-            Vec::new()
-        } else {
-            filing
-                .ids(library, TRASH, start, end - start)
-                .await
-                .map_err(unavailable)?
-                .0
-        };
-        ids.reverse();
+        let all = filing.ids(library, TRASH).await?;
+        let total = all.len();
+        let ids: Vec<String> = all.into_iter().rev().skip(offset).take(limit).collect();
         let of_page = ids.len();
         let mut trashed = Vec::with_capacity(of_page);
         for some in ids.chunks(NOTES_AT_ONCE) {
@@ -380,6 +377,7 @@ impl Service {
                 }
             }
             filing.drop_half(source, editor, now).await;
+            filing.keep_spare(source, editor).await;
         }
     }
 }
@@ -403,7 +401,7 @@ impl Filing {
                     .map_err(|error| failed(&error))?;
                 vec![id]
             }
-            None => self.every_id(source, TRASH).await?,
+            None => self.ids(&*source.library, TRASH).await?,
         };
         let mut erased = 0;
         let mut stopped = None;
@@ -431,29 +429,13 @@ impl Filing {
         stopped.map_or(Ok(erased), Err)
     }
 
-    /// Every id in a folder of what paapeOS keeps in `source`.
-    async fn every_id(&self, source: &FileSource, folder: &str) -> Finished<Vec<String>> {
-        let mut ids = Vec::new();
-        loop {
-            let (page, total) = self
-                .ids(&*source.library, folder, ids.len(), PAGE_MAX)
-                .await
-                .map_err(|error| failed(&error))?;
-            let ended = page.is_empty();
-            ids.extend(page);
-            if ended || ids.len() >= total {
-                return Ok(ids);
-            }
-        }
-    }
-
     /// Erases what came in to `source` and was left half way: an upload
     /// whose days ended, and what no upload knows of and is as old.
     async fn drop_half(&self, source: &FileSource, editor: &dyn FileEditor, now: u64) {
         let Ok(waited) = self.end_old_uploads(&source.service, now).await else {
             return;
         };
-        let Ok(ids) = self.every_id(source, INCOMING).await else {
+        let Ok(ids) = self.ids(&*source.library, INCOMING).await else {
             return;
         };
         let old = now.saturating_sub(UPLOAD_DAYS * DAY);

@@ -6,7 +6,7 @@ mod disk;
 use super::*;
 use crate::files::trash::{DAY, ITSELF};
 use crate::files::{Announced, CopyOrder};
-use disk::Disk;
+use disk::{Disk, Node};
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::files::{
     Chunk, Entry, FileLibrary, Holder, Listing, Writing, CHUNK_MAX, PIECE_MAX, TRASH_DAYS,
@@ -470,6 +470,8 @@ async fn erasing_takes_only_what_is_in_the_trash() {
 async fn an_answer_that_was_lost_loses_no_file() {
     let lab = lab();
     let (service, ana) = (&lab.service, person("ana"));
+    // The storage does not say what became of it either.
+    *lab.home.silent.lock().unwrap() = 1;
     lab.home.loses_answer.store(true, Ordering::SeqCst);
     let thrown = service.file_trash(&ana, "home", "photo.jpg").await;
     assert_eq!(kind(thrown), FilesRefusalKind::Failed);
@@ -480,6 +482,129 @@ async fn an_answer_that_was_lost_loses_no_file() {
         .await
         .unwrap();
     assert_eq!(trash.trashed[0].entry.path.as_str(), "photo.jpg");
+}
+
+#[tokio::test]
+async fn what_was_done_is_told_as_done_though_its_answer_was_lost() {
+    let lab = lab();
+    let (service, ana) = (&lab.service, person("ana"));
+    let lose = || lab.home.loses_answer.store(true, Ordering::SeqCst);
+    lose();
+    let thrown = service.file_trash(&ana, "home", "photo.jpg").await.unwrap();
+    lose();
+    let back = service
+        .file_restore(&ana, "home", &thrown.id, IfExists::Refuse)
+        .await
+        .unwrap();
+    assert_eq!(back.entry.path.as_str(), "photo.jpg");
+    lose();
+    service
+        .file_rename(&ana, "home", "photo.jpg", "beach.jpg", IfExists::Refuse)
+        .await
+        .unwrap();
+    assert_eq!(lab.home.file("beach.jpg").unwrap(), b"a photo");
+
+    // An upload whose end nobody heard of, not even by asking: ending it
+    // again finds it under its name, and does not send it twice.
+    let mut new = announced("docs/new.txt", 3, IfExists::Refuse);
+    new.modified = Some("2026-12-01T10:00:00Z".into());
+    let upload = service.file_upload_open(&ana, &new).await.unwrap();
+    let mut part = Parts::of(&[b"new"]);
+    service
+        .file_upload_part(&ana, "home", &upload.id, 0, &mut part)
+        .await
+        .unwrap();
+    *lab.home.silent.lock().unwrap() = 1;
+    lose();
+    let end = || service.file_upload_finish(&ana, "home", &upload.id, None);
+    assert_eq!(kind(end().await), FilesRefusalKind::Failed);
+    let ended = end().await.unwrap();
+    assert_eq!(ended.entry.path.as_str(), "docs/new.txt");
+    assert_eq!(lab.home.file("docs/new.txt").unwrap(), b"new");
+    assert_eq!(kind(end().await), FilesRefusalKind::NotFound);
+}
+
+#[tokio::test]
+async fn an_upload_whose_bytes_are_gone_is_not_told_as_sent() {
+    let lab = lab();
+    let (service, ana) = (&lab.service, person("ana"));
+    let mut new = announced("docs/new.txt", 3, IfExists::Refuse);
+    new.modified = Some("2026-12-01T10:00:00Z".into());
+    let upload = service.file_upload_open(&ana, &new).await.unwrap();
+    let mut part = Parts::of(&[b"new"]);
+    service
+        .file_upload_part(&ana, "home", &upload.id, 0, &mut part)
+        .await
+        .unwrap();
+    // Somebody emptied the folder it was in, and somebody else has the name.
+    let half = incoming(&upload.id).unwrap();
+    lab.home.erase(&half).await.unwrap();
+    let theirs = Node::File(b"abc".to_vec(), 1_700_000_000);
+    let mut nodes = lab.home.nodes.lock().unwrap();
+    nodes.insert("docs/new.txt".into(), theirs);
+    drop(nodes);
+    let end = service
+        .file_upload_finish(&ana, "home", &upload.id, None)
+        .await;
+    assert_eq!(kind(end), FilesRefusalKind::NotFound);
+    let waiting = service.file_uploads(&ana, "home").await.unwrap();
+    assert!(waiting.uploads.is_empty());
+}
+
+#[tokio::test]
+async fn a_full_storage_can_still_be_emptied() {
+    let lab = lab();
+    let (service, ana) = (&lab.service, person("ana"));
+    service.sweep_files(time::now_unix()).await;
+    let spare = lab.home.file(".paapeos/spare").unwrap();
+    assert_eq!(spare.len(), SPARE_BYTES);
+    // An upload that fills it leaves nothing behind.
+    *lab.home.room.lock().unwrap() = Some(0);
+    let new = announced("docs/new.txt", 3, IfExists::Refuse);
+    let upload = service.file_upload_open(&ana, &new).await.unwrap();
+    let part = service
+        .file_upload_part(&ana, "home", &upload.id, 0, &mut Parts::of(&[b"new"]))
+        .await;
+    assert_eq!(kind(part), FilesRefusalKind::Full);
+    let left = service.file_upload(&ana, "home", &upload.id).await;
+    assert_eq!(kind(left), FilesRefusalKind::NotFound);
+    let half = incoming(&upload.id).unwrap();
+    assert!(lab.home.file(half.as_str()).is_none());
+
+    // The room of the spare is what the note takes.
+    *lab.home.room.lock().unwrap() = Some(0);
+    let thrown = service.file_trash(&ana, "home", "photo.jpg").await.unwrap();
+    assert!(lab.home.file(".paapeos/spare").is_none());
+    let erase = service.file_erase(&ana, "home", Some(&thrown.id)).unwrap();
+    assert_eq!(erase.await.unwrap(), 1);
+    assert!(!lab.home.holds(b"a photo"));
+    // There is room again, and the spare is made again.
+    *lab.home.room.lock().unwrap() = None;
+    service.sweep_files(time::now_unix()).await;
+    assert_eq!(lab.home.file(".paapeos/spare").unwrap().len(), SPARE_BYTES);
+}
+
+#[tokio::test]
+async fn two_sources_of_one_folder_do_not_throw_a_file_away() {
+    let disk = Arc::new(Disk::with(HELD));
+    let all: &[(&str, &[&str])] = &[("ana", &["all"])];
+    let providers = Providers {
+        files: vec![
+            source("one", &["ana"], &disk, all, &[]),
+            source("other", &["ana"], &disk, all, &[]),
+        ],
+        ..Providers::default()
+    };
+    let service = Service::new(providers, Vec::new(), Duration::from_secs(2));
+    let ana = person("ana");
+    let mut order = order("photo.jpg", Some("other"), "", IfExists::Replace);
+    order.source = "one".into();
+    let moving = service.file_copy(&ana, &order, true).await.unwrap();
+    assert_eq!(
+        kind(moving.run(None, |_| {}).await),
+        FilesRefusalKind::Invalid
+    );
+    assert_eq!(disk.file("photo.jpg").unwrap(), b"a photo");
 }
 
 #[tokio::test]
@@ -688,8 +813,9 @@ async fn a_folder_is_copied_whole_or_not_at_all() {
     assert_eq!(kind(copy.run(None, |_| {}).await), FilesRefusalKind::Full);
     let nodes = lab.away.nodes.lock().unwrap().len();
     assert_eq!(lab.away.seen().len(), 4);
-    // What is left besides is the empty folder things come in by.
-    assert_eq!(nodes, 4 + 2);
+    // What is left besides is the empty folder things come in by, and the
+    // spare.
+    assert_eq!(nodes, 4 + 3);
 }
 
 #[tokio::test]

@@ -158,7 +158,7 @@ fn is_zero(number: &usize) -> bool {
 
 impl Listing {
     /// The page from `offset` of at most `limit` entries of `entries`,
-    /// sorted folders first, then by name (ignoring case, then exactly), so
+    /// sorted folders first, then by name (see [`SortBy::Name`]), so
     /// that pages are stable whatever order a source lists in. The folder
     /// paapeOS keeps for itself ([`OWN_FOLDER`]) is never among them.
     ///
@@ -173,7 +173,7 @@ impl Listing {
     /// ```
     #[must_use]
     pub fn page(entries: Vec<Entry>, offset: usize, limit: usize, truncated: bool) -> Listing {
-        Listing::view(entries, &View::page(offset, limit), truncated)
+        Listing::view(entries, &View::page(offset, limit.min(PAGE_MAX)), truncated)
     }
 }
 
@@ -223,14 +223,24 @@ pub trait FileLibrary: Send + Sync {
     /// As [`FileLibrary::item`]; `NotFound` too when `path` is a file.
     async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing>;
 
-    /// The page of the folder `path` from `offset`, at most `limit` entries,
-    /// by name.
+    /// All the folder `path` holds, by name, in one reading.
+    ///
+    /// # Errors
+    ///
+    /// As [`FileLibrary::view`].
+    async fn whole(&self, path: &RelPath) -> ProviderResult<Listing> {
+        self.view(path, &View::whole()).await
+    }
+
+    /// The page of the folder `path` from `offset`, at most `limit` entries
+    /// (never more than [`PAGE_MAX`]), by name.
     ///
     /// # Errors
     ///
     /// As [`FileLibrary::view`].
     async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
-        self.view(path, &View::page(offset, limit)).await
+        self.view(path, &View::page(offset, limit.min(PAGE_MAX)))
+            .await
     }
 
     /// At most `length` bytes (never more than [`CHUNK_MAX`]) of the file

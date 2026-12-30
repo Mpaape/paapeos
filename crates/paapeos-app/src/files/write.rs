@@ -24,6 +24,11 @@ use uuid::Uuid;
 pub(super) const INCOMING: &str = "incoming";
 /// The calls a write makes, each of which has the time limit of one read.
 const CALLS: u32 = 4;
+/// What is kept so that a full storage can still be emptied, in
+/// [`OWN_FOLDER`]: throwing away writes a note, which needs a little room.
+const SPARE: &str = "spare";
+/// How large it is, in bytes: the notes of some things thrown away.
+const SPARE_BYTES: usize = 256 * 1024;
 
 /// The audit names of what changes files. The target is the source, never a
 /// path: the log is read by operators, who read nobody's files (ADR 36).
@@ -224,10 +229,100 @@ impl Filing {
     }
 
     /// Makes the folder where what comes in is written.
-    pub(super) async fn way_in(&self, editor: &dyn FileEditor) -> Finished<()> {
+    pub(super) async fn way_in(
+        &self,
+        source: &FileSource,
+        editor: &dyn FileEditor,
+    ) -> Finished<()> {
         self.folders(editor, &own(&[INCOMING])?)
             .await
-            .map_err(refused)
+            .map_err(refused)?;
+        self.keep_spare(source, editor).await;
+        Ok(())
+    }
+
+    /// Sees that the source holds its [`SPARE`]. Without room for one, or
+    /// the right to write it, there is none.
+    pub(super) async fn keep_spare(&self, source: &FileSource, editor: &dyn FileEditor) {
+        let (Ok(own_folder), Ok(spare)) = (own(&[]), own(&[SPARE])) else {
+            return;
+        };
+        let there = match timed(self.limit, source.library.item(&spare)).await {
+            Ok(entry) => entry.size,
+            Err(ProviderError::NotFound(_)) => None,
+            Err(_) => return,
+        };
+        if there == Some(SPARE_BYTES as u64) {
+            return;
+        }
+        let made = async {
+            if there.is_some() {
+                editor.erase(&spare).await?;
+            }
+            self.folders(editor, &own_folder).await?;
+            self.timed(editor.make_file(&spare)).await?;
+            // Nothing a storage could make smaller, or it would hold no room.
+            let bytes = (0..SPARE_BYTES / 16).flat_map(|_| Uuid::new_v4().into_bytes());
+            self.timed(editor.write(&spare, 0, bytes.collect())).await
+        }
+        .await;
+        if made.is_err() {
+            let _ = editor.erase(&spare).await;
+        }
+    }
+
+    /// Gives up the [`SPARE`] of a full storage: whether there is room now.
+    pub(super) async fn use_spare(&self, source: &FileSource, editor: &dyn FileEditor) -> bool {
+        let Ok(spare) = own(&[SPARE]) else {
+            return false;
+        };
+        let there = timed(self.limit, source.library.item(&spare)).await;
+        there.is_ok() && editor.erase(&spare).await.is_ok()
+    }
+
+    /// Renames `from` to `to`. When the answer was lost, looks whether it
+    /// was done: what was moved is not told as having failed.
+    pub(super) async fn rename(
+        &self,
+        source: &FileSource,
+        editor: &dyn FileEditor,
+        from: &RelPath,
+        to: &RelPath,
+    ) -> WriteResult<()> {
+        let done = self.timed(editor.rename(from, to)).await;
+        match &done {
+            Err(WriteError::Source(ProviderError::NotFound(_))) => done,
+            Err(WriteError::Source(_)) if self.moved(source, from, to).await == Some(true) => {
+                Ok(())
+            }
+            _ => done,
+        }
+    }
+
+    /// Whether what was at `from` is at `to` now; `None` when the storage
+    /// does not say.
+    pub(super) async fn moved(
+        &self,
+        source: &FileSource,
+        from: &RelPath,
+        to: &RelPath,
+    ) -> Option<bool> {
+        let there = |path: &RelPath| {
+            let (library, path) = (source.library.clone(), path.clone());
+            async move {
+                match timed(self.limit, library.item(&path)).await {
+                    Ok(_) => Some(true),
+                    Err(ProviderError::NotFound(_)) => Some(false),
+                    Err(_) => None,
+                }
+            }
+        };
+        match (there(from).await?, there(to).await?) {
+            (false, true) => Some(true),
+            (true, false) => Some(false),
+            // Something new may have the old name, or both are gone.
+            _ => None,
+        }
     }
 
     /// Gives what is whole at `from` its place `to`; what a taken name does
@@ -242,7 +337,25 @@ impl Filing {
         to: RelPath,
         how: IfExists,
     ) -> Finished<(RelPath, Option<String>)> {
-        match self.timed(editor.rename(from, &to)).await {
+        self.land_beside(who, source, editor, from, to, how, None)
+            .await
+    }
+
+    /// [`Filing::land`], of a copy of `original`, which is in another source.
+    /// Two sources may show the same folder of a storage: what is replaced
+    /// is then the original itself, and nothing is done.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn land_beside(
+        &self,
+        who: &Who,
+        source: &FileSource,
+        editor: &dyn FileEditor,
+        from: &RelPath,
+        to: RelPath,
+        how: IfExists,
+        original: Option<(&FileSource, &RelPath)>,
+    ) -> Finished<(RelPath, Option<String>)> {
+        match self.rename(source, editor, from, &to).await {
             Ok(()) => return Ok((to, None)),
             Err(WriteError::Exists) => {}
             Err(error) => return Err(refused(error)),
@@ -257,7 +370,7 @@ impl Filing {
                     let free = parent
                         .join(&numbered(name, number))
                         .map_err(|why| invalid(why.to_string()))?;
-                    match self.timed(editor.rename(from, &free)).await {
+                    match self.rename(source, editor, from, &free).await {
                         Ok(()) => return Ok((free, None)),
                         Err(WriteError::Exists) => {}
                         Err(error) => return Err(refused(error)),
@@ -267,16 +380,26 @@ impl Filing {
             }
             IfExists::Replace => {
                 let kept = self.throw(who, source, editor, &to).await?;
-                match self.timed(editor.rename(from, &to)).await {
-                    Ok(()) => Ok((to, Some(kept.id))),
-                    Err(error) => {
-                        // What was there goes back to its place.
-                        if let Err(why) = self.bring_back(editor, &kept.id, &to).await {
-                            tracing::warn!(error = %why.message, service = %source.service, "what was to be replaced stays in the trash");
-                        }
-                        Err(refused(error))
+                let itself = match original {
+                    Some((of, path)) => matches!(
+                        timed(self.limit, of.library.item(path)).await,
+                        Err(ProviderError::NotFound(_))
+                    ),
+                    None => false,
+                };
+                let why = if itself {
+                    invalid("it is there already: both are the same folder of the storage")
+                } else {
+                    match self.rename(source, editor, from, &to).await {
+                        Ok(()) => return Ok((to, Some(kept.id))),
+                        Err(error) => refused(error),
                     }
+                };
+                // What was there goes back to its place.
+                if let Err(why) = self.bring_back(source, editor, &kept.id, &to).await {
+                    tracing::warn!(error = %why.message, service = %source.service, "what was to be replaced stays in the trash");
                 }
+                Err(why)
             }
         }
     }
@@ -419,7 +542,7 @@ impl Service {
             }
             self.may_replace(asker, &source, how)?;
             if old.to_lowercase() == name.to_lowercase() {
-                match filing.timed(editor.rename(&from, &to)).await {
+                match filing.rename(&source, &*editor, &from, &to).await {
                     Ok(()) => return self.placed(&source, &to, None).await,
                     Err(WriteError::Exists) => {}
                     Err(error) => return Err(refused(error)),
@@ -435,7 +558,9 @@ impl Service {
                         self.placed(&source, &at, replaced).await
                     }
                     Err(why) => {
-                        filing.bring_back(&*editor, &aside.id, &from).await?;
+                        filing
+                            .bring_back(&source, &*editor, &aside.id, &from)
+                            .await?;
                         Err(why)
                     }
                 };

@@ -34,6 +34,7 @@ use paapeos_core::files::{
     SNIFF_LEN,
 };
 use paapeos_core::people::{Asker, Own};
+use paapeos_core::plain::plain;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::{Screen, Target};
 use paapeos_core::Section;
@@ -549,8 +550,8 @@ impl Service {
         })
     }
 
-    /// What the caller's sources hold whose name contains `query` (case
-    /// ignored), walking each breadth first, at most [`SEARCH_DEPTH`] deep,
+    /// What the caller's sources hold whose name contains `query` (case and
+    /// accents ignored), walking each breadth first, at most [`SEARCH_DEPTH`] deep,
     /// [`SEARCH_VISIT`] entries and [`SEARCH_SECONDS`] seconds in all, and
     /// [`SEARCH_MAX`] results. Says when it stopped early.
     ///
@@ -593,7 +594,7 @@ impl Service {
             Some(_) => Some(self.read_place(asker)?),
             None => None,
         };
-        let needle = query.to_lowercase();
+        let needle = plain(&query);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(SEARCH_SECONDS);
         let mut found = Vec::new();
         let mut failed_sources = Vec::new();
@@ -602,61 +603,51 @@ impl Service {
         'sources: for source in sources {
             let mut queue = std::collections::VecDeque::from([RelPath::root()]);
             while let Some(folder) = queue.pop_front() {
-                let mut offset = 0;
-                loop {
-                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if left.is_zero() {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if left.is_zero() {
+                    complete = false;
+                    break 'sources;
+                }
+                let read = timed(left.min(self.limit), source.library.whole(&folder)).await;
+                let held = match read {
+                    Ok(held) => held,
+                    Err(_) if folder.is_root() => {
+                        failed_sources.push(source.service.clone());
                         complete = false;
-                        break 'sources;
+                        break;
                     }
-                    let page = match timed(
-                        left.min(self.limit),
-                        source.library.list(&folder, offset, PAGE_MAX),
-                    )
-                    .await
-                    {
-                        Ok(page) => page,
-                        Err(_) if folder.is_root() => {
-                            failed_sources.push(source.service.clone());
-                            complete = false;
-                            break;
-                        }
-                        // A folder that cannot be read is skipped.
-                        Err(_) => {
-                            complete = false;
-                            break;
-                        }
-                    };
-                    if page.truncated {
+                    // Gone since, or a link that is not followed: there is
+                    // nothing of the source in it.
+                    Err(ProviderError::NotFound(_)) => continue,
+                    // A folder that cannot be read is skipped.
+                    Err(_) => {
                         complete = false;
+                        continue;
                     }
-                    for entry in &page.entries {
-                        visited += 1;
-                        if entry.name.to_lowercase().contains(&needle) {
-                            found.push(Found {
-                                service: source.service.clone(),
-                                entry: entry.clone(),
-                            });
-                            if found.len() >= SEARCH_MAX {
-                                complete = false;
-                                break 'sources;
-                            }
+                };
+                complete &= !held.truncated;
+                for entry in held.entries {
+                    visited += 1;
+                    if entry.is_folder() {
+                        if entry.path.depth() < SEARCH_DEPTH {
+                            queue.push_back(entry.path.clone());
+                        } else {
+                            complete = false;
                         }
-                        if entry.is_folder() {
-                            if entry.path.depth() < SEARCH_DEPTH {
-                                queue.push_back(entry.path.clone());
-                            } else {
-                                complete = false;
-                            }
-                        }
-                        if visited >= SEARCH_VISIT {
+                    }
+                    if plain(&entry.name).contains(&needle) {
+                        found.push(Found {
+                            service: source.service.clone(),
+                            entry,
+                        });
+                        if found.len() >= SEARCH_MAX {
                             complete = false;
                             break 'sources;
                         }
                     }
-                    offset += page.entries.len();
-                    if page.entries.is_empty() || offset >= page.total {
-                        break;
+                    if visited >= SEARCH_VISIT {
+                        complete = false;
+                        break 'sources;
                     }
                 }
             }

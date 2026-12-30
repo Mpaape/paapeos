@@ -7,9 +7,9 @@ use super::write::{audited, id_of, incoming, invalid, new_id, refused, Filing, F
 use super::{failed, path_of, timed, FilesPart};
 use crate::Service;
 use paapeos_core::files::{
-    check_new_name, FileEditor, FileRight, FilesRefusal, FilesRefusalKind, IfExists, Placed,
-    RecentAct, RelPath, Upload, Uploads, WriteError, PART_MAX, PIECE_MAX, UPLOADS_PER_PERSON,
-    UPLOAD_DAYS, UPLOAD_MAX,
+    check_new_name, FileEditor, FileRight, FileSource, FilesRefusal, FilesRefusalKind, IfExists,
+    Placed, RecentAct, RelPath, Upload, Uploads, WriteError, PART_MAX, PIECE_MAX,
+    UPLOADS_PER_PERSON, UPLOAD_DAYS, UPLOAD_MAX,
 };
 use paapeos_core::model::time;
 use paapeos_core::people::Asker;
@@ -17,6 +17,7 @@ use paapeos_core::ports::{Pieces, ProviderError, StateStore};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where the uploads are, by id.
 const UPLOADS: &str = "files/uploads/";
@@ -185,6 +186,19 @@ impl Filing {
     }
 }
 
+/// Whether the file of `sent` is under its name: one of its size, from the
+/// time it was sent with.
+async fn ended_already(limit: Duration, source: &FileSource, sent: &Sent) -> Finished<bool> {
+    match timed(limit, source.library.item(&sent.path)).await {
+        Ok(entry) => {
+            let modified = entry.modified.as_deref().and_then(time::unix);
+            Ok(entry.size == Some(sent.size) && modified.is_some() && modified == sent.modified)
+        }
+        Err(ProviderError::NotFound(_)) => Ok(false),
+        Err(error) => Err(failed(&error)),
+    }
+}
+
 /// Writes what `from` gives after `sent.received`, a piece at a time,
 /// keeping how far it got after each.
 async fn receive(
@@ -301,7 +315,7 @@ impl Service {
             ));
         }
         let id = new_id();
-        filing.way_in(&*editor).await?;
+        filing.way_in(&source, &*editor).await?;
         filing
             .timed(editor.make_file(&incoming(&id)?))
             .await
@@ -328,7 +342,8 @@ impl Service {
     ///
     /// `OutOfStep` for another offset, a part that ended early (what came of
     /// it is kept) or another part being written: ask
-    /// [`Service::file_upload`] where to go on.
+    /// [`Service::file_upload`] where to go on. `Full` when there is no room:
+    /// the upload is dropped with what came of it.
     pub async fn file_upload_part(
         &self,
         asker: &Asker,
@@ -347,8 +362,18 @@ impl Service {
             ));
         }
         let _place = self.files_part.writes.take(&who.person)?;
-        receive(&self.filing(), &*editor, &id, &mut sent, from).await?;
-        Ok(sent.told(&id))
+        let filing = self.filing();
+        match receive(&filing, &*editor, &id, &mut sent, from).await {
+            // What came of it is what keeps others from writing: it goes.
+            Err(why) if why.kind == FilesRefusalKind::Full => {
+                if let Ok(()) = editor.erase(&incoming(&id)?).await {
+                    filing.forget(&id).await?;
+                }
+                Err(why)
+            }
+            Err(why) => Err(why),
+            Ok(()) => Ok(sent.told(&id)),
+        }
     }
 
     /// How far the caller's upload `id` got.
@@ -410,13 +435,27 @@ impl Service {
             let how = how.unwrap_or(sent.how);
             self.may_replace(asker, &source, how)?;
             let whole = incoming(&id)?;
-            filing
-                .timed(editor.seal(&whole, sent.modified))
-                .await
-                .map_err(refused)?;
-            let there = timed(self.limit, source.library.item(&whole))
-                .await
-                .map_err(|error| failed(&error))?;
+            let there = async {
+                filing.timed(editor.seal(&whole, sent.modified)).await?;
+                let there = timed(self.limit, source.library.item(&whole)).await;
+                there.map_err(WriteError::from)
+            };
+            let there = match there.await {
+                Ok(there) => there,
+                // It had its name already and nobody heard so, or it is gone.
+                Err(WriteError::Source(ProviderError::NotFound(_))) => {
+                    let ended = ended_already(self.limit, &source, &sent).await?;
+                    filing.forget(&id).await?;
+                    return match ended {
+                        true => self.placed(&source, &sent.path, None).await,
+                        false => Err(FilesRefusal::new(
+                            FilesRefusalKind::NotFound,
+                            "what was sent is not on the storage any more: send it again",
+                        )),
+                    };
+                }
+                Err(error) => return Err(refused(error)),
+            };
             if there.size != Some(sent.size) {
                 return Err(FilesRefusal::new(
                     FilesRefusalKind::Failed,

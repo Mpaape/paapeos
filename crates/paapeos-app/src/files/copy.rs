@@ -9,7 +9,7 @@ use super::{failed, path_of, timed, Place};
 use crate::Service;
 use paapeos_core::files::{
     CopyProgress, Entry, FileEditor, FileRight, FileSource, FilesRefusal, FilesRefusalKind,
-    IfExists, Placed, RecentAct, RelPath, WriteError, CHUNK_MAX, COPY_ENTRIES, PAGE_MAX, PIECE_MAX,
+    IfExists, Placed, RecentAct, RelPath, WriteError, CHUNK_MAX, COPY_ENTRIES, PIECE_MAX,
 };
 use paapeos_core::model::time;
 use paapeos_core::people::Asker;
@@ -206,18 +206,19 @@ impl Copy {
                 plan.left_out
             )));
         }
-        self.filing.way_in(&*self.editor).await?;
+        self.filing.way_in(&self.to, &*self.editor).await?;
         let staged = incoming(&new_id())?;
         let landed = async {
             self.write(&plan, &staged, told).await?;
             self.filing
-                .land(
+                .land_beside(
                     &self.who,
                     &self.to,
                     &*self.editor,
                     &staged,
                     self.target.clone(),
                     self.how,
+                    self.leaves.as_ref().map(|_| (&self.from, &self.path)),
                 )
                 .await
         }
@@ -270,39 +271,26 @@ impl Copy {
             .into_iter()
             .collect();
         while let Some(folder) = folders.pop_front() {
-            let mut offset = 0;
-            loop {
-                self.go_on()?;
-                let page = timed(
-                    self.filing.limit,
-                    self.from.library.list(&folder, offset, PAGE_MAX),
-                )
+            self.go_on()?;
+            let held = timed(self.filing.limit, self.from.library.whole(&folder))
                 .await
                 .map_err(|error| failed(&error))?;
-                if page.truncated {
-                    return Err(invalid(
-                        "a folder in it holds more entries than are read here, so it is not copied in part: copy it on the storage itself",
-                    ));
+            if held.truncated {
+                return Err(invalid(
+                    "a folder in it holds more entries than are read here, so it is not copied in part: copy it on the storage itself",
+                ));
+            }
+            plan.left_out += held.left_out;
+            for entry in held.entries {
+                if entry.is_folder() {
+                    folders.push_back(entry.path.clone());
                 }
-                if offset == 0 {
-                    plan.left_out += page.left_out;
-                }
-                offset += page.entries.len();
-                let ended = page.entries.is_empty() || offset >= page.total;
-                for entry in page.entries {
-                    if entry.is_folder() {
-                        folders.push_back(entry.path.clone());
-                    }
-                    plan.entries.push(entry);
-                }
-                if plan.entries.len() > COPY_ENTRIES {
-                    return Err(invalid(format!(
-                        "it holds more than {COPY_ENTRIES} entries: copy it a folder at a time"
-                    )));
-                }
-                if ended {
-                    break;
-                }
+                plan.entries.push(entry);
+            }
+            if plan.entries.len() > COPY_ENTRIES {
+                return Err(invalid(format!(
+                    "it holds more than {COPY_ENTRIES} entries: copy it a folder at a time"
+                )));
             }
         }
         Ok(plan)

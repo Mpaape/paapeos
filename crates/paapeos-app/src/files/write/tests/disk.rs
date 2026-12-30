@@ -20,6 +20,11 @@ pub(super) struct Disk {
     pub(super) denied: AtomicBool,
     /// The next rename is done, and its answer is lost.
     pub(super) loses_answer: AtomicBool,
+    /// An answer was lost.
+    pub(super) lost: AtomicBool,
+    /// How many times it does not say what a name is, once an answer was
+    /// lost.
+    pub(super) silent: Mutex<usize>,
     /// Writes left before the disk is full, when set.
     pub(super) room: Mutex<Option<usize>>,
     pub(super) writes: AtomicUsize,
@@ -125,6 +130,13 @@ impl FileLibrary for Disk {
     async fn item(&self, path: &RelPath) -> ProviderResult<Entry> {
         if path.is_root() {
             return Ok(Entry::folder(path.clone(), None));
+        }
+        if self.lost.load(Ordering::SeqCst) {
+            let mut silent = self.silent.lock().unwrap();
+            if *silent > 0 {
+                *silent -= 1;
+                return Err(ProviderError::Unreachable("disk: gone".into()));
+            }
         }
         let key = self.key(path).ok_or_else(Disk::missing)?;
         match &self.nodes.lock().unwrap()[&key] {
@@ -243,6 +255,7 @@ impl FileEditor for Disk {
         }
         drop(nodes);
         if self.loses_answer.swap(false, Ordering::SeqCst) {
+            self.lost.store(true, Ordering::SeqCst);
             return Err(ProviderError::Unreachable("disk: gone".into()).into());
         }
         Ok(())
@@ -259,6 +272,10 @@ impl FileEditor for Disk {
         nodes.retain(|key, _| key != path.as_str() && !key.starts_with(&format!("{path}/")));
         if nodes.len() == had {
             return Err(WriteError::Source(Disk::missing()));
+        }
+        // What is erased gives its room back: here, that of one write.
+        if let Some(room) = self.room.lock().unwrap().as_mut() {
+            *room += 1;
         }
         Ok(())
     }

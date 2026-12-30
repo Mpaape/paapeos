@@ -352,6 +352,9 @@ async fn a_search_finds_names_in_every_root_of_the_caller_only() {
         ]
     );
     assert!(found.complete);
+    // Typed with accents or without: the name has the ones it has.
+    let accents = service.file_search(&ana, "n\u{f3}tes").await.unwrap();
+    assert_eq!(accents.found.len(), 2);
     let bruno = service.file_search(&ana, "plan").await.unwrap();
     assert!(bruno.found.is_empty());
     assert!(service.file_search(&ana, "  ").await.is_err());
