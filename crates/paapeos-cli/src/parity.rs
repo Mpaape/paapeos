@@ -6,13 +6,13 @@
 /// How the terminal interface reaches a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tui {
-    /// A tab of the sidebar, by its slug: a module's, or `pool`; `*` for
+    /// A tab, by its slug: a module's, or `pool`; `*` for
     /// every module.
     Module(&'static str),
     /// The confirmation dialog of a restart (Enter on a row with ↻).
     RestartDialog,
-    /// The header (who is signed in, the server).
-    Header,
+    /// The help of `?` (who is signed in, the server).
+    Help,
     /// A tab per declared section, after the modules' tabs: what the
     /// section shows first, then its apps.
     Section,
@@ -130,6 +130,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
+    entry("GET", "/infra/machines/{name}", "open", Tui::Opened),
     entry(
         "GET",
         "/workloads/{source}/{scope}/{name}",
@@ -268,6 +269,30 @@ pub const ROUTES: &[Entry] = &[
         "/password",
         "--",
         Tui::Gap("a user chooses their password in a browser; paaped password does on the server"),
+    ),
+    entry(
+        "GET",
+        "/login/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
+    ),
+    entry(
+        "POST",
+        "/login/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
+    ),
+    entry(
+        "GET",
+        "/second-factor",
+        "--",
+        Tui::Gap("a user turns it on and off in a browser; paaped second-factor turns it off on the server"),
+    ),
+    entry(
+        "POST",
+        "/second-factor",
+        "--",
+        Tui::Gap("a user turns it on and off in a browser; paaped second-factor turns it off on the server"),
     ),
     entry(
         "POST",
@@ -452,7 +477,7 @@ pub const ROUTES: &[Entry] = &[
         "routes",
         Tui::Gap("a reference, not a state"),
     ),
-    entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry("GET", "/api/v1/version", "version", Tui::Help),
     entry(
         "GET",
         "/api/v1/schema",
@@ -490,7 +515,7 @@ pub const ROUTES: &[Entry] = &[
         "actions run",
         Tui::Gap("the settings tab only shows; the command runs the action"),
     ),
-    entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
+    entry("GET", "/api/v1/whoami", "whoami", Tui::Help),
     entry(
         "POST",
         "/api/v1/device/invite",
@@ -570,6 +595,12 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/session/password",
         "login",
         Tui::Gap("sign in with paapeos login --user"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/session/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
     ),
     entry("GET", "/api/v1/settings", "settings show", Tui::Module("settings")),
     entry(
@@ -792,7 +823,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/apps/search",
         "app search",
-        Tui::Gap("no global search in the interface yet; its line filter (/) searches the open screen"),
+        Tui::Gap("the search of the interface (/) finds tabs, things and actions; the global search is the command"),
     ),
     entry(
         "GET",
@@ -1176,7 +1207,7 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap(STUDIO_ACTS),
     ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
-    entry("GET", "/healthz", "ping", Tui::Header),
+    entry("GET", "/healthz", "ping", Tui::Help),
     entry(
         "GET",
         "/forward-auth",
@@ -1279,6 +1310,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/tv/{file}", "--", Tui::Gap("the optional television client assets")),
     entry("GET", "/shell", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/theme.css", "--", Tui::Gap(SHELL)),
+    entry("GET", "/shell/figure", "--", Tui::Gap(SHELL)),
     entry("GET", "/theme.css", "--", Tui::Gap("the colours of the web pages; the terminal has themes of its own")),
     entry("GET", "/shell/wallpapers/{file}", "--", Tui::Gap(SHELL)),
     entry(

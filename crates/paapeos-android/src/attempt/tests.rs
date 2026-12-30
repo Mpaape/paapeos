@@ -7,7 +7,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use paapeos_desktop::signin::Refused;
+use paapeos_core::session::CodeSignIn;
 use paapeos_desktop::vault::MemoryVault;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -25,8 +25,14 @@ const AT_ONCE: Duration = Duration::from_secs(30);
 struct Known {
     /// Its user Bo has a password.
     password: bool,
+    /// And a second factor.
+    second: bool,
     /// Somebody approved the request that waits.
     approved: bool,
+    /// The version of this client it hands out.
+    android: Option<String>,
+    /// The oldest client it serves.
+    min_client: Option<&'static str>,
     /// The requests to be let in, as they came.
     asked: Vec<String>,
     /// The passwords that came.
@@ -55,12 +61,16 @@ async fn whoami(headers: HeaderMap) -> (StatusCode, Json<Value>) {
 }
 
 async fn version(State(server): State<Server>) -> Json<Value> {
-    let features = if server.lock().unwrap().password {
+    let server = server.lock().unwrap();
+    let features = if server.password {
         json!(["password", "pool"])
     } else {
         json!(["pool"])
     };
-    Json(json!({ "name": "paapeos", "version": "0.17.0", "api": 1, "features": features }))
+    Json(json!({
+        "name": "paapeos", "version": "0.17.0", "api": 1, "features": features,
+        "min_client": server.min_client, "android": server.android,
+    }))
 }
 
 async fn password_sent(
@@ -75,11 +85,25 @@ async fn password_sent(
             Json(json!({ "error": "not_offered" })),
         );
     }
+    if (ask.name.as_str(), ask.password.as_str()) == ("Bo", SECRET) && server.second {
+        let asks = json!({ "error": "second_factor", "ticket": "the ticket" });
+        return (StatusCode::UNAUTHORIZED, Json(asks));
+    }
     if (ask.name.as_str(), ask.password.as_str()) == ("Bo", SECRET) {
         return (StatusCode::OK, credential());
     }
     let wrong = json!({ "error": "wrong_password" });
     (StatusCode::UNAUTHORIZED, Json(wrong))
+}
+
+async fn code_sent(Json(ask): Json<CodeSignIn>) -> (StatusCode, Json<Value>) {
+    assert_eq!(ask.ticket, "the ticket");
+    let error = match ask.code.as_str() {
+        "123456" => return (StatusCode::OK, credential()),
+        "late" => "sign_in_over",
+        _ => "wrong_code",
+    };
+    (StatusCode::UNAUTHORIZED, Json(json!({ "error": error })))
 }
 
 async fn code(State(server): State<Server>, RawForm(form): RawForm) -> Json<Value> {
@@ -118,6 +142,7 @@ impl Lab {
             .route("/api/v1/whoami", get(whoami))
             .route("/api/v1/version", get(version))
             .route("/api/v1/session/password", post(password_sent))
+            .route("/api/v1/session/code", post(code_sent))
             .route("/api/v1/device/code", post(code))
             .route("/api/v1/device/token", post(token))
             .with_state(server.clone());
@@ -148,8 +173,38 @@ impl Lab {
 
     async fn sign_in(&self, attempt: Attempt) -> Result<Came, Problem> {
         let wake = Wake::default();
-        let came = sign_in(attempt, &self.vault, self.directory.path(), &wake, |_| {});
+        let (show, tell) = (|_| {}, |_| {});
+        let came = sign_in(
+            attempt,
+            &self.vault,
+            self.directory.path(),
+            &wake,
+            show,
+            tell,
+        );
         tokio::time::timeout(AT_ONCE, came).await.expect("at once")
+    }
+
+    /// The same, with what the client heard on the way, in its order: the
+    /// newer versions, and the places of the pages shown. A person looks at
+    /// each page.
+    async fn heard(&self, attempt: Attempt) -> (Result<Came, Problem>, Vec<String>) {
+        let heard = Mutex::new(Vec::new());
+        let say = |what: String| heard.lock().unwrap().push(what);
+        let wake = Wake::default();
+        let came = sign_in(
+            attempt,
+            &self.vault,
+            self.directory.path(),
+            &wake,
+            |screen| {
+                say(screen.place().to_owned());
+                wake.now();
+            },
+            |newer| say(newer.version.to_string()),
+        );
+        let came = tokio::time::timeout(AT_ONCE, came).await.expect("at once");
+        (came, heard.into_inner().unwrap())
     }
 
     /// Asks for approval as Bo, and ends the application as Android does:
@@ -167,6 +222,7 @@ impl Lab {
                 assert!(matches!(screen, Screen::Approval { .. }), "{screen:?}");
                 shown.notify_one();
             },
+            |_| {},
         );
         tokio::select! {
             ended = waits => panic!("{ended:?}"),
@@ -267,6 +323,7 @@ async fn a_server_where_nobody_has_a_password_is_signed_in_to_as_before() {
             // The person comes back to the application.
             wake.now();
         },
+        |_| {},
     );
     let came = tokio::time::timeout(AT_ONCE, came).await.expect("at once");
     assert_eq!(came.unwrap(), Came::In(Some(CREDENTIAL.into())));
@@ -347,4 +404,116 @@ async fn a_link_leads_to_the_address_before_a_password_is_asked_for() {
     assert_eq!(place::load(lab.directory.path()), None);
     let server = lab.server.lock().unwrap();
     assert!(server.asked.is_empty() && server.typed.is_empty());
+}
+
+#[tokio::test]
+async fn a_newer_client_is_told_before_anybody_is_asked_who_they_are() {
+    let lab = Lab::new(true).await;
+    let hands_out = |version: &str| {
+        lab.server.lock().unwrap().android = Some(version.to_owned());
+    };
+    let known = || lab.attempt(Way::Known, None);
+    // Nothing newer: an older server says nothing at all.
+    assert_eq!(lab.heard(known()).await.1, [""; 0]);
+    let own = crate::update::own_version().to_string();
+    for same_or_older in [own.as_str(), "0.0.1", "not a version"] {
+        hands_out(same_or_older);
+        assert_eq!(lab.heard(known()).await.1, [""; 0], "{same_or_older}");
+    }
+    hands_out("99.1.0");
+    let (came, heard) = lab.heard(known()).await;
+    assert_eq!(came.unwrap(), lab.page("", None));
+    assert_eq!(heard, ["99.1.0"]);
+    // Any page may hold a link to a server: that one's word is not taken.
+    let mut linked = known();
+    linked.given = Given::Linked;
+    assert_eq!(lab.heard(linked).await.1, [""; 0]);
+    // Before the page that waits, too.
+    lab.server.lock().unwrap().approved = true;
+    let (came, heard) = lab.heard(lab.attempt(Way::Device("Bo".into()), None)).await;
+    assert_eq!(came.unwrap(), Came::In(Some(CREDENTIAL.into())));
+    assert_eq!(heard, ["99.1.0", "sign_in"]);
+    // Whoever is signed in is offered it by the shell.
+    assert_eq!(lab.heard(known()).await.1, [""; 0]);
+}
+
+#[tokio::test]
+async fn a_server_that_no_longer_serves_this_client_says_which_one_it_hands_out() {
+    let lab = Lab::new(false).await;
+    {
+        let mut server = lab.server.lock().unwrap();
+        server.min_client = Some("99.0.0");
+        server.android = Some("99.1.0".into());
+    }
+    let (came, heard) = lab.heard(lab.attempt(Way::Device("Bo".into()), None)).await;
+    let problem = came.unwrap_err();
+    assert!(
+        matches!(problem, Problem::Failed(_) | Problem::Server { .. }),
+        "{problem:?}"
+    );
+    assert_eq!(heard, ["99.1.0"]);
+}
+
+/// The authenticator app is on the same telephone: the person leaves for it,
+/// and Android may end the application meanwhile.
+#[tokio::test]
+async fn a_code_after_the_password_is_not_lost_when_android_ends_the_application() {
+    let lab = Lab::new(true).await;
+    lab.server.lock().unwrap().second = true;
+    let asked = lab
+        .sign_in(lab.attempt(typed("Bo", SECRET), None))
+        .await
+        .unwrap();
+    let Came::To(screen) = &asked else {
+        panic!("{asked:?}")
+    };
+    let Screen::Code { asks, refused, .. } = &**screen else {
+        panic!("{screen:?}")
+    };
+    assert_eq!((asks.name.as_str(), refused), ("Bo", &None));
+    assert_eq!(lab.vault.load(&lab.url()).unwrap(), None);
+    // The next start has the same page, and the password is asked by none.
+    let start = || Attempt {
+        given: Given::Remembered,
+        ..lab.attempt(Way::Known, Some("Bo"))
+    };
+    assert_eq!(lab.sign_in(start()).await.unwrap(), asked);
+    let with = |code: &str, recovery| {
+        let way = Way::Code {
+            asks: asks.clone(),
+            typed: TypedCode(code.into()),
+            recovery,
+        };
+        lab.attempt(way, None)
+    };
+    let wrong = lab.sign_in(with("BCDF-GHJK", true)).await.unwrap();
+    let again = Screen::Code {
+        url: lab.url(),
+        asks: asks.clone(),
+        recovery: true,
+        refused: Some(CodeRefused::Wrong),
+    };
+    assert_eq!(wrong, Came::To(Box::new(again)));
+    let right = lab.sign_in(with("123456", false)).await.unwrap();
+    assert_eq!(right, Came::In(Some(CREDENTIAL.into())));
+    assert_eq!(auth::asks_code(&lab.url(), &lab.vault), None);
+    assert_eq!(lab.server.lock().unwrap().typed.len(), 1);
+
+    // Over at the server: the password is typed again, now and at the next
+    // start. Whoever went back is asked too.
+    logout(&lab);
+    lab.sign_in(lab.attempt(typed("Bo", SECRET), None))
+        .await
+        .unwrap();
+    let over = lab.sign_in(with("late", false)).await.unwrap();
+    assert_eq!(over, lab.page("Bo", Some(Refused::Over)));
+    assert_eq!(
+        lab.sign_in(start()).await.unwrap(),
+        lab.page("Bo", None),
+        "nothing waits any more"
+    );
+}
+
+fn logout(lab: &Lab) {
+    auth::logout(&lab.url(), &lab.vault).unwrap();
 }

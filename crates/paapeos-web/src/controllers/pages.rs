@@ -233,6 +233,18 @@ pub(crate) async fn place_screen(
     if let Target::Trust = target {
         return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
     }
+    if let Target::Machine { machine, measure } = target {
+        let screen = state
+            .service
+            .machine_screen(tx, machine, measure.as_deref());
+        return Some(match Box::pin(screen).await {
+            Some(screen) => (StatusCode::OK, screen),
+            None => (
+                StatusCode::NOT_FOUND,
+                paapeos_app::screens::machines::not_found(tx, machine),
+            ),
+        });
+    }
     if let Target::Topology = target {
         let map = state.service.topology(&state.config).await;
         return Some((
@@ -1078,6 +1090,28 @@ pub(crate) async fn updates_item(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Infra));
     place_page(&state, &caller, &cx, &Target::UpdatesItem { item }, false).await
+}
+
+/// The measure of a machine that is asked for.
+#[derive(serde::Deserialize)]
+pub(crate) struct MeasureQuery {
+    measure: Option<String>,
+}
+
+/// `GET /infra/machines/{name}?measure=`: one machine and what fills it.
+pub(crate) async fn machine(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(machine): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<MeasureQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    let target = Target::Machine {
+        machine,
+        measure: query.measure,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
 }
 
 /// `GET /network/firewalls/{id}`: one firewall, read only.

@@ -3,7 +3,7 @@
 //! a browser that signs in again, or forgets its device, ends the one it was
 //! given.
 
-use crate::sessions::UNDO_WITHIN;
+use crate::sessions::{NewSession, UNDO_WITHIN};
 use paapeos_core::credentials::holder;
 use paapeos_core::model::{Principal, Role};
 use paapeos_core::ports::{ProviderError, ProviderResult, StateStore};
@@ -47,6 +47,19 @@ impl Given {
         })
     }
 
+    /// The approval that opens `new` at `now`, before it does.
+    #[must_use]
+    pub fn opening(new: &NewSession, now: u64) -> Option<Given> {
+        Some(Given {
+            approval: new.approval.clone()?,
+            session: new.id.clone(),
+            name: new.principal.name.clone(),
+            role: new.principal.role,
+            device: new.device.clone(),
+            at: now,
+        })
+    }
+
     /// The user it is of, whatever program acts for them.
     #[must_use]
     pub fn user(&self) -> &str {
@@ -83,16 +96,14 @@ impl Approvals {
         Approvals { state }
     }
 
-    /// Notes the approval that opened `record`, if one did.
+    /// Notes `given`. Before its session is opened: what is not noted could
+    /// not be undone once that session is gone.
     ///
     /// # Errors
     ///
     /// When the store cannot be written.
-    pub async fn note(&self, record: &SessionRecord) -> ProviderResult<()> {
-        let Some(given) = Given::of(record) else {
-            return Ok(());
-        };
-        let bytes = serde_json::to_vec(&given)
+    pub async fn note(&self, given: &Given) -> ProviderResult<()> {
+        let bytes = serde_json::to_vec(given)
             .map_err(|error| ProviderError::Invalid(format!("an approval: {error}")))?;
         let key = format!("{PREFIX}{}", given.approval.id);
         self.state.put(&key, bytes).await

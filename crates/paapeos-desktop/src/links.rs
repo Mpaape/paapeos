@@ -5,7 +5,8 @@
 //! `GET /api/v1/services` (their `url`) and `GET /api/v1/apps`. An address
 //! opens in a window of its own only when it has the same scheme, host and
 //! port as one of them and lies under its path; anything else goes to the
-//! browser, and an address that is neither the web nor mail is refused.
+//! browser, and an address that is neither the web, mail nor the key of an
+//! authenticator app is refused.
 
 use crate::download::is_download;
 use paapeos_client::Url;
@@ -18,6 +19,9 @@ pub const SIGN_OUT: &str = "/shell/client/sign-out";
 
 /// The path of the shell's link that changes the server, like [`SIGN_OUT`].
 pub const CHANGE_SERVER: &str = "/shell/client/server";
+
+/// The scheme of the address that hands a key to an authenticator app.
+pub const AUTHENTICATOR: &str = "otpauth";
 
 /// A service or web app the server declares, that opens in a window of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,7 +151,7 @@ pub enum Destination {
     SignOut,
     /// Ask for another server's address.
     ChangeServer,
-    /// The system's browser (or mail program).
+    /// The system's browser (or mail program, or authenticator app).
     Browser(Url),
     /// Nothing: not an address a person should be sent to.
     Refused,
@@ -206,6 +210,8 @@ pub fn decide(address: &str, server: &Url, local: &Url, declared: &Declared) -> 
     match url.scheme() {
         "http" | "https" => {}
         "mailto" => return Destination::Browser(plain_mail(url)),
+        // The key of a second factor (ADR 90), for the authenticator app.
+        AUTHENTICATOR if url.host_str() == Some("totp") => return Destination::Browser(url),
         _ => return Destination::Refused,
     }
     if !url.username().is_empty() || url.password().is_some() {
@@ -364,6 +370,8 @@ pub fn in_service(
                 Destination::Browser(url)
             }
         }
+        // Only paapeOS hands out a key, on its own page.
+        Destination::Browser(url) if url.scheme() == AUTHENTICATOR => Destination::Refused,
         other => other,
     })
 }

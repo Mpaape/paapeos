@@ -1,0 +1,115 @@
+# The programs of a release for macOS, called by release.yml and waited for by
+# no job of it: a release takes what is here by the time it gathers its files,
+# as the artifacts release-*, and goes without the rest. Nothing here holds a
+# key or a token that writes.
+name: macos-programs
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release's version, such as 0.12.0.
+        type: string
+        required: true
+
+# Nothing by default; each job asks for what it needs.
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cli:
+    name: paapeos and paapeos-agent ${{ matrix.target }}
+    # Both targets are built on the Intel runner: the arm64 ones are often out
+    # of capacity, and Apple's linker signs either.
+    runs-on: macos-15-intel
+    # A failure here is not one of the release.
+    continue-on-error: true
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          cache-key: release-cli-${{ matrix.target }}
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET" -p paapeos-cli -p paapeos-agent
+      - name: Package
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          # The command, then the machine agent, each in its own archive.
+          for bin in paapeos paapeos-agent; do
+            name="$bin-$VERSION-$TARGET"
+            mkdir -p "pkg/$name" dist
+            cp LICENSE "pkg/$name/"
+            if [[ "$bin" == paapeos-agent ]]; then
+              cp crates/paapeos-agent/README.md "pkg/$name/README.md"
+            else
+              cp README.md "pkg/$name/"
+            fi
+            cp "target/$TARGET/release/$bin" "pkg/$name/"
+            tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-cli-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  desktop:
+    name: paapeos-desktop ${{ matrix.target }}
+    runs-on: macos-15-intel
+    continue-on-error: true
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          cache-key: release-desktop-${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked --target "$TARGET" -p paapeos-desktop --features window
+      - name: Package
+        shell: bash
+        run: |
+          name="paapeos-desktop-$VERSION-$TARGET"
+          mkdir -p "pkg/$name" dist
+          cp LICENSE "pkg/$name/"
+          cp crates/paapeos-desktop/README.md "pkg/$name/README.md"
+          cp "target/$TARGET/release/paapeos-desktop" "pkg/$name/"
+          tar -C pkg -czf "dist/$name.tar.gz" "$name"
+      - name: Start it
+        # Not the arm64 one: it is built on an Intel Mac.
+        if: matrix.target != 'aarch64-apple-darwin'
+        shell: bash
+        run: '"target/$TARGET/release/paapeos-desktop" --version | grep -F "$VERSION"'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-desktop-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error

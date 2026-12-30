@@ -4,8 +4,11 @@
 //! Without script, every app is still a link (to its page in the current
 //! interface, or to its own address).
 
+use super::dials::{icon, sheet};
+use super::figures::{ring, sign};
 use super::home::{Home, Item, Open};
 use super::icons::{self, line, tile};
+use super::state::{sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::Attention;
@@ -33,6 +36,8 @@ pub(crate) struct PageInput<'a> {
     pub attention: &'a [Attention],
     /// The theme drawn by day (for the motion and the base).
     pub theme: &'a Theme,
+    /// Whether its wallpaper has the moon the ring goes round.
+    pub moon: bool,
     /// What the page says of the theme before its stylesheet arrives.
     pub look: super::Look,
     /// Whether the server's default theme follows the device.
@@ -69,6 +74,10 @@ pub(crate) struct PageInput<'a> {
     /// What the shell does about other devices and people (ADR 86): `None`
     /// where no browser session asks.
     pub devices: Option<Devices>,
+    /// Whether they have a password, where they may choose one with all that
+    /// this session has (ADR 89): the search and the menu lead to its page,
+    /// and to that of the second factor.
+    pub password: Option<bool>,
     /// The person's preferences, as the API serves them.
     pub prefs: serde_json::Value,
     /// The service registry, with health.
@@ -105,7 +114,7 @@ impl Tx<'_> {
     }
 }
 
-fn href(open: &Open) -> (String, bool) {
+pub(super) fn href(open: &Open) -> (String, bool) {
     match open {
         Open::Module(module) => (page_path(*module).to_string(), false),
         Open::Section(id) => (format!("/sections/{id}"), false),
@@ -121,7 +130,20 @@ fn href(open: &Open) -> (String, bool) {
     }
 }
 
-fn opens(open: &Open) -> String {
+/// What a button at the foot of a screen says on a narrow telephone, by what
+/// it says elsewhere: the texts that have a `<key>.short`. Any other button is
+/// cut at its first word.
+fn short_forms(i18n: &I18n, lang: Lang) -> BTreeMap<&str, &str> {
+    i18n.keys(lang)
+        .into_iter()
+        .filter_map(|short| Some((short.strip_suffix(".short")?, short)))
+        .filter(|(whole, _)| i18n.has(lang, whole))
+        .map(|(whole, short)| (i18n.t(lang, whole), i18n.t(lang, short)))
+        .filter(|(whole, _)| !whole.contains('{'))
+        .collect()
+}
+
+pub(super) fn opens(open: &Open) -> String {
     match open {
         Open::Module(module) => format!("module:{}", module.slug()),
         Open::Section(id) => format!("section:{id}"),
@@ -147,14 +169,10 @@ fn health_word(health: Option<Health>) -> &'static str {
     }
 }
 
-/// The mark of an app or a group that needs a person: `!` or `×`, shape
-/// and colour together; nothing when all is well.
+/// The mark of an app or a group that needs a person, shape and colour
+/// together; nothing when all is well.
 fn badge(mark: Option<Health>) -> Html {
-    match mark {
-        Some(Health::Down) => html! { i class="bdg down" aria-hidden="true" { "×" } },
-        Some(Health::Degraded) => html! { i class="bdg" aria-hidden="true" { "!" } },
-        _ => html! {},
-    }
+    html! { @if let Some(mark) = mark { i class="bdg" aria-hidden="true" { (sign(mark)) } } }
 }
 
 fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
@@ -166,7 +184,7 @@ fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 }
 
 /// One app as a link: a square tile and its name.
-fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
+fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
     let signed = item.sign_in.as_ref().map(|seen| {
@@ -195,8 +213,8 @@ fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
         a class=(class) href=(link) data-key=(item.key) data-open=(opens(&item.open))
             data-name=(item.name) data-words=(item.words.join(" ")) aria-label=(label)
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
-            (tile(&item.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
-            span class="nm" { (item.name) }
+            (icon(home, item)) (badge(mark)) i class="rm" aria-hidden="true" {}
+            span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
             @if let Some((state, (words, sentence))) = &signed {
                 span class={ "si si-" (state.slug()) } title=[sentence.as_deref()] { (words) }
             }
@@ -204,10 +222,22 @@ fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
     }
 }
 
-/// A group's one icon: its subject, never a fan of its apps.
-fn pile(icon: &str) -> Html {
-    html! { span class="pile" { (tile(&icons::Icon::Glyph(icon.to_string()))) } }
+/// A group's one icon, never a fan of its apps: the small dial of the app
+/// that stands for it, or its subject.
+fn pile(home: &Home, group: &super::home::Group) -> Html {
+    let face = group.face(&home.items);
+    let face = face.filter(|item| home.dials.contains_key(&item.key));
+    html! {
+        span class="pile" {
+            @if let Some(item) = face { (icon(home, item)) }
+            @else { (tile(&icons::Icon::Glyph(group.icon.clone()))) }
+        }
+    }
 }
+
+/// From how many letters a word of a group's name is too long for the tile
+/// of a phone at its usual size ("Armazenamento", "Infrastructure").
+const LONG_WORD: usize = 11;
 
 /// Each section has two destinations. Its name opens the whole group.
 /// The adjacent arrow goes straight to the section screen when the user
@@ -220,18 +250,25 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
             && matches!(app.open, Open::Module(_) | Open::Section(_))
             && !app.key.starts_with("app:")
     });
+    let primary = primary.filter(|_| group.items.len() > 1);
     let preview = members
         .filter(|app| primary.is_none_or(|main| main.key != app.key))
         .take(2)
         .map(|app| app.name.as_str())
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
+    // A word that does not fit the tile of a phone is set narrower there, and
+    // not cut in two.
+    let long = group
+        .name
+        .split_whitespace()
+        .any(|word| word.chars().count() >= LONG_WORD);
     html! {
         // A short name leaves room for the arrow on a phone.
-        div class={ "group-entry" @if group.name.chars().count() <= 9 { " short" } } {
-            button class="hi mv" data-group=(group.id) aria-haspopup="dialog"
+        div class={ "group-entry" @if group.name.chars().count() <= 9 { " short" } @if long { " long" } } {
+            button class="hi mv" data-group=(group.id) aria-haspopup=[(group.items.len() != 1).then_some("dialog")]
                 aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(tx, mark))) {
-                (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
+                (pile(home, group)) (badge(mark)) i class="rm" aria-hidden="true" {}
                 span class="group-name" {
                     span class="nm" { (group.name) }
                     @if !preview.is_empty() { small { (preview) } }
@@ -285,6 +322,12 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("nothing_new", "shell.nothing_new"),
         ("over", "shell.over"),
         ("show_more", "shell.show_more"),
+        ("see_apps", "shell.see_apps"),
+        ("kind_machine", "shell.kind.machine"),
+        ("kind_pool", "shell.kind.pool"),
+        ("stopped", "shell.stopped"),
+        ("needs", "shell.attention"),
+        ("solved", "figure.solved"),
         ("no_centre", "shell.no_centre"),
         ("close", "shell.close"),
         ("copy", "shell.copy"),
@@ -346,6 +389,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("call_yes", "action.confirm_call_yes"),
         ("read_at", "shell.read_at"),
         ("places", "apps.places"),
+        ("list", "figure.list"),
+        ("open_list", "figure.open_list"),
+        ("see_all", "figure.see_all"),
+        ("choose_measure", "figure.choose_measure"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),
@@ -517,6 +564,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             actions.push(json!({ "id": "invite-user", "icon": "add-person", "name": tx.t("shell.invite_user"), "words": "invite user person people member" }));
         }
     }
+    if let Some(has) = input.password {
+        // An application is not where a password is chosen.
+        if !input.bearer {
+            actions.push(json!({ "id": "password", "icon": "arrow", "name": tx.t(password_key(has)), "words": "password change create senha alterar criar contraseña cambiar crear" }));
+        }
+        // It is asked after the password: whoever has none has nothing here.
+        if has {
+            actions.push(json!({ "id": "second-factor", "icon": "arrow", "name": tx.t("second.title"), "words": "two factor step verification authenticator 2fa duas etapas fator autenticação autenticador dos pasos verificación" }));
+        }
+    }
     if input.csrf.is_some() {
         actions.push(json!({ "id": "sign-out", "icon": "arrow", "name": tx.t("shell.sign_out"), "words": "sign out log out leave" }));
     }
@@ -533,6 +590,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     let data = json!({
         "lang": input.lang.code(),
         "texts": texts,
+        "short": short_forms(input.i18n, input.lang),
+        "wide": super::figures::WIDE,
         "actions": actions,
         "kept": input.kept,
         "centre": input.centre,
@@ -564,14 +623,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                     .is_some_and(|s| !home.groups.iter().any(|g| &g.id == s))
         })
         .collect();
-    let system: Vec<&Item> = home
-        .items
-        .iter()
-        .filter(|item| item.key.starts_with("sys:"))
-        .collect();
     // No group to show on any page of the home.
     let bare = home.pages.iter().all(Vec::is_empty);
     let hint = tx.t("shell.first_hint");
+    let watched = home.watched();
     html! {
         (DOCTYPE)
         html lang=(input.lang.code()) {
@@ -593,7 +648,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                 script src="/shell/assets/shell.js" defer {}
             }
             body {
-                div id="os" class="desktop" data-motion=(motion) data-health=(health) {
+                div id="os" class="desktop" data-motion=(motion) data-health=(health) data-moon[input.moon] {
                     div id="wall" aria-hidden="true" {}
                     header id="bar" aria-label=(tx.t("shell.bar")) {
                         button class="bb" id="b-brand" aria-label=(tx.t("shell.menu")) aria-haspopup="menu" aria-expanded="false" { (line("mark")) }
@@ -612,6 +667,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         time id="clock" {}
                     }
                     div id="offline" role="status" hidden {}
+                    (Html::from_already_escaped(ring(&watched, &state_of(input.i18n, input.lang, &watched))))
                     main id="workspace" aria-label=(tx.t("shell.home")) {
                         h1 class="wordmark" { "paape" span { "OS" } }
                         button class="finder" data-sys="search" aria-haspopup="dialog" {
@@ -628,7 +684,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             @if others.is_empty() {
                                 p class="own-none" { (tx.t("shell.nothing_yet")) }
                             } @else {
-                                div class="grid own-apps" { @for item in &others { (app(&tx, item, "gi")) } }
+                                div class="grid own-apps" { @for item in &others { (app(&tx, home, item, "gi")) } }
                             }
                         }
                         div id="pages" {
@@ -653,7 +709,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         }
                         @for i in &home.dock {
                             @let item = &home.items[*i];
-                            (app(&tx, item, "di mv"))
+                            (app(&tx, home, item, "di mv"))
                         }
                         // The groups are on the home screen, at every size;
                         // the dock holds All apps, the apps you pinned and
@@ -667,8 +723,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             h2 { (group.name) }
                             div class="grid" {
                                 @for (n, i) in group.items.iter().enumerate() {
-                                    @let class = if n >= GROUP_SHOWN - 1 && group.items.len() > GROUP_SHOWN { "gi mv more" } else { "gi mv" };
-                                    (app(&tx, &home.items[*i], class))
+                                    @let class = if n >= GROUP_SHOWN { "gi mv more" } else { "gi mv" };
+                                    (app(&tx, home, &home.items[*i], class))
                                 }
                             }
                             @if group.items.len() > GROUP_SHOWN {
@@ -677,62 +733,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         }
                     }
                     template id="launcher" {
-                        div class="lpc" {
-                            div class="grab" aria-hidden="true" { i {} }
-                            label class="field" {
-                                (line("search"))
-                                input type="search" id="lp-q" autocomplete="off" spellcheck="false" placeholder=(tx.t("shell.search")) aria-label=(tx.t("shell.search"));
-                            }
-                            div class="seg lpm" role="group" {
-                                button aria-pressed="true" data-view="function" { (tx.t("shell.by_function")) }
-                                button aria-pressed="false" data-view="az" { (tx.t("shell.a_to_z")) }
-                            }
-                            div class="fgs" data-view="function" {
-                                @for group in &home.groups {
-                                    @let members: Vec<&Item> = home.items.iter().filter(|item| item.section.as_deref() == Some(group.id.as_str())).collect();
-                                    @if !members.is_empty() {
-                                        section class="fg" {
-                                            h2 { (group.name) }
-                                            div class="grid" { @for item in members { (app(&tx, item, "gi")) } }
-                                        }
-                                    }
-                                }
-                                @if !others.is_empty() {
-                                    section class="fg" {
-                                        h2 { (tx.t("shell.other")) }
-                                        div class="grid" { @for item in &others { (app(&tx, item, "gi")) } }
-                                    }
-                                }
-                                section class="fg" {
-                                    h2 { (tx.t("shell.system")) }
-                                    div class="grid" {
-                                        @for item in &system { (app(&tx, item, "gi")) }
-                                        // The system's menu has no button on a phone.
-                                        (sign_out(&tx, input.csrf))
-                                    }
-                                }
-                            }
-                            div class="fgs az" data-view="az" hidden {
-                                div class="grid" { @for item in &by_name { (app(&tx, item, "gi")) } }
-                            }
+                        div class="grid" {
+                            @for item in &by_name { (app(&tx, home, item, "gi")) }
+                            // The system's menu has no button on a phone.
+                            (sign_out(&tx, input.csrf))
                         }
                     }
                     (services_explorer(&tx, input))
                     (settings(&tx, input))
-                    template id="health" {
-                        @if input.health.is_none() {
-                            p class="hl" { (tx.t("shell.no_health")) }
-                        } @else if input.attention.is_empty() {
-                            p class="hl" { (tx.t("shell.all_good")) }
-                        } @else {
-                            @for attention in input.attention.iter().take(3) {
-                                a class="hl" href=(page_path(attention.module)) data-open=(format!("module:{}", attention.module.slug())) {
-                                    (badge(Some(attention.severity)))
-                                    span { (attention.title) ": " (attention.detail) }
-                                }
-                            }
-                        }
-                    }
+                    template id="health" { (sentences(input)) }
+                    (sheet(home))
                     template id="menu" {
                         div role="menu" {
                             button role="menuitem" data-act="theme-toggle" { span { (tx.t("shell.theme_dark")) } (line("moon")) }
@@ -742,6 +752,14 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             a role="menuitem" href="/overview" { span { (tx.t("shell.classic")) } (line("arrow")) }
                             a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
                             a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
+                            @if let Some(has) = input.password {
+                                @if !input.bearer {
+                                    a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
+                                }
+                                @if has {
+                                    a role="menuitem" href="/second-factor" { span { (tx.t("second.title")) } (line("arrow")) }
+                                }
+                            }
                             @if input.csrf.is_some() {
                                 a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
                                 form method="post" action="/logout" {
@@ -764,6 +782,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                 }
             }
         }
+    }
+}
+
+/// What the way to the page of their password is called: they change the one
+/// they have, or create the first.
+fn password_key(has: bool) -> &'static str {
+    if has {
+        "password.change"
+    } else {
+        "password.create"
     }
 }
 

@@ -10,6 +10,8 @@
 
 use crate::auth::DeviceLoginError;
 use crate::controllers::device::tell_of_admission;
+use crate::controllers::password::{tell_of_password, Changed};
+use crate::controllers::second_factor::{tell_of_second_factor, Done};
 use crate::Shared;
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{header, Method, StatusCode};
@@ -129,6 +131,21 @@ pub struct PasswordBody {
     pub password: String,
 }
 
+/// `POST /local/v1/second-factor`: whose second factor is turned off
+/// (ADR 90), for who lost the telephone and the recovery codes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecondFactorOffBody {
+    /// The user, by the name everything records.
+    pub user: String,
+}
+
+/// The answer to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecondFactorOff {
+    /// Whether it was on.
+    pub was_on: bool,
+}
+
 /// Answers a request of the server's own command ([`is_the_command`]).
 pub(crate) async fn answer(state: Shared, request: Request) -> Response {
     let route = request.uri().path().trim_start_matches(PREFIX).to_string();
@@ -144,6 +161,10 @@ pub(crate) async fn answer(state: Shared, request: Request) -> Response {
         },
         (Method::POST, "password") => match body(request).await {
             Some(body) => password(&state, body).await,
+            None => StatusCode::BAD_REQUEST.into_response(),
+        },
+        (Method::POST, "second-factor") => match body(request).await {
+            Some(body) => second_factor_off(&state, body).await,
             None => StatusCode::BAD_REQUEST.into_response(),
         },
         _ => StatusCode::NOT_FOUND.into_response(),
@@ -243,12 +264,16 @@ async fn approved(state: &Shared, body: ApproveBody) -> Response {
 }
 
 async fn password(state: &Shared, body: PasswordBody) -> Response {
+    let first = state.auth.has_password(&body.user) != Some(true);
     let set = state
         .auth
-        .set_password(SERVER, &body.user, &body.password, None)
+        .set_password(SERVER, &body.user, &body.password, None, None)
         .await;
     match set {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(true) => {
+            tell_of_password(state, &body.user, Changed::ByTheServer { first }).await;
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(false) => StatusCode::GONE.into_response(),
         Err(error) => {
             let status = match error {
@@ -257,6 +282,19 @@ async fn password(state: &Shared, body: PasswordBody) -> Response {
             };
             (status, error.to_string()).into_response()
         }
+    }
+}
+
+async fn second_factor_off(state: &Shared, body: SecondFactorOffBody) -> Response {
+    match state.auth.turn_off_second_factor(SERVER, &body.user).await {
+        Ok(Some(was_on)) => {
+            if was_on {
+                tell_of_second_factor(state, &body.user, Done::ByTheServer).await;
+            }
+            Json(SecondFactorOff { was_on }).into_response()
+        }
+        Ok(None) => StatusCode::GONE.into_response(),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     }
 }
 

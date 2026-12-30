@@ -2,12 +2,13 @@
 //! The underlying device session must remain live. A media
 //! token is not part of ordinary auth and only opens its one stream.
 
-use crate::auth::{equal, hash_token, new_token, Auth, Caller};
+use crate::auth::{hash_token, new_token, Auth, Caller};
 use paapeos_app::Service;
 use paapeos_core::access::Rule;
 use paapeos_core::config::{Config, ServiceEntry};
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::media_catalog::MediaContent;
+use paapeos_core::session::same_secret;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -189,7 +190,7 @@ impl Tickets {
         let mut all = self.all();
         all.tickets.retain(|_, ticket| ticket.expires > now);
         let ticket = all.tickets.get(id).filter(|one| all.is_current(one))?;
-        equal(ticket.digest.as_bytes(), hash_token(secret).as_bytes()).then(|| ticket.clone())
+        same_secret(ticket.digest.as_bytes(), hash_token(secret).as_bytes()).then(|| ticket.clone())
     }
 }
 

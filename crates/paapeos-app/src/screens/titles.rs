@@ -134,6 +134,7 @@ fn progress(title: &Title, label: String) -> Vec<Meter> {
         .map(|percent| Meter {
             label,
             percent: Some(percent),
+            ..Meter::default()
         })
         .into_iter()
         .collect()

@@ -248,6 +248,7 @@ approved again the next time it talks to the server.
 | The server is not answering (`D-NET-…`) | The address is wrong or the server is down. The window asks again by itself, after 5 seconds, 10, then every 30, and opens the shell when the server comes back. **Change the server** asks for the address again; **Details** says what the connection said. |
 | paapeOS ended unexpectedly last time | The program crashed. The page shows a [report](read-reports.md#from-the-other-applications) you can send to your server or throw away. |
 | Wrong name or password | Which of the two is not said. Forgot it? [Choose another one](sign-in-on-a-new-device.md#with-your-name-and-your-password). |
+| Wrong name or password, and they are right | Your user has [two-step verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too) and this program is older than 0.19.0: update it. |
 | Too many attempts | The page says how long to wait before the next one. |
 | This server now asks you to sign in | It let everybody in until now. Type your name and your password, or approve the code from a device where you are signed in. |
 | The sign-in was denied, or the code expired | **Try again** asks for a new code. |

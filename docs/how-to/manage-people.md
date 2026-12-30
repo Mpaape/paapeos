@@ -50,8 +50,9 @@ paapeos people accounts ana ana@example.org        # exactly these
 
 - Adding an address asks you to confirm that it is you, when you signed in more
   than five minutes ago. **Confirm that it is you** leads to the page that asks
-  for your token, or for a proof at the provider; with neither, choose **Approve
-  from the server** there and run the line it shows. Then send the form again.
+  for your password, a proof at the provider or your token; with none of them,
+  choose **Approve from the server** there and run the line it shows. Then send
+  the form again.
   The command asks for nothing more.
 - The provider must say that it verified the address. The first sign-in links
   the account; the person's page then says **Linked on** and the date, and

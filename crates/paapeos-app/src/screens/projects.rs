@@ -83,6 +83,16 @@ pub fn line(tx: &Texts, project: &Project) -> String {
     parts.join(", ")
 }
 
+fn labels_cell(task: &Task) -> Cell {
+    if task.issue.labels.is_empty() {
+        Cell::Empty
+    } else {
+        Cell::Tags {
+            tags: task.issue.labels.clone(),
+        }
+    }
+}
+
 fn issue_cell(task: &Task) -> Cell {
     Cell::link(
         format!("#{} {}", task.issue.number, task.issue.title),
@@ -116,6 +126,7 @@ fn waiting_block(tx: &Texts, entries: &[&ProjectEntry], with_project: bool) -> O
             } else {
                 row.push(Cell::optional(task.issue.milestone.as_deref()));
             }
+            row.push(labels_cell(task));
             rows.push(row);
         }
     }
@@ -129,6 +140,7 @@ fn waiting_block(tx: &Texts, entries: &[&ProjectEntry], with_project: bool) -> O
             } else {
                 "projects.col.milestone"
             })),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows,
     })
@@ -275,6 +287,8 @@ fn roadmap_block(tx: &Texts, project: &Project) -> Option<Block> {
                         #[allow(clippy::cast_precision_loss)]
                         percent: progress.done as f64 * 100.0 / progress.total as f64,
                         label: tx.t("projects.col.progress"),
+                        limit: None,
+                        usual: None,
                     },
                     Cell::text(
                         tx.t("projects.of")
@@ -331,7 +345,7 @@ fn in_progress_block(tx: &Texts, project: &Project) -> Option<Block> {
                 Some(Work::Branch { name }) => (Cell::code(name.clone()), Cell::Empty),
                 _ => (Cell::Empty, Cell::Empty),
             };
-            vec![issue_cell(task), work, checks]
+            vec![issue_cell(task), work, checks, labels_cell(task)]
         })
         .collect();
     (!rows.is_empty()).then(|| Block::Table {
@@ -341,6 +355,7 @@ fn in_progress_block(tx: &Texts, project: &Project) -> Option<Block> {
             Column::text(tx.t("projects.col.issue")),
             Column::text(tx.t("projects.col.work")),
             Column::text(tx.t("projects.col.checks")),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows,
     })
@@ -371,6 +386,7 @@ fn stage_block(
         columns: vec![
             Column::text(tx.t("projects.col.issue")),
             Column::text(tx.t("projects.col.milestone")),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows: tasks
             .into_iter()
@@ -379,6 +395,7 @@ fn stage_block(
                 vec![
                     issue_cell(task),
                     Cell::optional(task.issue.milestone.as_deref()),
+                    labels_cell(task),
                 ]
             })
             .collect(),
@@ -815,6 +832,33 @@ mod tests {
                 titles(&projects_blocks(tx, &view))[0],
                 "hero: At least 1 item is waiting for you; not everything was read"
             );
+        });
+    }
+
+    #[test]
+    fn issue_labels_follow_their_task_across_the_project_tables() {
+        with(Lang::Pt, |tx| {
+            let mut data = read();
+            data.issues.items[1].labels = vec!["area:portal".into(), "priority:high".into()];
+            let blocks = project_blocks(tx, &entry(data));
+            for index in [1, 3, 4] {
+                let Block::Table { columns, rows, .. } = &blocks[index] else {
+                    panic!("a task table")
+                };
+                assert_eq!(columns.last().unwrap().label, "Etiquetas");
+                assert_eq!(columns.len(), rows[0].len());
+            }
+            let tags = |index: usize| {
+                let Block::Table { rows, .. } = &blocks[index] else {
+                    unreachable!()
+                };
+                rows[0].last().unwrap()
+            };
+            assert!(matches!(tags(1), Cell::Tags { tags } if tags == &["needs-decision"]));
+            assert!(
+                matches!(tags(3), Cell::Tags { tags } if tags == &["area:portal", "priority:high"])
+            );
+            assert!(matches!(tags(4), Cell::Empty));
         });
     }
 

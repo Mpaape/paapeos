@@ -13,8 +13,12 @@ use paapeos_client::approval;
 pub use paapeos_client::approval::SignInError;
 use paapeos_client::{Client, ClientConfig, ClientError, PasswordAnswer};
 use paapeos_core::contract::feature;
+use paapeos_core::model::time::now_unix;
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_core::session::{DeviceAuthorization, PasswordRefusal, PasswordSignIn};
+use paapeos_core::session::{
+    CodeSignIn, DeviceAuthorization, PasswordRefusal, PasswordRefusalBody, PasswordSignIn,
+    CODE_WAITS_FOR,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
@@ -221,6 +225,14 @@ pub enum Refused {
         /// Seconds until the next one.
         wait: u64,
     },
+    /// They were right, and the sign-in ended before its code was: they are
+    /// typed again (ADR 90).
+    Over,
+}
+
+/// How long to wait, as a page says it.
+fn minutes(wait: u64) -> String {
+    format!("{} min", wait.div_ceil(60).max(1))
 }
 
 impl Refused {
@@ -231,9 +243,110 @@ impl Refused {
             Refused::Wrong => i18n.t(lang, "auth.wrong_password").to_string(),
             Refused::TooMany { wait } => i18n
                 .t(lang, "auth.too_many_attempts")
-                .replace("{wait}", &format!("{} min", wait.div_ceil(60).max(1))),
+                .replace("{wait}", &minutes(wait)),
+            Refused::Over => i18n.t(lang, "second.over").to_string(),
         }
     }
+}
+
+/// A sign-in whose name and password were right, and whose user has a second
+/// factor: a code is asked too (ADR 90). `Debug` does not show its ticket.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AsksCode {
+    /// The name that was typed.
+    pub name: String,
+    /// What names the sign-in to the server.
+    ticket: String,
+    /// When it is over, in seconds since 1970.
+    until: u64,
+}
+
+impl AsksCode {
+    /// The sign-in of `name` that the server calls `ticket`, begun at `now`,
+    /// in seconds since 1970.
+    #[must_use]
+    pub fn new(name: impl Into<String>, ticket: impl Into<String>, now: u64) -> AsksCode {
+        AsksCode {
+            name: name.into(),
+            ticket: ticket.into(),
+            until: now.saturating_add(CODE_WAITS_FOR),
+        }
+    }
+
+    /// It as text, for the vault of a device that ends applications by
+    /// itself: whoever leaves for the authenticator app on the same telephone
+    /// comes back to the page of the code ([`AsksCode::restore`]). The ticket
+    /// opens nothing without a code.
+    #[must_use]
+    pub fn stored(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// The sign-in that `text` holds, while it is not over at `now`.
+    #[must_use]
+    pub fn restore(text: &str, now: u64) -> Option<AsksCode> {
+        let kept: AsksCode = serde_json::from_str(text).ok()?;
+        // A clock that was set back gives no more time than there was.
+        (now < kept.until && kept.until <= now.saturating_add(CODE_WAITS_FOR)).then_some(kept)
+    }
+}
+
+impl std::fmt::Debug for AsksCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AsksCode")
+            .field("name", &self.name)
+            .field("until", &self.until)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A code as it was typed. `Debug` does not show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TypedCode(pub String);
+
+impl std::fmt::Debug for TypedCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TypedCode(<redacted>)")
+    }
+}
+
+/// What the server says of a code it did not take: another one may be typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeRefused {
+    /// It is not right, or was used before.
+    Wrong,
+    /// Too many attempts.
+    TooMany {
+        /// Seconds until the next one.
+        wait: u64,
+    },
+}
+
+impl CodeRefused {
+    /// It in a sentence, for the page of an app's code or of a `recovery`
+    /// code.
+    #[must_use]
+    pub fn text(self, recovery: bool, i18n: &I18n, lang: Lang) -> String {
+        match self {
+            CodeRefused::Wrong if recovery => i18n.t(lang, "second.wrong_recovery").to_string(),
+            CodeRefused::Wrong => i18n.t(lang, "second.wrong").to_string(),
+            CodeRefused::TooMany { wait } => Refused::TooMany { wait }.text(i18n, lang),
+        }
+    }
+}
+
+/// Why a code brought no credential.
+#[derive(Debug, thiserror::Error)]
+pub enum CodeError {
+    /// The server did not take it: it is asked for again.
+    #[error("the server did not take the code")]
+    Refused(CodeRefused),
+    /// The sign-in is over: the name and the password are asked for again.
+    #[error("the sign-in is over")]
+    Over,
+    /// The server could not be asked, or cannot sign anybody in now.
+    #[error(transparent)]
+    Client(#[from] ClientError),
 }
 
 /// Why a name and a password brought no credential.
@@ -242,6 +355,9 @@ pub enum PasswordError {
     /// The server did not take them: they are asked for again.
     #[error("the server did not take the name and the password")]
     Refused(Refused),
+    /// They are right, and a code is asked too: [`with_code`] sends it.
+    #[error("the server asks for a code of the authenticator app")]
+    AsksCode(AsksCode),
     /// No user of the server has a password any more.
     #[error("no user of this server has a password")]
     NotOffered,
@@ -268,6 +384,7 @@ pub async fn with_password(
 ) -> Result<Credential, PasswordError> {
     let client = Client::new(config.clone().with_timeout(PASSWORD_TIMEOUT))?;
     let answer = client.sign_in_with_password(&ask).await;
+    let name = ask.name.clone();
     drop(ask);
     let refusal = match answer? {
         PasswordAnswer::SignedIn(credential) => {
@@ -275,24 +392,65 @@ pub async fn with_password(
         }
         PasswordAnswer::Refused(refusal) => refusal,
     };
-    let message = refusal.error_description;
-    Err(match refusal.error {
-        PasswordRefusal::WrongPassword => PasswordError::Refused(Refused::Wrong),
-        PasswordRefusal::TooManyAttempts => PasswordError::Refused(Refused::TooMany {
+    Err(match (refusal.error, refusal.ticket.as_deref()) {
+        (PasswordRefusal::SecondFactor, Some(ticket)) => {
+            PasswordError::AsksCode(AsksCode::new(name, ticket, now_unix()))
+        }
+        (PasswordRefusal::WrongPassword, _) => PasswordError::Refused(Refused::Wrong),
+        (PasswordRefusal::TooManyAttempts, _) => PasswordError::Refused(Refused::TooMany {
             wait: refusal.retry_after.unwrap_or(60),
         }),
-        PasswordRefusal::NotOffered => PasswordError::NotOffered,
+        (PasswordRefusal::NotOffered, _) => PasswordError::NotOffered,
+        _ => unanswered("/api/v1/session/password", refusal).into(),
+    })
+}
+
+/// Signs in with the `code` typed for the sign-in `asks`, as
+/// [`with_password`] does where no code is asked.
+///
+/// # Errors
+///
+/// [`CodeError`]; none of them says what was typed.
+pub async fn with_code(
+    config: &ClientConfig,
+    asks: &AsksCode,
+    code: TypedCode,
+) -> Result<Credential, CodeError> {
+    let client = Client::new(config.clone().with_timeout(PASSWORD_TIMEOUT))?;
+    let ask = CodeSignIn {
+        ticket: asks.ticket.clone(),
+        code: code.0,
+    };
+    let refusal = match client.sign_in_with_code(&ask).await? {
+        PasswordAnswer::SignedIn(credential) => {
+            return Ok(Credential::new(credential.access_token));
+        }
+        PasswordAnswer::Refused(refusal) => refusal,
+    };
+    Err(match refusal.error {
+        PasswordRefusal::WrongCode => CodeError::Refused(CodeRefused::Wrong),
+        PasswordRefusal::TooManyAttempts => CodeError::Refused(CodeRefused::TooMany {
+            wait: refusal.retry_after.unwrap_or(60),
+        }),
+        PasswordRefusal::SignInOver => CodeError::Over,
+        _ => unanswered("/api/v1/session/code", refusal).into(),
+    })
+}
+
+/// A refusal that says nothing of what was typed: the server cannot sign
+/// anybody in now, or says something this program does not know.
+fn unanswered(path: &str, refusal: PasswordRefusalBody) -> ClientError {
+    let message = refusal.error_description;
+    match refusal.error {
         PasswordRefusal::Unavailable => ClientError::Status {
             status: 503,
             message,
-        }
-        .into(),
-        PasswordRefusal::Unknown => ClientError::Decode {
-            path: "/api/v1/session/password".to_string(),
+        },
+        _ => ClientError::Decode {
+            path: path.to_string(),
             message,
-        }
-        .into(),
-    })
+        },
+    }
 }
 
 /// How this device stands with the server after a request of the open shell

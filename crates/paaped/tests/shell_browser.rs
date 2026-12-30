@@ -86,6 +86,11 @@ impl Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)), None)
     }
 
+    /// The lab with the machines of the day the figures are drawn with.
+    fn on_a_day(day: &str) -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
+    }
+
     /// A server with nothing on it but the pages of signing in, in one of
     /// the lab's states.
     fn at_the_door(state: &str) -> Lab {
@@ -439,8 +444,20 @@ impl Browser {
         }
     }
 
+    /// Goes to `url`, and returns once the page that was there is gone: what
+    /// is asked next is answered by the new one, not by the one before it.
     fn open(&mut self, url: &str) {
+        self.eval_unless_it_left("window.wasHere = true");
         self.call("Page.navigate", serde_json::json!({"url": url}));
+        // What is a file, or a place on the same page, leaves the page there.
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            let new = self.eval_unless_it_left("!!document.documentElement && !window.wasHere");
+            if new == Some(serde_json::Value::Bool(true)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// The value of a script run on the page.
@@ -474,6 +491,7 @@ impl Browser {
     }
 
     /// Waits until `condition`, a script, is true on the page.
+    #[track_caller]
     fn wait_for(&mut self, what: &str, condition: &str) {
         let started = Instant::now();
         loop {
@@ -482,12 +500,24 @@ impl Browser {
             if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "the page never showed {what} ({condition})"
-            );
+            if started.elapsed() >= PATIENCE {
+                let there = self.eval_unless_it_left(
+                    "location.href + ' | ' + document.readyState + ' | ' \
+                     + (document.querySelector('h1')?.textContent || 'no title') + ' | windows: ' \
+                     + [...document.querySelectorAll('#wins>*')].map(w => w.innerText.slice(0, 80)).join(' / ') \
+                     + ' | focus: ' + (document.activeElement?.outerHTML || '').slice(0, 160)",
+                );
+                panic!("the page never showed {what} ({condition}): {there:?}");
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Leaves for a page of no server: one whose server goes first would ask
+    /// it in vain.
+    fn leave(&mut self) {
+        self.open("about:blank");
+        self.wait_for("a blank page", "location.href === 'about:blank'");
     }
 
     /// Clicks the element `selector` finds, as a person would.
@@ -548,6 +578,30 @@ impl Browser {
                 "Input.dispatchTouchEvent",
                 serde_json::json!({ "type": kind, "touchPoints": points }),
             );
+        }
+    }
+
+    /// Slides a finger from one point to another, and lifts it unless it
+    /// `stays` there.
+    fn slide(&mut self, from: (f64, f64), to: (f64, f64), stays: bool) {
+        let touch = |browser: &mut Browser, kind: &str, points: serde_json::Value| {
+            browser.call(
+                "Input.dispatchTouchEvent",
+                serde_json::json!({ "type": kind, "touchPoints": points }),
+            );
+        };
+        touch(
+            self,
+            "touchStart",
+            serde_json::json!([{ "x": from.0, "y": from.1 }]),
+        );
+        for step in 1..=4 {
+            let along = |a: f64, b: f64| a + (b - a) * f64::from(step) / 4.0;
+            let (x, y) = (along(from.0, to.0), along(from.1, to.1));
+            touch(self, "touchMove", serde_json::json!([{ "x": x, "y": y }]));
+        }
+        if !stays {
+            touch(self, "touchEnd", serde_json::json!([]));
         }
     }
 
@@ -761,8 +815,11 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     assert_eq!(named, true, "{size}: the first Tab stop has no name");
 
-    // A group: one icon, its apps in a balloon.
-    browser.click("a group", "#pages [data-group]");
+    // A group: one icon, its apps in a panel; one of one app opens the app.
+    browser.click(
+        "a group",
+        "#pages [data-group='infra'][aria-haspopup='dialog']",
+    );
     browser.wait_for(
         "the group's apps",
         "document.querySelector('#layers .pop .gi')",
@@ -912,26 +969,29 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     shot(browser, "10-topology");
     browser.nothing_went_wrong(&format!("{size}: the topology"));
 
-    // All apps, by function and A to Z.
+    // All apps, in the order of the alphabet.
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
     shot(browser, "11-all-apps");
-    browser.click("A to Z", "#layers .lpm [data-view='az']");
-    browser.wait_for(
-        "All apps from A to Z",
-        "document.querySelector('#layers .fgs[data-view=\"az\"]:not([hidden]) .gi')",
+    let sorted = browser.eval(
+        "(names => names.length > 1 && names.every((name, i) => !i || names[i - 1].localeCompare(name, document.documentElement.lang) <= 0))\
+         ([...document.querySelectorAll('#layers .lpw .gi[data-key]')].map(app => app.dataset.name))",
     );
+    assert_eq!(sorted, true, "{size}: all apps are not in order");
     browser.nothing_went_wrong(&format!("{size}: All apps"));
 
     // Health, then notifications: each a layer of the bar.
     browser.open(&format!("{base}/shell"));
     home(browser);
-    browser.click("health", "#b-health");
+    // The ring says it round the moon, and the bar anywhere else.
+    browser.eval(
+        "document.querySelector(document.querySelector('#os').hasAttribute('data-moon') ? '#ring .hit' : '#b-health').dispatchEvent(new MouseEvent('click', { bubbles: true }))",
+    );
     browser.wait_for(
-        "the health sentence",
-        "document.querySelector('#layers .hb .hl')",
+        "the state in sentences",
+        "document.querySelector('#layers .hb :is(.hl, .none)')",
     );
     shot(browser, "12-health");
     browser.nothing_went_wrong(&format!("{size}: health"));
@@ -1134,10 +1194,13 @@ fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
 /// 502: it has no words for failures yet.
 fn walk_first_failures(browser: &mut Browser, base: &str, size: &str) {
     let first = |browser: &mut Browser| {
-        browser.open(&format!("{base}/shell"));
-        home(browser);
-        // Forgotten once they came, not before.
-        browser.wait_for("the words", "window.paapeosShell.failures()");
+        // Forgotten on a page that never asks for them: the shell starts with
+        // the words it kept, and keeps them again when its own answer comes.
+        browser.open(&format!("{base}/monitoring"));
+        browser.wait_for(
+            "a page without the shell",
+            "document.readyState === 'complete' && !window.paapeosShell",
+        );
         browser.eval("localStorage.removeItem('paapeos.shell.failures')");
         browser.held = (502, "<h1>Bad Gateway</h1>");
         browser.hold(&["*/api/v1/*"]);
@@ -1402,8 +1465,7 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
     let shown = "[document.querySelector('[data-phone] code').textContent.includes('{token}'), !document.querySelector('[data-phone] button').disabled, document.querySelector('[data-phone-missing]').hidden, location.href]"
         .replace("{token}", &token);
     let page = format!("{base}/pool/phone");
-    browser.open("about:blank");
-    browser.wait_for("a blank page", "location.href === 'about:blank'");
+    browser.leave();
     browser.requests.clear();
 
     browser.open(&format!("{page}#paapeos_enrol_short"));
@@ -2028,9 +2090,9 @@ fn walk_choices(browser: &mut Browser, base: &str) {
         browser.click("the bell", "#b-bell");
         browser.wait_for(
             "a notice, and the way to the choices",
-            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .panel>div>.lnk')",
+            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .nts>div>.lnk')",
         );
-        browser.click("choosing what to be told", "#layers .panel>div>.lnk");
+        browser.click("choosing what to be told", "#layers .nts>div>.lnk");
         browser.wait_for(
             "the news and the choices",
             "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
@@ -2979,6 +3041,9 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     browser.emulate(360, 640, true, false);
     walk_marks(&mut browser, &lab.url);
     walk_places(&mut browser, &lab.url);
+    walk_results(&mut browser, &lab.url);
+    walk_figure(&mut browser, &lab.url);
+    walk_home(&mut browser, &lab.url);
 }
 
 /// Opens the bookmarks app by its own icon, among all the apps, and waits for
@@ -3185,6 +3250,1050 @@ fn walk_places(browser: &mut Browser, base: &str) {
         browser.shot(&format!("{width}-app-page"));
     }
     browser.nothing_went_wrong("the pages of an app");
+}
+
+/// What an app found, on telephones: a link, two values and an action each,
+/// a search above them, and four places in the bar beside the way back. The
+/// app itself is the example's, whose window it is; the answer is this one.
+fn walk_results(browser: &mut Browser, base: &str) {
+    let place = |screen: &str| serde_json::json!({ "kind": "app_screen", "app": "bookmarks", "screen": screen, "item": null });
+    let places: Vec<_> = ["Pesquisar", "Favoritos", "Monitores", "Ajustes"]
+        .iter()
+        .enumerate()
+        .map(|(i, title)| serde_json::json!({ "title": title, "target": place(["all", "sites", "third", "fourth"][i]), "current": i == 0 }))
+        .collect();
+    let call = |confirm: Option<&str>| serde_json::json!({ "action": "call", "id": "bookmarks.add", "params": {}, "confirm": confirm });
+    let rows: Vec<_> = (1..=3)
+        .map(|n| {
+            serde_json::json!([
+                { "type": "link", "text": format!("Monitor de 27 polegadas com suporte ajustável, modelo {n}"), "url": "https://example.org/item" },
+                { "type": "text", "text": "R$ 1.299,90" },
+                { "type": "text", "text": "loja de exemplo" },
+                { "type": "command", "label": "Favoritar", "command": call(None) },
+            ])
+        })
+        .collect();
+    let screen = serde_json::json!({ "module": "apps", "title": "Pesquisar", "blocks": [
+        { "type": "places", "app": "bookmarks", "name": "Favoritos", "icon": "apps", "section": "apps", "places": places },
+        { "type": "form", "title": "O que procurar", "note": null, "submit": "Buscar", "error": null, "command": call(None),
+          "fields": [{ "name": "q", "label": "Produto", "value": "monitor", "required": true, "hint": null, "error": null, "group": null, "kind": { "type": "text" } }] },
+        { "type": "table", "title": "Resultados", "note": null, "rows": rows, "columns": [
+            { "label": "Produto", "numeric": false }, { "label": "Preço", "numeric": true },
+            { "label": "Loja", "numeric": false }, { "label": "Ação", "numeric": false } ] },
+    ] });
+    for (width, height) in [(320, 640), (360, 640), (412, 915)] {
+        browser.emulate(width, height, true, true);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval(&format!(
+            "(() => {{ const ask = window.fetch, screen = {screen}; \
+             window.fetch = (path, how) => path === '/api/v1/ui/open' ? Promise.resolve(new Response(JSON.stringify(screen))) : ask(path, how); }})()",
+        ));
+        open_window(browser, "app:bookmarks/all");
+        browser.wait_for(
+            "the results",
+            "document.querySelectorAll('.appw .linked-results tbody tr').length === 3",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{width}-app-results"));
+        let sits = browser.eval(
+            "(() => { const all = sel => [...document.querySelectorAll('.appw ' + sel)], box = e => e.getBoundingClientRect(); \
+             const within = e => box(e).left >= 0 && box(e).right <= innerWidth + 1, one = e => box(e).height; \
+             const bar = all('.pbar button'), back = box(document.querySelector('.appw .pe .bk')); \
+             return { rows: all('.linked-results tr :is(th,td), .linked-results .btn').filter(e => e.closest('tbody')).every(within), \
+               still: document.querySelector('.appw .tw').scrollWidth <= document.querySelector('.appw .tw').clientWidth + 1, \
+               action: all('.linked-results .btn').every(b => one(b) >= 44), \
+               search: Math.abs(box(all('.frm input[type=text]')[0]).bottom - box(all('.frm .btn')[0]).bottom) <= 1, \
+               bar: bar.length === 4 && bar.every(b => within(b) && b.scrollWidth <= b.clientWidth + 1 && box(b).left >= back.right), \
+               line: bar.every(b => { const r = document.createRange(); r.selectNodeContents(b); return r.getClientRects().length === 1; }), \
+               headings: all('.linked-results thead th').length === 4 }; })()",
+        );
+        assert_eq!(
+            sits,
+            serde_json::json!({ "rows": true, "still": true, "action": true, "search": true, "bar": true, "line": true, "headings": true }),
+            "at {width}"
+        );
+        assert_eq!(sticking_out(browser), "", "at {width}");
+    }
+    browser.nothing_went_wrong("what an app found");
+}
+
+/// A screen that holds a figure, its answer, a table and a main button, and
+/// its drawing with two parts that lead somewhere: no module has one yet.
+/// `facts` are those of its hero.
+fn screen_with_a_figure(facts: &serde_json::Value) -> serde_json::Value {
+    let place = serde_json::json!({ "kind": "app_screen", "app": "checks", "screen": "today", "item": null });
+    let machines: Vec<_> = (1..=10)
+        .map(|n| serde_json::json!([{ "type": "text", "text": format!("maq-{n:02}") }]))
+        .collect();
+    serde_json::json!({ "module": "infra", "title": "Monitoramento", "blocks": [
+        { "type": "places", "app": "checks", "name": "Verificações", "icon": "apps", "section": "apps",
+          "places": [{ "title": "Hoje", "target": place, "current": true }] },
+        { "type": "figure", "summary": "Fotos não responde há 3 horas e 40 minutos.",
+          "figure": { "kind": "day", "now": 1, "spans": [] } },
+        { "type": "hero", "eyebrow": "Sem resposta desde 18:36. As outras 21 respondem.",
+          "headline": "Fotos não responde", "health": "down", "facts": facts },
+        { "type": "table", "title": "Máquinas", "note": null,
+          "columns": [{ "label": "Máquina", "numeric": false }], "rows": machines },
+        { "type": "main" },
+        { "type": "form", "title": "", "note": null, "fields": [], "submit": "Verificar agora", "error": null,
+          "command": { "action": "call", "id": "checks", "params": {}, "confirm": "Verificar agora?" } },
+    ] })
+}
+
+const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="{&quot;kind&quot;:&quot;topology&quot;}" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
+
+/// Opens that screen in the window of a module, the server answering all else.
+fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(&format!(
+        "(() => {{ const ask = window.fetch, screen = {}, drawing = {}; \
+         window.fetch = (path, how) => path === '/api/v1/ui/infra' ? Promise.resolve(new Response(JSON.stringify(screen))) \
+         : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
+        screen_with_a_figure(facts),
+        serde_json::json!(DRAWING),
+    ));
+    open_window(browser, "module:infra");
+    browser.wait_for(
+        "the figure in its place",
+        "document.querySelector('#wins .fr .fig>svg')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// The home in the approved theme (ADR 88): the ring round the moon, the
+/// group that opens in the place of the groups, the state in sentences and
+/// the search, by the keyboard; then the way back and the small telephones.
+fn walk_home(browser: &mut Browser, base: &str) {
+    let fresh = |browser: &mut Browser| {
+        // Looked at once the page before it is gone.
+        browser.eval("window.before = true");
+        browser.open(&format!("{base}/shell"));
+        browser.wait_for("another page", "!window.before && window.paapeosShell");
+        home(browser);
+        browser.wait_for("the home at rest", AT_REST);
+    };
+    let holds = |browser: &mut Browser, what: &str, condition: &str| {
+        assert_eq!(
+            browser.eval(&format!("!!({condition})")),
+            true,
+            "{what}: {condition}"
+        );
+    };
+    browser.emulate(1440, 900, false, true);
+    fresh(browser);
+    browser.eval(
+        "localStorage.setItem('paapeos.shell.single', '1'); localStorage.removeItem('paapeos.shell.hint'); \
+         window.paapeosShell.savePrefs(prefs => { prefs.theme = 'cyberpunk'; })",
+    );
+    fresh(browser);
+    browser.shot("home-1440");
+    holds(
+        browser,
+        "the ring is the home's one indicator",
+        "document.querySelector('#ring').getClientRects().length && !document.querySelector('#b-health').offsetParent",
+    );
+    // The ring's middle is the moon's: the picture covers the screen.
+    let round_the_moon = "(r => { const s = Math.max(innerWidth / 1672, innerHeight / 941); \
+         return Math.abs(r.left + r.width / 2 - (innerWidth / 2 + 386 * s)) < 2 && Math.abs(r.top + r.height / 2 - (innerHeight / 2 - 229.5 * s)) < 2; })\
+         (document.querySelector('#ring .hit').getBoundingClientRect())";
+    holds(browser, "the ring goes round the moon", round_the_moon);
+
+    // From the bell on: the ring, the search, the pages, the groups.
+    browser.eval("document.querySelector('#b-bell').focus()");
+    let stop = "(a => a.id || (a.matches('.finder') ? 'search' : a.closest('#dots') ? 'page' : a.dataset.group ? 'group' : a.className))(document.activeElement)";
+    let mut stops = Vec::new();
+    for _ in 0..12 {
+        browser.key("Tab", 9, 0);
+        let stop = browser.eval(stop);
+        let stop = stop.as_str().expect("a stop").to_string();
+        if stops.last() != Some(&stop) {
+            stops.push(stop);
+        }
+        if stops.last().is_some_and(|stop| stop == "group") {
+            break;
+        }
+    }
+    assert_eq!(stops, ["ring", "search", "page", "group"]);
+
+    // Enter on the ring: up to three sentences, each to its screen.
+    browser.eval("document.querySelector('#ring').focus()");
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "the state in sentences",
+        "document.querySelector('#layers .hb .hl')",
+    );
+    holds(
+        browser,
+        "three sentences, and how many more",
+        "(rows => rows.filter(r => r.offsetParent).length === Math.min(3, rows.length) && rows.every(r => r.querySelector('svg') && r.dataset.open))([...document.querySelectorAll('#layers .hb .hl')])",
+    );
+    browser.key("Escape", 27, 0);
+    holds(
+        browser,
+        "Escape goes back to the ring",
+        "!document.querySelector('#layers > *') && document.activeElement.id === 'ring'",
+    );
+
+    // A group opens in the place of the groups, and Escape closes it.
+    let group = "[...document.querySelectorAll('#pages [data-group]')].find(g => document.getElementById('group-' + g.dataset.group).content.querySelectorAll('.gi').length > 1 && g.getBoundingClientRect().right < innerWidth / 2)";
+    browser.eval(&format!("window.tile = {group}; window.tile.focus()"));
+    browser.enter();
+    browser.wait_for("the group", "document.querySelector('#layers .pop .gi')");
+    browser.wait_for("the group at rest", AT_REST);
+    browser.shot("home-1440-group");
+    holds(
+        browser,
+        "the group stands where the groups stood",
+        "((p, g) => ['left', 'top', 'width'].every(k => Math.abs(p[k] - g[k]) < 2))(document.querySelector('.pop').getBoundingClientRect(), document.querySelector('#pages').getBoundingClientRect())",
+    );
+    browser.key("Escape", 27, 0);
+    holds(
+        browser,
+        "Escape goes back to its tile",
+        "!document.querySelector('#layers > *') && document.activeElement === window.tile && !document.querySelector('#os').classList.contains('opened')",
+    );
+
+    // The search by its key: what a person calls the storage.
+    browser.key("/", 191, 0);
+    browser.wait_for("the search", "document.querySelector('#search-res')");
+    browser.type_text("disco");
+    browser.wait_for(
+        "the storage app, first",
+        "(r => r && r.getAttribute('aria-selected') === 'true')([...document.querySelectorAll('#search-res .r')][0])",
+    );
+    browser.shot("home-1440-search");
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "its window",
+        "window.paapeosShell.window.W.has('m:storage') && document.querySelector('#wins .wb .scr')",
+    );
+    holds(
+        browser,
+        "over a window the bar says the state",
+        "document.querySelector('#b-health').offsetParent",
+    );
+    browser.nothing_went_wrong("the home by the keyboard");
+
+    // A telephone: back goes from the app to its group, and to the home.
+    browser.eval("localStorage.removeItem('paapeos.shell.hint')");
+    // A tab holds 50 steps: it starts with none, as in `walk_back`. The same
+    // address opened again would keep the step the window above took.
+    browser.open("about:blank");
+    browser.call("Page.resetNavigationHistory", serde_json::json!({}));
+    browser.emulate(393, 852, true, true);
+    fresh(browser);
+    browser.shot("home-393");
+    holds(
+        browser,
+        "the first hint is whole over the dock",
+        "(h => h.offsetParent && h.getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top)(document.querySelector('#hint'))",
+    );
+    holds(
+        browser,
+        "the ring goes round the moon of the telephone",
+        "(r => { const s = innerHeight / 941 * .847; return Math.abs(r.left + r.width / 2 - innerWidth / 2) < 2 && Math.abs(r.top + r.height / 2 - 241 * s) < 2; })\
+         (document.querySelector('#ring .hit').getBoundingClientRect())",
+    );
+    let first = "document.querySelector('#layers .pop .gi[data-open^=\"module:\"], #layers .pop .gi[data-open^=\"section:\"]')";
+    for way in ["the button at the foot", "the browser"] {
+        browser.eval(
+            "window.paapeosShell.openGroup('infra', document.querySelector('#pages [data-group=\"infra\"]'))",
+        );
+        browser.wait_for("the group", first);
+        browser.eval(&format!("{first}.click()"));
+        browser.wait_for("the app", "document.querySelector('#wins .wb .scr')");
+        if way == "the browser" {
+            browser.eval("history.back()");
+        } else {
+            browser.click("back", "#wins .bk");
+        }
+        browser.wait_for(
+            &format!("the group again, by {way}"),
+            &format!("!document.querySelector('#wins > *') && {first}"),
+        );
+        browser.key("Escape", 27, 0);
+        browser.wait_for(
+            &format!("the home, by {way}"),
+            "!document.querySelector('#layers > *') && history.state === null",
+        );
+    }
+    // The notices come from the top, and go when their grip is pulled up.
+    browser.click("the bell", "#b-bell");
+    browser.wait_for(
+        "the notices",
+        "document.querySelector('#layers .nts.from-top .n')",
+    );
+    browser.wait_for("the notices at rest", AT_REST);
+    browser.shot("home-393-notices");
+    holds(
+        browser,
+        "the notices are as wide as the screen, which did not move",
+        "(r => r.left === 0 && r.top === 0 && r.right === innerWidth)(document.querySelector('.nts').getBoundingClientRect())",
+    );
+    holds(
+        browser,
+        "every notice of the last day has its line",
+        "[...document.querySelectorAll('.nts .n')].some(n => n.querySelector('.day24 i'))",
+    );
+    browser.key("Escape", 27, 0);
+
+    // A short one: four groups to a page, each 64 high, and the same groups.
+    let groups =
+        "[...document.querySelectorAll('#pages [data-group]')].map(g => g.dataset.group).join()";
+    let all = browser.eval(groups);
+    browser.emulate(360, 640, true, true);
+    fresh(browser);
+    browser.shot("home-360");
+    holds(
+        browser,
+        "four groups to a page, 64 high with 8 between",
+        "(pages => pages.length > 1 && pages.slice(0, -1).every(p => p.children.length === 4) && (([a, , b]) => a.height === 64 && b.top - a.bottom === 8)([...pages[0].children].map(g => g.getBoundingClientRect())))([...document.querySelectorAll('#pages .pg')])",
+    );
+    holds(
+        browser,
+        "the wordmark leaves",
+        "!document.querySelector('#workspace .wordmark').offsetParent",
+    );
+    assert_eq!(browser.eval(groups), all, "no group is lost");
+    browser.nothing_went_wrong("the home on a telephone");
+}
+
+/// Nothing on the page moves.
+const AT_REST: &str = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
+
+/// The frame of a screen with a figure (ADR 88), in Portuguese: on two
+/// telephones and on two computers.
+fn walk_figure(browser: &mut Browser, base: &str) {
+    let holds = |browser: &mut Browser, what: &str, condition: &str| {
+        let seen = browser.eval(&format!(
+            "[!!({condition}), JSON.stringify([...document.querySelectorAll('.fr>*,.fr>.pe>*')].map(e => {{ const r = e.getBoundingClientRect(); return [e.className, r.left, r.top, r.right, r.bottom]; }}))]"
+        ));
+        assert_eq!(seen[0], true, "{what}: {condition}\n{}", seen[1]);
+    };
+    // Where the first thing found stands.
+    let at = "(s => { const r = document.querySelector('.fr ' + s).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })";
+    let near = |a: &str, b: u32| format!("Math.abs({a} - {b}) <= 2");
+    let sheet = "document.querySelector('.fr>.tray.open')";
+    let one = serde_json::json!([{ "value": "3h40", "label": "" }]);
+
+    browser.emulate(390, 844, true, true);
+    open_figure(browser, base, &one);
+    browser.shot("390-figure");
+    holds(
+        browser,
+        "the title and the foot are at their heights",
+        &[
+            near(&format!("{at}('.cab').t"), 48),
+            near(&format!("{at}('.cab').b"), 100),
+            near(&format!("{at}('.pe .bk').t"), 764),
+            near(&format!("{at}('.pe .bk').b"), 820),
+        ]
+        .join(" && "),
+    );
+    let controls = "(c => c.length === 3 && c.every(e => { const r = e.getBoundingClientRect(); return r.height >= 56 && Math.abs(r.top - c[0].getBoundingClientRect().top) < 1 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }))([...document.querySelectorAll('.fr .pe button')])";
+    holds(browser, "three controls on one line", controls);
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
+        serde_json::json!(["Monitoramento", "3h40", "Fotos não responde", "Sem resposta desde 18:36. As outras 21 respondem.", "Fotos não responde há 3 horas e 40 minutos."])
+    );
+    holds(
+        browser,
+        "the ids of the drawing are the window's own",
+        "(c => c && document.querySelector(`.fr clipPath[id=\"${c[1]}\"]`) && c[1] !== 'k1')(/#(.+)\\)/.exec(document.querySelector('.fr .desenho path').getAttribute('clip-path')))",
+    );
+
+    // The list is one step behind, and goes back to its button.
+    let more = "document.querySelector('.fr .lst')";
+    for way in ["Escape", "back", "touch", "pull"] {
+        browser.eval(&format!("{more}.click()"));
+        browser.wait_for("the list", sheet);
+        browser.wait_for("the list at rest", AT_REST);
+        assert_eq!(
+            browser.eval(&format!(
+                "[{more}.getAttribute('aria-label'), {sheet}.getAttribute('role'), {sheet}.getAttribute('aria-modal'), document.getElementById({sheet}.getAttribute('aria-labelledby')).textContent, \
+                 {sheet}.contains(document.activeElement), document.querySelector('.fr .pe').inert, [...{sheet}.querySelectorAll('.rw')].filter(r => !r.hidden).length]"
+            )),
+            serde_json::json!(["10 máquinas, abrir a lista", "dialog", "true", "Monitoramento", true, true, 8])
+        );
+        match way {
+            "Escape" => {
+                browser.shot("390-figure-list");
+                browser.key("Escape", 27, 0);
+            }
+            "back" => drop(browser.eval("history.back()")),
+            "touch" => browser.tap(200.0, 80.0),
+            _ => {
+                let grip = browser.eval(&format!("{sheet}.getBoundingClientRect().top"));
+                let grip = grip.as_f64().expect("a height") + 12.0;
+                for (kind, y) in [
+                    ("touchStart", 0.0),
+                    ("touchMove", 40.0),
+                    ("touchMove", 80.0),
+                ] {
+                    browser.call(
+                        "Input.dispatchTouchEvent",
+                        serde_json::json!({ "type": kind, "touchPoints": [{ "x": 195.0, "y": grip + y }] }),
+                    );
+                }
+                browser.call(
+                    "Input.dispatchTouchEvent",
+                    serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+                );
+            }
+        }
+        browser.wait_for(
+            &format!("the list closed by {way}, and the focus on its button"),
+            &format!("!{sheet} && document.activeElement === {more}"),
+        );
+        // A step of the history that was given back has gone.
+        browser.wait_for("its step gone", "history.state?.shell === 1");
+    }
+
+    // A part that leads to a place opens it in the same window, and back leads
+    // to the part.
+    browser.eval("document.querySelector('.fr .alvos [role]').focus()");
+    browser.enter();
+    browser.wait_for(
+        "the place in the same window",
+        "document.querySelectorAll('#wins>*').length === 1 && !document.querySelector('.fw') && document.querySelector('#wins table')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the figure again, and the focus on its part",
+        "document.activeElement.getAttribute('aria-label') === 'fotos'",
+    );
+
+    // One stop of Tab; the arrows go from part to part, and Enter follows one.
+    assert_eq!(
+        browser.eval("[...document.querySelectorAll('.fr .alvos [role]')].map(p => p.getAttribute('tabindex'))"),
+        serde_json::json!(["0", "-1"])
+    );
+    browser.eval("document.querySelector('.fr .alvos [role]').focus()");
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(
+        browser.eval("[document.activeElement.getAttribute('aria-label'), document.activeElement.getAttribute('tabindex')]"),
+        serde_json::json!(["painel", "0"])
+    );
+    browser.enter();
+    browser.wait_for(
+        "the place the part leads to, with the way back at the foot",
+        "document.querySelector('.mapp:not(.fw) .svc') && document.querySelector('.mapp>.pe .bk').getBoundingClientRect().top > 700",
+    );
+
+    // A narrow telephone: the action in short, and nothing cut.
+    browser.emulate(360, 640, true, true);
+    open_figure(browser, base, &one);
+    browser.shot("360-figure");
+    holds(browser, "three controls on one line", controls);
+    holds(
+        browser,
+        "the action in short, by its whole name to who hears it",
+        "(b => b.querySelector('.brief').offsetWidth > 40 && b.querySelector('.brief').textContent === 'Verificar' && b.querySelector('.full').offsetWidth <= 1 && b.querySelector('.full').textContent === 'Verificar agora')(document.querySelector('.fr .mainb'))",
+    );
+    holds(
+        browser,
+        "nothing is cut",
+        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
+    );
+
+    // A computer: the list is open at the right, the action under the answer.
+    // Its answer is a pair, placed as the drawing of the network has it.
+    browser.emulate(1440, 900, false, true);
+    let pair = serde_json::json!([
+        { "value": "57 MB/s", "label": "recebidos" },
+        { "value": "6,4 MB/s", "label": "enviados" },
+    ]);
+    open_figure(browser, base, &pair);
+    browser.shot("1440-figure");
+    holds(
+        browser,
+        "the wordmark at the left opens the menu, and the dock holds the way to every app alone",
+        "((shown, brand) => shown.length === 1 && shown[0].dataset.sys === 'launcher' && getComputedStyle(brand, '::after').content === '\"paapeOS\"' \
+         && brand.getBoundingClientRect().left + parseFloat(getComputedStyle(brand).paddingLeft) === 24 && !document.querySelector('#appname').offsetParent)\
+         ([...document.querySelectorAll('#dock>*')].filter(e => e.offsetParent), document.querySelector('#b-brand'))",
+    );
+    let about = |a: &str, b: u32| format!("Math.abs({a} - {b}) < 1");
+    holds(
+        browser,
+        "a unit 6 from its value, the second value 32 from it, a label of 26 and the sentence 12 under it",
+        &[
+            about(&format!("({at}('.par2 small').l - {at}('.par2 span').r)"), 6),
+            about(&format!("({at}('.par2>div+div .val').l - {at}('.par2 small').r)"), 32),
+            about(&format!("({at}('.par2 .nt').b - {at}('.par2 .nt').t)"), 26),
+            about(&format!("({at}('.resp .s').t - {at}('.par2 .nt').b)"), 12),
+            format!("{at}('.par2 small').t < {at}('.par2 span').b"),
+        ]
+        .join(" && "),
+    );
+    holds(
+        browser,
+        "the list open at the right",
+        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1344 && !document.querySelector('.fr .lst').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
+    );
+    holds(
+        browser,
+        "the action under the answer",
+        &format!("{at}('.mainb').l === {at}('.resp').l && {at}('.mainb').t >= {at}('.resp').b && {at}('.mainb').t < {at}('.resp').b + 48"),
+    );
+    browser.click("every row", ".fr .tray .all");
+    holds(
+        browser,
+        "ten rows",
+        "(all => all.length === 10 && all.every(r => !r.hidden))([...document.querySelectorAll('.fr .tray .rw')]) && !document.querySelector('.fr .tray .all')",
+    );
+
+    // Narrower: the list is a button, and opens as a panel at the right.
+    browser.emulate(1100, 800, false, true);
+    open_figure(
+        browser,
+        base,
+        &serde_json::json!([{ "value": "94", "label": "%" }]),
+    );
+    browser.shot("1100-figure");
+    holds(
+        browser,
+        "the unit is 4 from its value",
+        &about(&format!("({at}('.val small').l - {at}('.val span').r)"), 4),
+    );
+    holds(
+        browser,
+        "the list is a button",
+        &format!("{more}.offsetWidth === 56 && getComputedStyle(document.querySelector('.fr .tray')).visibility === 'hidden'"),
+    );
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the panel at rest", AT_REST);
+    holds(
+        browser,
+        "a panel at the right",
+        &format!("{sheet}.offsetWidth === 420 && {sheet}.getBoundingClientRect().right === 1076"),
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        &format!("!{sheet} && document.activeElement === {more}"),
+    );
+    browser.click("the way back", ".fr .cab .bk");
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    browser.nothing_went_wrong("a screen with a figure");
+}
+
+/// Opens the screen of `support/moving_figure.js` by its own icon, as a person does,
+/// and gives the script that finds what the focus goes back to.
+fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'static str {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(include_str!("support/moving_figure.js"));
+    let (tile, app) = if phone {
+        browser.eval("document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]').click()");
+        (
+            "document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]')",
+            "#layers [data-open='module:infra']",
+        )
+    } else {
+        (
+            "document.querySelector('#pages [data-open=\"module:infra\"]')",
+            "#pages [data-open='module:infra']",
+        )
+    };
+    browser.click("the app's icon", app);
+    shows(browser, "Máquinas");
+    tile
+}
+
+/// Waits for the screen called `title`, with its figure, to be at rest.
+#[track_caller]
+fn shows(browser: &mut Browser, title: &str) {
+    browser.wait_for(
+        title,
+        &format!("document.querySelector('#wins .fr .cab')?.textContent === '{title}' && document.querySelector('#wins .fr .fig>svg') && !motion.running && document.getAnimations().every(a => a.playState !== 'running' || a.animationName === 'flui' || a.effect.getComputedTiming().iterations === Infinity)"),
+    );
+}
+
+/// What moves, and when (ADR 88): a figure from one reading to the next, a
+/// screen from what was touched and back to it, and what a finger does.
+#[test]
+fn a_figure_moves_to_its_next_reading_and_a_screen_opens_from_what_was_touched() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let focused = "document.activeElement.getAttribute('aria-label')";
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    let tile = open_moving_figure(browser, &lab.url, false);
+
+    // The same elements: the number moves in the drawing that was there, and
+    // the answer waits for it.
+    browser.eval("document.querySelector('.fr .fig>svg').kept = true; motion.read(120)");
+    let seen = browser.eval("motion.after([200, 700])");
+    let (half, end) = (&seen[0], &seen[1]);
+    let r = half[0].as_f64().expect("a radius");
+    assert!(
+        40.0 < r && r < 120.0,
+        "nothing moved, or all at once: {seen}"
+    );
+    assert_eq!((&half[1], &half[2]), (&"120".into(), &"40%".into()));
+    assert_eq!(
+        *end,
+        serde_json::json!([120, "120", "120%", "M195 98A140 140 0 1 1 120 378"])
+    );
+    let flows = "document.querySelector('.fr .fig').classList.contains('flow')";
+    assert_eq!(
+        browser.eval(&format!(
+            "[document.querySelector('.fr .fig>svg').kept, {flows}]"
+        )),
+        serde_json::json!([true, true])
+    );
+    browser.eval("new Promise(done => setTimeout(done, motion.asked + 6000 - performance.now()))");
+    assert_eq!(browser.eval(flows), false, "what flows stops");
+
+    // One element more: another drawing, at its last state from the first frame.
+    browser.eval("motion.more = true; motion.read(60)");
+    assert_eq!(browser.eval("motion.after([0])")[0][0], 60);
+    assert_eq!(
+        browser.eval("document.querySelector('.fr .fig>svg').kept === undefined"),
+        true
+    );
+
+    // A part, the next one of its kind, and back to it; then the home.
+    browser.eval("document.querySelectorAll('.fr .alvos [role]')[1].focus()");
+    browser.enter();
+    shows(browser, "beta");
+    browser.key("PageDown", 34, 0);
+    shows(browser, "gama");
+    browser.key("Escape", 27, 0);
+    shows(browser, "Máquinas");
+    assert_eq!(browser.eval(focused), "gama");
+    // The state of something changed meanwhile, and the home was drawn anew
+    // under the window: its way back still leads to the icon.
+    browser.eval("paapeosShell.redraw().then(() => true)");
+    browser.key("Escape", 27, 0);
+    let left = "!document.querySelector('#wins>*') && !motion.running";
+    browser.wait_for("the home", left);
+    assert_eq!(
+        browser.eval(&format!(
+            "document.activeElement === {tile} || document.activeElement.outerHTML.slice(0, 160)"
+        )),
+        true
+    );
+    assert_eq!(
+        browser.eval("motion.passes"),
+        serde_json::json!([
+            ["", "fig"],
+            ["entra", "fig"],
+            ["troca", "none"],
+            ["sai", "fig"],
+            ["", "ic"]
+        ])
+    );
+
+    // A finger: the list goes with it and closes past 70 px; sideways is the
+    // next thing; from the left edge is back.
+    browser.emulate(390, 844, true, true);
+    let group = open_moving_figure(browser, &lab.url, true);
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    let sheet = "document.querySelector('.fr>.tray.open')";
+    let top = format!("{sheet}.getBoundingClientRect().top");
+    let grip = browser.eval(&top).as_f64().expect("a height");
+    browser.slide((195.0, grip + 12.0), (195.0, grip + 52.0), true);
+    browser.wait_for(
+        "the list under the finger",
+        &format!("{top} === {}", grip + 40.0),
+    );
+    browser.call(
+        "Input.dispatchTouchEvent",
+        serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+    );
+    browser.wait_for("the list back in its place", &format!("{top} === {grip}"));
+    browser.slide((195.0, grip + 12.0), (195.0, grip + 92.0), false);
+    browser.wait_for("the list closed", &format!("!{sheet}"));
+    browser.eval("document.querySelector('.fr .alvos [role]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    shows(browser, "alfa");
+    browser.slide((300.0, 250.0), (200.0, 255.0), false);
+    shows(browser, "beta");
+    browser.slide((100.0, 250.0), (200.0, 255.0), false);
+    shows(browser, "alfa");
+    browser.slide((10.0, 300.0), (90.0, 305.0), false);
+    shows(browser, "Máquinas");
+    assert_eq!(browser.eval(focused), "alfa");
+    // Another window takes the place of this one, and its step of the history.
+    browser
+        .eval("paapeosShell.open('services', null, document.querySelector('.fr .alvos [role]'))");
+    browser.wait_for("the other window", "document.querySelector('#wins .svc')");
+    browser.eval("history.back()");
+    browser.wait_for("the home", &format!("{left} && history.state === null"));
+    assert_eq!(
+        browser.eval(&format!("document.activeElement === {group}")),
+        true
+    );
+    // The bar pulled down is the notices, the wallpaper the search.
+    browser.slide((195.0, 20.0), (195.0, 65.0), false);
+    browser.wait_for("the notices", "document.querySelector('#layers .nl')");
+    browser.key("Escape", 27, 0);
+    browser.slide((195.0, 200.0), (195.0, 280.0), false);
+    browser.wait_for("the search", "document.querySelector('#layers input')");
+
+    // Less motion: every change is its last state.
+    browser.call(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({ "features": [{ "name": "prefers-reduced-motion", "value": "reduce" }] }),
+    );
+    open_moving_figure(browser, &lab.url, true);
+    browser.eval("motion.read(120)");
+    assert_eq!(
+        browser.eval("motion.after([0])")[0],
+        serde_json::json!([120, "120", "120%", "M195 98A140 140 0 1 1 120 378"])
+    );
+    assert_eq!(
+        browser.eval(&format!("[{flows}, motion.passes.length]")),
+        serde_json::json!([false, 0])
+    );
+    browser.nothing_went_wrong("what moves");
+}
+
+/// The window of the machines, with their figure in its place.
+fn open_machines(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:infra");
+    browser.wait_for(
+        "the machines",
+        "document.querySelectorAll('#wins .fr .alvos [role=button]').length === 5",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// Waits for the screen of the machine `name`, its drawing with it: `parts`
+/// controls stand over it.
+#[track_caller]
+fn one_machine(browser: &mut Browser, name: &str, parts: usize) {
+    browser.wait_for(
+        &format!("{name} with its {parts} parts"),
+        &format!(
+            "document.querySelector('#wins .fr .cab .h')?.textContent === '{name}' && document.querySelectorAll('#wins .fr .fig>svg .alvos [role=button]').length === {parts}"
+        ),
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// The machines against their limits, one of them and what fills it, and the
+/// rows of both (ADR 88), in Portuguese, on a telephone and on a computer.
+fn walk_machines(browser: &mut Browser, base: &str) {
+    let answer =
+        "[...document.querySelectorAll('.fr .val,.fr .s,.fr .resp .nt')].map(e => e.textContent)";
+    let focus = "document.activeElement.dataset.open || document.activeElement.className";
+    let sheet = "document.querySelector('.fr>.tray[data-tray=one].open')";
+
+    browser.emulate(390, 844, true, true);
+    open_machines(browser, base);
+    browser.shot("390-machines");
+    assert_eq!(
+        browser.eval(answer),
+        serde_json::json!(["94%", "gama: memória acima do limite", "O limite é 85%."])
+    );
+
+    // The list: each a drawn row, that leads where its sector does.
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    browser.shot("390-machines-list");
+    assert_eq!(
+        browser.eval(
+            "(rows => rows.map(r => [r.querySelector('b').textContent, r.querySelector('em').textContent, r.querySelectorAll('.bar').length, r.querySelectorAll('.ov').length, r.querySelectorAll('.hg').length]))([...document.querySelectorAll('.fr .tray .rw')].slice(0, 5))"
+        ),
+        serde_json::json!([
+            ["alfa", "61%", 3, 0, 0],
+            ["beta", "71%", 3, 0, 0],
+            ["delta", "71%", 3, 0, 0],
+            ["eco", "58%", 3, 0, 0],
+            ["gama", "94%", 3, 1, 1]
+        ])
+    );
+    let hatched = browser.eval(
+        "(o => { const w = o.parentNode.getBoundingClientRect(), r = o.getBoundingClientRect(); return [Math.round((r.left - w.left) / w.width * 100), Math.round((r.right - w.left) / w.width * 100)]; })(document.querySelector('.fr .rw .ov'))",
+    );
+    assert_eq!(hatched, serde_json::json!([85, 94]), "past the limit");
+    // From a row to its machine, and back to the row, the list still open.
+    browser.click("the row of delta", ".fr .rw[data-open='machine:delta']");
+    one_machine(browser, "delta", 0);
+    browser.eval("history.back()");
+    browser.wait_for(
+        "the list again, and the focus on its row",
+        "document.querySelector('.fr>.tray.open') && document.activeElement.dataset.open === 'machine:delta'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        "!document.querySelector('.fr>.tray.open')",
+    );
+
+    // Tab reaches the figure once, the arrows pass round it, Enter opens one.
+    browser.eval("document.querySelector('.fr .cab .h').focus()");
+    let mut stops = 0;
+    for _ in 0..6 {
+        browser.key("Tab", 9, 0);
+        if browser.eval("!!document.activeElement.closest('.alvos')") == true {
+            stops += 1;
+        }
+    }
+    assert_eq!(stops, 1, "the figure is one stop");
+    browser.eval("document.querySelector('.fr .alvos [tabindex=\"0\"]').focus()");
+    let mut passed = Vec::new();
+    for _ in 0..5 {
+        browser.key("ArrowRight", 39, 0);
+        passed.push(browser.eval(focus));
+    }
+    assert_eq!(
+        passed,
+        [
+            "machine:beta",
+            "machine:delta",
+            "machine:eco",
+            "machine:gama",
+            "machine:alfa"
+        ]
+    );
+    browser.key("ArrowLeft", 37, 0);
+    assert_eq!(
+        browser.eval("document.activeElement.getAttribute('aria-label')"),
+        "gama: processador 57%, memória 94%, disco 63%, acima do limite"
+    );
+    browser.enter();
+    one_machine(browser, "gama", 8);
+    browser.shot("390-machine");
+    assert_eq!(
+        browser.eval(answer),
+        serde_json::json!([
+            "94%",
+            "Memória acima do limite",
+            "indexador usa 5,9 GB de 16 GB."
+        ])
+    );
+
+    // Another measure, by its tape: the same view, and the focus stays on it.
+    browser.eval("document.querySelector('.fr .tps [aria-checked=true]').focus()");
+    browser.key("ArrowRight", 39, 0);
+    browser.key("ArrowRight", 39, 0);
+    browser.wait_for(
+        "the disk",
+        "document.querySelector('.fr .s').textContent === 'Disco dentro do limite' && document.querySelector('.fr .tps [aria-checked=true]') === document.activeElement",
+    );
+    browser.wait_for("its figure", "!document.querySelector('.fr .alvos [role]')");
+    browser.shot("390-machine-disk");
+    browser.key("ArrowRight", 39, 0);
+    one_machine(browser, "gama", 8);
+
+    // A part opens its sheet, with what a restart costs and its button.
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"part:0\"]').focus()");
+    browser.enter();
+    browser.wait_for("the sheet of the part", sheet);
+    browser.wait_for("the sheet at rest", AT_REST);
+    browser.shot("390-restart");
+    let said = browser.eval(&format!("{sheet}.innerText"));
+    let said = said.as_str().unwrap_or_default();
+    for word in [
+        "indexador",
+        "5,9 GB de 16 GB de memória. Reiniciar deixa indexador fora do ar até voltar a responder.",
+        "Reiniciar indexador",
+    ] {
+        assert!(said.contains(word), "{word}: {said}");
+    }
+    // Its measure is a tape, as those under the answer: white, over its scale.
+    assert_eq!(
+        browser.eval(&format!(
+            "(bar => [getComputedStyle(bar.firstChild).backgroundColor === getComputedStyle(document.querySelector('.fr .tps .bar i')).backgroundColor, getComputedStyle(bar, '::after').content])({sheet}.querySelector('.pb>.bar'))"
+        )),
+        serde_json::json!([true, "\"\""]),
+        "the measure of a service"
+    );
+    // It asks as it did, and nothing is sent before the answer.
+    browser.click("the restart", ".tray[data-tray=one] .ract .btn");
+    browser.wait_for(
+        "the question",
+        "document.activeElement.matches('.tray[data-tray=one] .confirm .danger')",
+    );
+    browser.shot("390-restart-asked");
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the sheet closed, and the focus on its part",
+        "!document.querySelector('[data-tray=one]') && document.activeElement.dataset.open === 'part:0'",
+    );
+    // From the list the same sheet stands over it, and gives the focus back.
+    browser.click("the list", ".fr .lst");
+    browser.click("the second row", ".fr .tray .rw:nth-child(2)");
+    browser.wait_for("its sheet over the list", sheet);
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.fr>.tray.open').length, document.querySelector('[data-tray=list]').inert]"),
+        serde_json::json!([2, true])
+    );
+    browser.eval("history.back()");
+    browser.wait_for(
+        "the list, and the focus on the row",
+        "!document.querySelector('[data-tray=one]') && !document.querySelector('[data-tray=list]').inert && document.activeElement.matches('.rw:nth-child(2)')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        "!document.querySelector('.fr>.tray.open')",
+    );
+
+    // The next one takes its place, and back leads to it among them.
+    browser.key("PageDown", 34, 0);
+    one_machine(browser, "alfa", 0);
+    browser.shot("390-machine-alfa");
+    browser.key("PageUp", 33, 0);
+    one_machine(browser, "gama", 8);
+    // So does a finger sideways, and a part under it is not pressed.
+    for (from, to, name, parts) in [(320.0, 120.0, "alfa", 0), (120.0, 320.0, "gama", 8)] {
+        for (kind, x) in [
+            ("touchStart", from),
+            ("touchMove", f64::midpoint(from, to)),
+            ("touchMove", to),
+        ] {
+            browser.call(
+                "Input.dispatchTouchEvent",
+                serde_json::json!({ "type": kind, "touchPoints": [{ "x": x, "y": 320.0 }] }),
+            );
+        }
+        browser.call(
+            "Input.dispatchTouchEvent",
+            serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+        );
+        one_machine(browser, name, parts);
+    }
+    assert_eq!(
+        browser.eval("history.state.shell"),
+        2,
+        "one step for one machine"
+    );
+    browser.eval("document.querySelector('.fr .cab .h').focus()");
+    browser.key("PageUp", 33, 0);
+    one_machine(browser, "eco", 0);
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the machines, and the focus on eco",
+        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:eco'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    browser.nothing_went_wrong("the machines on a telephone");
+
+    // With a day kept, which takes hours to read: where each usually is, and
+    // the line of it under the bars.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "(() => { const ask = window.fetch; window.fetch = async (path, how) => { const got = await ask(path, how); if (path !== '/api/v1/ui/infra') return got; \
+         const screen = await got.json(), table = screen.blocks.find(b => b.type === 'table'); table.columns.splice(5, 0, { label: 'Memória, 24 h', numeric: false }); \
+         table.rows.forEach((row, at) => { row.forEach(c => { if (c.type === 'meter') c.usual = [c.percent * .7, Math.min(c.percent * 1.12, 96)]; }); \
+         row.splice(5, 0, { type: 'trend', label: 'Memória, 24 h', points: Array.from({ length: 96 }, (_, i) => i < 4 ? null : .5 + .2 * Math.sin(i / 9 + at)) }); }); \
+         return new Response(JSON.stringify(screen)); }; })()",
+    );
+    open_window(browser, "module:infra");
+    browser.wait_for("the machines", "document.querySelector('#wins .fr .alvos')");
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    browser.shot("390-machines-day");
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.fr .rw .us').length, document.querySelectorAll('.fr .rw .trend').length, document.querySelector('.fr .leg').textContent]"),
+        serde_json::json!([15, 5, "Processador · Memória · Disco · Memória, 24 h"])
+    );
+
+    // A narrow telephone: the tapes and the answer fit.
+    browser.emulate(360, 640, true, true);
+    open_machines(browser, base);
+    browser.shot("360-machines");
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:gama\"]').focus()");
+    browser.enter();
+    one_machine(browser, "gama", 8);
+    browser.shot("360-machine");
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight, [...document.querySelectorAll('.fr .tps button')].every(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth)]"),
+        serde_json::json!([true, true]),
+        "nothing is cut"
+    );
+
+    // A computer: the machines with their list, then one beside the others.
+    browser.emulate(1440, 900, false, true);
+    open_machines(browser, base);
+    browser.shot("1440-machines");
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:gama\"]').focus()");
+    browser.enter();
+    one_machine(browser, "gama", 13);
+    browser.shot("1440-machine");
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr .fig>svg').getAttribute('viewBox'), document.querySelector('.fr .alvos [tabindex=\"0\"]').dataset.open, document.querySelector('.fr .lst').offsetParent !== null]"),
+        serde_json::json!(["0 0 824 680", "machine:gama", true])
+    );
+    // Another of them takes its place, and the way back is still one step.
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:beta\"]').focus()");
+    browser.enter();
+    one_machine(browser, "beta", 5);
+    browser.click("the way back", ".fr .cab .bk");
+    browser.wait_for(
+        "the machines, and the focus on beta",
+        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:beta'",
+    );
+    browser.nothing_went_wrong("the machines on a computer");
+
+    // Without a script: the same drawing, still, and a link a measure.
+    browser.emulate(390, 844, true, true);
+    browser.open(&format!("{base}/infra/machines/gama"));
+    browser.wait_for(
+        "the page of a machine",
+        "document.readyState === 'complete' && document.querySelector('.figure-box svg') && document.querySelectorAll('.measures a').length === 3",
+    );
+    assert_eq!(sticking_out(browser), "");
+    browser.shot("390-machine-page");
+    browser.click("the disk", ".measures a:last-child");
+    browser.wait_for(
+        "the disk of it",
+        "document.querySelector('.answer h2')?.textContent === 'Disco dentro do limite'",
+    );
+    browser.nothing_went_wrong("the page of a machine");
+}
+
+#[test]
+fn the_machines_are_drawn_against_their_limits() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let mut browser = Browser::start(&chromium);
+    for day in ["busy", "calm", "stopped"] {
+        let lab = Lab::on_a_day(day);
+        sign_in(&mut browser, &lab.url, &lab.token);
+        browser.speak("pt");
+        if day == "busy" {
+            walk_machines(&mut browser, &lab.url);
+            browser.leave();
+            continue;
+        }
+        browser.emulate(390, 844, true, true);
+        open_machines(&mut browser, &lab.url);
+        browser.shot(&format!("390-machines-{day}"));
+        let marks = "[document.querySelectorAll('.fr .desenho [fill=\"#ffc24b\"]').length, document.querySelectorAll('.fr .desenho [stroke=\"#ff6b78\"]').length, document.querySelector('.fr .s').textContent]";
+        let said = if day == "calm" {
+            serde_json::json!([0, 0, "Dentro do limite"])
+        } else {
+            serde_json::json!([3, 1, "delta não responde"])
+        };
+        assert_eq!(browser.eval(marks), said, "{day}");
+        let one = if day == "calm" { "gama" } else { "delta" };
+        browser.eval(&format!(
+            "document.querySelector('.fr .alvos [data-open=\"machine:{one}\"]').focus()"
+        ));
+        browser.enter();
+        one_machine(&mut browser, one, if day == "calm" { 8 } else { 0 });
+        browser.shot(&format!("390-machine-{day}"));
+        browser.nothing_went_wrong(day);
+        browser.leave();
+    }
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the
@@ -3406,6 +4515,15 @@ fn no_page_is_wider_than_a_phone() {
         look(&mut browser, format!("an invitation at {width}"));
         browser.open(&format!("{base}/sessions"));
         browser.wait_for("the navigation", "document.querySelector('a.nav-link')");
+        // Its switch stands in the column of the text, and the two ways out
+        // of this device are two buttons apart.
+        let stands = browser.eval(
+            "(() => { const left = q => Math.round(document.querySelector(q).getBoundingClientRect().left); \
+               const out = [...document.querySelectorAll(\"td.act form[action='/logout'] button\")].map(b => b.getBoundingClientRect()); \
+               return [left('#main .switch') - left('#main > .lead'), \
+                 out.length < 2 || out[1].top >= out[0].bottom + 8 || out[1].left >= out[0].right + 4].join(); })()",
+        );
+        assert_eq!(stands, "0,true", "the Devices page at {width}");
         let pages = browser.eval(
             "[...new Set([...document.querySelectorAll('a.nav-link')] \
              .map(a => a.getAttribute('href')).filter(h => h.startsWith('/') && h !== '/shell'))]",
@@ -3855,6 +4973,12 @@ fn as_an_android_phone(browser: &mut Browser, more: &[(&str, &str)]) {
         "Emulation.setUserAgentOverride",
         serde_json::json!({"userAgent": ANDROID, "acceptLanguage": "pt"}),
     );
+    // What is said here is the page's. The service worker is not the page:
+    // once it is there it asks for the next one as the computer it runs on.
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": "delete Navigator.prototype.serviceWorker"}),
+    );
 }
 
 /// Waits for the page called `title`, which is no wider than the phone and
@@ -3978,6 +5102,26 @@ fn an_android_phone_installs_the_application_before_signing_in() {
     browser.held = (204, "");
     browser.hold(&["https://github.com/*"]);
     browser.open(&format!("{}/login?with=device", lab.url));
+    browser.wait_for(
+        "the offer in the page's own letters",
+        "document.querySelector('a.offer b') && document.readyState === 'complete' \
+         && document.fonts.status === 'loaded' \
+         && getComputedStyle(document.querySelector('a.offer b')).display === 'block'",
+    );
+    for width in [360, 390] {
+        browser.emulate(width, 740, true, false);
+        assert_eq!(
+            browser.eval("document.querySelector('a.offer b').getBoundingClientRect().height"),
+            20,
+            "the application's name on one line at {width}"
+        );
+    }
+    browser.emulate(360, 740, true, false);
+    // A phone raises its keyboard over the page: no field takes the cursor.
+    assert_eq!(
+        browser.eval("document.activeElement === document.body"),
+        true
+    );
     browser.click("the application", "a.offer[href^='/get']");
     let title = "Instalar o aplicativo";
     arrives(&mut browser, title, ".acts .button.primary");
@@ -4140,8 +5284,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
             "Emulation.setUserAgentOverride",
             serde_json::json!({"userAgent": agent}),
         );
-        browser.open("about:blank");
-        browser.wait_for("a blank page", "location.href === 'about:blank'");
+        browser.leave();
         browser.open(&format!("{base}/device/enrol#{ticket}"));
         browser.wait_for("the usual button", READY);
         assert_eq!(browser.eval(OFFERED), offered, "{agent} at {base}");
@@ -4410,6 +5553,14 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
     // The computer comes first: it is then the only device.
     for (width, height, phone) in [(1280, 800, false), (360, 740, true)] {
         home.emulate(width, height, phone, false);
+        if !phone {
+            // A computer has its keyboard out: the cursor waits in the field.
+            home.open(&format!("{}/login?with=token", lab.url));
+            home.wait_for(
+                "the cursor in the first field",
+                "document.activeElement === document.querySelector('#token')",
+            );
+        }
         sign_in(&mut home, &lab.url, &lab.token);
         home.wait_for(
             "its script",
@@ -4443,14 +5594,32 @@ fn stands_on_its_measures(home: &mut Browser) {
           r('.finder').height, r('.group-entry').height, r('#dock').height, \
           mark.height === 0 || mark.top >= innerHeight * .847 * 290 / 941 - 1, \
           getComputedStyle(document.querySelector('.finder')).fontFamily.startsWith('Archivo')]); })()";
-    for (width, height, group) in [(390, 844, 64), (360, 640, 52), (360, 740, 64)] {
+    for (width, height, group) in [(390, 844, 64), (360, 640, 64), (360, 740, 64)] {
         home.emulate(width, height, true, false);
         home.wait_for("the phone's home", "document.querySelector('#os.mobile')");
         let wanted = format!("[24,24,24,24,24,24,56,{group},72,true,true]");
         assert_eq!(home.eval(measured), wanted.as_str(), "{width} by {height}");
+        // No name of a group is cut inside a word, a long one among them; and
+        // the line above the dock, when it stands there, is read whole.
+        assert_eq!(
+            home.eval("document.querySelectorAll('.group-entry.long').length > 0"),
+            true,
+            "a group with a long word in its name"
+        );
+        assert_eq!(home.eval(CUT_SHORT), "", "{width} by {height}");
         home.shot(&format!("{width}x{height}-home"));
     }
 }
+
+/// The names of groups that take more lines than they have words, and the
+/// sentence of the home's line when it does not fit.
+const CUT_SHORT: &str = "(() => { \
+    const lines = e => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)); \
+    const names = [...document.querySelectorAll('.group-name .nm')] \
+      .filter(e => lines(e) > e.textContent.trim().split(/\\s+/).length); \
+    const said = [...document.querySelectorAll('#notice:not([hidden]) small')] \
+      .filter(e => e.scrollWidth > e.clientWidth); \
+    return names.concat(said).map(e => e.textContent).join(' | '); })()";
 
 /// The panel over the home: nothing of it is outside the screen, at this
 /// height and, on a phone, on the shortest one.
@@ -4550,6 +5719,24 @@ fn walk_a_request(
         "a tap of the first second"
     );
     panel_in_sight(home, "request", size);
+    // Where it asks from, on its line and on one too short for it: no part
+    // stands over another, and the dot between two neither begins a line nor
+    // ends one.
+    for (width, broken) in [("", false), ("150px", true)] {
+        let lines = home.eval(&format!(
+            "(() => {{ const meta = document.querySelector('.dv-meta'); meta.style.width = '{width}'; \
+               const edge = meta.getBoundingClientRect().left; let top = null, end = 0, begun = 0, wrong = []; \
+               for (const part of meta.children) {{ const box = part.getBoundingClientRect(); \
+                 if (box.top !== top) {{ top = box.top; begun += 1; \
+                   if (Math.abs(box.left + parseFloat(getComputedStyle(part).paddingLeft) - edge) > 1) wrong.push(part.textContent); }} \
+                 else if (box.left < end - 1) wrong.push('over ' + part.textContent); \
+                 end = box.right; }} \
+               const cut = getComputedStyle(meta).overflow; meta.style.width = ''; \
+               return [meta.children.length > 1, begun > 1, cut, wrong.join()].join(); }})()"
+        ));
+        let wanted = format!("true,{broken},hidden,");
+        assert_eq!(lines, wanted.as_str(), "where it asks from, at '{width}'");
+    }
     if phone {
         tap_on(home, &right);
     } else {
@@ -4661,8 +5848,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     // It stays there until somebody uses it.
     let link = given(home);
     other.call("Network.clearBrowserCookies", serde_json::json!({}));
-    other.open("about:blank");
-    other.wait_for("a blank page", "location.href === 'about:blank'");
+    other.leave();
     other.open(&link);
     other.wait_for(
         "their own name",
@@ -4678,8 +5864,15 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     leaves_the_password_for_later(other);
     other.wait_for(
         "the home of who was invited",
-        "location.pathname === '/shell'",
+        "location.pathname === '/shell' && document.querySelector('#shell-data') && document.querySelector('#menu')",
     );
+    // The search and the menu lead to the password they left for later.
+    let leads = other.eval(
+        "JSON.parse(document.querySelector('#shell-data').textContent).actions \
+           .filter(a => a.id === 'password').map(a => a.name).join() + ' / ' \
+         + (document.querySelector('#menu').content.querySelector('a[href=\"/password\"]')?.textContent || '')",
+    );
+    assert_eq!(leads, "Criar senha / Criar senha");
     home.wait_for(
         "the line in the place of a used invitation",
         &format!(
@@ -4693,7 +5886,17 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
     if size.0 < 721 {
         // A phone's bar has no menu: it is in "All apps", under the system's.
         home.click("All apps", "#dock [data-sys='launcher']");
-        home.click("Sign out", ".lp form[action='/logout'] button");
+        home.wait_for(
+            "the system's own",
+            "document.querySelector(\".lpw form[action='/logout'] button\")",
+        );
+        // It stands in the grid as the tiles beside it do.
+        let even = home.eval(
+            "(() => { const wide = q => document.querySelector(q).getBoundingClientRect().width; \
+               return Math.abs(wide(\".lpw form[action='/logout'] button\") - wide('.lpw a.gi')) < 1; })()",
+        );
+        assert_eq!(even, true, "Sign out is as wide as a tile");
+        home.click("Sign out", ".lpw form[action='/logout'] button");
     } else {
         home.click("the menu", "#b-brand");
         home.click("Sign out", ".menu form[action='/logout'] button");
@@ -4720,4 +5923,189 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
         "the home again",
         "location.pathname === '/shell' && window.paapeosShell && paapeosShell.addDevice",
     );
+}
+
+/// Writes in a field as a keyboard does, in the place of what is there.
+fn write_in(browser: &mut Browser, field: &str, text: &str) {
+    browser.wait_for(
+        "the field",
+        &format!("document.readyState === 'complete' && document.querySelector('{field}')"),
+    );
+    browser.eval(&format!(
+        "(() => {{ const f = document.querySelector('{field}'); f.focus(); f.select(); }})()"
+    ));
+    browser.type_text(text);
+}
+
+/// Whoever is on the page signs out and is forgotten, then types the name
+/// and the password: the page asks for a code.
+fn sign_in_until_the_code(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/sessions"));
+    browser.click("forgetting", "form[action='/logout'] button[name=forget]");
+    browser.wait_for("the sign-in page", "location.pathname === '/login'");
+    write_in(browser, "input[name=name]", "ana");
+    write_in(browser, "#password", SECOND_PASSWORD);
+    browser.click("Sign in", ".acts .button.primary");
+    browser.wait_for(
+        "the code asked",
+        "location.pathname === '/login/code' && !location.search \
+         && document.readyState === 'complete' && document.querySelector('#code')",
+    );
+    let who = browser.eval("fetch('/api/v1/whoami').then(a => a.json()).then(a => !!a.name)");
+    assert_eq!(who, false, "nobody is signed in before the code");
+    // The browser says that it gave up the application's icon, when a page is
+    // left while it is read: this one is left as fast as it can be.
+    browser
+        .problems
+        .retain(|problem| !(problem.contains("from the Manifest") && problem.contains("/login?")));
+    browser.only_this_went_wrong("who is nobody yet", "/api/v1/whoami");
+}
+
+const SECOND_PASSWORD: &str = "a long walk home";
+
+/// The two-step verification of a user (ADR 90), from beginning to end, in
+/// Portuguese, on the shortest phone, on another and on a computer: turned
+/// on, asked after the password, a recovery code, turned off.
+#[test]
+fn a_second_factor_is_turned_on_asked_for_and_turned_off() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let base = &lab.url;
+    let mut browser = Browser::start(&chromium);
+    browser.speak("pt-BR");
+    // Remembered, as every way in but the token's asks for.
+    sign_in(&mut browser, base, &lab.members[0]);
+    browser.open(&format!("{base}/password"));
+    write_in(&mut browser, "#password", SECOND_PASSWORD);
+    browser.click("Save", ".acts .button.primary");
+    browser.wait_for("the password kept", "location.pathname !== '/password'");
+    // Whoever has a password finds the page in the search and in the menu.
+    browser.open(&format!("{base}/shell"));
+    browser.wait_for(
+        "the home",
+        "document.querySelector('#shell-data') && document.querySelector('#menu')",
+    );
+    let leads = browser.eval(
+        "JSON.parse(document.querySelector('#shell-data').textContent).actions \
+           .filter(a => a.id === 'second-factor').map(a => a.name).join() + ' / ' \
+         + (document.querySelector('#menu').content.querySelector('a[href=\"/second-factor\"]')?.textContent || '')",
+    );
+    assert_eq!(
+        leads,
+        "Verificação em duas etapas / Verificação em duas etapas"
+    );
+    for (width, height, phone) in [(360, 640, true), (390, 844, true), (1440, 900, false)] {
+        browser.emulate(width, height, phone, true);
+        walk_second_factor(&mut browser, base, (width, height, phone));
+    }
+}
+
+fn walk_second_factor(browser: &mut Browser, base: &str, size: (u32, u32, bool)) {
+    let (width, height, phone) = size;
+    let looks = |browser: &mut Browser, name: &str, title: &str, pressed: &str| {
+        browser.wait_for(
+            name,
+            &format!(
+                "document.querySelector('h1')?.textContent === '{title}' \
+                 && document.readyState === 'complete' \
+                 && !document.querySelector('.panel').getAnimations().length"
+            ),
+        );
+        assert_eq!(sticking_out(browser), "", "{name} at {width}");
+        if phone {
+            in_sight(browser, name, pressed, (width, height));
+        }
+        browser.shot(&format!("{width}x{height}-second-factor-{name}"));
+    };
+    let title = "Verificação em duas etapas";
+    // From the list of devices, as from the search and the menu.
+    browser.open(&format!("{base}/sessions"));
+    browser.click("the way there", "a[href='/second-factor']");
+    looks(browser, "password", title, ".acts .button.primary");
+    write_in(browser, "#password", SECOND_PASSWORD);
+    browser.click("go on", ".acts .button.primary");
+    browser.wait_for("the key", "document.querySelector('.line.groups code')");
+    looks(browser, "key", title, ".acts .button.primary");
+    let address = "document.querySelector('a[href^=\"otpauth:\"]')";
+    let seen = |what: &str| format!("getComputedStyle({what}).display !== 'none'");
+    assert_eq!(
+        browser.eval(&format!(
+            "[{}, {}]",
+            seen(address),
+            seen("document.querySelector('.zone > .well')")
+        )),
+        serde_json::json!([phone, !phone]),
+        "the way that this device can use"
+    );
+    let key = browser.eval("document.querySelector('.line.groups code').textContent");
+    let copied = browser.eval("document.querySelector('.named-line button').dataset.send");
+    assert_eq!(key, copied);
+    let address = browser.eval(&format!("{address}.href"));
+    let app = totp_rs::Totp::from_url(address.as_str().unwrap()).expect("an authenticator's");
+    let code = |later: u64| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        app.generate(now.unwrap().as_secs() + later).to_string()
+    };
+    browser.nothing_went_wrong("turning it on");
+    // The sixth digit sends it.
+    write_in(browser, "#code", &code(0));
+    looks(
+        browser,
+        "recovery-codes",
+        "Códigos de recuperação",
+        ".acts > .button.primary",
+    );
+    let recovery = browser.eval("document.querySelector('.line.recovery code').textContent");
+    let recovery: Vec<String> = recovery
+        .as_str()
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(recovery.len(), 10, "{recovery:?}");
+    assert_eq!(
+        browser
+            .eval("[...document.querySelectorAll('.halves button')].map(b => b.innerText.trim())"),
+        serde_json::json!(["Copiar", "Baixar"])
+    );
+    browser.nothing_went_wrong("the recovery codes");
+    browser.click("Done", ".acts > .button.primary");
+    browser.wait_for("home", "location.pathname !== '/second-factor'");
+
+    sign_in_until_the_code(browser, base);
+    looks(browser, "code", title, ".acts .button.primary");
+    write_in(browser, "#code", "BCDF-GHJK");
+    browser.click("Sign in", ".acts .button.primary");
+    browser.wait_for("what is wrong", "document.querySelector('.problem')");
+    looks(browser, "code-wrong", title, ".acts .button.primary");
+    browser.only_this_went_wrong("a wrong code", "/login/code");
+    // The one before was used: this is the next.
+    write_in(browser, "#code", &code(30));
+    browser.wait_for("signed in", "!location.pathname.startsWith('/login')");
+    browser.nothing_went_wrong("signing in with a code");
+
+    sign_in_until_the_code(browser, base);
+    browser.click("the recovery codes", ".acts a.button");
+    browser.wait_for("their page", "location.search === '?with=recovery'");
+    looks(browser, "recovery", title, ".acts .button.primary");
+    write_in(browser, "#code", &recovery[0].to_lowercase());
+    browser.click("Sign in", ".acts .button.primary");
+    browser.wait_for("signed in", "!location.pathname.startsWith('/login')");
+
+    browser.open(&format!("{base}/second-factor"));
+    looks(browser, "on", title, ".acts .button");
+    let said = browser.eval("document.querySelector('.zone').innerText");
+    let said = said.as_str().unwrap_or_default().to_owned();
+    assert!(
+        said.contains("Códigos de recuperação restantes: 9."),
+        "{said}"
+    );
+    write_in(browser, "#password", SECOND_PASSWORD);
+    write_in(browser, "#code", &recovery[1]);
+    browser.click("Turn off", "button[form='second-factor-form']");
+    browser.wait_for("the devices", "location.pathname === '/sessions'");
+    browser.nothing_went_wrong("turning it off");
 }

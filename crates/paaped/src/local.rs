@@ -14,7 +14,8 @@ use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_store::StateSettings;
 use paapeos_web::auth::{CommandLine, Installation, ServerCommand};
 use paapeos_web::local::{
-    AnswerBody, ApproveBody, Asks, PasswordBody, Standing, User, PREFIX, SCHEME,
+    AnswerBody, ApproveBody, Asks, PasswordBody, SecondFactorOff, SecondFactorOffBody, Standing,
+    User, PREFIX, SCHEME,
 };
 use paapeos_web::ServerSettings;
 use std::fmt::Write as _;
@@ -399,6 +400,18 @@ impl Server {
             .map(|_| ())
     }
 
+    /// Whether it was on.
+    async fn second_factor_off(&self, user: &str) -> Result<bool, Failure> {
+        let url = format!("{}{PREFIX}second-factor", self.base);
+        let body = SecondFactorOffBody {
+            user: user.to_string(),
+        };
+        self.call::<SecondFactorOff>(self.client.post(url).json(&body))
+            .await?
+            .map(|off| off.was_on)
+            .ok_or_else(|| Failure::Other("no answer".into()))
+    }
+
     async fn approve(&self, id: &str, user: Option<&str>) -> Result<(), Failure> {
         let url = format!("{}{PREFIX}approve", self.base);
         let body = ApproveBody {
@@ -495,6 +508,37 @@ pub(crate) async fn password(
     let text = match server.password(user, password).await {
         Ok(()) => {
             println!("{}", say.with("cli.password.set", &name));
+            return Ok(End::Approved as i32);
+        }
+        Err(Failure::NoServer | Failure::WrongKey) => {
+            say.with("cli.approve.no_server", &[("address", &server.base)])
+        }
+        Err(Failure::Gone | Failure::Mismatch) => say.with("cli.password.no_user", &name),
+        Err(Failure::Other(why)) => why,
+    };
+    eprintln!("{text}");
+    Ok(End::Refused as i32)
+}
+
+/// `paaped second-factor --user NAME --off` (ADR 90); returns the exit code.
+/// The user that it is off for already is no failure.
+pub(crate) async fn second_factor_off(
+    state: &StateSettings,
+    server: &ServerSettings,
+    user: &str,
+) -> anyhow::Result<i32> {
+    let (say, server) = connect(state, server)?;
+    let Some(server) = server else {
+        return Ok(End::Refused as i32);
+    };
+    let name = [("name", user)];
+    let text = match server.second_factor_off(user).await {
+        Ok(was_on) => {
+            let said = match was_on {
+                true => "cli.second.off",
+                false => "cli.second.none",
+            };
+            println!("{}", say.with(said, &name));
             return Ok(End::Approved as i32);
         }
         Err(Failure::NoServer | Failure::WrongKey) => {

@@ -142,6 +142,7 @@ async fn the_shell_is_off_by_default() {
         ("GET", "/api/v1/shell/prefs"),
         ("GET", "/api/v1/shell/themes"),
         ("GET", "/shell/theme.css"),
+        ("GET", "/shell/figure?module=infra"),
     ] {
         let answer = call(&lab, method, path, &[("authorization", &auth)], "").await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
@@ -1338,5 +1339,345 @@ async fn what_can_go_wrong_is_told_to_anyone_in_their_language_as_the_core_has_i
         assert_eq!(table["clients"]["web"], "W");
         assert_eq!(table["reports"], true);
         assert_eq!(table["version"], "test");
+    }
+}
+
+#[tokio::test]
+async fn figure_route_asks_who_reads() {
+    let lab = shell_lab(true, false);
+    let asked = |token: Option<&'static str>, query: &'static str| {
+        let (lab, auth) = (lab.clone(), token.map(bearer));
+        async move {
+            let headers: Vec<(&str, &str)> = auth
+                .as_deref()
+                .map(|auth| ("authorization", auth))
+                .into_iter()
+                .collect();
+            let path = format!("/shell/figure?{query}");
+            call(&lab, "GET", &path, &headers, "").await
+        }
+    };
+    // Nobody is sent to sign in, and a screen refuses its figure as itself.
+    let nobody = asked(None, "module=infra").await;
+    assert!(
+        nobody.status.is_redirection() || nobody.status == StatusCode::UNAUTHORIZED,
+        "{}",
+        nobody.status
+    );
+    let screen = call(
+        &lab,
+        "GET",
+        "/api/v1/ui/infra",
+        &[("authorization", &bearer(MEMBER))],
+        "",
+    )
+    .await;
+    let figure = asked(Some(MEMBER), "module=infra").await;
+    assert_eq!(figure.status, StatusCode::FORBIDDEN);
+    assert_eq!((figure.status, figure.body), (screen.status, screen.body));
+    // Without a figure, not there, or not told apart: the same words.
+    let none = asked(Some(VIEWER), "module=vault").await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+    for query in [
+        "",
+        "module=nonsense",
+        "app=nobodys&screen=secret",
+        "app=nobodys",
+        "module=vault&app=nobodys&screen=secret",
+    ] {
+        let answer = asked(Some(VIEWER), query).await;
+        assert_eq!(
+            (answer.status, &answer.body),
+            (StatusCode::NOT_FOUND, &none.body),
+            "{query}"
+        );
+    }
+    let odd = asked(Some(VIEWER), "module=vault&frame=odd").await;
+    assert_eq!(odd.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_screen_with_a_figure_is_answered_with_its_drawing() {
+    use paapeos_core::presentation::figure::Figure;
+    use paapeos_core::presentation::ui::Screen;
+    let figure = Figure::Decks {
+        decks: Vec::new(),
+        ahead: Vec::new(),
+    };
+    let screen = Screen {
+        module: Module::Infra,
+        title: "t".into(),
+        blocks: vec![figure.block("Nothing is due.")],
+    };
+    let answer = crate::shell::drawn(
+        &screen,
+        crate::shell::figures::Frame::Phone,
+        &crate::shell::figures::tests::words(),
+    );
+    assert_eq!(answer.status(), StatusCode::OK);
+    let header = |name| answer.headers()[name].to_str().unwrap();
+    assert_eq!(header(header::CONTENT_TYPE), "image/svg+xml");
+    assert_eq!(header(header::CACHE_CONTROL), "no-store");
+    assert!(header(header::CONTENT_SECURITY_POLICY).starts_with("default-src 'none'"));
+    // What it refers to is served by this server, whether or not the shell is on.
+    let lab = shell_lab(false, false);
+    let texture = call(&lab, "GET", "/assets/moon.webp", &[], "").await;
+    assert_eq!(texture.status, StatusCode::OK);
+    assert_eq!(texture.headers[header::CONTENT_TYPE], "image/webp");
+    // The type is asked for once.
+    let letters = call(&lab, "GET", "/assets/archivo.woff2", &[], "").await;
+    assert_eq!(
+        letters.headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+}
+
+#[tokio::test]
+async fn the_shell_is_told_how_a_list_is_called_and_what_is_wide() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    for (lang, list, all) in [
+        ("en", "{n} {things}, open the list", "See all {count}"),
+        ("es", "{n} {things}, abrir la lista", "Ver los {count}"),
+        ("pt", "{n} {things}, abrir a lista", "Ver todos os {count}"),
+    ] {
+        let asked = [("authorization", auth.as_str()), ("accept-language", lang)];
+        let page = call(&lab, "GET", "/shell", &asked, "").await.body;
+        let data = page.split_once("id=\"shell-data\">").unwrap().1;
+        let data: Value = serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap();
+        assert_eq!(data["texts"]["open_list"], list);
+        assert_eq!(data["texts"]["see_all"], all);
+        assert_eq!(data["wide"], serde_json::json!(crate::shell::figures::WIDE));
+        // What a narrow telephone writes is no longer than what it stands for.
+        for (whole, short) in data["short"].as_object().unwrap() {
+            assert!(short.as_str().unwrap().chars().count() <= whole.chars().count());
+        }
+    }
+}
+
+#[test]
+fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
+    // A control's corner is the least of 8 and what the theme's corners give,
+    // a panel's twice that: 8 and 16 in the approved theme.
+    let sheet = include_str!("../assets/shell/shell.css");
+    let rule = "--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));";
+    assert!(sheet.contains(rule));
+    let approved = paapeos_core::shell::theme::builtin("cyberpunk").unwrap();
+    let r = f64::from(approved.corners) / 100.0;
+    assert!(10.0 * r + 4.0 >= 8.0, "{r}");
+}
+
+/// The page of a home of 34 things, one a service, with these states, and
+/// with `dials` for the first of its apps.
+fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
+    use crate::shell::{home, page, Look};
+    use paapeos_core::shell::theme::{builtin, Base};
+    let modules = [
+        Module::Infra,
+        Module::Network,
+        Module::Storage,
+        Module::Media,
+        Module::Monitoring,
+        Module::Agents,
+    ];
+    let services: Vec<_> = states
+        .iter()
+        .enumerate()
+        .map(|(i, health)| paapeos_core::service::ServiceStatus {
+            service: paapeos_core::service::ServiceInfo {
+                id: format!("alfa-{i:02}"),
+                name: format!("alfa {i:02}"),
+                adapter: "http".into(),
+                capabilities: Vec::new(),
+                modules: vec![modules[i % modules.len()]],
+                url: None,
+                runs_on: None,
+                health_url: None,
+            },
+            health: *health,
+        })
+        .collect();
+    let sections = paapeos_core::sections::SectionCatalog::default();
+    let i18n = I18n::load().unwrap();
+    let mut home = home::build(
+        &home::Sources {
+            lang: "pt",
+            sections: &sections,
+            services: &services,
+            apps: &[],
+            installed: &[],
+            attention: None,
+            sign_ins: &[],
+            topology_name: "Topologia",
+            titles_name: None,
+            requests_name: None,
+            own_names: ("Serviços", "Ajustes", "Dispositivos", "Aprovar"),
+            caller: None,
+        },
+        &paapeos_core::shell::prefs::Arrangement::default(),
+    );
+    // Only the services are watched here.
+    for item in &mut home.items {
+        if !item.key.starts_with("svc:") {
+            item.health = None;
+        }
+    }
+    for item in home.items.iter().take(dials) {
+        let dial = format!("<path d=\"{}\"/>", "M0 0L1 1".repeat(80));
+        home.dials.insert(item.key.clone(), dial);
+    }
+    let theme = builtin("cyberpunk").unwrap();
+    let health = home::worst(states.iter().copied()).unwrap_or(states[0]);
+    page::render(&page::PageInput {
+        lang: Lang::Pt,
+        i18n: &i18n,
+        site: "alfa",
+        home: &home,
+        health: Some(health),
+        attention: &[],
+        theme: &theme,
+        moon: true,
+        look: Look::plain(Base::Dark),
+        server_follows_device: false,
+        csrf: None,
+        person: None,
+        bearer: false,
+        kept: false,
+        centre: true,
+        its_own: false,
+        lab: true,
+        server_settings: false,
+        pool: false,
+        outbox: false,
+        devices: None,
+        password: None,
+        prefs: json!({}),
+        services: &services,
+        sections: &sections,
+        own_themes: Vec::new(),
+        version: "test",
+    })
+    .into_string()
+}
+
+/// Two things stopped, three that ask for attention, twenty-nine in order.
+fn a_bad_day() -> Vec<paapeos_core::model::Health> {
+    use paapeos_core::model::Health;
+    (0..34)
+        .map(|i| match i {
+            4 | 24 => Health::Down,
+            9 | 20 | 28 => Health::Degraded,
+            _ => Health::Up,
+        })
+        .collect()
+}
+
+/// The ring in `page`: its name, and how many pieces of each kind it has.
+fn ring_in(page: &str) -> (String, usize, usize, usize) {
+    let ring = page.split_once("id=\"ring\"").unwrap().1;
+    let ring = ring.split_once("</svg>").unwrap().0;
+    let name = ring.split_once("aria-label=\"").unwrap().1;
+    let pieces = |colour: &str| {
+        let of = format!("stroke=\"{colour}\"");
+        ring.split("<path ")
+            .filter(|path| path.contains(&of) && path.contains("class=\"l\""))
+            .map(|path| path.matches('M').count())
+            .sum()
+    };
+    (
+        name.split_once('"').unwrap().0.to_string(),
+        pieces("#f0f4ff"),
+        pieces("#ffc24b"),
+        ring.matches("#ff6b78").count(),
+    )
+}
+
+#[test]
+fn the_ring_says_the_state_of_everything_the_home_watches() {
+    let bad = page_of(&a_bad_day(), 0);
+    let words = "Estado do sistema: 2 parados, 3 pedem atenção, 29 em ordem";
+    assert_eq!(ring_in(&bad), (words.to_string(), 29, 3, 2));
+    // The sentences: three at once, what stopped first, then how many more.
+    let state = bad.split_once("<template id=\"health\">").unwrap().1;
+    let state = state.split_once("</template>").unwrap().0;
+    assert_eq!(state.matches("class=\"hl\"").count(), 5);
+    assert_eq!(state.matches(" hidden").count(), 2, "{state}");
+    assert!(state.contains("Mais 2 pedem atenção"), "{state}");
+    let at = |words: &str| state.find(words).unwrap();
+    assert!(at("alfa 24 parou") < at("alfa 09 pede atenção"), "{state}");
+}
+
+#[test]
+fn on_an_ordinary_day_the_home_has_no_colour_of_a_state() {
+    let calm = page_of(&[paapeos_core::model::Health::Up; 34], 6);
+    let words = "Estado do sistema: tudo em ordem";
+    assert_eq!(ring_in(&calm), (words.to_string(), 34, 0, 0));
+    for colour in ["#ffc24b", "#ff6b78"] {
+        assert!(!calm.contains(colour), "{colour}");
+    }
+    assert!(!calm.contains("class=\"bdg\""));
+    assert!(calm.contains("Tudo funcionando."));
+}
+
+#[test]
+fn a_small_dial_is_written_once_and_the_home_stays_light() {
+    let (without, with) = (page_of(&a_bad_day(), 0), page_of(&a_bad_day(), 6));
+    assert_eq!(with.matches("<symbol id=\"dl-").count(), 6);
+    assert!(with.matches("href=\"#dl-m-infra\"").count() >= 2);
+    // Six dials of 650 bytes and their places.
+    let gained = with.len() - without.len();
+    assert!(gained < 6 * 650 + 3 * 1024, "{gained}");
+    let ring = with.split_once("<svg xmlns").unwrap().1;
+    assert!(ring.split_once("</svg>").unwrap().0.len() < 4096);
+}
+
+#[tokio::test]
+async fn the_ring_is_drawn_again_by_itself() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(MEMBER);
+    let headers = [("authorization", auth.as_str()), ("accept-language", "pt")];
+    let ring = call(&lab, "GET", "/shell/figure?home=ring", &headers, "").await;
+    assert_eq!(ring.status, StatusCode::OK, "{}", ring.body);
+    assert_eq!(ring.headers[header::CONTENT_TYPE], "image/svg+xml");
+    assert!(ring.body.starts_with("<svg xmlns="));
+    // Nothing is watched: it says so, and never that all is in order.
+    assert_eq!(ring_in(&ring.body).0, "Sem leitura do estado do sistema.");
+    let other = call(&lab, "GET", "/shell/figure?home=moon", &headers, "").await;
+    assert_eq!(other.status, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn the_home_keeps_the_measures_it_was_approved_with() {
+    let sheet = include_str!("../assets/shell/shell.css").replace("\r\n", "\n");
+    for rule in [
+        // 24 at each side, 56 for the search, 64 for a group with 8 between, 72 for the dock.
+        "  left:24px;right:24px;width:auto;\n",
+        "  --group-size:64px;\n  --group-gap:8px;\n",
+        "#os.mobile .finder {padding:0 16px;gap:12px;min-height:56px}",
+        "#os.mobile #dock {left:24px;right:24px;bottom:24px;min-height:72px;",
+        // Four groups to a page on a short telephone, as high as on any other.
+        "#os.mobile .pg {grid-template-rows:repeat(2,var(--group-size))}",
+    ] {
+        assert!(sheet.contains(rule), "{rule}");
+    }
+}
+
+#[test]
+fn a_mark_and_a_hatch_have_one_amber() {
+    use paapeos_core::shell::theme::{builtin, Role};
+    let approved = builtin("cyberpunk").unwrap();
+    assert_eq!(approved.colors.get(Role::Attention).to_string(), "#ffc24b");
+}
+
+#[test]
+fn no_rule_of_the_shell_asks_the_whole_page_what_it_holds() {
+    // With `#os:has(...)` a browser styles every element of the page again at
+    // each change in a window, and a figure stops while it does. The bar and
+    // the home ask what stands beside them: `#bar:has(~#wins>.fw.on)`.
+    let sheet = include_str!("../assets/shell/shell.css");
+    for (at, _) in sheet.match_indices("#os") {
+        let rule = &sheet[at..];
+        let compound = &rule[..rule.find([' ', '>', '~', '+', '{']).unwrap_or(rule.len())];
+        assert!(!compound.contains(":has("), "{compound}");
     }
 }

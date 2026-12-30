@@ -18,6 +18,7 @@
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   }
   const mqPhone = matchMedia('(max-width: 720px)');
+  const mqShort = matchMedia('(max-width: 720px) and (max-height: 700px)');
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = () => os.classList.contains('mobile');
@@ -156,15 +157,17 @@
     if (refocus && opener && opener.isConnected) opener.focus({ preventScroll: true });
     if (gone) gone(false);
   }
-  /* `still`: it came by itself. It takes no focus and no step of the history, and lets the rest of
+  /* `carried`: it takes the step of the history that what it follows leaves. `still`: it came by itself. It takes no focus and no step of the history, and lets the rest of
      the home be used; `gone(replaced)` is told when it leaves */
   function layer(cls, content, opener, opts = {}) {
-    let reuse = false;
-    if (LY) { const { gone } = LY; reuse = LY.step; LY.el.remove(); LY = null; if (gone) gone(true); $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+    let reuse = !!opts.carried;
+    if (LY) { const { gone } = LY; reuse = reuse || LY.step; LY.el.remove(); LY = null; if (gone) gone(true); $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
     const veil = h('div', { class: 'ly' + (opts.dim ? ' dim' : '') + (opts.still ? ' still' : '') });
     const box = h('div', { class: cls, role: opts.role || 'dialog', 'aria-modal': opts.modal ? 'true' : null, 'aria-label': opts.label || null });
     box.append(content);
     veil.append(box);
+    const grab = box.querySelector('.grab');
+    if (grab) pull(grab, grab.parentElement, () => closeLayer());
     const drawn = Date.now();
     veil.addEventListener('pointerdown', e => { if (e.target === veil && !(opts.still && Date.now() - drawn < 1000)) { e.preventDefault(); closeLayer(); } });
     $('#layers').append(veil);
@@ -183,67 +186,89 @@
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
-  /* ---------- groups: one icon, a glass balloon with the apps in a grid ---------- */
-  function place(pop, from) {
-    const r = from.getBoundingClientRect(), o = os.getBoundingClientRect();
-    const w = pop.offsetWidth, hgt = pop.offsetHeight;
-    let left = r.left + r.width / 2 - w / 2 - o.left;
-    left = Math.max(10, Math.min(o.width - w - 10, left));
-    let top = from.closest('#dock') ? r.top - o.top - hgt - 14 : r.bottom - o.top + 10;
-    if (top + hgt > o.height - 10) top = Math.max(54, r.top - o.top - hgt - 10);
-    pop.style.left = left + 'px';
-    pop.style.top = Math.max(54, top) + 'px';
+  /* a layer with a title and a way out: from the foot of a telephone, or from its top; a panel on a computer */
+  function sheet(cls, title, body, from, top) {
+    const x = h('button', { class: 'lay-x', type: 'button', 'aria-label': T.close }, lineIcon('M6 6l12 12M18 6 6 18'));
+    x.addEventListener('click', () => closeLayer());
+    const all = document.createDocumentFragment();
+    all.append(h('div', { class: 'grab', 'aria-hidden': 'true' }, h('i')), h('div', { class: 'lay-h' }, h('h2', {}, title), x), body);
+    const box = layer('lay ' + cls + (top ? ' from-top' : ''), all, from, { label: title, modal: true, dim: true });
+    box.setAttribute('tabindex', '-1');
+    return box;
   }
-  function openGroup(id, from) {
+
+  /* ---------- groups: a panel in the place of the groups, that grows from its tile ---------- */
+  function openGroup(id, from, carried) {
     const tpl = document.getElementById('group-' + id);
     if (!tpl) return;
-    const content = tpl.content.cloneNode(true);
+    const content = tpl.content.cloneNode(true), apps = content.querySelectorAll('.gi');
+    if (apps.length === 1 && !(SHELL.editing && SHELL.editing())) { activate(apps[0], from); return; }
     const name = (content.querySelector('h2') || {}).textContent || '';
-    const pop = layer('pop glass', content, from, { label: name });
-    const all = pop.querySelector('.all');
-    if (all) all.addEventListener('click', () => { pop.classList.add('all'); place(pop, from); const m = pop.querySelector('.gi.more'); if (m) m.focus(); });
-    place(pop, from);
-    const first = pop.querySelector('.gi');
-    if (first) first.focus();
-  }
-
-  /* ---------- All apps: by function, or A to Z ---------- */
-  function openLauncher(from) {
-    const content = $('#launcher').content.cloneNode(true);
-    const box = layer('lp', content, from, { label: T.all_apps, modal: true });
-    box.parentElement.classList.add('lp');
-    box.className = 'lpw';
-    const q = box.querySelector('#lp-q');
-    const views = box.querySelectorAll('.fgs');
-    box.querySelectorAll('.lpm button').forEach(b => b.addEventListener('click', () => {
-      box.querySelectorAll('.lpm button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-      views.forEach(v => { v.hidden = v.dataset.view !== b.dataset.view; });
-      filter();
-    }));
-    const filter = () => {
-      const words = norm(q.value).split(' ').filter(Boolean);
-      box.querySelectorAll('.gi').forEach(g => { g.hidden = !words.every(w => norm(g.dataset.name + ' ' + g.dataset.words).includes(w)); });
-      box.querySelectorAll('.fg').forEach(f => { f.hidden = !f.querySelector('.gi:not([hidden])'); });
+    const pop = layer('pop', content, from, { label: name, carried, gone: () => { os.classList.remove('opened'); pages.style.minHeight = ''; } });
+    LY.group = id;
+    os.classList.add('opened');
+    /* the home makes room for a group that needs more than the place of the groups has */
+    LY.seat = () => {
+      pages.style.minHeight = '';
+      const o = os.getBoundingClientRect(), place = pages.getBoundingClientRect();
+      pop.style.width = place.width + 'px'; pop.style.minHeight = place.height + 'px';
+      pop.style.maxHeight = place.height + Math.max(0, $('#workspace').getBoundingClientRect().top - o.top - 52) + 'px';
+      pages.style.minHeight = pop.offsetHeight + 'px';
+      const now = pages.getBoundingClientRect(), t = from.getBoundingClientRect();
+      pop.style.left = now.left - o.left + 'px'; pop.style.top = now.top - o.top + 'px';
+      pop.style.transformOrigin = `${t.left + t.width / 2 - now.left}px ${t.top + t.height / 2 - now.top}px`;
     };
-    q.addEventListener('input', filter);
-    box.querySelector('.grab')?.addEventListener('click', () => closeLayer());
-    if (!phone()) q.focus(); else box.querySelector('.lpm button').focus();
+    LY.seat();
+    const all = pop.querySelector('.all');
+    if (all) all.addEventListener('click', () => { pop.classList.add('all'); LY.seat(); const m = pop.querySelector('.gi.more'); if (m) m.focus(); });
+    const first = pop.querySelector('.gi');
+    if (first) first.focus(); else { pop.setAttribute('tabindex', '-1'); pop.focus(); }
+  }
+  addEventListener('resize', () => { if (LY && LY.seat) LY.seat(); });
+
+  /* ---------- All apps, in the order of the alphabet ---------- */
+  function openLauncher(from) {
+    const all = $('#launcher').content.cloneNode(true), grid = all.querySelector('.grid');
+    grid.prepend(...[...grid.querySelectorAll('.gi[data-key]')].sort((a, b) => a.dataset.name.localeCompare(b.dataset.name, DATA.lang)));
+    const box = sheet('lpw', T.all_apps, all, from);
+    (box.querySelector('.gi') || box).focus({ preventScroll: true });
   }
 
-  /* ---------- search: apps, groups and actions, grouped by kind, the best already chosen ---------- */
+  /* ---------- search: apps, machines, pools, groups and actions, by kind, the best already chosen ---------- */
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
   const RECENT = 'paapeos.shell.recent';
   const recents = () => { try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch (e) { return []; } };
   const remember = key => { try { localStorage.setItem(RECENT, JSON.stringify([key, ...recents().filter(k => k !== key)].slice(0, 3))); } catch (e) { } };
+  /* the limits a machine and a pool are measured against */
+  const LIMITS = { cpu: 90, memory: 85, disk: 90, pool: 85 };
+  let machines = [], pools = [];
+  const ready = section => (section && section.state === 'ready' && section.data) || [];
+  const used = (size, free) => (size > 0 && free != null ? (1 - free / size) * 100 : null);
   function index() {
-    const out = [], seen = new Set();
-    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi').forEach(a => {
+    const out = [], seen = new Set(), where = {};
+    $$('template[id^="group-"]').forEach(t => t.content.querySelectorAll('.gi').forEach(a => { where[a.dataset.key] = t.content.querySelector('h2').textContent; }));
+    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
       if (seen.has(a.dataset.key)) return; seen.add(a.dataset.key);
-      out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a });
+      const group = where[a.dataset.key];
+      out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a, where: group === a.dataset.name ? null : group });
     }));
+    const app = key => out.find(e => e.key === key);
+    const infra = app('m:infra'), storage = app('m:storage');
+    if (infra) for (const m of machines) {
+      const [value, limit] = [[m.cpu_percent, LIMITS.cpu], [m.memory_percent, LIMITS.memory], [used(m.root_size_bytes, m.root_avail_bytes), LIMITS.disk]]
+        .filter(one => m.up && one[0] != null).sort((a, b) => b[0] / b[1] - a[0] / a[1])[0] || [];
+      out.push({ kind: 'machine', key: 'machine:' + m.name, name: m.name, words: T.kind_machine, el: infra.el, where: infra.name, value, limit });
+    }
+    if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
     $$('#pages [data-group]').forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
     DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
     return out;
+  }
+  /* a value against its limit: what passes it is hatched */
+  function gauge(value, limit) {
+    const part = (cls, from, to) => { const i = h('i', { class: cls }); i.style.left = from + '%'; i.style.width = Math.max(0, to - from) + '%'; return i; };
+    const v = Math.max(0, Math.min(100, value));
+    return h('span', { class: 'vb', 'aria-hidden': 'true' }, part('on', 0, Math.min(v, limit)), v > limit ? part('hatch', limit, v) : null, part('tick', limit, limit));
   }
   function score(entry, words) {
     const name = norm(entry.name), all = name + ' ' + norm(entry.words);
@@ -256,28 +281,34 @@
     const svg = name && tpl ? tpl.content.querySelector(`[data-l="${name}"] svg`) : null;
     return svg ? svg.cloneNode(true) : glyph('#b-brand svg');
   }
-    function openSearch(from) {
-    const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: T.search, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
-    const q = h('label', { class: 'q' }, glyph('#b-search svg'), input);
+  function openSearch(from) {
+    const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: $('.finder').childNodes[1].textContent, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
     const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
-    const box = layer('box glass', h('div', {}, q, res), from, { label: T.search, modal: true });
-    const entries = index();
+    const box = sheet('find', T.search, h('div', {}, h('label', { class: 'q' }, glyph('#b-search svg'), input), res), from);
+    let entries = index();
+    if (DATA.lab) api('GET', '/api/v1/storage').then(r => {
+      pools = ready(r.ok && r.body && r.body.pools);
+      if (box.isConnected && pools.length) { entries = index(); if (input.value.trim()) draw(sel); }
+    }).catch(() => null);
     let rows = [], sel = 0;
     const select = i => {
       if (!rows.length) return;
       sel = (i + rows.length) % rows.length;
       rows.forEach((r, k) => r.setAttribute('aria-selected', String(k === sel)));
       input.setAttribute('aria-activedescendant', rows[sel].id);
-      rows[sel].scrollIntoView({ block: 'nearest' });
+      /* only the list moves: the sheet may still be on its way in */
+      const one = rows[sel].getBoundingClientRect(), all = res.getBoundingClientRect();
+      if (one.top < all.top) res.scrollTop -= all.top - one.top; else if (one.bottom > all.bottom) res.scrollTop += one.bottom - all.bottom;
     };
     const row = (entry, n) => {
-      const icon = entry.el ? (entry.el.querySelector('.ic') || h('span')).cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
-      icon.classList && icon.classList.remove('rm');
-      const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon, h('span', {}, entry.name), h('span', { class: 'hint' }, entry.kind === 'action' ? '↵' : T.open));
+      const own = entry.el && entry.el.querySelector('.ic');
+      const icon = own ? own.cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
+      const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon,
+        h('span', { class: 'dn' }, h('b', {}, entry.name), entry.where ? h('small', {}, entry.where) : null), entry.value != null ? gauge(entry.value, entry.limit) : null);
       r.addEventListener('click', () => run(entry));
       return r;
     };
-    function draw() {
+    function draw(keep) {
       const words = norm(input.value).split(' ').filter(Boolean);
       res.replaceChildren(); rows = [];
       let groups;
@@ -287,7 +318,7 @@
         groups = [[T.recent, recent], [T.suggested, suggested]];
       } else {
         const found = entries.map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
-        groups = [[T.kind_app, 'app'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
+        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
         let left = 8;
         groups = groups.map(([t, l]) => { const cut = l.slice(0, left); left -= cut.length; return [t, cut]; });
       }
@@ -297,24 +328,24 @@
         list.forEach(e => { const r = row(e, rows.length); rows.push(r); res.append(r); });
       }
       if (!rows.length && words.length) {
-        const all = h('button', { class: 'lnk' }, T.all_apps);
+        const all = h('button', { class: 'lnk' }, T.see_apps);
         all.addEventListener('click', () => openLauncher(from));
-        res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim()), ' '), all);
+        res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim())), all);
       }
-      sel = 0; select(0);
+      select(Number.isInteger(keep) ? keep : 0);
     }
-    input.addEventListener('input', draw);
+    input.addEventListener('input', () => draw());
     input.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); }
       else if (e.key === 'Enter' && rows[sel]) { e.preventDefault(); rows[sel].click(); }
     });
     draw();
-    input.focus();
+    input.focus({ preventScroll: true });
     function run(entry) {
       remember(entry.key);
       closeLayer(false);
-      if (entry.kind === 'app') activate(entry.el, from);
+      if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
       else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
       else action(entry.id, from);
     }
@@ -326,6 +357,8 @@
     if (id === 'theme-dark' || id === 'theme-light') return setTheme(id === 'theme-dark' ? 'dark' : 'light');
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
     if (id === 'classic') { location.href = '/overview'; return; }
+    if (id === 'password') { location.href = '/password'; return; }
+    if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
       const form = $('#menu').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
@@ -365,9 +398,14 @@
     });
   }
   SHELL.reloadTheme = reloadTheme;
+  /* less motion was asked for, or nobody looks: every change is its last state at once */
+  SHELL.calm = () => os.dataset.motion === 'none' || mqStill.matches || document.hidden;
   function syncMotion() {
     const m = getComputedStyle(document.documentElement).getPropertyValue('--motion').trim();
     if (m) os.dataset.motion = mqStill.matches ? 'none' : m;
+    os.dataset.base = getComputedStyle(document.documentElement).getPropertyValue('--base').trim();
+    /* the ring goes round the moon of one picture; without it the state stays in the bar */
+    os.toggleAttribute('data-moon', getComputedStyle(document.documentElement).getPropertyValue('--wall').includes('night-city.png'));
   }
   mqStill.addEventListener('change', syncMotion);
   mqDark.addEventListener('change', syncMotion);
@@ -377,6 +415,8 @@
   SHELL.setTheme = setTheme;
 
   /* ---------- opening an app ---------- */
+  /* the picture of an app in what was touched: what grows into the figure of its screen */
+  const tileIn = el => el && (el.querySelector('.ic') || (el.closest('.group-entry') || el).querySelector('.ic'));
   function activate(el, from) {
     if (!el) return;
     const open = el.dataset.open || '';
@@ -388,14 +428,20 @@
     location.href = el.getAttribute('href');
   }
 
-  /* ---------- the health sentence ---------- */
+  /* ---------- the state of the system in sentences, each with the hour it began, when it was told ---------- */
   function openHealth(from) {
-    const box = layer('hb glass', $('#health').content.cloneNode(true), from, { label: T.health });
-    const r = from.getBoundingClientRect(), o = os.getBoundingClientRect();
-    box.style.right = Math.max(10, o.right - r.right) + 'px';
-    const first = box.querySelector('a,button');
-    (first || box).focus();
-    if (!first) box.setAttribute('tabindex', '-1');
+    const box = sheet('hb', T.health, h('div', {}, $('#health').content.cloneNode(true)), from);
+    const more = box.querySelector('.all');
+    if (more) more.addEventListener('click', () => { const rest = $$('.hl[hidden]', box); rest.forEach(row => { row.hidden = false; }); more.remove(); rest[0].focus(); });
+    (box.querySelector('a') || box).focus({ preventScroll: true });
+    const rows = $$('.hl[data-title]', box);
+    if (DATA.centre && rows.length) api('GET', '/api/v1/notifications?limit=50').then(r => {
+      const last = matters((r.ok && r.body && r.body.notifications) || []).filter(m => m.to == null);
+      for (const row of rows) {
+        const one = last.find(m => m.n.event.title === row.dataset.title && m.n.event.module === row.dataset.module);
+        if (one) { const time = row.querySelector('time'); time.textContent = hour(one.from); time.dateTime = new Date(one.from).toISOString(); }
+      }
+    }).catch(() => null);
   }
 
   /* ---------- system menu ---------- */
@@ -433,17 +479,37 @@
       case 'request_changed': return ((T.requests || {})[e.state] || '{title} · ' + e.state).replace('{title}', e.title);
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': case 'device_asking': return e.text || e.subject || '';
+      case 'password_changed':
+      case 'second_factor_changed': return `${e.subject}. ${e.text}`;
       default: return e.kind || '';
     }
   }
-  /* the day a notice is listed under */
-  function day(at) {
-    const d = new Date(at);
-    if (isNaN(d)) return '';
-    const today = new Date(), yesterday = new Date(Date.now() - 864e5);
-    if (d.toDateString() === today.toDateString()) return T.today;
-    if (d.toDateString() === yesterday.toDateString()) return T.yesterday;
-    return d.toLocaleDateString(DATA.lang, { day: 'numeric', month: 'long' });
+  /* the hour of a moment of the last day, else its date */
+  const DAY = 864e5;
+  const hour = at => (Date.now() - at < DAY ? fmt(new Date(at)) : new Date(at).toLocaleDateString(DATA.lang, { day: 'numeric', month: 'short' }));
+  /* how a notice leaves what it is about: well, or in a state that lasts until a later one; null when it is of a moment */
+  const leaves = e => (e.kind === 'health_changed' ? e.to : e.kind === 'attention_changed' ? (e.over ? 'up' : e.severity) : null);
+  /* the notices, newest first, as matters: each from when it began to when it was over; the notices of one matter are one */
+  function matters(all) {
+    const open = new Map(), out = [];
+    for (const n of all) {
+      const e = n.event || {}, at = Date.parse(e.at), state = leaves(e);
+      if (!state) { out.push({ n, state: needs(e) ? 'degraded' : null, from: at, to: at }); continue; }
+      const key = e.kind + ' ' + (e.key || e.subject), later = open.get(key);
+      if (later && state !== 'up') { later.from = at; continue; }
+      const one = { n, state, from: at, to: state === 'up' ? at : null };
+      open.set(key, one); out.push(one);
+    }
+    return out;
+  }
+  /* the last 24 hours, now at the right, and the stretch of a matter in them */
+  function dayLine(m) {
+    const now = Date.now(), to = m.to == null ? now : m.to;
+    if (!(now - to < DAY)) return null;
+    const x = at => Math.max(0, 100 - (now - at) / DAY * 100);
+    const span = h('i', { class: m.to == null ? 'd-' + m.state : 'd-past' });
+    span.style.left = x(m.from) + '%'; span.style.width = Math.max(0, x(to) - x(m.from)) + '%';
+    return h('span', { class: 'day24', 'aria-hidden': 'true' }, span, m.to == null ? h('u') : null);
   }
   /* an icon that opens something: on the page, or in what is folded away in it */
   const tile = open => { const q = `[data-open="${CSS.escape(open)}"]`; return $(q) || $$('template').map(t => t.content.querySelector(q)).find(Boolean); };
@@ -467,15 +533,12 @@
   }
   /* what needs somebody is marked with more than a dot */
   const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state)) || (e.kind === 'device_asking' && !e.over);
-  function notice(n, opener) {
-    const e = n.event || {};
-    const go = leads(e);
-    const mark = h('span', { class: 'mk', 'aria-hidden': 'true' });
-    if (!n.read && needs(e)) { const icon = lineIcon('M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1'); icon.setAttribute('class', 'warn'); mark.append(icon); }
-    const d = new Date(e.at);
-    const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null }, mark,
-      h('span', { class: 'tx' }, eventText(n), h('time', { datetime: e.at }, isNaN(d) ? '' : fmt(d))),
-      go ? lineIcon('m9 5 7 7-7 7') : null);
+  function notice(m, opener) {
+    const n = m.n, e = n.event || {}, go = leads(e), at = m.to == null ? m.from : m.to;
+    const said = { down: T.stopped, degraded: T.needs, up: leaves(e) ? T.solved : null }[m.state];
+    const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null },
+      h('span', { class: 'mk' }, m.state ? markIcon(m.state) : null, said ? h('span', { class: 'vh' }, said) : null),
+      h('span', { class: 'tx' }, eventText(n)), h('time', { datetime: e.at }, isNaN(at) ? '' : hour(at)), dayLine(m));
     if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) row.append(takeBack(T.undo, () => SHELL.undo(e.approval)));
     if (go) row.addEventListener('click', () => {
       /* what opens takes the panel's place in history: one back closes it */
@@ -496,7 +559,7 @@
   }
   function keptRows(all) {
     const told = new Set(all.map(n => (n.event || {}).approval));
-    const row = (title, text, act) => h('div', { class: 'n' }, h('span', { class: 'mk', 'aria-hidden': 'true' }), h('span', { class: 'tx' }, title, h('time', {}, text)), act);
+    const row = (title, text, act) => h('div', { class: 'n' }, h('span', { class: 'mk', 'aria-hidden': 'true' }), h('span', { class: 'tx' }, title, h('small', {}, text)), act);
     return [...kept().invitations.map(i => row(i.title, i.terms, takeBack(T.invite_cancel, () => SHELL.cancel(i.id)))),
       ...kept().approvals.filter(a => a.mine && !told.has(a.id)).map(a => row(T.approved, a.line, takeBack(T.undo, () => SHELL.undo(a.id))))];
   }
@@ -510,25 +573,21 @@
     const list = h('div', { class: 'nl' }, h('p', { class: 'none' }, T.loading));
     const choose = h('button', { class: 'lnk' }, T.choose_notices);
     choose.addEventListener('click', () => { closeLayer(false); action('place:notifications', from); });
-    const box = layer('panel glass', h('div', {}, h('h2', {}, $('#b-bell').getAttribute('aria-label')), list, T.its_own ? h('p', { class: 'none' }, T.its_own) : null, choose), from, { label: $('#b-bell').getAttribute('aria-label') });
-    box.setAttribute('tabindex', '-1'); box.focus();
+    const box = sheet('nts', $('#b-bell').getAttribute('aria-label'), h('div', {}, list, T.its_own ? h('p', { class: 'none' }, T.its_own) : null, choose), from, true);
+    box.focus({ preventScroll: true });
     let limit = 5;
     async function load() {
-      const r = await api('GET', '/api/v1/notifications?limit=' + (limit + 1)).catch(() => null);
+      const r = await api('GET', '/api/v1/notifications?limit=50').catch(() => null);
       list.replaceChildren();
       if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
       list.append(...keptRows(all));
       if (!all.length && !list.childElementCount) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
-      let under = null;
-      all.slice(0, limit).forEach(n => {
-        const when = day(n.event.at);
-        if (when !== under) { under = when; if (when) list.append(h('h3', { class: 'day' }, when)); }
-        list.append(notice(n, from));
-      });
-      if (all.length > limit) {
-        const more = h('button', { class: 'lnk' }, T.show_more);
-        more.addEventListener('click', () => { limit = 50; load(); });
+      const told = matters(all);
+      told.slice(0, limit).forEach(m => list.append(notice(m, from)));
+      if (told.length > limit) {
+        const more = h('button', { class: 'lnk' }, T.show_more.replace('{count}', told.length - limit));
+        more.addEventListener('click', () => { const at = limit; limit = 50; load().then(() => { const next = $$('.n', list)[at]; if (next && next.matches('button')) next.focus(); }); });
         list.append(more);
       }
     }
@@ -558,27 +617,57 @@
       if (ended) off.replaceChildren(T.signed_out + ' ', h('a', { href: '/login?next=/shell&why=ended' }, T.sign_in));
       else off.textContent = T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
       off.hidden = false;
+      os.classList.add('quiet');
       healthIcon('unknown');
       return;
     }
     lastOk = Date.now();
-    if (quiet) { quiet = false; $('#offline').hidden = true; }
+    if (quiet) { quiet = false; $('#offline').hidden = true; os.classList.remove('quiet'); }
     if (n && n.ok && n.body) { const before = unread; unread = n.body.unread || 0; bellDot(); if (unread > before && SHELL.look) SHELL.look(); }
-    if (DATA.lab && o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
+    const seen = (DATA.lab && o && o.ok && o.body) || {};
+    if (seen.health) healthIcon(seen.health);
+    machines = ready(seen.machines);
+    await current(JSON.stringify(seen.attention || []));
   }
+  /* the ring is drawn again when a state changed, and with it the tiles, the small dials and the sentences:
+     once nothing is open over them */
+  let ringed = null, drawn = null;
+  async function current(attention) {
+    if (document.hidden) return;
+    const r = await fetch('/shell/figure?home=ring', { credentials: 'same-origin' }).catch(() => null);
+    const text = r && r.ok ? await r.text() : null;
+    if (!text) return;
+    if (text !== ringed) {
+      const fresh = new DOMParser().parseFromString(text, 'image/svg+xml').querySelector('.desenho'), ring = $('#ring');
+      if (!fresh) return;
+      const before = ringed; ringed = text;
+      if (before) fresh.classList.add('fresh');
+      ring.querySelector('.desenho').replaceWith(document.adoptNode(fresh));
+      ring.setAttribute('aria-label', new DOMParser().parseFromString(text, 'image/svg+xml').documentElement.getAttribute('aria-label'));
+    }
+    const now = text + attention;
+    if (drawn == null) drawn = now;
+    if (drawn === now || LY || !SHELL.redraw || SHELL.editing()) return;
+    drawn = now;
+    await SHELL.redraw();
+  }
+  const make = (tag, attrs) => { const el = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
+  /* the mark of a state: its shape says it, its colour says it again */
+  const shapes = state => ({
+    degraded: [make('path', { class: 'hw', d: 'M12 4 2.8 19.6h18.4z' }), make('path', { class: 'hi', d: 'M12 9.8v4.4m0 2.9v.1' })],
+    down: [make('circle', { class: 'hx', cx: 12, cy: 12, r: 9.6 }), make('path', { class: 'hi', d: 'm8.6 8.6 6.8 6.8M15.4 8.6l-6.8 6.8' })],
+    unknown: [make('circle', { class: 'hn', cx: 12, cy: 12, r: 8.4 })],
+  }[state] || [make('circle', { class: 'ho', cx: 12, cy: 12, r: 8.4 }), make('path', { class: 'ho', d: 'm8.4 12.3 2.5 2.5 4.7-5' })]);
+  function markIcon(state) { const svg = make('svg', { viewBox: '0 0 24 24', class: 'hg', 'aria-hidden': 'true' }); svg.append(...shapes(state)); return svg; }
   function healthIcon(state) {
     if (os.dataset.health === state && !quiet) return;
     os.dataset.health = state;
     const b = $('#b-health');
-    const svg = b.querySelector('svg');
-    const make = (tag, attrs) => { const el = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
-    svg.replaceChildren(...({
-      degraded: [make('circle', { class: 'hw', cx: 12, cy: 12, r: 10 }), make('path', { class: 'hi', d: 'M12 6.6v6.4' }), make('circle', { class: 'hd', cx: 12, cy: 17, r: 1.6 })],
-      down: [make('circle', { class: 'hx', cx: 12, cy: 12, r: 10 }), make('path', { class: 'hi', d: 'm8.6 8.6 6.8 6.8M15.4 8.6l-6.8 6.8' })],
-      unknown: [make('circle', { class: 'hn', cx: 12, cy: 12, r: 8.4 })],
-    }[state] || [make('circle', { class: 'ho', cx: 12, cy: 12, r: 8.4 }), make('path', { class: 'ho', d: 'm8.4 12.3 2.5 2.5 4.7-5' })]));
+    b.querySelector('svg').replaceChildren(...shapes(state));
     b.setAttribute('aria-label', T.health + ': ' + (T['health_' + state] || state));
   }
+  /* a state by its shape, in a box of 24 */
+  const signOf = shapes;
   setInterval(poll, 30000);
   setTimeout(poll, 800);
   /* the event log: anything new refreshes the indicator and the bell at once */
@@ -595,7 +684,19 @@
 
   /* ---------- pages and dots ---------- */
   const pages = $('#pages');
+  /* a short telephone has room for four groups: the same ones, in the same order, on pages of four. Each
+     remembers the page the person gave it (its data-p), which is what is kept */
+  function pack() {
+    const of = $$('.pg', pages), entries = $$('.group-entry', pages);
+    if (!pages.querySelector('[data-p]')) of.forEach((pg, i) => $$('.group-entry', pg).forEach(g => { g.dataset.p = i; }));
+    const want = [];
+    entries.forEach((g, i) => { const at = mqShort.matches ? Math.floor(i / 4) : +g.dataset.p; (want[at] = want[at] || []).push(g); });
+    const full = want.filter(Boolean);
+    if (!full.length || (full.length === of.length && full.every((list, i) => list.every(g => g.parentElement === of[i])))) return;
+    pages.replaceChildren(...full.map((list, i) => { const pg = h('section', { class: 'pg', 'aria-label': T.page.replace('{n}', i + 1) }); pg.append(...list); return pg; }));
+  }
   function drawDots() {
+    pack();
     const dots = $('#dots'), n = $$('.pg', pages).length;
     dots.replaceChildren();
     if (n < 2) return;
@@ -618,6 +719,8 @@
     pages.scrollBy({ left: Math.sign(e.deltaY) * pages.clientWidth });
   }, { passive: false });
 
+  mqShort.addEventListener('change', drawDots);
+
   /* ---------- the one hint of the first run ---------- */
   const HINT = 'paapeos.shell.hint';
   try { if (!localStorage.getItem(HINT) && $('#pages [data-group]')) { const hint = $('#hint'); if (mqPhone.matches) hint.textContent = hint.dataset.phone; hint.hidden = false; } } catch (e) { }
@@ -636,20 +739,27 @@
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button || app.dataset.open === 'page') return;
       e.preventDefault(); dropHint();
       if (app.dataset.open === 'none') return;
-      const from = LY ? LY.opener : app;
-      if (app.dataset.open !== 'url' && LY) {
-        /* the app takes the layer's place in history: one back closes it */
-        SHELL.carry = LY.step && phone();
-        closeLayer(false, SHELL.carry);
-      }
-      activate(app, from || app);
-      if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
+      const go = () => {
+        const from = LY ? LY.opener : app;
+        /* what a group opened goes back to it */
+        SHELL.within = LY && LY.group;
+        if (app.dataset.open !== 'url' && LY) {
+          /* the app takes the layer's place in history: one back closes it */
+          SHELL.carry = LY.step && phone();
+          closeLayer(false, SHELL.carry);
+        }
+        activate(app, from || app);
+        SHELL.within = null;
+        if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
+      };
+      if (/^(module|app):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
       return;
     }
   });
   $('#b-search').addEventListener('click', e => openSearch(e.currentTarget));
   $('#b-brand').addEventListener('click', e => openMenu(e.currentTarget));
-  $('#b-health').addEventListener('click', e => openHealth(e.currentTarget));
+  for (const b of [$('#b-health'), $('#ring')]) b.addEventListener('click', () => openHealth(b));
+  $('#ring').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHealth($('#ring')); } });
   if ($('#b-bell')) $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
   document.addEventListener('keydown', e => {
     trap(e);
@@ -660,40 +770,52 @@
   });
   /* ---------- phone gestures: swipe up for All apps, pull the bar down for notifications,
      pull the wallpaper down for search; the system's back closes what is on top ---------- */
-  function swipe(el, handlers) {
-    let start = null;
-    el.addEventListener('touchstart', e => { const t = e.touches[0]; start = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
-    el.addEventListener('touchend', e => {
-      if (!start || !phone()) { start = null; return; }
-      const t = e.changedTouches[0], dx = t.clientX - start.x, dy = t.clientY - start.y;
-      start = null;
-      if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
+  /* one finger, from where it came down: `move` and `end` are told how far it went. Taken away by the
+     browser, it went nowhere. */
+  function finger(e, end, move) {
+    const { clientX: x, clientY: y } = e.touches[0], off = new AbortController();
+    const on = (kind, does) => e.target.addEventListener(kind, ev => { const t = ev.changedTouches[0]; does(t.clientX - x, t.clientY - y); }, { passive: true, signal: off.signal });
+    if (move) on('touchmove', move);
+    on('touchend', (dx, dy) => { off.abort(); end(dx, dy); });
+    on('touchcancel', () => { off.abort(); end(0, 0); });
+  }
+  function swipe(el, handlers, far = 60) {
+    el.addEventListener('touchstart', e => finger(e, (dx, dy) => {
+      if (!phone() || Math.abs(dy) < far || Math.abs(dy) < Math.abs(dx) * 1.4) return;
       if (dy < 0 && handlers.up) handlers.up(); else if (dy > 0 && handlers.down) handlers.down();
+    }), { passive: true });
+  }
+  /* a sheet goes with the finger on its handle, and away past 70 px: down from the foot, up from the top */
+  function pull(handle, sheet, close) {
+    handle.addEventListener('touchstart', e => {
+      const way = handle.closest('.from-top') ? -1 : 1;
+      const down = dy => `translateY(${way * Math.max(0, dy * way)}px)`;
+      finger(e, (dx, dy) => {
+        const far = dy * way > 70;
+        sheet.style.transform = '';
+        if (SHELL.calm()) { if (far) close(); return; }
+        if (dy * way <= 0) return;
+        const gone = sheet.animate([{ transform: down(dy) }, { transform: far ? `translateY(${way * 100}%)` : 'none' }], { duration: 200, easing: far ? 'ease-in' : 'ease-out', fill: far ? 'forwards' : 'none' });
+        if (far) gone.onfinish = () => { if (sheet.isConnected) close(); setTimeout(() => gone.cancel(), 250); };
+      }, (dx, dy) => { sheet.style.transform = down(dy); });
     }, { passive: true });
   }
   swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
-  swipe(pages, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
-  if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) });
-  /* a sheet goes away when pulled down by its grip */
-  $('#layers').addEventListener('touchstart', e => {
-    const grab = e.target.closest('.grab');
-    if (!grab) return;
-    const y0 = e.touches[0].clientY;
-    const end = ev => { grab.removeEventListener('touchend', end); if (ev.changedTouches[0].clientY - y0 > 60) closeLayer(); };
-    grab.addEventListener('touchend', end, { passive: true });
-  }, { passive: true });
+  /* the wallpaper, bare, under the ring round the moon or under the groups */
+  for (const ground of [$('#wall'), $('#ring'), $('#workspace')]) swipe(ground, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
+  if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) }, 40);
   /* back: each layer, window or sheet opened is one step of the browser's history */
   let depth = 0, own = 0;
   SHELL.pushStep = () => { depth++; history.pushState({ shell: depth }, ''); };
   SHELL.dropStep = (n = 1) => { n = Math.min(n, depth); if (n > 0) { depth -= n; own++; history.go(-n); } };
-  addEventListener('popstate', () => {
+  addEventListener('popstate', e => {
     if (own > 0) { own--; return; }
     if (depth > 0) depth--;
     if (LY) { closeLayer(true, true); return; }
-    if (SHELL.back) SHELL.back();
+    if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
 
-  Object.assign(SHELL, { lineIcon, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -707,7 +829,7 @@
   const { h, api, $, $$, T } = S;
   const os = $('#os');
   const W = new Map();
-  let Z = 20, cascade = 0;
+  let Z = 20, cascade = 0, made = 0;
 
   const safeHref = url => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))) ? url : null;
   const wordOf = health => ({ up: 'up', degraded: 'degraded', down: 'down' }[health] || 'unknown');
@@ -715,11 +837,16 @@
   /* ---------- blocks ---------- */
   function heading(text, level = 'h4') { return text ? h(level, { class: 'bh' }, text) : null; }
   function pill(health, label) { return h('span', { class: 'pill p-' + wordOf(health) }, h('i', { 'aria-hidden': 'true' }), label); }
-  function meter(percent, label) {
-    const bar = h('span', { class: 'bar', role: 'img', 'aria-label': label });
-    const fill = h('i');
-    if (typeof percent === 'number' && isFinite(percent)) fill.style.width = Math.max(0, Math.min(100, percent)) + '%';
-    bar.append(fill);
+  /* `limit`: a tick where it asks for attention, hatched past it; `usual`: a faint band where it usually is (ADR 88) */
+  function meter(percent, label, limit, usual) {
+    const known = Number.isFinite(percent), marked = Number.isFinite(limit) || !!usual;
+    const bar = h('span', { class: 'bar' + (marked ? ' ba' : '') + (known ? '' : ' unk'), role: 'img', 'aria-label': label });
+    const at = v => Math.max(0, Math.min(100, v));
+    const part = (cls, from, to) => { const i = h('i', { class: cls }); if (from) i.style.left = at(from) + '%'; i.style.width = at(to) - at(from) + '%'; bar.append(i); };
+    if (usual) part('us', ...usual);
+    part(null, 0, known ? Math.min(percent, limit ?? 100) : 0);
+    if (known && percent > limit) part('ov', limit, percent);
+    if (Number.isFinite(limit)) { part('lm', limit, limit); bar.lastChild.style.width = ''; }
     return bar;
   }
   function trend(points, label) {
@@ -794,7 +921,7 @@
       case 'code': return h('code', {}, c.text);
       case 'link': { const href = safeHref(c.url); return href ? h('a', { class: 'lnk', href, target: '_blank', rel: 'noopener noreferrer' }, c.text) : document.createTextNode(c.text); }
       case 'status': return pill(c.health, c.label);
-      case 'meter': return h('span', { class: 'mt' }, meter(c.percent, c.label), h('span', { class: 'vh' }, c.label));
+      case 'meter': return h('span', { class: 'mt' }, meter(c.percent, c.label, c.limit, c.usual), h('span', { class: 'vh' }, c.label));
       case 'tags': return h('span', { class: 'tags' }, (c.tags || []).map(t => h('span', { class: 'tag' }, t)));
       case 'warning': return h('span', { class: 'warnc' }, c.text);
       case 'command': return command(c.command, c.label, ctx, subject);
@@ -805,6 +932,10 @@
   }
   const cellText = c => c && (c.text || c.label) || null;
   function table(b, ctx) {
+    // A phone can stack a linked item with two values and one action.
+    const linked = S.phone() && ctx && ctx.key?.startsWith('app:') && b.rows?.length &&
+      b.rows.every(row => row.length === 4 && row[0]?.type === 'link' &&
+        row[1]?.type === 'text' && row[2]?.type === 'text' && row[3]?.type === 'command');
     const t = h('table', {});
     t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
     const body = h('tbody');
@@ -813,7 +944,7 @@
       body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
     }
     t.append(body);
-    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
   }
   /* a card's picture: only a path on this server, and gone if it does not load */
   function cardImage(path) {
@@ -899,8 +1030,8 @@
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
-      first ? meter(first.percent, `${first.label}: ${far}`) : null,
-      ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      first ? meter(first.percent, `${first.label}: ${far}`, first.limit, first.usual) : null,
+      ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
       cardPicture(c),
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
@@ -929,7 +1060,7 @@
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
-      ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
@@ -944,6 +1075,57 @@
   }
   /* ---------- the fields of a form (ADR 87) ---------- */
   /* few and short choices are buttons, one pressed at a time; more are a list */
+  /* ---------- a row that is drawn (ADR 88), in the list of a screen with a figure: its name, its mark when it is not
+     in order, its value, and under them each measure against its limit. A row leads where its thing does; what else one
+     holds is a step further, in a sheet of its own. ---------- */
+  const plainRow = c => c && !['empty', 'unknown'].includes(c.type);
+  function drawnRow(r, win) {
+    const bad = r.status && r.status.health !== 'up' && r.status;
+    const sign = bad ? svgOf('hg', '0 0 24 24') : r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]);
+    if (bad) sign.append(...S.signOf(wordOf(bad.health)));
+    const kids = [h('span', { class: 'rl' }, h('b', {}, r.name), sign, (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), ...r.drawn()];
+    const el = h(r.open || r.rest.length ? 'button' : 'div', { class: 'rw', 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
+    if (r.rest.length) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
+    if (r.open || r.rest.length) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
+    return el;
+  }
+  function tableRows(b, win) {
+    const is = (type, i) => b.rows.some(row => row[i] && row[i].type === type);
+    const measured = b.columns.map((_, i) => is('meter', i));
+    return b.rows.map(row => {
+      const [first, ...cells] = row.map((c, i) => ({ ...c, i })), name = cellText(first), at = (cells.filter(c => c.type === 'text').pop() || {}).i;
+      const status = cells.find(c => c.type === 'status'), target = first.type === 'open' && first.target;
+      const rest = cells.filter(c => plainRow(c) && c.i !== at && !['meter', 'trend', 'command'].includes(c.type) && !(c === status && c.health === 'up'));
+      const acts = cells.filter(c => c.type === 'command');
+      return drawnRow({
+        name, status, target, value: at && row[at].text, open: target && (() => openPlace(target, win)),
+        drawn: () => [...cells.filter(c => measured[c.i]).map(c => meter(c.percent, c.label || b.columns[c.i].label, c.limit, c.usual)), ...cells.filter(c => c.type === 'trend').map(c => { const line = trend(c.points, c.label); line.setAttribute('preserveAspectRatio', 'none'); return line; })],
+        rest: [rest.length && (() => h('dl', { class: 'rd' }, rest.map(c => h('div', {}, h('dt', {}, b.columns[c.i].label), h('dd', {}, cell(c, win, name)))))), first.type === 'link' && (() => h('p', {}, cell({ ...first, text: T.open }, win))), ...acts.map(c => () => h('div', { class: 'ract' }, command(c.command, c.label, win, name)))].filter(Boolean),
+      }, win);
+    });
+  }
+  function cardRows(b, win) {
+    return b.cards.map(c => {
+      const act = c.command && c.command.command, href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
+      const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
+      const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act && !link;
+      return drawnRow({
+        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, target: c.target, open: alone && goes,
+        drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
+        rest: [covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
+          link && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
+          !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
+          act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win)))].filter(Boolean),
+      }, win);
+    });
+  }
+  /* a block of the list: its things as drawn rows; what has none, as anywhere */
+  function listed(b, win) {
+    const cards = b.type === 'cards' && b.style === 'row' && (b.cards || []).length;
+    if (!cards && !(b.type === 'table' && (b.rows || []).length)) return block(b, win);
+    const names = cards ? [] : b.columns.filter((_, i) => b.rows.some(row => row[i] && ['meter', 'trend'].includes(row[i].type))).map(c => c.label);
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, names.length > 1 && h('p', { class: 'note leg', 'aria-hidden': 'true' }, names.join(' · ')), h('div', { class: 'rows' }, cards ? cardRows(b, win) : tableRows(b, win)));
+  }
   const few = options => options.length <= 8 && options.every(o => o.label.length <= 24);
   function picks(field, options, id) {
     const all = field.required || options.some(o => !o.value) ? options : [{ value: '', label: '–' }, ...options];
@@ -1136,6 +1318,7 @@
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
     submit.what = JSON.stringify(b.command);
     if (why && !wrongs) f.append(why);
+    if (foot && foot.closest('.pe')) submit.replaceChildren(...words(b.submit));
     if (foot) { f.id = 'main-' + Math.random().toString(36).slice(2); submit.setAttribute('form', f.id); submit.classList.add('mainb'); foot.append(submit); }
     else f.append(h('div', { class: 'acts' }, submit));
     /* a form somebody is filling in is never replaced by a new reading */
@@ -1236,11 +1419,12 @@
     no.focus();
     return false;
   }
+  const factsOf = facts => h('dl', { class: 'facts' }, facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value))));
   function block(b, ctx, alone) {
     switch (b && b.type) {
       case 'secret': return secret(b, ctx, alone);
       case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
-        (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
+        (b.facts || []).length ? factsOf(b.facts) : null);
       case 'table': return table(b, ctx);
       /* never a picture without its numbers in words */
       case 'chart': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
@@ -1256,6 +1440,8 @@
         return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copier) : null);
       }
       case 'form': return form(b, ctx);
+      /* in a detail, where the figure is one of its blocks */
+      case 'figure': return ctx && figure(b, ctx, ctx.going);
       case 'log': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
         h('pre', { class: 'log', tabindex: '0' }, (b.lines || []).map(l => h('span', { class: 'ln s-' + (l.stream || 'output') }, l.text + '\n'))));
       default: return null;
@@ -1268,23 +1454,24 @@
     el.querySelectorAll('[data-kind=app_screen]').forEach((row, i) => { row.place = own[i]; });
   }
   const samePlace = (a, b) => !!a && !!b && a.app === b.app && a.screen === b.screen && (a.item || null) === (b.item || null);
-  /* a screen of an app, whose first block, `frame`, says whose it is. A place
-     has the bar of the app: at the foot of a phone, on the line of its heading
-     on a computer. A detail (`over`) stands over its list and has none. */
+  /* the bar of the app that `frame`, the first block of its screen, tells: two places or more */
+  function placeBar(frame, ctx) {
+    const places = frame.places || [];
+    if (ctx && ctx.key === 'app:' + frame.app) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    return places.length < 2 ? null : h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
+      const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
+      b.addEventListener('click', () => openPlace(p.target, ctx));
+      return b;
+    }));
+  }
+  /* a screen of an app. A place has the bar of the app: at the foot of a phone,
+     on the line of its heading on a computer. A detail (`over`) stands over its
+     list and has none. */
   function appScreen(frame, sc, ctx, over) {
-    const mine = ctx && ctx.key === 'app:' + frame.app, places = frame.places || [];
-    if (mine) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    const places = placeBar(frame, ctx), bar = over ? null : places;
     const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
-    let bar = null;
-    if (!over && places.length > 1) {
-      bar = h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
-        const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
-        b.addEventListener('click', () => openPlace(p.target, ctx));
-        return b;
-      }));
-    }
     const lead = blocks[0] && blocks[0].type === 'hero';
     out.append(h('div', { class: 'ph' }, lead ? null : h('h2', { class: 'h1' }, sc.title), bar && !S.phone() ? bar : null), flow);
     let main = false, drawn = 0;
@@ -1304,8 +1491,364 @@
     if (foot.childNodes.length) out.append(foot);
     return out;
   }
-  function screen(sc, ctx, over) {
+  /* ---------- a screen with a figure (ADR 88): its answer under it, and at the foot the way back,
+     the list, which holds every other block, and the one action ---------- */
+  /* what a button says, and what a narrow telephone writes of it */
+  const words = text => [h('span', { class: 'full' }, text), h('span', { class: 'brief', 'aria-hidden': 'true' }, S.DATA.short[text] || text.split(' ')[0])];
+  const partsOf = box => [...box.querySelectorAll('.alvos [role]')];
+  const stop = (parts, one) => parts.forEach(p => p.setAttribute('tabindex', p === one ? 0 : -1));
+  /* The figure of the block `b`, drawn by the server: of the place `target`, or of `module`. `old` stands there
+     until it is here; `done` is called when nothing of it moves any more. */
+  function figure(b, ctx, target, module, old, done = () => { }) {
+    const wide = ctx && !S.phone() && !ctx.box && S.DATA.wide.includes(b.figure.kind);
+    const box = h('figure', { class: 'fig' + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
+    const { app, screen, item, machine, measure } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : { module });
+    if (item) of.set('item', item);
+    if (measure) of.set('measure', measure);
+    if (wide) of.set('frame', 'wide');
+    read('GET', '/shell/figure?' + of).then(r => {
+      const svg = r.status === 200 && new DOMParser().parseFromString(r.said, 'image/svg+xml').documentElement;
+      if (svg && svg.localName === 'svg' && !svg.querySelector('parsererror')) { draw(box, svg, ctx, done); return; }
+      if (!old) box.append(h('p', { class: 'nt' }, b.summary));
+      done(); land();
+    });
+    /* what `data-open` names, or the place in `data-target`, over this one and with a way back to the part */
+    const press = part => {
+      const { open, target: to } = part ? part.dataset : {};
+      if (!open && !to) return;
+      if (!to && within(open, ctx, part)) return;
+      const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
+      if (!to && !/^(module|app):/.test(open)) { go(); return; }
+      const at = placeOn(part);
+      S.passage(box, go, { at: () => at });
+    };
+    box.addEventListener('touchstart', e => {
+      if (ctx && e.touches[0].clientX > EDGE) S.finger(e, (dx, dy) => { if (Math.abs(dx) >= 70 && Math.abs(dx) > Math.abs(dy) * 1.4) turn(ctx, dx < 0 ? 1 : -1); });
+    }, { passive: true });
+    box.addEventListener('click', e => press(e.target.closest('.alvos [role]')));
+    box.addEventListener('keydown', e => {
+      const all = partsOf(box), i = all.indexOf(e.target), key = e.key;
+      if (i < 0) return;
+      /* left and right are the value of a slider */
+      const by = { ArrowDown: 1, ArrowUp: -1 }[key] || (e.target.getAttribute('role') !== 'slider' && { ArrowRight: 1, ArrowLeft: -1 }[key]);
+      if (by) { const next = all[(i + by + all.length) % all.length]; stop(all, next); next.focus(); }
+      else if (key === 'Enter' || key === ' ') press(e.target);
+      else return;
+      e.preventDefault();
+    });
+    return box;
+  }
+  /* What a part opens in the window `win` itself, from where back leads to it again: a place, as the JSON of its target, another
+     machine, the sheet of the row it is, or the list; false for what has a window of its own */
+  function within(to, win, part) {
+    if (win && to.startsWith('{')) { topView(win).left = to; place(win, JSON.parse(to)); return true; }
+    const [, kind, of] = /^(machine|part|list):?(.*)$/s.exec(to) || [];
+    if (!kind || !win) return false;
+    if (kind === 'machine') other(win, of);
+    else {
+      const row = kind === 'part' && topView(win).node.querySelectorAll('[data-tray=list] .rw')[of];
+      if (row && row.sheet) row.sheet(part); else stand(win, 'list');
+    }
+    return true;
+  }
+  /* ---------- one machine (ADR 88) ---------- */
+  /* from the figure of all of them it opens over it; from another machine it takes its place */
+  function other(win, machine) {
+    const at = topView(win).target;
+    return at && at.kind === 'machine' ? instead(win, { ...at, machine }) : openPlace({ kind: 'machine', machine }, win);
+  }
+  /* the same view of another thing, or of another measure: what is drawn stays until that is here */
+  async function instead(win, target) {
+    const v = topView(win), { target: was, ask } = v;
+    if (!was || trayOf(v.node) || JSON.stringify(was) === JSON.stringify(target)) return;
+    v.target = target;
+    v.ask = () => read('POST', '/api/v1/ui/open', target);
+    await reread(win);
+    if (v.lost && v.target === target) { v.target = was; v.ask = ask; S.toast(T.failed); }
+  }
+  /* the next one, or the one before it, among those of the nearest figure that has them */
+  function beside(win, by) {
+    const here = (topView(win).target || {}).machine;
+    for (const v of [...win.views].reverse()) {
+      const all = partsOf(v.node).map(p => p.dataset.open).filter(to => to && to.startsWith('machine:')).map(to => to.slice(8));
+      if (all.length < 2 || !all.includes(here)) continue;
+      const next = all[(all.indexOf(here) + by + all.length) % all.length];
+      other(win, next).then(() => S.say(topView(win).title));
+      return true;
+    }
+    return false;
+  }
+  /* the tapes of a machine: each measure against its limit, one of them chosen */
+  const SIGNS = { processor: 'M3 3h18v18H3zM9 9h6v6H9z', memory: 'M5 3v18M12 3v18M19 3v18', disk: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 12h.01', temperature: 'M12 3v11M12 14a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z' };
+  function tapes(f, win) {
+    if (!f.others || f.others.length < 2) return null;
+    const box = h('div', { class: 'tps', role: 'radiogroup', 'aria-label': T.choose_measure }, f.others.map(m => {
+      const on = m.name === f.measure, says = Number.isFinite(m.percent) ? `${m.name}, ${Math.round(m.percent)}%` : m.name;
+      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(on), tabindex: on ? 0 : -1, 'aria-label': says }, meter(m.percent, '', m.limit), h('span', {}, SIGNS[m.id] && svgOf('', '0 0 24 24', SIGNS[m.id]), m.name));
+      b.firstChild.setAttribute('aria-hidden', 'true');
+      b.addEventListener('click', () => instead(win, { ...topView(win).target, measure: m.id }));
+      return b;
+    }));
+    box.addEventListener('keydown', e => {
+      const all = [...box.children], by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      const next = all[(all.indexOf(e.target) + by + all.length) % all.length];
+      stop(all, next); next.focus(); next.click();
+    });
+    return box;
+  }
+  /* Page Down, Page Up, or a finger sideways on the figure: the next machine */
+  function passes(node, win) {
+    node.addEventListener('keydown', e => {
+      const by = { PageDown: 1, PageUp: -1 }[e.key];
+      if (by && !e.target.closest('.tray') && beside(win, by)) e.preventDefault();
+    });
+    const fig = node.querySelector('.fig');
+    fig.addEventListener('touchstart', e => {
+      const { clientX: x, clientY: y } = e.touches[0];
+      if (x < 24) return;
+      fig.addEventListener('touchend', ev => { const t = ev.changedTouches[0], far = t.clientX - x; if (Math.abs(far) > 70 && Math.abs(t.clientY - y) < Math.abs(far) / 2) beside(win, far < 0 ? 1 : -1); }, { once: true, passive: true });
+    }, { passive: true });
+    return node;
+  }
+  /* its ids are the window's, since two may show the same drawing; the focus stays on its part */
+  function draw(box, svg, win, done) {
+    const own = value => value.replace('#', `#w${win.id}-`);
+    for (const el of svg.querySelectorAll('*')) for (const { name, value } of [...el.attributes]) {
+      if (name === 'id') el.id = own('#' + value).slice(1);
+      else if (value.startsWith('url(#') || name === 'href') el.setAttribute(name, own(value));
+    }
+    const at = partsOf(box).indexOf(document.activeElement), old = !S.calm() && box.querySelector('svg');
+    if (!old || !morph(old, svg, done)) {
+      box.replaceChildren(svg);
+      if (old) svg.animate([{ opacity: .25 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
+      done();
+    }
+    const parts = partsOf(box), one = parts[at] || parts.find(p => p.hasAttribute('aria-current')) || parts.find(p => p.getAttribute('tabindex') === '0') || parts[0];
+    if (one) {
+      box.setAttribute('role', 'group'); stop(parts, one);
+      if (at >= 0) one.focus({ preventScroll: true });
+    }
+    flow(box); land();
+  }
+  /* From one drawing to the next: with the same elements in the same order the numbers of their shapes move, and
+     all else is the new one at once. False when they differ. A new movement ends the one that runs. */
+  const SHAPE = /^(d|[rxy]|[cr][xy]|[xy][12]|width|height|points|transform|((fill|stroke)-)?opacity|stroke-(width|dasharray))$/, NUM = /-?\d*\.?\d+(?:e-?\d+)?/g;
+  function morph(old, now, done) {
+    const all = svg => [svg, ...svg.querySelectorAll('*')], next = all(now), moves = [], run = {}, t0 = performance.now();
+    const pairs = all(old).map((e, i) => [e, next[i]]);
+    if (pairs.length !== next.length || pairs.some(([e, n]) => e.tagName !== n.tagName || e.childElementCount !== n.childElementCount || (n.childElementCount && e.childNodes.length !== n.childNodes.length))) return false;
+    old.run = run;
+    for (const [e, n] of pairs) {
+      for (const name of e.getAttributeNames()) if (name !== 'tabindex' && !n.hasAttribute(name)) e.removeAttribute(name);
+      for (const { name, value } of n.attributes) {
+        const was = e.getAttribute(name);
+        if (was === value || name === 'tabindex') continue;
+        if (SHAPE.test(name) && was && was.replace(NUM, '#') === value.replace(NUM, '#')) moves.push([e, name, value, value.split(NUM), was.match(NUM).map(Number), value.match(NUM).map(Number)]);
+        else e.setAttribute(name, value);
+      }
+      if (!n.childElementCount) { if (e.textContent !== n.textContent) e.textContent = n.textContent; }
+      else e.childNodes.forEach((t, i) => { if (t.nodeType === 3) t.data = n.childNodes[i].textContent; });
+    }
+    const step = now => {
+      if (old.run !== run) return;
+      const x = Math.min(1, Math.max(0, (now - t0) / 520)), z = 1 - (1 - x) ** 3;
+      /* a 0 that becomes a 1 in a path is a flag of an arc: it has nothing between */
+      for (const [e, name, value, gaps, a, b] of moves) e.setAttribute(name, x === 1 ? value : gaps.reduce((s, gap, i) => s + (name === 'd' && a[i - 1] + b[i - 1] === 1 && !(a[i - 1] * b[i - 1]) ? (z < .5 ? a : b)[i - 1] : +(a[i - 1] + (b[i - 1] - a[i - 1]) * z).toFixed(2)) + gap));
+      if (x < 1) requestAnimationFrame(step); else done();
+    };
+    if (moves.length) requestAnimationFrame(step); else done();
+    return true;
+  }
+  /* after each reading what flows in a figure runs for five seconds, and stops */
+  function flow(box) {
+    if (!box || S.calm() || !box.querySelector('.flui')) return;
+    clearTimeout(box.runs); box.classList.remove('flow'); void box.offsetWidth; box.classList.add('flow');
+    box.runs = setTimeout(() => box.classList.remove('flow'), 5100);
+  }
+
+  /* ---------- the passage (ADR 88): what was touched grows into the figure it opens, and back ---------- */
+  const WAIT = 300, EDGE = 22;
+  const figOf = v => { const box = v && v.node.isConnected && v.node.querySelector(':scope>.fig'); return box && box.querySelector('svg') ? box : null; };
+  let passing = null, land = () => { };
+  /* `go` changes the page, and may ask the server first: what is shown stays WAIT at most, and a screen that is not
+     here by then, or has no figure, opens as any window. `old` is what was touched, `fresh` finds what it becomes,
+     `at` the place in the figure, in percent, from which its part grows or into which it goes `back`. */
+  S.passage = (old, go, { fresh, at, back, fade } = {}) => {
+    if (!document.startViewTransition || S.calm()) { go(); return; }
+    const root = document.documentElement, me = passing = {}, now = () => figOf(topView(front() || { views: [] }));
+    const only = el => { $$('.vt').forEach(x => x.classList.remove('vt')); if (el && !fade) el.classList.add('vt'); };
+    only(old);
+    const v = document.startViewTransition(async () => {
+      const was = now(), opened = () => { const box = now(); return box === was ? null : box; };
+      const here = new Promise(done => { land = done; setTimeout(done, WAIT); });
+      go();
+      if (!back && !opened()) await here;
+      if (passing !== me) return;
+      const el = back ? fresh() : opened();
+      if (!el && !back) { v.skipTransition(); return; }
+      only(el);
+      if (at) { const [x, y] = at(); root.style.setProperty('--ox', x + '%'); root.style.setProperty('--oy', y + '%'); }
+      root.dataset.vt = fade ? 'troca' : !at ? '' : back ? 'sai' : 'entra';
+      if (!back) el.closest('.mapp,.win').style.animation = 'none';
+    });
+    v.ready.catch(() => { });
+    v.finished.finally(() => { if (passing === me) { only(null); delete root.dataset.vt; } });
+  };
+  /* where a part is in its figure: as its painter wrote it, else its middle */
+  function placeOn(part) {
+    const svg = part.ownerSVGElement, { width, height } = svg.viewBox.baseVal, { ox, oy } = part.dataset;
+    const box = part.closest('.fig').getBoundingClientRect(), own = part.getBoundingClientRect();
+    const at = ox ? new DOMPoint(width * ox / 100, height * oy / 100).matrixTransform(svg.getScreenCTM()) : { x: own.left + own.width / 2, y: own.top + own.height / 2 };
+    return [(at.x - box.left) / box.width * 100, (at.y - box.top) / box.height * 100];
+  }
+  /* the part of the figure of `v` that leads to `here`, a place as text */
+  const kin = v => partsOf(v.node).filter(p => p.dataset.target);
+  const leads = (part, here) => JSON.stringify(JSON.parse(part.dataset.target)) === here;
+  const partTo = (v, here) => v && here ? kin(v).find(p => leads(p, here)) : null;
+  /* up one level by `go`, the figure going back into what it was opened from */
+  function away(win, go) {
+    const v = topView(win), under = win.views[win.views.length - 2], box = !win.box && !win.broken && figOf(v);
+    if (!box) { go(); return; }
+    const part = partTo(under, v.here);
+    S.passage(box, () => { if (W.get(win.key) === win) go(); }, { back: true, at: part && (() => placeOn(part)), fresh: () => under ? figOf(under) : win.from && win.from.isConnected && S.tileIn(win.from) });
+  }
+  /* to the next thing of the same kind: the part after this one, in the figure it was opened from */
+  function turn(win, by) {
+    const v = topView(win), under = win.views[win.views.length - 2];
+    if (!v || !v.here || !under || win.box || win.broken || trayOf(v.node)) return false;
+    const { kind } = JSON.parse(v.here), all = kin(under).filter(p => JSON.parse(p.dataset.target).kind === kind), i = all.findIndex(p => leads(p, v.here));
+    if (i < 0 || all.length < 2) return false;
+    S.passage(null, () => openPlace(JSON.parse(all[(i + by + all.length) % all.length].dataset.target), win, true), { fade: true });
+    return true;
+  }
+  /* A fact as a value and its unit: "8,1 TB" of "livres" is 8,1 and "TB livres". What is no number is a name. */
+  function valueOf(f, unit) {
+    const [, before, value, after] = /^(?:(\D{1,3})\s)?(\S*\d\S*)(?:\s+(.+))?$/.exec(f.value) || [, , f.value];
+    const n = value.length, small = [after, unit].filter(Boolean).join(' ');
+    return h('p', { class: 'val ' + (n > 8 || !/\d/.test(value) ? 'vn' : n > 5 ? 'v3' : n > 3 ? 'v2' : 'v1') }, before && h('small', {}, before), h('span', {}, value), small && h('small', {}, small));
+  }
+  /* the first rows of a block, and a button for all of them */
+  const ROWS = 8;
+  function capped(el) {
+    for (const list of el.querySelectorAll('tbody,.cards,.rows')) {
+      const rest = [...list.children].slice(ROWS);
+      if (!rest.length) continue;
+      const all = h('button', { class: 'lnk all', type: 'button' }, T.see_all.replace('{count}', ROWS + rest.length));
+      const hide = on => rest.forEach(row => { row.hidden = on; });
+      el.whole = () => { hide(false); all.remove(); el.dataset.whole = '1'; };
+      all.addEventListener('click', () => { el.whole(); (el.closest('.tray') || el).focus({ preventScroll: true }); });
+      hide(true); el.append(all);
+    }
+    return el;
+  }
+  /* what stands one step behind the screen: a sheet from the foot, or a panel at the right */
+  function tray(name, label, title, kids, win) {
+    const close = h('button', { class: 'wc', type: 'button', 'aria-label': T.close }, xIcon());
+    const head = h('h3', { class: 'h', id: `w${win.id}-${name}` }, label), grab = h('div', { class: 'pgrab' }, head, close);
+    const el = h('section', { class: 'psheet tray', 'data-tray': name, role: 'region', 'aria-labelledby': head.id, tabindex: '-1' }, grab, h('div', { class: 'pb place' }, kids));
+    el.opens = on => {
+      el.classList.toggle('open', on); el.setAttribute('role', on ? 'dialog' : 'region'); el.setAttribute('aria-modal', on); head.textContent = on ? title : label;
+      const top = trayOf(el.parentNode); for (const kid of el.parentNode.children) kid.inert = !!top && kid !== top;
+      /* it goes with the words it had */
+      el.classList.toggle('leaving', !on && !S.calm());
+      if (el.classList.contains('leaving')) { head.textContent = title; setTimeout(() => { el.classList.remove('leaving'); if (!el.classList.contains('open')) head.textContent = label; }, 200); }
+    };
+    close.addEventListener('click', () => fold(win));
+    S.pull(grab, el, () => fold(win));
+    el.addEventListener('keydown', e => { if (el.classList.contains('open')) hold(e, el); });
+    return el;
+  }
+  const opener = (name, win, attrs, ...kids) => {
+    const b = h('button', { type: 'button', 'aria-haspopup': 'dialog', 'data-opens': name, ...attrs }, ...kids);
+    b.addEventListener('click', () => stand(win, name));
+    return b;
+  };
+  const traysOf = node => [...node.querySelectorAll(':scope>.tray.open')], trayOf = node => traysOf(node).pop();
+  /* a sheet of one thing, over the list or the figure `from` is in, gone when it closes */
+  function sheet(win, title, kids, from) {
+    const el = tray('one', title, title, kids, win);
+    el.from = from;
+    from.setAttribute('aria-expanded', 'true');
+    topView(win).node.append(el);
+    stand(win, 'one');
+  }
+  /* `again`: it stood open before its screen was drawn anew */
+  function stand(win, name, again) {
+    const el = topView(win).node.querySelector(`:scope>[data-tray=${name}]`), veil = h('div', { class: 'pveil' });
+    if (!el) return false;
+    veil.addEventListener('pointerdown', e => { e.preventDefault(); fold(win); });
+    el.opens(true); el.before(veil);
+    if (again) { veil.style.animation = el.style.animation = 'none'; return true; }
+    el.focus({ preventScroll: true });
+    if (S.phone()) S.pushStep();
+    return true;
+  }
+  /* false when none is open; `back`: the step it took is gone already */
+  function fold(win, back) {
+    const node = win.views.length && topView(win).node, el = node && node.isConnected && trayOf(node);
+    if (!el) return false;
+    el.previousSibling.remove(); el.opens(false);
+    if (el.from) { el.remove(); el.from.removeAttribute('aria-expanded'); }
+    const from = el.from ? el.from.isConnected && el.from : node.querySelector(`[data-opens=${el.dataset.tray}]`);
+    if (from) from.focus({ preventScroll: true });
+    if (S.phone() && !back) S.dropStep();
+    return true;
+  }
+  /* `was`: the same screen as it was read before. Its answer stays until the figure has moved. */
+  function figured(sc, win, was) {
+    const blocks = sc.blocks, phone = S.phone(), frame = blocks[0].type === 'places' && blocks[0];
+    const drawn = blocks.find(b => b.type === 'figure'), hero = blocks.find(b => b.type === 'hero') || { facts: [], eyebrow: drawn.summary };
+    const act = blocks.find((b, i) => b.type === 'form' && i && blocks[i - 1].type === 'main');
+    const rest = blocks.filter(b => ![frame, drawn, hero, act].includes(b) && b.type !== 'main');
+    const here = frame && frame.places.find(p => p.current), places = frame && placeBar(frame, win), bar = here && places, back = backButton(win), facts = hero.facts.slice(0, 2), more = hero.facts.slice(2);
+    const foot = h('div', { class: 'pe' }, phone && back), trays = [];
+    if (rest.length || more.length) {
+      /* called by what it counts: "5 máquinas" */
+      const first = rest.find(b => b.title && (b.rows || b.cards || []).length), n = first && (first.rows || first.cards).length;
+      const title = first ? first.title : T.list, label = n > 1 ? n + ' ' + (/^.\p{Ll}/u.test(title) ? title[0].toLowerCase() + title.slice(1) : title) : title;
+      const kids = rest.map(b => {
+        const el = listed(b, win), head = el && b === first && el.querySelector('.bh');
+        if (el) leading(b, el);
+        if (head) head.classList.add(title === sc.title ? 'vh' : 'own');
+        return el && capped(el);
+      });
+      if (more.length) kids.push(factsOf(more));
+      foot.append(opener('list', win, { class: 'lst', 'aria-label': T.open_list.replace('{n} {things}', label) }, h('span', {}, label), lineSvg('m5 15 7-7 7 7')));
+      trays.push(tray('list', label, sc.title, kids, win));
+    }
+    /* sent by its button, or filled in in a sheet of its own */
+    if (act && (act.error || act.fields.some(f => f.kind.type !== 'hidden'))) {
+      foot.append(opener('act', win, { class: 'btn acc mainb' }, words(act.submit)));
+      trays.push(tray('act', act.submit, act.title || act.submit, form({ ...act, title: '' }, win), win));
+    } else if (act) {
+      const pact = foot.appendChild(h('div', { class: 'pact' }));
+      trays.push(form(act, win, pact));
+    }
+    const one = (win.going || {}).kind === 'machine';
+    const old = was && was.querySelector(':scope>.fig>svg'), said = old && was.querySelector(':scope>.resp');
+    const resp = h('section', { class: 'resp' },
+      facts.length > 1 ? h('div', { class: 'par2' }, facts.map(f => h('div', {}, valueOf(f), h('p', { class: 'nt' }, f.label)))) : facts.map(f => valueOf(f, f.label)),
+      hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow), one && tapes(drawn.figure, win));
+    if (said) said.next = resp;
+    /* what was said stays until the figure is at rest; whoever is on one of its tapes stays on that tape */
+    const tapesOf = box => [...box.querySelectorAll('.tps button')];
+    const says = () => {
+      if (!said || said.next !== resp) return;
+      const at = tapesOf(said).indexOf(document.activeElement);
+      said.replaceWith(resp);
+      if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
+    };
+    const node = h('div', { class: 'scr fr' },
+      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
+      figure(drawn, win, win.going || (here && here.target), sc.module, old, says),
+      said || resp, foot, trays);
+    return one ? passes(node, win) : node;
+  }
+  function screen(sc, ctx, over, old) {
     const frame = (sc.blocks || [])[0];
+    if (!over && ctx && (sc.blocks || []).some(b => b.type === 'figure')) return figured(sc, ctx, old);
     if (frame && frame.type === 'places') return appScreen(frame, sc, ctx, over);
     const out = h('div', { class: 'scr' });
     const first = (sc.blocks || [])[0];
@@ -1409,7 +1952,7 @@
     if (foot) foot.replaceChildren();
     /* under the heading it stands under: only the screen knows whose it is */
     const head = old.closest('.blk').querySelector('.bh');
-    if (old.closest('.scr.place')) b.title = head ? head.textContent : '';
+    if (old.closest('.scr.place,.fr')) b.title = head ? head.textContent : '';
     const next = form(b, ctx, foot), f = next.querySelector('form');
     // Nothing is read over it.
     f.dataset.touched = '1';
@@ -1431,6 +1974,7 @@
     const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
     if (said) {
       sent(); S.toast(said);
+      if (ctx && ctx.views.length && traysOf(topView(ctx).node).some(el => el.from)) fold(ctx);
       // The views under this one may show what changed: old, whenever they come back.
       if (ctx) { ctx.views.forEach(v => { if (v !== topView(ctx)) v.at = 0; }); reread(ctx); }
       return;
@@ -1450,7 +1994,14 @@
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (!ctx) return;
-    await fill(ctx, () => read('POST', '/api/v1/ui/open', target), replace);
+    if (target.kind === 'machine') {
+      await place(ctx, target, replace);
+    } else {
+      const ask = () => read('POST', '/api/v1/ui/open', target);
+      await fill(ctx, ask, replace);
+      const v = topView(ctx);
+      if (v && v.ask === ask) v.here = JSON.stringify(target);
+    }
     if (target.kind === 'notifications') S.seen();
   }
 
@@ -1482,7 +2033,7 @@
   function markBar(win, target) {
     win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.screen === target.screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   }
-  const wide = win => !S.phone() && win.el.clientWidth >= 900;
+  const wide = win => !S.phone() && !win.el.classList.contains('fw') && win.el.clientWidth >= 900;
   /* the first row of `node` that opens a detail */
   const detailIn = (win, node) => [...node.querySelectorAll('[data-kind=app_screen]')].find(row => row.place && row.place.app === win.key.slice(4) && !(win.places || []).some(p => p.screen === row.place.screen));
   /* what is shown stays until the answer is here, unless the window is empty;
@@ -1514,7 +2065,7 @@
       else {
         for (const kid of win.el.children) kid.inert = true;
         win.el.append(win.box.el);
-        pull(el.querySelector('.pgrab'), () => up(win));
+        S.pull(el.querySelector('.pgrab'), el, () => up(win));
         win.box.el.addEventListener('pointerdown', e => { if (e.target === win.box.el) { e.preventDefault(); up(win); } });
         el.addEventListener('keydown', e => hold(e, el));
         el.focus({ preventScroll: true });
@@ -1547,13 +2098,6 @@
     if (e.shiftKey && (at === first || !all.includes(at))) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
   }
-  /* pulled down by its top edge, a sheet goes away */
-  function pull(edge, close) {
-    edge.addEventListener('touchstart', e => {
-      const y = e.touches[0].clientY;
-      edge.addEventListener('touchend', ev => { if (ev.changedTouches[0].clientY - y > 60) close(); }, { once: true, passive: true });
-    }, { passive: true });
-  }
   /* one level up by a button or a key: on a phone the step it took goes with it */
   function up(win) {
     const took = S.phone() && !win.broken && topView(win) && topView(win).over;
@@ -1579,17 +2123,20 @@
   function show(win, title, node, replace, unasked) {
     if (!win) return;
     // A secret is left behind for good: nothing is drawn over it and kept.
-    const top = win.views[win.views.length - 1];
+    const top = win.views[win.views.length - 1], took = steps(win);
     if (top && (replace || top.node.dataset.secret)) win.views.pop();
     win.views.push({ title, node, over: !!win.box, target: win.going });
     win.going = null;
     // A failure drawn over a view took a step of the phone's history
     // already: the view that comes in its place keeps it, or gives it back.
-    const stepped = win.stepped; win.stepped = false;
-    if (S.phone() && win.views.length > 1 && !stepped && S.pushStep) S.pushStep();
-    else if (stepped && win.views.length < 2 && S.dropStep) S.dropStep();
+    // So does one whose list was open.
+    win.stepped = false;
+    const by = steps(win) - took;
+    if (S.phone() && by > 0) S.pushStep(); else if (S.phone()) S.dropStep(-by);
     paint(win, unasked);
   }
+  /* the steps of a phone's history a window holds: one a view, a list that is open, a failure over a view */
+  const steps = win => Math.max(1, win.views.length) + win.views.filter(v => trayOf(v.node)).length + (win.stepped ? 1 : 0);
   /* whether the person is in this window, and not in another or in a layer */
   const holds = win => win.el.classList.contains('on') && (!document.activeElement || document.activeElement === document.body || win.el.contains(document.activeElement));
   const topView = win => win.views[win.views.length - 1];
@@ -1612,6 +2159,7 @@
     const v = topView(win);
     const text = v && v.ask && !win.broken ? (v.lost ? T.read_failed : T.read_at).replace('{time}', S.fmt(new Date(v.at))) : '';
     win.foot.textContent = text; win.foot.hidden = !text;
+    win.foot.classList.toggle('lost', !!(v && v.lost));
   }
   function paint(win, unasked) {
     const v = win.views[win.views.length - 1];
@@ -1620,6 +2168,8 @@
     const focus = !win.quiet && (!unasked || holds(win));
     if (!v.over) unbox(win);
     const base = v.over && under(win);
+    // One with a figure has no window round it.
+    win.el.classList.toggle('fw', (base || v).node.classList.contains('fr'));
     if (base && !base.node.isConnected) win.body.prepend(base.node);
     if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
     // A place that did not come leaves the bar at the one still shown.
@@ -1630,6 +2180,7 @@
       if (win.box.panel) markRow(win, v.target);
     }
     foot(win);
+    if (!v.node.querySelector(':scope>.fig')) land();
     // On a phone the app fills the screen: back is always there, and at
     // the first view it closes the app.
     win.back.hidden = !S.phone() && (win.views.length < 2 || v.over);
@@ -1649,7 +2200,7 @@
     const seen = topView(win) === v || (win.box && win.box.panel && under(win) === v);
     return W.get(win.key) === win && !win.el.hidden && !win.broken && document.visibilityState === 'visible'
       && seen && win.el.contains(v.node) && !v.node.dataset.secret
-      && !v.node.querySelector('form[data-touched],.confirm')
+      && !v.node.querySelector('form[data-touched],.confirm,[data-tray=one]')
       && !(at && v.node.contains(at) && /^(input|textarea|select)$/i.test(at.tagName));
   }
   async function reread(win, age = 0, v = topView(win)) {
@@ -1670,7 +2221,7 @@
     if (!v.lost) {
       v.at = Date.now();
       const sig = JSON.stringify(r.body);
-      if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); if (!age) redrawn(win); }
+      if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); if (!age) redrawn(win); } else flow(figOf(v));
     }
     foot(win);
   }
@@ -1684,16 +2235,24 @@
     const place = inside ? [...old.querySelectorAll(FOCUSABLE)].indexOf(at) : -1;
     const area = v.over ? win.box.body : win.body, scroll = area.scrollTop;
     // And what scrolls inside it: a wide table on a phone, a log.
-    const inner = [...old.querySelectorAll('.tw,.log')].map(el => [el.scrollLeft, el.scrollTop]);
+    const inner = [...old.querySelectorAll('.tw,.log,.pb')].map(el => [el.scrollLeft, el.scrollTop]);
     const held = win.held && old.contains(win.held) ? win.held : null;
     const spot = held && rowOf(held).getBoundingClientRect(), box = area.getBoundingClientRect();
-    v.node = screen(sc, win, v.over);
+    const list = node => node.querySelectorAll('.tray>.pb>*'), stood = trayOf(old);
+    const whole = [...list(old)].map(el => el.dataset.whole);
+    const going = win.going;
+    win.going = v.target;
+    v.node = screen(sc, win, v.over, old);
+    win.going = going;
+    list(v.node).forEach((el, i) => { if (whole[i] && el.whole) el.whole(); });
+    // Without what stood open, its step of the phone's history goes too.
+    if (stood && topView(win) === v && !stand(win, stood.dataset.tray, true) && S.phone()) S.dropStep();
     v.title = sc.title || v.title;
     old.replaceWith(v.node);
     const head = dress(win, v);
     if (win.box && win.box.panel) markRow(win, topView(win).target);
     area.scrollTop = scroll;
-    v.node.querySelectorAll('.tw,.log').forEach((el, i) => { if (inner[i]) [el.scrollLeft, el.scrollTop] = inner[i]; });
+    v.node.querySelectorAll('.tw,.log,.pb').forEach((el, i) => { if (inner[i]) [el.scrollLeft, el.scrollTop] = inner[i]; });
     const found = held && foundAgain(held, old, v.node);
     if (found && spot.bottom > box.top && spot.top < box.bottom) area.scrollTop += found.row.getBoundingClientRect().top - spot.top;
     win.held = (found && found.button) || null;
@@ -1714,7 +2273,7 @@
   const read = (method, path, body) => api(method, path, body, PATIENCE).catch(e => ({ status: 0, body: null, lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable', said: String(e.message || e) }));
   /* nothing asked before may draw in the window any more */
   function settle(win) { clearTimeout(win.again); win.turn = (win.turn || 0) + 1; return win.turn; }
-  function quietLine(win, text) { area(win).replaceChildren(h('p', { class: 'note', role: 'status' }, text)); }
+  function quietLine(win, text) { if (!win.box) win.el.classList.remove('fw'); area(win).replaceChildren(h('p', { class: 'note', role: 'status' }, text)); }
   /* asks, and draws the screen or the failure; `unasked` when the window asks
      again by itself, and what is drawn stays until there is an answer */
   async function fill(win, ask, replace, tries = 0, unasked = false) {
@@ -1741,6 +2300,7 @@
     failed(win, r, tries, unasked, (n, self) => fill(win, ask, replace, n, self));
   }
   function failed(win, r, tries, unasked, again) {
+    land();
     const f = S.failure(r, win.name);
     if (f ? f.recovers : !r.status || [502, 503, 504].includes(r.status)) win.again = setTimeout(() => { if (W.get(win.key) === win) again(tries + 1, true); }, AGAIN[Math.min(tries, AGAIN.length - 1)]);
     const mark = f ? f.code : 'unnamed';
@@ -1749,6 +2309,7 @@
     if (S.phone() && under && !win.stepped && S.pushStep) { win.stepped = true; S.pushStep(); }
     const held = holds(win);
     win.broken = mark;
+    if (!win.box) win.el.classList.remove('fw');
     win.back.hidden = !S.phone() && !under;
     if (!r.status) S.poll();
     if (!f) { if (!r.status) S.readFailures(); area(win).replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
@@ -1789,7 +2350,7 @@
      sent, may add a line, and sends it to their own server ---------- */
   /* the last ten windows opened, as words of the application: never a name of
      the house or of what a window held */
-  const steps = [];
+  const trail = [];
   function placeOf(key) {
     const own = /^(?:m:|sys:|place:)([a-z_]+)$/.exec(key);
     if (own) return own[1];
@@ -1805,7 +2366,7 @@
   }
   S.report = (win, f, at, opener) => {
     const words = S.failures();
-    const sent = { client: 'web', version: words.version, system: system(), place: placeOf(win.key), code: f.code, at, steps: steps.slice() };
+    const sent = { client: 'web', version: words.version, system: system(), place: placeOf(win.key), code: f.code, at, steps: trail.slice() };
     const lines = [['application', T.report_web], ['version', sent.version], ['system', sent.system], ['place', sent.place], ['code', sent.code], ['time', sent.at], ['steps', sent.steps.join(' → ')]];
     const note = h('textarea', { id: 'r-note', rows: '3', maxlength: '500' });
     const send = h('button', { class: 'btn acc', type: 'submit' }, words.do.send);
@@ -1835,6 +2396,16 @@
     win.stepped = false;
     paint(win); return true;
   }
+  /* back from what a figure led to, the focus is where it left: a machine's row, or the part */
+  function led(win, target) {
+    const { node, left } = topView(win), to = target && target.kind === 'machine' ? 'machine:' + target.machine : left;
+    if (!to) return;
+    const own = `[data-open="${CSS.escape(to)}"]`, open = trayOf(node);
+    const one = (open && open.querySelector('.rw' + own)) || node.querySelector('.alvos ' + own);
+    if (!one) return;
+    if (!open) stop(partsOf(node), one);
+    one.focus({ preventScroll: !open });
+  }
   function backIn(win) {
     const to = win && win.box && ((topView(win) || {}).over ? topView(win).target : win.going);
     const row = () => { const one = to && rowTo(win, to); if (one && !win.box) one.focus({ preventScroll: true }); };
@@ -1842,7 +2413,12 @@
     if (win && backOut(win)) { row(); return true; }
     if (!win || win.views.length < 2) return false;
     if (!mayLeave(win, () => backIn(win))) return true;
-    win.views.pop(); paint(win); row(); came(win); return true;
+    const left = win.views.pop();
+    paint(win); row(); came(win);
+    const part = partTo(topView(win), left.here);
+    if (part) { stop(partsOf(topView(win).node), part); part.focus({ preventScroll: true }); }
+    else led(win, left.target);
+    return true;
   }
 
   function dockMark() {
@@ -1864,15 +2440,40 @@
     $('#appname').textContent = win.name;
   }
   function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); came(win); }
-  function closeWin(win, sure) {
-    if (sure !== true && !mayLeave(win, () => closeWin(win, true))) return;
+  /* out of an app that a group opened, back is that group: `up` says so. `swap`: on a phone another window
+     takes its place, and its step of the history */
+  function closeWin(win, sure, up, swap) {
+    if (sure !== true && !mayLeave(win, () => closeWin(win, true, up, swap))) return;
     W.delete(win.key);
     win.el.remove();
     dockMark();
     const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (top) focusWin(top); else $('#appname').textContent = '';
-    if (S.phone() && S.dropStep) S.dropStep();
+    const group = up === true && toGroup(win);
+    if (S.phone()) { const kept = swap && !S.carry; if (kept) S.carry = true; S.dropStep(steps(win) - (group ? 1 : 0) - (kept ? 1 : 0)); }
     if (win.from && win.from.isConnected) win.from.focus({ preventScroll: true });
+    if (group) group(S.phone());
+  }
+  function toGroup(win) {
+    if (!win.within || W.size || !document.getElementById('group-' + win.within)) return null;
+    return carried => S.openGroup(win.within, $(`#pages [data-group="${CSS.escape(win.within)}"]`) || $('#pages'), carried);
+  }
+  /* one level up by a button or a key, or out of the window: the step it took goes with it */
+  const level = win => away(win, () => {
+    const views = win.views.length;
+    if (!backIn(win)) closeWin(win, false, true);
+    else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
+  });
+  /* back, by a key or by a finger from the left edge: what stands over the screen first */
+  function goBack(win) { if (win.box) up(win); else if (!fold(win)) level(win); }
+  $('#wins').addEventListener('touchstart', e => {
+    const win = front();
+    if (win && S.phone() && e.touches[0].clientX <= EDGE) S.finger(e, (dx, dy) => { if (dx >= 60 && dx > Math.abs(dy) && W.get(win.key) === win) goBack(win); });
+  }, { passive: true });
+  function backButton(win) {
+    const b = h('button', { class: 'wc bk', type: 'button', 'aria-label': T.back }, backIcon());
+    b.addEventListener('click', () => level(win));
+    return b;
   }
   function minimize(win) {
     win.el.hidden = true;
@@ -1896,20 +2497,25 @@
     const close = h('button', { class: 'wc', 'aria-label': T.close }, S.glyph('#b-done svg'));
     close.replaceChildren(xIcon());
     const min = h('button', { class: 'wc', 'aria-label': T.minimize }, minusIcon());
-    const back = h('button', { class: 'wc bk', 'aria-label': T.back, hidden: true }, backIcon());
+    const win = { key, id: ++made, name, tile, from, within: S.within, views: [] }, phone = S.phone();
+    const back = backButton(win);
     const title = h('span', { class: 'tt' });
-    const tb = h('div', { class: 'tb' }, close, min, back, title);
+    /* on a phone the title is alone, and the way back is under the thumb */
+    const tb = h('div', { class: 'tb' }, close, min, phone ? null : back, title);
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
-    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') ? ' appw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read);
-    const win = { key, name, el, body, title, back, tile, from, foot: read, views: [] };
+    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') ? ' appw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
+    Object.assign(win, { el, body, title, back, foot: read });
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
-    back.addEventListener('click', () => backIn(win));
-    if (S.phone()) { min.hidden = true; close.hidden = true; back.hidden = false; back.addEventListener('click', () => { if (win.views.length < 2 && !(win.broken && win.views.length)) closeWin(win); }, true); }
+    back.hidden = !phone; min.hidden = close.hidden = phone;
     el.addEventListener('pointerdown', () => { if (!el.classList.contains('on')) focusWin(win); });
     el.addEventListener('focusin', () => { if (!el.classList.contains('on')) focusWin(win); });
     drag(win, tb);
+    el.addEventListener('keydown', e => {
+      const by = { PageDown: 1, PageUp: -1 }[e.key];
+      if (by && !/^(input|select|textarea)$/i.test(e.target.tagName) && turn(win, by)) e.preventDefault();
+    });
     $('#wins').append(el);
     if (!S.phone()) {
       const o = os.getBoundingClientRect();
@@ -1999,13 +2605,20 @@
   }
 
   /* ---------- what an app opens ---------- */
+  /* a phone shows one window: the others leave, and what was touched in one of them gives way to what opened it */
+  function clear(key, from) {
+    if (!S.phone()) return from;
+    for (const w of [...W.values()]) if (w.key !== key) { if (from && w.el.contains(from)) from = w.from; closeWin(w, false, false, true); }
+    if (S.carry && W.has(key)) { S.carry = false; S.dropStep(); }
+    return from;
+  }
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
     if (open === 'settings' && !S.settings) return false;
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
-    if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
-    steps.push(placeOf(key));
-    if (steps.length > 10) steps.shift();
+    from = clear(key, from);
+    trail.push(placeOf(key));
+    if (trail.length > 10) trail.shift();
     let win = W.get(key);
     if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
     win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);
@@ -2022,7 +2635,7 @@
   S.go = (target, from) => {
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tileOf(null, 'm:' + target.module), from); return; }
     const own = target.kind === 'app_screen', key = own ? 'app:' + target.app : 'place:' + target.kind;
-    if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
+    from = clear(key, from);
     let win = W.get(key);
     if (win) restore(win);
     else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : h('span', { class: 'ic sys g-app' }), from);
@@ -2040,11 +2653,13 @@
     const win = W.get(d.dataset.key);
     if (win && !(S.editing && S.editing())) { e.preventDefault(); e.stopPropagation(); if (win.el.hidden || !win.el.classList.contains('on')) restore(win); else minimize(win); }
   }, true);
-  S.back = () => {
+  /* `moved`: the browser drew the way back itself */
+  S.back = moved => {
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
     // Closed before it was here, a detail gives its window the step back.
     if (coming(win)) { if (S.phone() && S.pushStep) S.pushStep(); backIn(win); return; }
+    if (fold(win, true)) return;
     win.stepped = false; // the browser took the step back itself
     if (unread(win)) {
       // Asked first: the step stays until the person says to leave.
@@ -2052,13 +2667,14 @@
       mayLeave(win, () => { if (!backIn(win)) closeWin(win, true); else if (S.phone() && S.dropStep) S.dropStep(); });
       return;
     }
-    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); }
+    const go = () => { if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); const group = toGroup(win); if (group) group(); } };
+    if (moved) go(); else away(win, go);
   };
   S.escape = () => {
     const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
     if (!win) return;
     if (!document.activeElement || !win.el.contains(document.activeElement)) return;
-    if (win.box) up(win); else if (!backIn(win)) closeWin(win);
+    goBack(win);
   };
 })();
 
@@ -2276,7 +2892,9 @@
   /* the arrangement as it is drawn now: what the person sees is what is kept */
   function current() {
     const a = JSON.parse(JSON.stringify(S.prefs().arrangement || {}));
-    a.pages = $$('#pages .pg').map(pg => $$('[data-group]', pg).map(g => g.dataset.group));
+    a.pages = [];
+    for (const g of $$('#pages .group-entry')) (a.pages[+g.dataset.p] = a.pages[+g.dataset.p] || []).push(g.querySelector('[data-group]').dataset.group);
+    a.pages = a.pages.filter(Boolean);
     a.dock = $$('#dock > .di.mv[data-key]').map(d => d.dataset.key);
     for (const k of ['groups', 'hidden']) a[k] = a[k] || [];
     for (const k of ['names', 'places', 'order']) a[k] = a[k] || {};
@@ -2295,15 +2913,23 @@
     const r = await fetch('/shell', { credentials: 'same-origin', headers: { accept: 'text/html' } }).catch(() => null);
     if (!r || !r.ok) return;
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
-    for (const sel of ['#pages', '#dock']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
-    $$('template[id^="group-"], template#launcher').forEach(t => t.remove());
-    const anchor = $('#launcher-anchor') || $('#layers');
-    doc.querySelectorAll('template[id^="group-"], template#launcher').forEach(t => $('#os').append(document.adoptNode(t)));
+    /* the same icon in the home drawn anew: for the focus, and for each window, whose way back leads to what opened it */
+    const same = el => {
+      const at = el && el.isConnected && el.closest('#pages, #dock'), { group, key } = at ? el.dataset : {};
+      return group || key ? `#${at.id} [data-${group ? 'group' : 'key'}="${CSS.escape(group || key)}"]` : null;
+    };
+    const held = document.activeElement, again = same(held);
+    const opened = [...S.window.W.values()].map(win => [win, same(win.from)]).filter(([, from]) => from);
+    for (const sel of ['#pages', '#dock', '#dials']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
+    $$('template[id^="group-"], template#launcher, template#health').forEach(t => t.remove());
+    doc.querySelectorAll('template[id^="group-"], template#launcher, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
     if (S.drawDots) S.drawDots();
     mark();
-    void anchor;
+    if (again && !held.isConnected) { const one = $(again); if (one) one.focus({ preventScroll: true }); }
+    for (const [win, from] of opened) if (!win.from.isConnected) win.from = $(from) || win.from;
   }
+  S.redraw = redraw;
   function mark() {
     $$('#dock .mv, #pages .mv, #layers .pop .mv').forEach((el, i) => {
       el.classList.toggle('wobble', ED);
@@ -2439,7 +3065,7 @@
     if (!ic) return;
     const ghost = h('div', { class: 'ghost', 'aria-hidden': 'true' }, ic.cloneNode(true));
     document.body.append(ghost);
-    DR = { el, ghost, key: el.dataset.key, group: el.dataset.group, from: el.closest('#dock') ? 'dock' : el.closest('.pop') ? 'pop' : el.closest('.lp') ? 'launcher' : 'home', popGroup: S.openGroupId };
+    DR = { el, ghost, key: el.dataset.key, group: el.dataset.group, from: el.closest('#dock') ? 'dock' : el.closest('.pop') ? 'pop' : el.closest('.lpw') ? 'launcher' : 'home', popGroup: S.openGroupId };
     el.classList.add('held');
     os.classList.add('dragging');
     /* from a group or All apps the destination is the home: get the layer out of the way */
@@ -2465,7 +3091,7 @@
     if (docked) return { kind: 'dock', el: docked, before: docked.dataset.key };
     if (under.closest('#dock')) return { kind: 'dock', el: null, before: null };
     const page = under.closest('#pages .pg');
-    if (page) return { kind: 'page', el: null, page: $$('#pages .pg').indexOf(page) };
+    if (page) return { kind: 'page', el: null, page: +((page.querySelector('.group-entry') || { dataset: {} }).dataset.p || 0) };
     return { kind: 'wall', el: null };
   }
   function finish(x, y) {
@@ -2506,11 +3132,11 @@
       });
     }
   }
-  const draggable = el => ED && el && (el.dataset.key || el.dataset.group) && el.matches('.mv, .lp .gi');
+  const draggable = el => ED && el && (el.dataset.key || el.dataset.group) && el.matches('.mv, .lpw .gi');
   /* mouse and pen */
   os.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch' || e.button !== 0) return;
-    const el = e.target.closest('.mv, .lp .gi');
+    const el = e.target.closest('.mv, .lpw .gi');
     if (!draggable(el) || e.target.closest('.rm')) return;
     e.preventDefault(); /* no native link drag: the shell moves it */
     const x0 = e.clientX, y0 = e.clientY;
@@ -2522,7 +3148,7 @@
      so an app found below the fold of All apps is dragged out after scrolling */
   let hold = null;
   os.addEventListener('touchstart', e => {
-    const el = e.target.closest('.mv, .lp .gi');
+    const el = e.target.closest('.mv, .lpw .gi');
     if (!el || (!ED && !el.matches('.mv')) || e.target.closest('.rm')) return;
     const t = e.touches[0], x0 = t.clientX, y0 = t.clientY;
     clearTimeout(hold && hold.timer);
@@ -2539,9 +3165,9 @@
   });
   /* renaming in place: the title of an open group is a field in edit mode */
   const prevOpen = S.openGroup;
-  S.openGroup = (id, from) => {
+  S.openGroup = (id, from, carried) => {
     S.openGroupId = id;
-    prevOpen(id, from);
+    prevOpen(id, from, carried);
     if (!ED) return;
     mark();
     const title = $('#layers .pop h2');
@@ -2641,6 +3267,9 @@
       later.add(request.id);
       S.closeLayer(false);
       S.toast(failed(r));
+    } else if (code === 'proof') {
+      /* the proof is over since the panel was drawn: its page asks for it */
+      location.assign('/device?code=' + encodeURIComponent(request.id));
     } else if (box.isConnected) {
       $$('button, input', box).forEach(b => { b.disabled = false; });
       problem(box, failed(r));
@@ -2662,9 +3291,15 @@
     const change = link(T.change, () => { if (request.change) location.assign(request.change); else changing(request, set); });
     row.append(change);
     const what = Object.assign({}, set.user ? { user: set.user } : {}, set.role ? { role: set.role } : {}, set.today ? { today: true } : {});
-    const zone = [h('p', { class: 'dv-meta' }, request.meta), row];
+    /* each part whole, and the dot between two never at the beginning or the end of a line */
+    const zone = [h('p', { class: 'dv-meta' }, ...String(request.meta).split(' \u00b7 ').map(part => h('span', {}, part))), row];
     let acts, box;
-    if (request.answer === 'choose' && request.choices) {
+    if (request.prove) {
+      /* a program that may act: who approves confirms who they are first, on a page of its own */
+      zone.push(h('p', { class: 'dv-how' }, request.how));
+      acts = button(request.prove.text, null, true);
+      acts.addEventListener('click', () => location.assign(request.prove.url));
+    } else if (request.answer === 'choose' && request.choices) {
       zone.push(h('p', { class: 'dv-how', id: 'dv-how' }, request.how));
       acts = h('div', { class: 'dv-codes', role: 'group', 'aria-labelledby': 'dv-how' }, request.choices.map(code => {
         const b = h('button', { type: 'button', 'aria-label': code }, code);
@@ -2721,10 +3356,12 @@
     if (act) { const b = h(act.href ? 'a' : 'button', { class: 'dv-in', type: act.href ? null : 'button', href: act.href || null }, act.text); b.addEventListener('click', () => { if (act.go) act.go(b); else { hush(); if (close) close(); } }); el.append(b); }
     if (shut) el.append(shut);
     el.dataset.kind = kind;
-    el.hidden = false;
+    shown(true);
     if (lasts) ends = setTimeout(hush, lasts);
   }
-  function hush() { clearTimeout(ends); line = null; $('#notice').hidden = true; standing(); }
+  /* the home makes room for it by the class `told`: a `#os:has()` would style the whole page anew at each change in a window */
+  function shown(on) { $('#notice').hidden = !on; $('#os').classList.toggle('told', on); }
+  function hush() { clearTimeout(ends); line = null; shown(false); standing(); }
   function approved(one) {
     said.add(one.id);
     notice('approved', 'check', T.approved, one.line, { text: T.undo, go: b => undo(one.id, b) }, 20000);

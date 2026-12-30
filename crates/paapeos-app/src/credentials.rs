@@ -102,7 +102,7 @@ impl std::fmt::Display for CredentialError {
             | CredentialError::Store(why)
             | CredentialError::NotAudited(why) => f.write_str(why),
             CredentialError::NeedsProof => f.write_str(
-                "to give a program the role operator from a browser, type the token you signed in with, on the Programs page (/credentials)",
+                "to give a program the role operator from a browser, prove first who you are (/login?why=prove), or type your token on the Programs page (/credentials)",
             ),
             CredentialError::TooMany { retry_after } => write!(
                 f,

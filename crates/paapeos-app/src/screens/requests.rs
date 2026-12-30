@@ -241,6 +241,7 @@ fn request(tx: &Texts, item: &Followed, operator: bool, today: &str) -> Card {
                     card.meters = vec![Meter {
                         label: time.unwrap_or_default(),
                         percent: Some(f64::from(percent)),
+                        ..Meter::default()
                     }];
                 }
                 None => card.lines.extend(time),

@@ -4,6 +4,7 @@
 //! the core would drop with the same answer.
 
 use super::{LocalId, Manifest, Placement, Widget};
+use crate::presentation::format::shortened;
 use crate::presentation::ui::Target;
 use std::fmt;
 
@@ -75,12 +76,7 @@ impl Widget {
     /// most [`PLACE_TITLE_MAX`] characters, the last one `…` when it was cut.
     #[must_use]
     pub fn short_title(&self, lang: &str) -> String {
-        let title = self.titles.pick(&self.title, lang);
-        if title.chars().count() <= PLACE_TITLE_MAX {
-            return title.to_string();
-        }
-        let kept: String = title.chars().take(PLACE_TITLE_MAX - 1).collect();
-        format!("{}…", kept.trim_end())
+        shortened(self.titles.pick(&self.title, lang), PLACE_TITLE_MAX)
     }
 }
 

@@ -1,0 +1,134 @@
+//! The day the figures are drawn with (ADR 88), with `PAAPEOS_LAB_DAY` set:
+//! five machines instead of the lab's own, gama past the limit of its memory,
+//! and eight services on it, the largest the one that fills it. `calm` is the
+//! ordinary day, `stopped` the one where delta does not answer.
+
+use super::{deployment, list, node, vector, Reply};
+use serde_json::{json, Value};
+
+const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// A machine: its metrics address, name, and use of its processor, its
+/// memory and its disk, in percent.
+type Machine = (&'static str, &'static str, [f64; 3]);
+
+const MACHINES: [Machine; 5] = [
+    ("192.0.2.41:9100", "alfa", [38.0, 61.0, 44.0]),
+    ("192.0.2.42:9100", "beta", [22.0, 47.0, 71.0]),
+    ("192.0.2.43:9100", "gama", [57.0, 94.0, 63.0]),
+    ("192.0.2.44:9100", "delta", [71.0, 52.0, 35.0]),
+    ("192.0.2.45:9100", "eco", [12.0, 33.0, 58.0]),
+];
+
+/// The services on gama, by the memory each has in use.
+const SERVICES: [(&str, f64); 8] = [
+    ("indexador", 5.9),
+    ("banco", 3.1),
+    ("fotos", 2.2),
+    ("cofre", 1.1),
+    ("painel", 0.9),
+    ("copias", 0.7),
+    ("nomes", 0.6),
+    ("agenda", 0.5),
+];
+
+/// The day that is asked for, if any.
+pub fn asked() -> Option<String> {
+    std::env::var("PAAPEOS_LAB_DAY").ok()
+}
+
+fn use_of(day: &str, machine: &Machine) -> [f64; 3] {
+    match (day, machine.1) {
+        ("calm", "gama") => [41.0, 62.0, 63.0],
+        _ => machine.2,
+    }
+}
+
+/// What the metrics system answers to a question about the machines; `None`
+/// for any other.
+pub fn metrics(day: &str, query: &str) -> Option<Reply> {
+    let each = |value: &dyn Fn([f64; 3]) -> f64| {
+        let samples = MACHINES.iter().map(|machine| {
+            let labels = json!({ "instance": machine.0, "job": "node", "nodename": machine.1 });
+            (labels, value(use_of(day, machine)))
+        });
+        vector(samples.collect())
+    };
+    Some(if query.starts_with("last_over_time(node_uname_info") {
+        each(&|_| 1.0)
+    } else if query == "up" {
+        let samples = MACHINES.iter().map(|machine| {
+            let up = !(day == "stopped" && machine.1 == "delta");
+            let labels = json!({ "instance": machine.0, "job": "node" });
+            (labels, f64::from(u8::from(up)))
+        });
+        vector(samples.collect())
+    } else if query.contains("node_cpu_seconds_total") {
+        each(&|[processor, _, _]| processor)
+    } else if query.starts_with("100 * (1 - node_memory") {
+        each(&|[_, memory, _]| memory)
+    } else if query == "node_memory_MemTotal_bytes" {
+        each(&|_| 16.0 * GB)
+    } else if query.starts_with("max by (instance) (node_filesystem_avail_bytes") {
+        each(&|[_, _, disk]| (100.0 - disk) * 19.0 * GB)
+    } else if query.starts_with("max by (instance) (node_filesystem_size_bytes") {
+        each(&|_| 1900.0 * GB)
+    } else {
+        return None;
+    })
+}
+
+/// What the cluster answers about its nodes and what runs on them; `None`
+/// for any other path.
+pub fn cluster(day: &str, path: &str) -> Option<Reply> {
+    let services = |one: &dyn Fn(&str, f64) -> Value| {
+        SERVICES
+            .iter()
+            .map(|(name, size)| one(name, *size))
+            .collect::<Value>()
+    };
+    let owner = |kind: &str, name: &str| json!([{ "kind": kind, "name": name, "uid": format!("uid-{name}"), "controller": true }]);
+    Some(match path {
+        "/api/v1/nodes" => {
+            let nodes = MACHINES
+                .iter()
+                .map(|machine| node(machine.1, "worker", true));
+            list("NodeList", &nodes.collect())
+        }
+        "/apis/apps/v1/deployments" => list(
+            "DeploymentList",
+            &services(&|name, _| deployment("apps", name, 1, 1)),
+        ),
+        "/apis/apps/v1/replicasets" => list(
+            "ReplicaSetList",
+            &services(&|name, _| {
+                let set = format!("{name}-5d9c");
+                json!({ "metadata": { "namespace": "apps", "name": set, "uid": format!("uid-{set}"),
+                                      "ownerReferences": owner("Deployment", name) } })
+            }),
+        ),
+        "/api/v1/pods" => list(
+            "PodList",
+            &services(&|name, _| {
+                json!({ "metadata": { "namespace": "apps", "name": format!("{name}-5d9c-0"),
+                                      "ownerReferences": owner("ReplicaSet", &format!("{name}-5d9c")) },
+                        "spec": { "nodeName": "gama" }, "status": { "phase": "Running" } })
+            }),
+        ),
+        "/apis/metrics.k8s.io/v1beta1/pods" => list(
+            "PodMetricsList",
+            &services(&|name, size| {
+                // On an ordinary day the largest is as the others.
+                let size = if day == "calm" && name == "indexador" {
+                    1.4
+                } else {
+                    size
+                };
+                json!({ "metadata": { "namespace": "apps", "name": format!("{name}-5d9c-0") },
+                        "containers": [{ "name": name,
+                            "usage": { "cpu": "1213n", "memory": format!("{:.0}Ki", size * 1024.0 * 1024.0) } }] })
+            }),
+        ),
+        _ => return None,
+    })
+}

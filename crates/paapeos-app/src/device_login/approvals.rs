@@ -382,6 +382,7 @@ mod tests {
             device: "Firefox".to_string(),
             by_person: true,
             owner_generation: None,
+            proved: true,
         };
         for (n, role, lasts) in [
             (1, Role::Member, MEMBER_INVITATION_TTL),

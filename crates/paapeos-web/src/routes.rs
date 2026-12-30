@@ -6,8 +6,8 @@ use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
     forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
     media_subtitles, media_titles, media_watch, messages, network, pages, password, personal, pool,
-    projects, reports, security, session, settings_pages, sso, study, system, topology, updates,
-    workloads,
+    projects, reports, second_factor, security, session, settings_pages, sso, study, system,
+    topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -267,6 +267,14 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Trust => Some("/trust".to_string()),
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
+        Target::Machine { machine, measure } => (!machine.is_empty()).then(|| {
+            let path = format!("/infra/machines/{}", query_value(machine));
+            let asked = measure
+                .iter()
+                .map(|measure| format!("measure={}", query_value(measure)))
+                .collect::<Vec<_>>();
+            with_query(&path, &asked)
+        }),
         Target::Project { project } => project
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
@@ -653,6 +661,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Machines, cluster nodes and workloads",
             || get(pages::infra),
+        ),
+        route(
+            "GET",
+            "/infra/machines/{name}",
+            Page,
+            "One machine against its limits, and what fills its memory (?measure=processor, memory or disk)",
+            || get(pages::machine),
         ),
         route(
             "GET",
@@ -1060,6 +1075,40 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Act)
         .for_members(),
         route(
+            "GET",
+            "/login/code",
+            Page,
+            "Asks for the code of the authenticator app after the right password, or for a recovery code (?with=recovery) (ADR 90)",
+            || get(second_factor::code_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/login/code",
+            Page,
+            "The code of a sign-in whose password was right (form: code, with): sets the session cookie; same site only",
+            || post(second_factor::code_typed),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/second-factor",
+            Page,
+            "Where a signed-in user turns their second factor on and off (ADR 90)",
+            || get(second_factor::second_factor_page),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/second-factor",
+            Page,
+            "A step of turning the second factor of the signed-in user on or off (form: csrf, step = password, on or off, password, code); same site only",
+            || post(second_factor::turn),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
             "POST",
             "/login/known",
             Page,
@@ -1330,7 +1379,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/version",
             Api,
-            "Server name and version, the contract's major version (api), the oldest client served in full (min_client) and the features",
+            "Server name and version, the contract's major version (api), the oldest client served in full (min_client), the features and the Android client it hands out (android)",
             || get(contract::version),
         )
         .with(Access::Public),
@@ -1541,6 +1590,14 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89)",
             || post(password::api_sign_in),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/session/code",
+            Api,
+            "The second step of that sign-in, for a user with a second factor ({ticket, code}): answers as the first (ADR 90)",
+            || post(second_factor::api_code),
         )
         .with(Access::Public),
         route(
@@ -2811,6 +2868,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "The caller's shell theme as style variables",
             || get(shell::theme_stylesheet),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/shell/figure",
+            Page,
+            "The figure of a screen the caller may see, as SVG (?module=, ?app=&screen=&item=, ?machine=&measure=, or the ring of their home ?home=ring; &frame=phone, wide or mini); 404 when it has none (ADR 88)",
+            || get(shell::figure),
         )
         .for_members(),
         route(

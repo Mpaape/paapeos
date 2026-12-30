@@ -112,7 +112,7 @@ Before the sign-in only the server's theme is drawn. A person's own never is, on
 - *Opens:* one careless tap lets a stranger in, one time out of three, as a member.
 - *Answers:* one answer for a request, and a wrong one ends it and makes its place wait. The page says what asks, from where, for whom and as what. The buttons answer nothing in the first second, so a tap meant for the page before is lost. Every administrator is told who was let in. Outside the local networks, or when the origin cannot be told, six digits are typed. The device code still stands between a code and a session.
 
-**ADR 12 and 44: to admit an administrator, or another user's device, the approver proves who they are again.** No longer asked on `/device`.
+**ADR 12 and 44: to admit an administrator, or another user's device, the approver proves who they are again.** No longer asked on `/device`, but of who lets a program in as an administrator, since [ADR 89](0089-a-name-and-a-password.md#what-it-confirms).
 
 - *Opens:* a copy of an administrator's cookie admits the thief's own device as administrator.
 - *Answers:* what a session approved ends with it when the copy is found by the rotation of its secret, or the session is revoked: the approver's own devices, and another administrator's or a viewer's that it let in or invited. A member's stays, so that ending an administrator's old phone puts no member out. The code is typed, so a page under the thief's control cannot have the owner tap it. Every administrator is told at once.

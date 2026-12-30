@@ -18,6 +18,7 @@
 //! refresh_seconds = 15
 //! mouse = false
 //! theme = "tokyo-night"
+//! motion = true
 //!
 //! [shell]                 # see `paapeos shell`
 //! prompt = "paapeos"
@@ -77,6 +78,9 @@ pub struct UserConfig {
     pub mouse: Option<bool>,
     /// The colour theme, as `paapeos theme` lists it.
     pub theme: Option<String>,
+    /// `false` stops what moves in the terminal interface: a meter then
+    /// goes to its new value at once.
+    pub motion: Option<bool>,
     /// What `paapeos shell` sets up.
     #[serde(default, skip_serializing_if = "is_default")]
     pub shell: crate::shell::ShellConfig,
@@ -266,6 +270,9 @@ pub struct Settings {
     pub lang: Lang,
     /// Whether to colour the output.
     pub color: bool,
+    /// Whether the output is a terminal that can hold a drawing: a pipe
+    /// never gets one.
+    pub terminal: bool,
     /// Whether to print JSON.
     pub json: bool,
     /// Where reports of failures wait.
@@ -340,6 +347,7 @@ impl Settings {
             token,
             lang,
             color,
+            terminal: env.stdout_is_terminal && !env.dumb_terminal,
             json: global.json,
             state_dir: global.state_dir.clone().or_else(default_state_dir),
             path,

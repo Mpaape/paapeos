@@ -11,7 +11,7 @@ So a new route cannot ship without a command, and a new command cannot ship with
 
 Each row is classified for the terminal interface:
 
-- **TUI**: reachable in the interface (a module or a tab, a conversation or a deck opened from one, the header or a dialog).
+- **TUI**: reachable in the interface (a module or a tab, a conversation or a deck opened from one, the keys' help or a dialog).
 - **Gap**: only on the command line, with the reason. A gap is a decision, not an oversight; closing one means adding the screen and changing the row.
 
 The machine pool's routes for operators and viewers map to `paapeos pool` and `paapeos tasks`. The ones a machine calls (`/api/v1/pool/join`, `/session`, `/heartbeat`, `/work`, `/attempts/...`) have no `paapeos` command: `paapeos-agent` calls them, on the machine, with the machine's own credential. The Pool tab of the terminal interface reads the pool and opens a task or a machine; every change to the pool (enrolling, draining, labelling, removing, submitting, cancelling, retrying) is a command, which asks first where it is destructive.
@@ -42,6 +42,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/agents` | `paapeos agents` | TUI | module **agents** |
 | `GET` | `/infra/topology` | `paapeos topology` | Gap | paapeos topology |
 | `GET` | `/infra` | `paapeos infra` | TUI | module **infra** |
+| `GET` | `/infra/machines/{name}` | `paapeos open` | TUI | Enter on a machine of tab **infra** |
 | `GET` | `/workloads/{source}/{scope}/{name}` | `paapeos workload` | Gap | no screen of its own yet; paapeos workload, with --logs for an operator |
 | `GET` | `/storage` | `paapeos storage` | TUI | module **storage** |
 | `GET` | `/network` | `paapeos dns` | TUI | module **network** |
@@ -96,6 +97,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `GET` | `/password` | — | Gap | a user chooses their password in a browser; paaped password does on the server |
 | `POST` | `/password` | — | Gap | a user chooses their password in a browser; paaped password does on the server |
+| `GET` | `/login/code` | `paapeos login` | Gap | paapeos login --user asks for the code |
+| `POST` | `/login/code` | `paapeos login` | Gap | paapeos login --user asks for the code |
+| `GET` | `/second-factor` | — | Gap | a user turns it on and off in a browser; paaped second-factor turns it off on the server |
+| `POST` | `/second-factor` | — | Gap | a user turns it on and off in a browser; paaped second-factor turns it off on the server |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/get` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
@@ -129,7 +134,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/context` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/context.md` | `paapeos context` | Gap | a long Markdown document, for a pager |
 | `GET` | `/api/v1/routes` | `paapeos routes` | Gap | a reference, not a state |
-| `GET` | `/api/v1/version` | `paapeos version` | TUI | header |
+| `GET` | `/api/v1/version` | `paapeos version` | TUI | help (`?`) |
 | `GET` | `/api/v1/schema` | `paapeos schema` | Gap | a reference, not a state |
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
@@ -137,7 +142,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/reports` | `paapeos report` | Gap | the interface keeps what failed; the command shows it and sends it |
 | `GET` | `/api/v1/reports` | `paapeos settings open` | TUI | tab **settings**: the Reports part |
 | `POST` | `/api/v1/reports/{key}/solved` | `paapeos actions run` | Gap | the settings tab only shows; the command runs the action |
-| `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
+| `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | help (`?`) |
 | `POST` | `/api/v1/device/invite` | `paapeos devices invite` | Gap | show a single-use link and QR code on the terminal |
 | `POST` | `/api/v1/device/enrol` | — | Gap | native clients exchange the ticket directly |
 | `POST` | `/api/v1/device/approve` | `paapeos devices approve` | Gap | approve a waiting device once with paapeos devices approve |
@@ -153,6 +158,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/session/password` | `paapeos login` | Gap | sign in with paapeos login --user |
+| `POST` | `/api/v1/session/code` | `paapeos login` | Gap | paapeos login --user asks for the code |
 | `GET` | `/api/v1/settings` | `paapeos settings show` | TUI | tab **settings** |
 | `GET` | `/api/v1/settings/history` | `paapeos settings history` | TUI | tab **settings**: the History part |
 | `GET` | `/api/v1/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
@@ -205,7 +211,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | `paapeos app screen` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `GET` | `/api/v1/apps/installed/{id}/pictures/{picture}` | — | Gap | a terminal draws no images and says their words; paapeos actions run --file sends an app a file |
 | `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | `paapeos app run` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
-| `GET` | `/api/v1/apps/search` | `paapeos app search` | Gap | no global search in the interface yet; its line filter (/) searches the open screen |
+| `GET` | `/api/v1/apps/search` | `paapeos app search` | Gap | the search of the interface (/) finds tabs, things and actions; the global search is the command |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | none | Gap | called by an installed app, with its own secret |
 | `GET` | `/api/v1/events` | `paapeos events` | Gap | a feed to follow, for a terminal of its own: paapeos events --follow |
 | `GET` | `/api/v1/events/stream` | `paapeos events --follow` | Gap | a feed to follow, for a terminal of its own: paapeos events --follow |
@@ -318,7 +324,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `PUT` | `/api/v1/pool/attempts/artifacts` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/report` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
-| `GET` | `/healthz` | `paapeos ping` | TUI | header |
+| `GET` | `/healthz` | `paapeos ping` | TUI | help (`?`) |
 | `GET` | `/forward-auth` | — | Gap | asked by the reverse proxy, never by a person |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
 | `GET` | `/api/v1/media/requests/search` | `paapeos call media_find` | Gap | the television and the shell have their own screens; a command finds what the house has and what can be asked for |
@@ -346,6 +352,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/tv/{file}` | — | Gap | optional television assets, when configured |
 | `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/theme.css` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/shell/figure` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/theme.css` | — | Gap | the colours of the web pages; the terminal has themes of its own |
 | `GET` | `/shell/wallpapers/night-city.webp` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/wallpapers/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
@@ -362,6 +369,21 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/offline` | — | Gap | the web interface's offline page |
 
 ## Terminal interface keys and their commands
+
+| Key | In the interface | On the command line |
+|---|---|---|
+| `0` to `9` | open an area of the overview | `paapeos <module>` |
+| `Enter` | open what is chosen; do what a line says, after the question | `paapeos open`, `paapeos restart`, `paapeos actions run` |
+| `Tab` | the figure, or the list behind it | the list is what the command prints |
+| `[` `]` | the thing before or after; the tab, on a screen without one | |
+| `Esc` | up one level | |
+| `/` | search tabs, things of the figures and actions of the screen | `paapeos app search` for the global search |
+| `f` | filter the list | `paapeos <module> \| grep` |
+| `x` | what may be done here | `paapeos actions` for the whole catalog |
+| `y` | copy the command | |
+| `?` | every key, the server and who you are | `paapeos whoami` |
+
+The overview itself is `paapeos status`, which draws the same on a terminal and prints text into a pipe.
 
 `y` in the terminal interface copies the command that shows what is highlighted: `paapeos <module>` for a module, `paapeos restart <source>/<scope>/<kind>/<name>` on a row that can restart. The confirmation dialog of the interface and the `[y/N]` question of `paapeos restart` are the same step; `--yes` skips the question on the command line only.
 

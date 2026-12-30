@@ -207,6 +207,8 @@ fn other_schemes_are_refused_and_mail_goes_to_the_system() {
         "javascript:alert(1)",
         "data:text/html,x",
         "not a url",
+        "otpauth://hotp/paapeOS:Ana?secret=GEZDGNBV",
+        "otpauth-migration://offline?data=x",
     ] {
         assert_eq!(
             decide(address, &server, &local, &declared),
@@ -222,6 +224,27 @@ fn other_schemes_are_refused_and_mail_goes_to_the_system() {
         decide("https://user:pw@example.org/", &server, &local, &declared),
         Destination::Refused
     );
+}
+
+/// The page of two-step verification hands its key to the authenticator app of
+/// the system; no page of a service does, and no message shows it.
+#[test]
+fn only_the_shell_hands_a_key_to_the_authenticator_app() {
+    let (server, local, declared) = lab();
+    let key = "otpauth://totp/paapeOS:Ana%20Souza?secret=GEZDGNBVGY3TQOJQ&issuer=paapeOS";
+    assert_eq!(
+        decide(key, &server, &local, &declared),
+        Destination::Browser(url(key))
+    );
+    assert_eq!(shown(&url(key)), "a otpauth: address");
+    let grafana = grafana_of(&declared);
+    for ask in [CLICK, POPUP] {
+        let step = in_service(&grafana, key, ask, &server, &local, &declared);
+        assert!(
+            matches!(step, Step::Cancel | Step::Open(Destination::Refused)),
+            "{step:?}"
+        );
+    }
 }
 
 fn grafana_of(declared: &Declared) -> DeclaredApp {

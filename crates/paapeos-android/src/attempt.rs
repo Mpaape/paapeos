@@ -10,8 +10,11 @@ use crate::auth::{self, FinishError, Given, Next};
 use crate::entry::Entry;
 use crate::page::{Problem, Screen};
 use crate::place;
+use crate::update::Newer;
 use paapeos_core::session::PasswordSignIn;
-use paapeos_desktop::signin::{PasswordError, Wake};
+use paapeos_desktop::signin::{
+    AsksCode, CodeError, CodeRefused, PasswordError, Refused, TypedCode, Wake,
+};
 use paapeos_desktop::vault::Vault;
 use std::path::Path;
 
@@ -25,6 +28,16 @@ pub enum Way {
     Asked,
     /// With their name and their password.
     Password(PasswordSignIn),
+    /// With the code typed after them, for a user with a second factor (ADR
+    /// 90).
+    Code {
+        /// The sign-in that waits for it.
+        asks: AsksCode,
+        /// What was typed.
+        typed: TypedCode,
+        /// On the page of a recovery code.
+        recovery: bool,
+    },
     /// With another device, which lets in whoever has this name.
     Device(String),
 }
@@ -55,7 +68,9 @@ pub enum Came {
 
 /// Signs in to the server of `attempt`, saying what to `show` meanwhile. What
 /// is kept between starts is in `directory`, and the secrets in `vault`; the
-/// wait for an approval asks the server at once whenever `wake` says so.
+/// wait for an approval asks the server at once whenever `wake` says so. When
+/// the server asks for a sign-in and hands out a newer version of this client,
+/// `tell` hears of it before any page is shown.
 ///
 /// # Errors
 /// What to tell the person when it could not go on.
@@ -65,6 +80,7 @@ pub async fn sign_in(
     directory: &Path,
     wake: &Wake,
     show: impl Fn(Screen),
+    tell: impl Fn(Newer),
 ) -> Result<Came, Problem> {
     let Attempt {
         entry,
@@ -90,6 +106,14 @@ pub async fn sign_in(
             now,
         }))
     };
+    let code = |asks, recovery, refused: Option<CodeRefused>| {
+        Came::To(Box::new(Screen::Code {
+            url: server.to_owned(),
+            asks,
+            recovery,
+            refused,
+        }))
+    };
     let (known, typed) = match way {
         Way::Known => (true, None),
         Way::Asked => (false, None),
@@ -103,6 +127,11 @@ pub async fn sign_in(
                 Err(FinishError::Password(PasswordError::Refused(refused))) => {
                     return Ok(password(name, Some(refused)));
                 }
+                Err(FinishError::Password(PasswordError::AsksCode(asks))) => {
+                    // The next start goes on with it.
+                    let _ = place::save(directory, &entry.server);
+                    return Ok(code(asks, false, None));
+                }
                 // Nobody has one any more: what the server offers now follows.
                 Err(FinishError::Password(PasswordError::NotOffered)) => {
                     kept = Some(name);
@@ -111,8 +140,40 @@ pub async fn sign_in(
                 Err(error) => return Err(Problem::finish(server, &error, 0)),
             }
         }
+        Way::Code {
+            asks,
+            typed,
+            recovery,
+        } => {
+            return match auth::with_code(server, &asks, typed, vault).await {
+                Ok(credential) => Ok(Came::In(Some(credential))),
+                Err(FinishError::Code(CodeError::Refused(refused))) => {
+                    Ok(code(asks, recovery, Some(refused)))
+                }
+                Err(FinishError::Code(CodeError::Over)) => {
+                    Ok(password(asks.name, Some(Refused::Over)))
+                }
+                Err(error) => Err(Problem::finish(server, &error, 0)),
+            };
+        }
     };
     let next = auth::next(Some(server), given, vault).await;
+    let answered = match &next {
+        Next::Shell(_) | Next::Ask => false,
+        // What it answered may be of a time this client does not know.
+        Next::Failed(error) => {
+            !error.untrusted_authority()
+                && !error.failure().is_some_and(|(kind, _)| kind.recovers())
+        }
+        Next::Password | Next::Approve | Next::Confirm | Next::Revoked => true,
+    };
+    // Not of a server a link brought: any page may hold one, and a stranger's
+    // would offer its own package in this application's name.
+    if answered && given != Given::Linked {
+        if let Some(newer) = auth::newer(server).await {
+            tell(newer);
+        }
+    }
     match &next {
         Next::Shell(credential) => return Ok(Came::In(credential.clone())),
         Next::Confirm => {
@@ -129,6 +190,12 @@ pub async fn sign_in(
         // It answered, and asks who comes. Android may end the application
         // while the person looks a password up or has the request approved.
         let _ = place::save(directory, &entry.server);
+    }
+    if known && given != Given::Linked {
+        // The application was ended while the person read the code.
+        if let Some(asks) = auth::asks_code(server, vault) {
+            return Ok(code(asks, false, None));
+        }
     }
     let waiting = if known && given != Given::Linked {
         auth::waiting(server, vault)

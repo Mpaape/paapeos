@@ -63,7 +63,11 @@ live_wait "$url/login" 60
 
 echo "== a remembered device"
 [ "$(status "$url/api/v1/settings")" = 401 ] || live_die "the settings are read without signing in"
-code=$(status -c "$jar" --data-urlencode "token@$LIVE_DIR/token.form" \
+# As a browser on this computer does: it counts 127.0.0.1 as secure and says so
+# with this header, which it sends to no address in clear. The server sees the
+# address of Docker's network, not this computer's, and without the header it
+# rightly takes the sign-in for one over plain http and refuses it.
+code=$(status -c "$jar" -H 'sec-fetch-site: same-origin' --data-urlencode "token@$LIVE_DIR/token.form" \
   --data "remember=on" --data "next=/" "$url/login")
 [ "$code" = 303 ] || live_die "the sign-in answered $code"
 awk '$6 == "__Host-paapeos_session" && $5 > 0 { kept = 1 } END { exit !kept }' "$jar" ||

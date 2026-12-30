@@ -1,6 +1,7 @@
 //! Only a native player holding the local relay's private cookie may request
 //! the one configured stream. Untrusted request headers are never forwarded.
 use std::io::{self, Write};
+use subtle::ConstantTimeEq;
 
 pub(crate) const MAX_REQUEST: usize = 16 * 1024;
 
@@ -20,14 +21,6 @@ fn local_valid(local: &str) -> bool {
         && local
             .bytes()
             .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-}
-
-fn same_secret(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .fold(0, |difference, (a, b)| difference | (a ^ b))
-            == 0
 }
 
 fn number(value: &str) -> io::Result<u64> {
@@ -127,7 +120,7 @@ pub(crate) fn parse_request(bytes: &[u8], local: &str, port: u16) -> io::Result<
         return Err(invalid());
     }
     let expected_cookie = format!("relay={local}");
-    if !authorization.is_some_and(|received| same_secret(received, expected_cookie.as_bytes())) {
+    if !authorization.is_some_and(|received| received.ct_eq(expected_cookie.as_bytes()).into()) {
         return Err(denied());
     }
     Ok(RelayRequest {

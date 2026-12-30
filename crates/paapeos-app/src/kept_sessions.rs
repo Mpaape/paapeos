@@ -239,6 +239,7 @@ mod tests {
             locked_at: None,
             approval: None,
             password_of: None,
+            unproven: false,
             undone: false,
             never_approves: false,
             version: 0,

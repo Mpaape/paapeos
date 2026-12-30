@@ -101,6 +101,7 @@ fn by_site(items: &[Bookmark], caller: &Caller) -> Vec<Block> {
                 meters: vec![Meter {
                     label: count.to_string(),
                     percent: Some(f64::from(count) * 100.0 / f64::from(every)),
+                    ..Meter::default()
                 }],
                 ..Card::default()
             })

@@ -96,22 +96,27 @@ paapeOS holds the person to the account, not to the address.
 
 ## Confirm that it is you
 
-Giving somebody an account in Settings, or a program a credential that may
-change things, asks for a new proof that it is you. A device that waits to be approved asks for its
-verification code instead ([how](sign-in-on-a-new-device.md)). Google
+Giving somebody an account in Settings, a program a credential that may
+change things, or letting a program in as an administrator, asks for a new
+proof that it is you. Any other device that waits to be approved asks for its
+verification code alone ([how](sign-in-on-a-new-device.md)). Google
 does not say when somebody typed their password, so it cannot give that proof.
-There are three ways:
+There are four ways, each good for five minutes but the token, which is typed
+where it is asked:
 
+- **Type your password** of paapeOS. One that you chose after signing in with
+  Google alone does not count yet: set it on the server with
+  `paaped password --user NAME`, or choose it again at `/password` right after
+  one of the other ways.
 - **Type a token** of yours that is in the configuration file.
 - **Approve from the server.** Run the line the page shows
   ([how](sign-in-for-the-first-time.md#when-no-administrator-is-signed-in-any-more)):
-  it needs no token, and counts for five minutes.
+  it needs no token.
 - **Confirm with Google.** With `confirm = "session"` in `[auth.oidc]`, the page
-  offers **Confirm with Google**: you choose your account again and come back,
-  and for five minutes no other proof is asked for. It proves that this browser
-  holds your Google session, which a stolen paapeOS cookie does not. It does
-  not prove that you typed a password: whoever sits at your unlocked browser
-  can do the same.
+  offers **Confirm with Google**: you choose your account again and come back.
+  It proves that this browser holds your Google session, which a stolen paapeOS
+  cookie does not. It does not prove that you typed a password: whoever sits at
+  your unlocked browser can do the same.
 
 ## What Google does not do
 

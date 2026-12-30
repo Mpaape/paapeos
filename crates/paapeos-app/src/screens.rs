@@ -33,6 +33,7 @@ pub mod files;
 pub mod games;
 pub mod history;
 pub mod home;
+pub mod machines;
 pub mod messages;
 pub mod network;
 pub mod networking;
@@ -362,10 +363,12 @@ fn machine_card(tx: &Texts, machine: &Machine) -> Card {
             Meter {
                 label: tx.t("infra.cpu"),
                 percent: machine.cpu_percent,
+                ..Meter::default()
             },
             Meter {
                 label: tx.t("infra.memory"),
                 percent: machine.memory_percent,
+                ..Meter::default()
             },
         ],
         footer: Some(match (machine.root_avail_bytes, machine.root_size_bytes) {
@@ -641,6 +644,8 @@ fn downloads_block(tx: &Texts, source: &MediaSource<Downloads>) -> Block {
                                 Some(percent) => Cell::Meter {
                                     percent,
                                     label: tx.t("media.progress"),
+                                    limit: None,
+                                    usual: None,
                                 },
                                 None => Cell::Empty,
                             },
@@ -1199,10 +1204,16 @@ fn ingresses_block(tx: &Texts, data: &Section<Vec<IngressRoute>>) -> Option<Bloc
     })
 }
 
-/// The infrastructure screen. `restartable` says which workloads get a
-/// restart button; it is false for every workload when the caller may not
-/// restart any.
-pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) -> Screen {
+/// The infrastructure screen: the machines against their limits (ADR 88),
+/// then the cluster. `kept` is the last day of each machine. `restartable`
+/// says which workloads get a restart button; it is false for every workload
+/// when the caller may not restart any.
+pub fn infra(
+    tx: &Texts,
+    data: &Infra,
+    kept: &machines::Kept,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Screen {
     let nodes = tx.section(
         tx.t("infra.cluster_nodes"),
         &data.nodes,
@@ -1298,8 +1309,13 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
             ..Card::default()
         }],
     };
-    let mut blocks = vec![map, machines_block(tx, &data.machines), nodes, workloads];
+    let mut blocks = match &data.machines {
+        Section::Ready(machines) => machines::overview(tx, machines, kept),
+        _ => vec![machines_block(tx, &data.machines)],
+    };
+    blocks.extend([nodes, workloads]);
     blocks.extend(jobs_blocks(tx, &data.jobs));
+    blocks.push(map);
     blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Infra, blocks)
 }
@@ -1460,6 +1476,8 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
                                 Some(percent) => Cell::Meter {
                                     percent,
                                     label: tx.t("storage.used"),
+                                    limit: None,
+                                    usual: None,
                                 },
                                 None => Cell::Empty,
                             },
@@ -1838,6 +1856,7 @@ fn transfers_blocks(tx: &Texts, source: &ModelSource) -> Vec<Block> {
             .map(|item| Meter {
                 label: item.file.clone().unwrap_or_else(|| item.model.clone()),
                 percent: item.progress_percent(),
+                ..Meter::default()
             })
             .collect(),
         footer: (!queue.complete).then(|| tx.t("ml.transfers_partial")),
@@ -1905,6 +1924,8 @@ fn transfer_row(tx: &Texts, item: &ModelTransfer) -> Vec<Cell> {
             Some(percent) if !waiting => Cell::Meter {
                 percent,
                 label: tx.t("media.progress"),
+                limit: None,
+                usual: None,
             },
             _ => Cell::Empty,
         },
@@ -2206,6 +2227,7 @@ mod tests {
                         jobs: Section::NotConfigured,
                         sources: Vec::new(),
                     },
+                    &machines::Kept::default(),
                     &|_| false,
                 ),
                 storage(
@@ -2554,6 +2576,7 @@ mod tests {
                     jobs: Section::Ready(jobs),
                     sources: Vec::new(),
                 },
+                &machines::Kept::default(),
                 &|_| false,
             )
         });

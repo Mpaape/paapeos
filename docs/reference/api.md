@@ -432,6 +432,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
 | `GET` | `/infra/topology` | page | read | Lab topology, direct neighbours and SVG download |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
+| `GET` | `/infra/machines/{name}` | page | read | One machine against its limits, and what fills its memory (?measure=processor, memory or disk) |
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
@@ -479,10 +480,14 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
-| `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
+| `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added or a program is approved as an administrator |
 | `POST` | `/login` | page | public | Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie |
 | `GET` | `/password` | page | act | Where a signed-in user chooses their password (ADR 89) |
 | `POST` | `/password` | page | act | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
+| `GET` | `/login/code` | page | public | Asks for the code of the authenticator app after the right password, or for a recovery code (?with=recovery) (ADR 90) |
+| `POST` | `/login/code` | page | public | The code of a sign-in whose password was right (form: code, with): sets the session cookie; same site only |
+| `GET` | `/second-factor` | page | act | Where a signed-in user turns their second factor on and off (ADR 90) |
+| `POST` | `/second-factor` | page | act | A step of turning the second factor of the signed-in user on or off (form: csrf, step = password, on or off, password, code); same site only |
 | `POST` | `/login/known` | page | public | The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only |
 | `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
@@ -521,7 +526,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/context` | api | read | Markdown for agents: the owner's notes, then the live state of every module |
 | `GET` | `/context.md` | api | read | Same document as /api/v1/context |
 | `GET` | `/api/v1/routes` | api | read | This catalog |
-| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`) and the `features` ([compatibility](compatibility.md)) |
+| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`), the `features` and the Android client it hands out (`android`) ([compatibility](compatibility.md)) |
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
@@ -547,6 +552,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
 | `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person, and the key of a service that is gone only to who administers the server |
 | `POST` | `/api/v1/session/password` | api | public | Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89) |
+| `POST` | `/api/v1/session/code` | api | public | The second step of that sign-in, for a user with a second factor ({ticket, code}): answers as the first (ADR 90) |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
@@ -691,6 +697,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
+| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?app=&screen=&item=`, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`), or the ring of their home (`?home=ring`); 404 when it has none (ADR 88) |
 | `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
 | `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
@@ -698,6 +705,8 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `GET` | `/shell/logos/{file}` | system | public | A logo of the dashboard-icons collection (Apache-2.0), for the shell |
 
 `PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
+
+`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. The wide one of a machine has the other machines beside it. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words. With `home=ring` it is the ring of the caller's home, over the approved wallpaper in its own units (1672 by 941): one piece for each thing the home watches, with the count of each state as its `aria-label`.
 
 ### Communications
 
@@ -1644,16 +1653,43 @@ announces the feature `password` in `GET /api/v1/version`.
 { "name": "ana", "password": "...", "device": "My program 1.2" }
 ```
 
-The answer is the credential that an approved device collects
-([below](#post-apiv1devicetoken)). A refusal is
-`{ "error", "error_description", "retry_after" }`:
+Send it as `application/json`. The answer is the credential that an approved
+device collects ([below](#post-apiv1devicetoken)). A refusal is
+`{ "error", "error_description", "retry_after", "ticket" }`, the last two only
+where the table names them:
 
 | Status | `error` | Meaning |
 |---|---|---|
 | `401` | `wrong_password` | The name and the password are not those of a user. Which one is wrong is not said |
+| `401` | `second_factor` | They are right, and this user has a second factor ([ADR 90](../adr/0090-a-second-factor.md)): ask for a code and send it with `ticket` to [`POST /api/v1/session/code`](#post-apiv1sessioncode). A program that does not know this says that the password was not accepted |
 | `429` | `too_many_attempts` | Wait `retry_after` seconds, also in `Retry-After` |
 | `404` | `not_offered` | No user of this server has a password |
+| `415` | `unknown` | The body is not said to be `application/json`: a page of another site can send any other kind without asking. It is not counted as an attempt |
+| `400` | `unknown` | The body is not the one above |
 | `503` | `unavailable` | The server cannot sign anybody in now |
+
+### `POST /api/v1/session/code`
+
+The second step of the sign-in above, for a user with a second factor
+([ADR 90](../adr/0090-a-second-factor.md)); announced by the feature
+`second_factor`:
+
+```json
+{ "ticket": "...", "code": "123456" }
+```
+
+`ticket` is the one of the refusal; it lasts five minutes and opens nothing by
+itself. `code` is what the authenticator app shows now, or one of the recovery
+codes, as it was typed: spaces, `-` and the case do not count. Each is good once.
+Send it as `application/json`. The answer is the credential, and a refusal is as
+above:
+
+| Status | `error` | Meaning |
+|---|---|---|
+| `401` | `wrong_code` | It is not right, or was used before. Another one may be typed |
+| `401` | `sign_in_over` | Five wrong codes, five minutes, or no sign-in of that ticket: ask for the name and the password again |
+| `429` | `too_many_attempts` | Wait `retry_after` seconds: codes count among the attempts of the user and of the address |
+| `415`, `400`, `503` | | As above |
 
 ### `POST /api/v1/device/token`
 
@@ -1800,7 +1836,14 @@ is in no event log. A topic whose events the caller could not read is refused by
 asked for a title is told how it ends without subscribing, by a notification of
 kind `message`
 ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)).
-Its `place`, when it has one, is the [place](blocks.md#target) it leads to. An app's events notify only while it is
+Its `place`, when it has one, is the [place](blocks.md#target) it leads to. So is a
+user whose password was chosen, changed or taken back, by one of kind
+`password_changed`: `subject` and `text` are in the reader's language, `what` is
+`created`, `changed` or `removed`, `device` and `from` say where it was done, and
+`by` who did it when that was not the user (`server` for the server's command). What was
+done to a user's second factor is told to them in the same way, by one of kind
+`second_factor_changed`, whose `what` is `turned_on`, `turned_off`, `recovery_used` or
+`removed`. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

@@ -13,6 +13,10 @@ these things you can check before you run them:
 | Container image `ghcr.io/<owner>/paapeos:X.Y.Z` (owner in lower case) | signed with cosign, with an SBOM (SPDX) and SLSA build provenance attached |
 | Release notes | the version's section of `CHANGELOG.md` and the image digest |
 
+A release may lack the programs of macOS (the `*-apple-darwin.tar.gz` files,
+and with them the macOS parts of the formulas and `paapeos-desktop.rb`); its
+notes say so.
+
 But for the Android packages, the signatures are *keyless*: there is no key to download. Sigstore issues a
 short-lived certificate to the release workflow through GitHub's OIDC
 provider and records the signature in its public transparency log (Rekor).

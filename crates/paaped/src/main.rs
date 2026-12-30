@@ -86,6 +86,18 @@ enum Command {
         #[arg(long, value_name = "NAME")]
         user: String,
     },
+    /// Turn off the two-step verification of a user from the server itself,
+    /// for who lost both the telephone and the recovery codes. The user then
+    /// signs in with the password alone. Run it on the server, as its
+    /// account or as root.
+    SecondFactor {
+        /// The user.
+        #[arg(long, value_name = "NAME")]
+        user: String,
+        /// Turn it off. Only the user turns it on, in a browser.
+        #[arg(long, required = true)]
+        off: bool,
+    },
     /// Install paapeOS as a service of this system (systemd or `OpenRC` on
     /// Linux, launchd on macOS, a Windows service) and start it. A new
     /// configuration listens only on this machine; an existing one is
@@ -249,6 +261,12 @@ async fn serve(
     }
     if let Some(Command::Password { user }) = &cli.command {
         let end = local::password(&file_settings.state, &file_settings.server, user).await?;
+        std::process::exit(end);
+    }
+    // Without `--off` the arguments are refused before this.
+    if let Some(Command::SecondFactor { user, off: true }) = &cli.command {
+        let end =
+            local::second_factor_off(&file_settings.state, &file_settings.server, user).await?;
         std::process::exit(end);
     }
     if let Some(Command::Settings { action }) = &cli.command {

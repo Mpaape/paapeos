@@ -488,9 +488,10 @@ impl Roster {
     /// Whether somebody comes in here who did not in `before`, or as more than
     /// they were: an account that is new or now another person's, or a role
     /// above a member's, and above the one they had, given to somebody who
-    /// signs in by themselves, with an account or with a token of the file.
+    /// signs in by themselves: with an account, with a token of the file, or
+    /// with what only `alone` knows of, as a password is (ADR 89).
     #[must_use]
-    pub fn lets_in_more_than(&self, before: &Roster) -> bool {
+    pub fn lets_in_more_than(&self, before: &Roster, alone: impl Fn(&Person) -> bool) -> bool {
         let whose = |roster: &Roster, address: &str| {
             let person = roster.get(roster.accounts.get(address)?)?;
             Some((person.name.clone(), person.generation))
@@ -498,7 +499,7 @@ impl Roster {
         let account = |address: &String| whose(self, address) != whose(before, address);
         let raised = |person: &Person| {
             person.role != Role::Member
-                && (person.token || !person.accounts.is_empty())
+                && (person.token || !person.accounts.is_empty() || alone(person))
                 && before
                     .role(&person.name)
                     .is_none_or(|was| person.role > was)
@@ -666,6 +667,11 @@ mod tests {
         assert!(!Roster::from_table(&table(TOKENS)).unwrap().has_accounts());
     }
 
+    /// Nobody signs in alone with something the roster does not say.
+    fn nobody(_: &Person) -> bool {
+        false
+    }
+
     #[test]
     fn an_account_lets_more_in_when_it_is_new_or_changes_hands() {
         let with = |name: &str, generation: u64, address: &str| {
@@ -676,12 +682,12 @@ mod tests {
         };
         let none = Roster::from_table(&table(TOKENS)).unwrap();
         let ana = with("ana", 1, "ana@example.com");
-        assert!(ana.lets_in_more_than(&none));
-        assert!(!none.lets_in_more_than(&ana));
-        assert!(!ana.lets_in_more_than(&with("ana", 1, "ANA@example.com")));
-        assert!(ana.lets_in_more_than(&with("ana", 1, "other@example.com")));
-        assert!(ana.lets_in_more_than(&with("bo", 1, "ana@example.com")));
-        assert!(ana.lets_in_more_than(&with("ana", 2, "ana@example.com")));
+        assert!(ana.lets_in_more_than(&none, nobody));
+        assert!(!none.lets_in_more_than(&ana, nobody));
+        assert!(!ana.lets_in_more_than(&with("ana", 1, "ANA@example.com"), nobody));
+        assert!(ana.lets_in_more_than(&with("ana", 1, "other@example.com"), nobody));
+        assert!(ana.lets_in_more_than(&with("bo", 1, "ana@example.com"), nobody));
+        assert!(ana.lets_in_more_than(&with("ana", 2, "ana@example.com"), nobody));
     }
 
     #[test]
@@ -695,18 +701,26 @@ mod tests {
         };
         for role in ["operator", "viewer"] {
             assert!(
-                account(role).lets_in_more_than(&account("member")),
+                account(role).lets_in_more_than(&account("member"), nobody),
                 "{role}"
             );
             assert!(
-                !account("member").lets_in_more_than(&account(role)),
+                !account("member").lets_in_more_than(&account(role), nobody),
                 "{role}"
             );
-            assert!(!account(role).lets_in_more_than(&account(role)), "{role}");
+            assert!(
+                !account(role).lets_in_more_than(&account(role), nobody),
+                "{role}"
+            );
         }
         // Who has no way in of their own is let in by somebody, each time.
         let alone = |role: &str| with(&format!("[people.bo]\nrole = \"{role}\"\n"));
-        assert!(!alone("operator").lets_in_more_than(&alone("member")));
+        assert!(!alone("operator").lets_in_more_than(&alone("member"), nobody));
+        // Who has a password signs in alone: the roster is told so.
+        let bo = |person: &Person| person.name == "bo";
+        assert!(alone("operator").lets_in_more_than(&alone("member"), bo));
+        assert!(!alone("member").lets_in_more_than(&alone("operator"), bo));
+        assert!(!alone("operator").lets_in_more_than(&alone("operator"), bo));
         // The holder of a token of the file signs in alone too.
         let file = |role: &str| {
             let raw = format!(
@@ -714,8 +728,8 @@ mod tests {
             );
             Roster::from_table(&table(&raw)).unwrap()
         };
-        assert!(file("operator").lets_in_more_than(&file("member")));
-        assert!(!file("member").lets_in_more_than(&file("operator")));
+        assert!(file("operator").lets_in_more_than(&file("member"), nobody));
+        assert!(!file("member").lets_in_more_than(&file("operator"), nobody));
     }
 
     /// ADR 84: only what lets somebody in who was not, or as more than they
@@ -728,7 +742,7 @@ mod tests {
             );
             Roster::from_table(&table(&raw)).unwrap()
         };
-        assert!(!ana("viewer").lets_in_more_than(&ana("operator")));
+        assert!(!ana("viewer").lets_in_more_than(&ana("operator"), nobody));
     }
 
     /// Whoever approves reads a name to tell people apart: none may hold what

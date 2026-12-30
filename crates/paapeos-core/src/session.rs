@@ -18,10 +18,29 @@ use crate::model::{time, Principal, Role};
 use crate::people::Own;
 use crate::Section;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use subtle::ConstantTimeEq;
 
 /// How many replaced secrets a session remembers, to recognise one that
 /// comes back. Older ones are forgotten and read as unknown.
 pub const RETIRED_KEPT: usize = 16;
+
+/// Whether two secrets are the same. Every byte is compared, whatever
+/// differs, so the time taken says nothing about where they differ. One of
+/// another length is another one: a length is no secret.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::session::same_secret;
+///
+/// assert!(same_secret(b"one", b"one"));
+/// assert!(!same_secret(b"one", b"two"));
+/// assert!(!same_secret(b"one", b"one more"));
+/// ```
+#[must_use]
+pub fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.ct_eq(b).into()
+}
 
 /// The SHA-256 digest of a session secret, written as 64 lowercase
 /// hexadecimal digits.
@@ -43,15 +62,10 @@ pub const RETIRED_KEPT: usize = 16;
 pub struct SecretDigest(pub [u8; 32]);
 
 impl SecretDigest {
-    /// Whether `other` is the same digest. Every byte is compared, whatever
-    /// differs, so the time taken says nothing about where they differ.
+    /// Whether `other` is the same digest, compared as [`same_secret`] does.
     #[must_use]
     pub fn matches(&self, other: &SecretDigest) -> bool {
-        self.0
-            .iter()
-            .zip(other.0.iter())
-            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-            == 0
+        same_secret(&self.0, &other.0)
     }
 
     /// The digest as 64 lowercase hexadecimal digits.
@@ -338,6 +352,12 @@ pub struct SessionRecord {
     /// one was chosen on a device that somebody let in (ADR 89).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_of: Option<String>,
+    /// Whether all that ever said whose it is was a browser's cookie, which
+    /// may be a copy: it was opened with a password that such a browser
+    /// chose, or let in by one (ADR 89). It confirms who its holder is no
+    /// more than that cookie does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unproven: bool,
     /// Whether its approval was undone: it is kept for a day, identifies
     /// nobody and is in no list, so that its device can be told.
     #[serde(default)]
@@ -571,6 +591,15 @@ pub enum PasswordRefusal {
     /// Too many attempts: [`PasswordRefusalBody::retry_after`] says when to
     /// try again.
     TooManyAttempts,
+    /// They are right, and a code of the user's authenticator app is asked
+    /// too (ADR 90): send it with [`PasswordRefusalBody::ticket`] to
+    /// `POST /api/v1/session/code`.
+    SecondFactor,
+    /// The code is not right, or was used before; another one may be typed.
+    WrongCode,
+    /// The ticket is of no sign-in that waits: five wrong codes, five
+    /// minutes, or none at all. The password is typed again.
+    SignInOver,
     /// Nobody signs in to this server with a password.
     NotOffered,
     /// The server cannot answer now.
@@ -580,8 +609,29 @@ pub enum PasswordRefusal {
     Unknown,
 }
 
-/// The body of a refused [`PasswordSignIn`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// For how many seconds a sign-in whose password was right waits for its code
+/// (ADR 90).
+pub const CODE_WAITS_FOR: u64 = 5 * 60;
+
+/// `POST /api/v1/session/code`: the second step of a [`PasswordSignIn`] whose
+/// user has a second factor (ADR 90). The answer is as for the first.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeSignIn {
+    /// What names the sign-in: [`PasswordRefusalBody::ticket`].
+    pub ticket: String,
+    /// The code the authenticator app shows, or a recovery code, as it was
+    /// typed.
+    pub code: String,
+}
+
+impl std::fmt::Debug for CodeSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CodeSignIn(<redacted>)")
+    }
+}
+
+/// The body of a refused [`PasswordSignIn`] or [`CodeSignIn`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PasswordRefusalBody {
     /// Why.
     pub error: PasswordRefusal,
@@ -591,6 +641,21 @@ pub struct PasswordRefusalBody {
     /// Seconds to wait before the next attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u64>,
+    /// With [`PasswordRefusal::SecondFactor`]: what names this sign-in, for
+    /// five minutes. It opens nothing without a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+}
+
+impl std::fmt::Debug for PasswordRefusalBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordRefusalBody")
+            .field("error", &self.error)
+            .field("error_description", &self.error_description)
+            .field("retry_after", &self.retry_after)
+            .field("ticket", &self.ticket.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// What an approved device collects: a credential of its own, sent as a
@@ -791,6 +856,7 @@ mod tests {
             locked_at: None,
             approval: None,
             password_of: None,
+            unproven: false,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(digest(9), 0),

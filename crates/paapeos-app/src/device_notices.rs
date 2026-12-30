@@ -1,10 +1,10 @@
-//! The notices about devices, as whoever reads them is told (ADR 86): the
-//! store keeps the parts, and the sentence is written when it is read, in the
-//! reader's language. A request that was answered, or that ended, waits for
-//! nobody any more.
+//! The notices about devices, and about the reader's own password and second
+//! factor, as whoever reads them is told (ADR 86, 89, 90): the store keeps the parts, and the
+//! sentence is written when it is read, in the reader's language. A request
+//! that was answered, or that ended, waits for nobody any more.
 
-use crate::device_login::REQUEST_TTL;
-use paapeos_core::events::{EventKind, Notification};
+use crate::device_login::{REQUEST_TTL, SERVER};
+use paapeos_core::events::{EventKind, Notification, PasswordChange, SecondFactorChange};
 use paapeos_core::model::time;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 
@@ -29,8 +29,83 @@ pub fn client_of(from: &str) -> Option<&str> {
     }
 }
 
-/// Writes the notices about devices among `listed` for a reader of `lang` at
-/// `now`; `waiting` are the requests that still wait for an answer.
+/// The title and the sentence of a password that was chosen, changed or taken
+/// back: with the server's own command when there is no `device`.
+#[must_use]
+pub fn password_words(
+    what: PasswordChange,
+    device: &str,
+    from: &str,
+    by: &str,
+    i18n: &I18n,
+    lang: Lang,
+) -> (String, String) {
+    let t = |key: &'static str| i18n.t(lang, key);
+    let subject = t(match what {
+        PasswordChange::Created => "password.told.created",
+        PasswordChange::Removed => "password.told.removed",
+        PasswordChange::Changed | PasswordChange::Unknown => "password.told.changed",
+    });
+    let text = match (what, by) {
+        (PasswordChange::Removed, _) => "password.told.undone",
+        (_, SERVER) => "password.told.by_server",
+        _ => "password.told.where",
+    };
+    (
+        subject.to_string(),
+        where_from(t(text), device, from, by, t),
+    )
+}
+
+/// The same of a second factor (ADR 90).
+#[must_use]
+pub fn second_factor_words(
+    what: SecondFactorChange,
+    device: &str,
+    from: &str,
+    by: &str,
+    i18n: &I18n,
+    lang: Lang,
+) -> (String, String) {
+    let t = |key: &'static str| i18n.t(lang, key);
+    let subject = t(match what {
+        SecondFactorChange::TurnedOn => "second.told.on",
+        SecondFactorChange::TurnedOff | SecondFactorChange::Removed => "second.told.off",
+        SecondFactorChange::RecoveryUsed => "second.told.recovery",
+        SecondFactorChange::Unknown => "second.title",
+    });
+    let text = match (what, by) {
+        (SecondFactorChange::Removed, _) => "second.told.undone",
+        (_, SERVER) => "password.told.by_server",
+        _ => "password.told.where",
+    };
+    (
+        subject.to_string(),
+        where_from(t(text), device, from, by, t),
+    )
+}
+
+/// `text` with the device, where it was and who did it.
+fn where_from<'a>(
+    text: &str,
+    device: &'a str,
+    from: &'a str,
+    by: &str,
+    t: impl Fn(&'static str) -> &'a str,
+) -> String {
+    let device = match device {
+        "" => t("approve.unknown"),
+        device => device,
+    };
+    let from = client_of(from).filter(|from| !from.is_empty());
+    text.replace("{device}", device)
+        .replace("{from}", from.unwrap_or(t("approve.no_origin")))
+        .replace("{by}", by)
+}
+
+/// Writes the notices about devices and passwords among `listed` for a reader
+/// of `lang` at `now`; `waiting` are the requests that still wait for an
+/// answer.
 pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I18n, lang: Lang) {
     let t = |key: &'static str| i18n.t(lang, key);
     let shown = |device: &str| match device {
@@ -83,6 +158,22 @@ pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I1
                         .replace("{by}", by);
                 }
             },
+            EventKind::PasswordChanged {
+                subject,
+                text,
+                what,
+                device,
+                from,
+                by,
+            } => (*subject, *text) = password_words(*what, device, from, by, i18n, lang),
+            EventKind::SecondFactorChanged {
+                subject,
+                text,
+                what,
+                device,
+                from,
+                by,
+            } => (*subject, *text) = second_factor_words(*what, device, from, by, i18n, lang),
             _ => {}
         }
     }
@@ -163,6 +254,53 @@ mod tests {
     }
 
     #[test]
+    fn a_password_that_changed_is_told_with_where_from() {
+        let i18n = I18n::load().unwrap();
+        let read = |what, device: &str, from: &str, by: &str, lang| {
+            let mut one = notice(
+                1000,
+                EventKind::PasswordChanged {
+                    subject: "Password changed".into(),
+                    text: "Chrome, from 192.0.2.7.".into(),
+                    what,
+                    device: device.into(),
+                    from: from.into(),
+                    by: by.into(),
+                },
+            );
+            tell(std::slice::from_mut(&mut one), &[], 1001, &i18n, lang);
+            let EventKind::PasswordChanged { subject, text, .. } = one.event.kind else {
+                unreachable!()
+            };
+            assert!(
+                !format!("{subject}{text}").contains('{'),
+                "{subject}: {text}"
+            );
+            [subject, text]
+        };
+        let (device, from) = ("Chrome \u{b7} Android", "192.0.2.7 (via 192.0.2.1)");
+        let words = read(PasswordChange::Changed, device, from, "", Lang::Pt);
+        assert_eq!(
+            words,
+            ["Senha alterada", "Em Chrome \u{b7} Android, de 192.0.2.7."]
+        );
+        let words = read(PasswordChange::Created, "", "", SERVER, Lang::Pt);
+        assert_eq!(words, ["Senha criada", "Pelo comando do servidor."]);
+        let words = read(PasswordChange::Removed, "Chrome", "", "Eva", Lang::En);
+        let undone = "Eva undid the access of the device it was created on: Chrome.";
+        assert_eq!(words, ["Password removed", undone]);
+        for what in [
+            PasswordChange::Created,
+            PasswordChange::Changed,
+            PasswordChange::Removed,
+        ] {
+            for lang in [Lang::En, Lang::Es, Lang::Pt] {
+                read(what, "", "unknown, through 192.0.2.1", "Eva", lang);
+            }
+        }
+    }
+
+    #[test]
     fn a_request_needs_nobody_once_it_was_answered_or_ended() {
         let over =
             |request, waiting: &[&str], now| read(notice(1000, asking(request)), waiting, now).1;
@@ -172,5 +310,23 @@ mod tests {
         // One stored before it was named ends with its time alone.
         assert!(!over(None, &[], 1299));
         assert!(over(None, &[], 1300));
+    }
+
+    #[test]
+    fn a_second_factor_that_changed_is_told_with_where_from() {
+        let i18n = I18n::load().unwrap();
+        let said =
+            |what, device, from, by| second_factor_words(what, device, from, by, &i18n, Lang::Pt);
+        let from = "192.0.2.7 (via 192.0.2.1)";
+        let (subject, text) = said(SecondFactorChange::TurnedOn, "Chrome", from, "");
+        assert_eq!(subject, "Verificação em duas etapas ativada");
+        assert_eq!(text, "Em Chrome, de 192.0.2.7.");
+        let (subject, text) = said(SecondFactorChange::TurnedOff, "", "", SERVER);
+        assert_eq!(subject, "Verificação em duas etapas desativada");
+        assert_eq!(text, "Pelo comando do servidor.");
+        let (subject, _) = said(SecondFactorChange::RecoveryUsed, "Chrome", from, "");
+        assert_eq!(subject, "Código de recuperação usado");
+        let (_, text) = said(SecondFactorChange::Removed, "Chrome", "", "Eva");
+        assert!(text.starts_with("Eva desfez") && text.ends_with("ativada: Chrome."));
     }
 }

@@ -73,6 +73,13 @@ manager can keep both and fill them in.
 A wrong name or password is said on the page, without which of the two. After
 ten wrong attempts in ten minutes the page says how long to wait.
 
+With [two-step
+verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too)
+on, the app asks for the code of your authenticator app next. It may be on this same
+telephone: read the code there and come back within five minutes, also when Android
+ended the app meanwhile. The app needs version 0.19.0: an older one says that the
+password is wrong.
+
 The app asks for a password once some user of the server has one. If you have
 none yet, or forgot it, come in one of the ways below and [choose
 one](sign-in-on-a-new-device.md#with-your-name-and-your-password).
@@ -226,6 +233,8 @@ Links follow the [desktop client's rules](run-the-desktop-client.md):
   [below](#play-a-gaming-computer).
 - Any other web or mail address goes to the phone's browser or mail program,
   as does **Continue in the browser** on the page of the verification code.
+- The key of [two-step verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too)
+  goes to the phone's authenticator app.
 - Anything else, such as an address with a user name in it or another kind of
   address, is not opened.
 
@@ -287,6 +296,14 @@ When there is a newer version, a page says which one and how large it is:
 The first time, Android asks you to allow paapeOS to install applications:
 allow it in the screen it leads to and go back. If nothing is installed,
 press **Update** again. You may take the permission away afterwards.
+
+Before you sign in, the page of the server and the page of signing in say it
+above the form: **Version 0.19.0 available**, with **Update**. That opens the
+server's own page in the browser, which starts the download and shows the
+steps, as on a phone without the application. Installed over the old version,
+the new one keeps the server's address and, if you were signed in, your
+session. It is said of a server you gave yourself, never of one that a link
+brought.
 
 To look by hand, press **Look for an update** on the page that asks for
 the server's address, which **Change the server** shows. It asks the server

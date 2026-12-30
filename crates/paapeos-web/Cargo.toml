@@ -29,13 +29,16 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 sha2.workspace = true
-subtle = "2.6"
 getrandom.workspace = true
 # The address a browser goes to once another device approved it, in a cookie.
 percent-encoding = "2"
+# Where the parts of a figure lie, remembered by their shares (ADR 88).
+lru = { version = "0.18", default-features = false }
 qrcodegen = "1.8"
 
 [dev-dependencies]
+# The tests hold the authenticator app of a user (ADR 90).
+totp-rs.workspace = true
 tempfile.workspace = true
 # A fake identity provider signs real tokens in the single sign-on tests.
 ed25519-dalek = { version = "3", default-features = false }

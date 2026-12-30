@@ -1118,6 +1118,87 @@ async fn a_person_added_with_an_account_signs_in_through_the_provider() {
     assert!(!log.contains("@example.com"), "{log}");
 }
 
+/// The action `id` as a page of the browser holding the `session` asks for it,
+/// its cookie and its form token: the status and the body.
+async fn with_cookie(
+    lab: &Lab,
+    (cookie, csrf): (&str, &str),
+    id: &str,
+    arguments: &Value,
+    dry_run: bool,
+) -> (u16, String) {
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/v1/actions/{id}", lab.url()))
+        .header(reqwest::header::COOKIE, cookie)
+        .header(reqwest::header::ORIGIN, lab.url())
+        .header("x-csrf-token", csrf)
+        .json(&json!({ "arguments": arguments, "dry_run": dry_run }))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap())
+}
+
+/// Sets the password of the user `name` as the server's own account does.
+async fn set_password(lab: &Lab, name: &str, password: &str) {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(env!("CARGO_BIN_EXE_paaped"));
+    command
+        .arg("--config")
+        .arg(lab.dir.path().join("config.toml"))
+        .args(["password", "--user", name])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let line = format!("{password}\n");
+    let set = tokio::task::spawn_blocking(move || {
+        let mut set = command.spawn().unwrap();
+        let mut typed = set.stdin.take().unwrap();
+        typed.write_all(line.as_bytes()).unwrap();
+        drop(typed);
+        set.wait_with_output().unwrap()
+    });
+    let set = set.await.unwrap();
+    assert!(set.status.success(), "{set:?}");
+}
+
+/// Nor does it raise whoever signs in by themselves with a password (ADR 89).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cookie_alone_raises_nobody_who_has_a_password() {
+    let provider = provider::Provider::start();
+    let lab = Lab::start_with(
+        "people-raised",
+        LabOptions {
+            extra: "[people.bo]\nrole = \"operator\"\naccounts = [\"bo@example.com\"]\n\
+                    [people.ana]\nrole = \"member\"\n[people.eva]\nrole = \"member\"\n"
+                .to_string(),
+            oidc: Some(provider.section()),
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    set_password(&lab, "ana", "a long walk home").await;
+    provider.is("2001", "bo@example.com", true);
+    let (_, _, bo) = through_the_provider(&lab).await;
+    let bo = bo.expect("a session");
+    let (_, shown) = page(&lab, "settings/people/ana", &bo).await;
+    let csrf = hidden(&shown, "csrf").expect("a form");
+    let held = (bo.as_str(), csrf.as_str());
+    let v = version(&lab).await;
+    let raised = |name: &str| json!({ "name": name, "role": "operator", "version": v });
+    for dry_run in [true, false] {
+        let (status, body) = with_cookie(&lab, held, "people_set", &raised("ana"), dry_run).await;
+        assert_eq!(status, 403, "(dry run {dry_run}): {body}");
+        assert!(body.contains("\"proof\""), "{body}");
+    }
+    assert_eq!(version(&lab).await, v, "nothing was saved");
+    // Whoever has no way in of their own is let in by somebody, each time.
+    let (status, body) = with_cookie(&lab, held, "people_set", &raised("eva"), false).await;
+    assert_eq!(status, 200, "{body}");
+}
+
 /// A copy of an operator's cookie never becomes a way in that outlives it
 /// (ADR 12, 84): it gives nobody an account, whichever way it asks, until
 /// the operator proves who they are, which replaces that cookie.
@@ -1167,17 +1248,7 @@ async fn a_cookie_alone_gives_nobody_an_account_to_sign_in_with() {
         ("settings_restore", &back),
     ] {
         for dry_run in [true, false] {
-            let response = reqwest::Client::new()
-                .post(format!("{}/api/v1/actions/{id}", lab.url()))
-                .header(reqwest::header::COOKIE, &bo)
-                .header(reqwest::header::ORIGIN, lab.url())
-                .header("x-csrf-token", &csrf)
-                .json(&json!({ "arguments": arguments, "dry_run": dry_run }))
-                .send()
-                .await
-                .unwrap();
-            let status = response.status().as_u16();
-            let body = response.text().await.unwrap();
+            let (status, body) = with_cookie(&lab, (&bo, &csrf), id, arguments, dry_run).await;
             assert_eq!(status, 403, "{id} (dry run {dry_run}): {body}");
             assert!(body.contains("\"proof\""), "{id}: {body}");
         }

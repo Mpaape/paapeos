@@ -224,6 +224,8 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
         EventKind::Message { .. }
         | EventKind::DeviceAdmitted { .. }
         | EventKind::DeviceAsking { .. }
+        | EventKind::PasswordChanged { .. }
+        | EventKind::SecondFactorChanged { .. }
         | EventKind::Unknown => return None,
     };
     Some((

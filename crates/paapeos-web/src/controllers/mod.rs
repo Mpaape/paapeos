@@ -31,6 +31,7 @@ pub(crate) mod personal;
 pub(crate) mod pool;
 pub(crate) mod projects;
 pub(crate) mod reports;
+pub(crate) mod second_factor;
 pub(crate) mod security;
 pub(crate) mod session;
 pub(crate) mod settings_pages;

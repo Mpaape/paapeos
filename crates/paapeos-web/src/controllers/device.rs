@@ -16,9 +16,11 @@
 pub(crate) mod home;
 
 use crate::auth::{
-    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, LetIn, NewAsk,
-    ProviderSession, SessionCookie, Via, DEVICE_LOGIN_COOKIE,
+    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, LetIn, LostWhat,
+    NewAsk, ProviderSession, SessionCookie, Via, DEVICE_LOGIN_COOKIE,
 };
+use crate::controllers::password::{tell_of_password, Changed};
+use crate::controllers::second_factor::{tell_of_second_factor, Done};
 use crate::controllers::session::{entrance, Entrance};
 use crate::gate_view::known::{self, EnrolView};
 use crate::gate_view::{self, Access, Answered, Ended, For, Over, Wait, With};
@@ -1150,7 +1152,7 @@ impl WaitingCookie {
     }
 }
 
-fn with_cookie(mut response: Response, cookie: &str) -> Response {
+pub(crate) fn with_cookie(mut response: Response, cookie: &str) -> Response {
     if let Ok(value) = HeaderValue::from_str(cookie) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
@@ -2179,15 +2181,30 @@ async fn undo(
     by: &Principal,
     id: &str,
 ) -> Result<Option<(LetIn, String)>, SessionError> {
-    let Some(undone) = state.auth.undo(by, id).await? else {
-        return Ok(None);
-    };
-    // Read before they may be gone.
-    let shown = state.auth.shown_name(&undone.one.name);
-    for (name, role) in &undone.made {
-        take_out(state, by, name, *role).await;
+    let mut lost = Vec::new();
+    let undone = state.auth.undo(by, id, &mut lost).await;
+    let mut done = None;
+    if let Ok(Some(undone)) = &undone {
+        // Read before they may be gone.
+        done = Some(state.auth.shown_name(&undone.one.name));
+        for (name, role) in &undone.made {
+            take_out(state, by, name, *role).await;
+        }
     }
-    Ok(Some((undone.one, shown)))
+    // Whoever is still a user, also when the rest could not be undone.
+    for one in &lost {
+        let by = &state.auth.shown_name(&by.name);
+        let device = &one.device;
+        match one.what {
+            LostWhat::Password => {
+                tell_of_password(state, &one.user, Changed::Undone { by, device }).await;
+            }
+            LostWhat::SecondFactor => {
+                tell_of_second_factor(state, &one.user, Done::Undone { by, device }).await;
+            }
+        }
+    }
+    Ok(undone?.map(|undone| undone.one).zip(done))
 }
 
 /// `POST /device`: the one answer to a request, for a browser session that
@@ -2263,6 +2280,20 @@ pub(crate) async fn decide(
         Err(Unanswered::Never) => said(StatusCode::FORBIDDEN, "devices.no_approve"),
         Err(Unanswered::Cannot(status, key)) => said(status, key),
         Err(Unanswered::NotAdded) => said(StatusCode::SERVICE_UNAVAILABLE, "approve.not_added"),
+        Err(Unanswered::Refused(DeviceLoginError::Refused(DeviceError::NeedsProof))) => {
+            // The same page, which asks for the proof in the code's place.
+            let query = CodeQuery {
+                code: Some(form.code),
+                person: None,
+                change: None,
+                set: form.set,
+            };
+            let state = State(state.clone());
+            let caller = Extension(caller.clone());
+            let mut asked = approve_page(state, caller, headers.clone(), Query(query)).await;
+            *asked.status_mut() = StatusCode::FORBIDDEN;
+            asked
+        }
         Err(Unanswered::Refused(error)) => approval_problem(&cx, &error, &back),
     }
 }

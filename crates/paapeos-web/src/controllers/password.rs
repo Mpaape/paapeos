@@ -1,29 +1,36 @@
 //! Signing in with a name and a password (ADR 89): the form of the sign-in
 //! page, the same for a program, and the page where a user chooses theirs.
 
-use crate::auth::{device_hint, device_label, Caller, Collected, OpenError};
-use crate::controllers::device::{from_this_site, no_longer_waits, origin_of};
+use crate::auth::{
+    device_hint, device_label, Caller, Collected, OpenError, SessionCookie, Via, PASSWORD_FRESH,
+};
+use crate::controllers::device::{from_this_site, inside_of, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
+use crate::controllers::second_factor;
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
 use crate::gate_view::password::{self as view, Choose};
 use crate::{landing, page, percent_encode, safe_local_path, Shared};
-use axum::extract::{Query, Request, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, FromRequest as _, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::device_login::SERVER;
+use paapeos_app::device_notices::password_words;
 use paapeos_app::passwords::PasswordError;
+use paapeos_app::people::Directory;
+use paapeos_app::second_factor::SignIn;
 use paapeos_app::sessions::{FirstDay, SessionError};
+use paapeos_core::events::{EventKind, PasswordChange};
 use paapeos_core::model::{time, Principal};
+use paapeos_core::roster::Person;
 use paapeos_core::session::{PasswordRefusal, PasswordRefusalBody, PasswordSignIn, SessionKind};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 /// Where a user chooses their password.
 pub(crate) const PASSWORD_PATH: &str = "/password";
-/// For how long after signing in a user may choose another password without
-/// typing the one they have: long enough for who forgot it and came in some
-/// other way.
-const FRESH: u64 = 15 * 60;
 /// The largest body a program signs in with.
 const BODY: usize = 4096;
 
@@ -38,7 +45,7 @@ pub(crate) enum Refused {
 }
 
 impl Refused {
-    fn status(&self) -> StatusCode {
+    pub(crate) fn status(&self) -> StatusCode {
         match self {
             Refused::Wrong => StatusCode::UNAUTHORIZED,
             Refused::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -47,7 +54,7 @@ impl Refused {
     }
 
     /// Says when to come back, to whoever is told to wait.
-    fn on(&self, response: Response) -> Response {
+    pub(crate) fn on(&self, response: Response) -> Response {
         let mut response = response;
         if let Refused::TooMany(wait) = self {
             if let Ok(value) = HeaderValue::from_str(&wait.to_string()) {
@@ -68,13 +75,25 @@ pub(crate) struct Typed<'a> {
     /// The browser or the program, by its rough name.
     pub(crate) device: String,
     pub(crate) remember: bool,
+    /// The page it goes on to.
+    pub(crate) next: &'a str,
 }
 
-/// Opens a session for the user whose name and password were typed.
-async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected), Refused> {
+/// What a name and a password that are right open.
+pub(crate) enum Entered {
+    /// A session.
+    In(Principal, Collected),
+    /// Nothing yet: a code is asked too (ADR 90), and this ticket names the
+    /// sign-in that waits for it.
+    AsksCode(String),
+}
+
+/// Opens a session for the user whose name and password were typed; for one
+/// who has a second factor, has the sign-in wait for its code.
+async fn open(state: &Shared, typed: Typed<'_>) -> Result<Entered, Refused> {
     let person = state
         .auth
-        .by_password(typed.name, typed.password, typed.place, time::now_unix())
+        .look_at_password(typed.name, typed.password, typed.place, time::now_unix())
         .await
         .map_err(|error| match error {
             PasswordError::TooMany { wait } => Refused::TooMany(wait),
@@ -84,9 +103,50 @@ async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected)
         state.auth.refused_password(typed.place).await;
         return Err(Refused::Wrong);
     };
+    // What cannot be read is no "none": nobody comes in without the code that
+    // may be asked of them.
+    let second = state.auth.second_factor(&person.name).await;
+    let second = second.map_err(|error| {
+        eprintln!("paapeos-web: {error}");
+        Refused::Unavailable
+    })?;
+    let sign_in = SignIn {
+        name: person.name.clone(),
+        generation: person.generation,
+        password: checked,
+        typed: typed.name.to_string(),
+        kind: typed.kind,
+        device: typed.device,
+        remember: typed.remember,
+        next: typed.next.to_string(),
+    };
+    if second.is_some() {
+        let ticket = state.auth.wait_for_code(sign_in);
+        return ticket
+            .map(Entered::AsksCode)
+            .map_err(|_| Refused::Unavailable);
+    }
+    state.auth.came_in(&person, typed.place, 1);
+    let (principal, opened) = open_session(state, person, sign_in).await?;
+    Ok(Entered::In(principal, opened))
+}
+
+/// Opens the session of `sign_in` for `person`, who gave all that was asked.
+pub(crate) async fn open_session(
+    state: &Shared,
+    person: Person,
+    sign_in: SignIn,
+) -> Result<(Principal, Collected), Refused> {
+    let SignIn {
+        password,
+        kind,
+        device,
+        remember,
+        ..
+    } = sign_in;
     let opened = state
         .auth
-        .open_for(&person, &checked, typed.kind, typed.device, typed.remember)
+        .open_for(&person, &password, kind, device, remember)
         .await
         .map_err(|error| match error {
             OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full) => {
@@ -123,7 +183,8 @@ pub(crate) async fn sign_in(
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    let place = sso::place(state, headers, peer);
+    let peer = sso::peer_of(peer);
+    let place = place_of(state, headers, peer).1;
     let typed = Typed {
         name: form.name,
         password: form.password,
@@ -131,17 +192,14 @@ pub(crate) async fn sign_in(
         kind: SessionKind::Browser,
         device: device_label(user_agent),
         remember: form.remember && state.auth.remembers(),
+        next: form.next,
     };
     let refused = match open(state, typed).await {
-        Ok((principal, Collected::Cookie(cookie))) => {
-            let old = crate::session_cookie(headers);
-            state.auth.replace_session(caller, old).await;
-            let to = crate::reach::sent(&landing(state, principal, form.next));
-            let opened = [(header::SET_COOKIE, cookie.header())];
-            let response = (opened, Redirect::to(&to)).into_response();
-            return no_longer_waits(state, headers, response).await;
+        Ok(Entered::In(principal, Collected::Cookie(cookie))) => {
+            return let_in(state, caller, headers, principal, &cookie, form.next).await;
         }
-        Ok(_) => Refused::Unavailable,
+        Ok(Entered::AsksCode(ticket)) => return second_factor::asks(&ticket),
+        Ok(Entered::In(..)) => Refused::Unavailable,
         Err(refused) => refused,
     };
     let (wrong, wait) = match refused {
@@ -156,8 +214,28 @@ pub(crate) async fn sign_in(
         name: form.name,
         ..Entrance::default()
     };
-    let markup = entrance(state, caller, headers, false, entrance_).await;
+    // The same page as before the mistake, with the same ways beside it.
+    let inside = inside_of(state, headers, peer);
+    let markup = entrance(state, caller, headers, inside, entrance_).await;
     refused.on((refused.status(), page(markup)).into_response())
+}
+
+/// The answer to a browser that is in: its `cookie`, in the place of the
+/// session it had, and the page it asked for.
+pub(crate) async fn let_in(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    principal: Principal,
+    cookie: &SessionCookie,
+    next: &str,
+) -> Response {
+    let old = crate::session_cookie(headers);
+    state.auth.replace_session(caller, old).await;
+    let to = crate::reach::sent(&landing(state, principal, next));
+    let opened = [(header::SET_COOKIE, cookie.header())];
+    let response = (opened, Redirect::to(&to)).into_response();
+    no_longer_waits(state, headers, response).await
 }
 
 /// `POST /api/v1/session/password`: a program signs in for whoever typed
@@ -168,21 +246,13 @@ pub(crate) async fn api_sign_in(State(state): State<Shared>, request: Request) -
             StatusCode::NOT_FOUND,
             PasswordRefusal::NotOffered,
             "nobody signs in to this server with a password",
-            None,
         );
     }
     let place = origin_of(&state, &request).1;
-    let body = axum::body::to_bytes(request.into_body(), BODY).await;
-    let ask = body
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<PasswordSignIn>(&bytes).ok());
-    let Some(ask) = ask else {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            PasswordRefusal::Unknown,
-            "send {\"name\", \"password\", \"device\"} as JSON",
-            None,
-        );
+    let fields = "{\"name\", \"password\", \"device\"}";
+    let ask: PasswordSignIn = match sent_as_json(&state, request, fields).await {
+        Ok(ask) => ask,
+        Err(refused) => return refused,
     };
     let typed = Typed {
         name: &ask.name,
@@ -191,50 +261,154 @@ pub(crate) async fn api_sign_in(State(state): State<Shared>, request: Request) -
         kind: SessionKind::Device,
         device: device_hint(&ask.device),
         remember: state.auth.remembers(),
+        next: "/",
     };
     match open(&state, typed).await {
-        Ok((_, Collected::Credential(credential))) => Json(credential).into_response(),
-        Ok(_) => refusal(
-            StatusCode::SERVICE_UNAVAILABLE,
-            PasswordRefusal::Unavailable,
-            "no credential could be made",
-            None,
-        ),
-        Err(refused) => {
-            let (error, said, wait) = match refused {
-                Refused::Wrong => (
-                    PasswordRefusal::WrongPassword,
-                    "the name and the password are not those of a user",
-                    None,
-                ),
-                Refused::TooMany(wait) => (
-                    PasswordRefusal::TooManyAttempts,
-                    "too many attempts: wait before the next one",
-                    Some(wait),
-                ),
-                Refused::Unavailable => (
-                    PasswordRefusal::Unavailable,
-                    "the server cannot sign anybody in now",
-                    None,
-                ),
+        Ok(Entered::In(_, collected)) => collected_by_a_program(collected),
+        Ok(Entered::AsksCode(ticket)) => {
+            let body = PasswordRefusalBody {
+                error: PasswordRefusal::SecondFactor,
+                error_description: "the password is right: send the ticket and a code of the \
+                                    authenticator app to POST /api/v1/session/code"
+                    .to_string(),
+                retry_after: None,
+                ticket: Some(ticket),
             };
-            refused.on(refusal(refused.status(), error, said, wait))
+            (StatusCode::UNAUTHORIZED, Json(body)).into_response()
+        }
+        Err(Refused::Wrong) => refusal(
+            StatusCode::UNAUTHORIZED,
+            PasswordRefusal::WrongPassword,
+            "the name and the password are not those of a user",
+        ),
+        Err(refused) => refused_a_program(&refused),
+    }
+}
+
+/// The body of a sign-in that a program sent, whose `fields` are named to who
+/// sent something else.
+pub(crate) async fn sent_as_json<T: DeserializeOwned>(
+    state: &Shared,
+    mut request: Request,
+    fields: &str,
+) -> Result<T, Response> {
+    DefaultBodyLimit::max(BODY).apply(&mut request);
+    match Json::<T>::from_request(request, state).await {
+        Ok(Json(ask)) => Ok(ask),
+        Err(rejection) => {
+            // What a page of another site may send without asking is a form,
+            // and would spend the attempts of whoever reads that page.
+            let status = match rejection {
+                JsonRejection::MissingJsonContentType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            let said = format!("send {fields} as application/json");
+            Err(refusal(status, PasswordRefusal::Unknown, &said))
         }
     }
 }
 
-fn refusal(
-    status: StatusCode,
-    error: PasswordRefusal,
-    said: &str,
-    retry_after: Option<u64>,
-) -> Response {
+/// The answer to a program that signed in.
+pub(crate) fn collected_by_a_program(collected: Collected) -> Response {
+    match collected {
+        Collected::Credential(credential) => Json(credential).into_response(),
+        _ => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            PasswordRefusal::Unavailable,
+            "no credential could be made",
+        ),
+    }
+}
+
+/// The answer to a program for which nothing was looked at.
+pub(crate) fn refused_a_program(refused: &Refused) -> Response {
+    let (error, said, retry_after) = match refused {
+        Refused::TooMany(wait) => (
+            PasswordRefusal::TooManyAttempts,
+            "too many attempts: wait before the next one",
+            Some(*wait),
+        ),
+        _ => (
+            PasswordRefusal::Unavailable,
+            "the server cannot sign anybody in now",
+            None,
+        ),
+    };
+    let status = match refused {
+        Refused::Wrong => StatusCode::SERVICE_UNAVAILABLE,
+        other => other.status(),
+    };
     let body = PasswordRefusalBody {
         error,
         error_description: said.to_string(),
         retry_after,
+        ticket: None,
+    };
+    refused.on((status, Json(body)).into_response())
+}
+
+pub(crate) fn refusal(status: StatusCode, error: PasswordRefusal, said: &str) -> Response {
+    let body = PasswordRefusalBody {
+        error,
+        error_description: said.to_string(),
+        retry_after: None,
+        ticket: None,
     };
     (status, Json(body)).into_response()
+}
+
+/// How a password came to be another one, or none.
+pub(crate) enum Changed<'a> {
+    /// Its user chose it on `device`, which is at `from`.
+    Here {
+        first: bool,
+        device: &'a str,
+        from: &'a str,
+    },
+    /// The server's own command set it.
+    ByTheServer { first: bool },
+    /// It went with the approval of the `device` it was chosen on, which `by`
+    /// undid.
+    Undone { by: &'a str, device: &'a str },
+}
+
+/// Tells the user `name` what was done to their password: among their own
+/// notices, and nobody else's. One that cannot be kept stops nothing, since
+/// the audit log has it too.
+pub(crate) async fn tell_of_password(state: &Shared, name: &str, how: Changed<'_>) {
+    let set = |first| match first {
+        true => PasswordChange::Created,
+        false => PasswordChange::Changed,
+    };
+    let (what, device, from, by) = match how {
+        Changed::Here {
+            first,
+            device,
+            from,
+        } => (set(first), device, from, ""),
+        Changed::ByTheServer { first } => (set(first), "", "", SERVER),
+        Changed::Undone { by, device } => (PasswordChange::Removed, device, "", by),
+    };
+    let roster = state.auth.roster();
+    let (Some(notifier), Some(person)) = (state.service.notifier(), roster.get(name)) else {
+        return;
+    };
+    // For a client that reads the event as it is stored: everybody else is
+    // told in their own language, from the parts.
+    let lang = state.server.default_lang;
+    let (subject, text) = password_words(what, device, from, by, &state.i18n, lang);
+    let notice = EventKind::PasswordChanged {
+        subject,
+        text,
+        what,
+        device: device.to_string(),
+        from: from.to_string(),
+        by: by.to_string(),
+    };
+    let told = notifier.device_admitted(&person.name, person.generation, notice, time::now_unix());
+    if told.await.is_err() {
+        eprintln!("paapeos-web: a password that changed could not be put among the notifications");
+    }
 }
 
 /// Where a browser that was just let in goes: first to choose a password,
@@ -263,10 +437,12 @@ pub(crate) struct PageQuery {
 }
 
 /// The user of a request who may choose a password here: signed in with a
-/// session of their own, not a program that acts for somebody.
-fn chooser(caller: &Caller) -> Option<(&Principal, &str)> {
+/// session of their own in a browser, not a program, which this page asks for
+/// no password when it was just let in.
+pub(crate) fn chooser(caller: &Caller) -> Option<(&Principal, &str)> {
     let principal = caller.principal.as_ref().filter(|_| caller.is_person())?;
-    Some((principal, caller.session.as_deref()?))
+    let session = caller.session.as_deref();
+    Some((principal, session.filter(|_| caller.via == Via::Session)?))
 }
 
 /// How the page is drawn for `caller`: whether they have a password, and
@@ -283,7 +459,7 @@ async fn choose<'a>(state: &Shared, caller: &'a Caller) -> Option<(Choose, &'a P
             .auth
             .age_of(session)
             .await
-            .is_some_and(|age| age <= FRESH);
+            .is_some_and(|age| age < PASSWORD_FRESH);
     let how = match (has, fresh) {
         (false, _) => Choose::First,
         (true, true) => Choose::Another,
@@ -300,13 +476,17 @@ pub(crate) async fn password_page(
     Query(query): Query<PageQuery>,
 ) -> Response {
     let Some((how, principal)) = choose(&state, &caller).await else {
-        return none_here(&state, &caller);
+        return none_here(&state, &caller, PASSWORD_PATH);
     };
     let cx = state.ctx(&headers, &caller, None);
     let next = query.next.as_deref().map(safe_local_path);
+    let shown = state.auth.shown_name(&principal.name);
     page(view::choose(
         &cx,
-        &principal.name,
+        &view::Whose {
+            name: &principal.name,
+            shown: &shown,
+        },
         caller.csrf.as_deref().unwrap_or_default(),
         how,
         next.as_deref(),
@@ -315,11 +495,11 @@ pub(crate) async fn password_page(
 }
 
 /// Somebody who cannot have a password here goes home; who is not signed in
-/// signs in first.
-fn none_here(state: &Shared, caller: &Caller) -> Response {
+/// signs in first, and comes back to `path`.
+pub(crate) fn none_here(state: &Shared, caller: &Caller, path: &str) -> Response {
     match &caller.principal {
         Some(_) => Redirect::to(&crate::home_of(state, caller)).into_response(),
-        None => Redirect::to(&format!("/login?next={PASSWORD_PATH}")).into_response(),
+        None => Redirect::to(&format!("/login?next={path}")).into_response(),
     }
 }
 
@@ -348,10 +528,11 @@ pub(crate) async fn choose_password(
         return expired(&state, &caller, &headers, PASSWORD_PATH);
     }
     let Some((how, principal)) = choose(&state, &caller).await else {
-        return none_here(&state, &caller);
+        return none_here(&state, &caller, PASSWORD_PATH);
     };
     let next = form.next.as_deref().map(safe_local_path);
     let mut wrong = None;
+    let mut current = None;
     if how == Choose::Change {
         let place = sso::place(&state, &headers, peer);
         let right = state
@@ -359,7 +540,10 @@ pub(crate) async fn choose_password(
             .by_password(&principal.name, &form.current, &place, time::now_unix())
             .await;
         wrong = match right {
-            Ok(Some(_)) => None,
+            Ok(Some((_, checked))) => {
+                current = Some(checked);
+                None
+            }
             Ok(None) => Some((view::Field::Current, PasswordError::Common)),
             Err(error) => Some((view::Field::Current, error)),
         };
@@ -372,15 +556,26 @@ pub(crate) async fn choose_password(
                 &principal.name,
                 &form.password,
                 caller.session.as_deref(),
+                current.as_ref(),
             )
             .await;
         match set {
             Ok(true) => {
+                let user_agent = headers
+                    .get(header::USER_AGENT)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default();
+                let how = Changed::Here {
+                    first: how == Choose::First,
+                    device: &device_label(user_agent),
+                    from: &place_of(&state, &headers, sso::peer_of(peer)).0,
+                };
+                tell_of_password(&state, &principal.name, how).await;
                 let home = crate::home_of(&state, &caller);
                 let to = next.filter(|next| next != "/").unwrap_or(home);
                 return Redirect::to(&to).into_response();
             }
-            Ok(false) => return none_here(&state, &caller),
+            Ok(false) => return none_here(&state, &caller, PASSWORD_PATH),
             Err(error) => wrong = Some((view::Field::New, error)),
         }
     }
@@ -390,9 +585,13 @@ pub(crate) async fn choose_password(
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
     let cx = state.ctx(&headers, &caller, None);
+    let shown = state.auth.shown_name(&principal.name);
     let markup = view::choose(
         &cx,
-        &principal.name,
+        &view::Whose {
+            name: &principal.name,
+            shown: &shown,
+        },
         caller.csrf.as_deref().unwrap_or_default(),
         how,
         next.as_deref(),

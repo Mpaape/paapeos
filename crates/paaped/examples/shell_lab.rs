@@ -55,8 +55,12 @@
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
-//! example to draw its chart).
+//! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm` or
+//! `stopped`: the machines and the services of the day the figures are drawn
+//! with (`shell_lab/day.rs`), whose scope may be restarted.
 
+#[path = "shell_lab/day.rs"]
+mod day;
 #[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
 #[allow(dead_code)]
 mod stand_in;
@@ -401,6 +405,9 @@ fn prometheus(asked: &Asked) -> Option<Reply> {
         return None;
     }
     let query = asked.param("query").unwrap_or_default();
+    if let Some(reply) = day::asked().and_then(|day| day::metrics(&day, &query)) {
+        return Some(reply);
+    }
     let reply = if query.starts_with("last_over_time(node_uname_info") {
         Reply::raw(fixtures::PROMETHEUS_NAMES)
     } else if query.contains("node_zfs_zpool_state") {
@@ -553,6 +560,9 @@ const DEPLOYMENTS: [(&str, &str, u64, u64); 6] = [
 ];
 
 fn kubernetes(asked: &Asked) -> Option<Reply> {
+    if let Some(reply) = day::asked().and_then(|day| day::cluster(&day, asked.path)) {
+        return Some(reply);
+    }
     let reply = match asked.path {
         "/api/v1/nodes" => list(
             "NodeList",
@@ -1826,7 +1836,7 @@ repository = "https://git.example.org/ana/maze.git"
 exports = [{{ preset = "Web", file = "maze.zip" }}, {{ preset = "Linux", file = "maze.x86_64" }}]
 
 [actions.allowed_scopes]
-cluster = ["web", "media"]
+cluster = ["web", "media", "apps"]
 
 [[studio.images.workflows]]
 id = "poster"
