@@ -549,6 +549,7 @@ impl Service {
             wanted: root.wanted.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
+            inventory: root.inventory.clone(),
             declared_agents,
             actions,
             language: root.language,
@@ -730,6 +731,12 @@ impl Service {
         self.view.as_ref().is_some_and(|view| view.withholds(url))
     }
 
+    /// Whether this caller has only what a rule gives them, as a member.
+    pub(crate) fn sees_ruled_only(&self) -> bool {
+        let view = self.view.as_ref();
+        view.is_some_and(|view| view.visible.ruled_only)
+    }
+
     /// Whether some service that runs workloads is not shown here: a
     /// workload that is not found may then be one of its own.
     pub(crate) fn hides_workloads(&self) -> bool {
@@ -741,7 +748,7 @@ impl Service {
     pub(crate) fn viewed_statuses(&self) -> Option<BoxFuture<'_, Vec<ServiceStatus>>> {
         let root = &self.view.as_ref()?.root;
         Some(Box::pin(async move {
-            let all = root.services().await;
+            let all = root.listed_services().await;
             self.services
                 .iter()
                 .filter_map(|service| {
@@ -749,6 +756,7 @@ impl Service {
                     Some(ServiceStatus {
                         service: service.clone(),
                         health: read.health,
+                        found: Default::default(),
                     })
                 })
                 .collect()

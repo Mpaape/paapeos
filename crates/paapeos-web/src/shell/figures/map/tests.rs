@@ -128,6 +128,7 @@ fn rack(count: usize) -> Vec<Spot> {
                 name: "Photos".to_string(),
                 service: Some(format!("photos-{i}")),
                 state: None,
+                address: None,
             }],
             target: None,
         });

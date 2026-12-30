@@ -6,7 +6,7 @@
 //! network itself, by a line that says so: nothing is guessed.
 
 use super::super::Texts;
-use paapeos_core::model::{Health, Module};
+use paapeos_core::model::{App, Health, Module};
 use paapeos_core::presentation::figure::{Figure, Join, Run, Spot, What, SPOTS_MAX};
 use paapeos_core::presentation::ui::{
     Block, Card, CardStyle, Cell, Column, Fact, Screen, Target, Tone,
@@ -15,6 +15,7 @@ use paapeos_core::service::{Capability, ServiceStatus};
 use paapeos_core::settings::SettingsPart;
 use paapeos_core::shell::launcher::is_folder;
 use paapeos_core::topology::{Device, Layer, Link, Topology};
+use paapeos_core::whereabouts::short;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 
@@ -32,6 +33,8 @@ pub struct Sources<'a> {
     pub topology: &'a Topology,
     /// The services of the registry, with their state.
     pub services: &'a [ServiceStatus],
+    /// The links, with their state.
+    pub links: &'a [App],
     /// The machines whose own screen can be opened.
     pub measured: &'a BTreeSet<String>,
     /// Whether the reader may enrol a machine here.
@@ -50,6 +53,8 @@ struct Map {
     loose: usize,
     /// Services that nobody said where they run, and how each is.
     homeless: Vec<(Health, String)>,
+    /// How each link that has a machine is.
+    links: Vec<Health>,
     router: bool,
 }
 
@@ -83,7 +88,7 @@ fn what_of(role: Option<&str>) -> What {
 }
 
 /// Interfaces of the machine's own inside, whose address nobody dials.
-fn inner(interface: &str) -> bool {
+pub(crate) fn inner(interface: &str) -> bool {
     [
         "lo",
         "docker",
@@ -160,40 +165,58 @@ fn other_names<'a>(
     out
 }
 
-/// The machine each service of the registry runs on: the one its operator
-/// said, else the one that holds the address it answers at.
+/// The machines of `found` that are on the map.
+fn on_the_map<'a>(found: &[String], machines: &BTreeMap<&'a str, &'a Device>) -> Vec<&'a str> {
+    let known = |name: &String| machines.get_key_value(name.as_str());
+    let own = found.iter().filter_map(known);
+    own.map(|(name, _)| *name).collect()
+}
+
+/// The links that have a machine, each with those it is on. One that is a
+/// service of the registry is told by the service.
+fn links<'a>(
+    src: &'a Sources<'_>,
+    machines: &BTreeMap<&'a str, &'a Device>,
+) -> Vec<(&'a App, Vec<&'a str>)> {
+    let services = src.services.iter();
+    let told: BTreeSet<&str> = services
+        .flat_map(|one| {
+            let url = one.service.url.as_deref();
+            [one.found.address(url), url]
+        })
+        .flatten()
+        .map(|url| url.trim_end_matches('/'))
+        .collect();
+    let is_told = |app: &App| {
+        let at = [app.found.address(Some(&app.url)), Some(app.url.as_str())];
+        let mut at = at.into_iter().flatten();
+        let mut names = src.services.iter().map(|one| &one.service.name);
+        at.any(|at| told.contains(at.trim_end_matches('/')))
+            || names.any(|name| name.eq_ignore_ascii_case(&app.name))
+    };
+    let own = src.links.iter().filter(|app| !is_told(app));
+    own.map(|app| (app, on_the_map(&app.found.machines, machines)))
+        .filter(|(_, homes)| !homes.is_empty())
+        .collect()
+}
+
+/// The machines each service of the registry runs on: those its address was
+/// followed to, else the one its operator said.
 fn homes<'a>(
     src: &'a Sources<'_>,
     machines: &BTreeMap<&'a str, &'a Device>,
-    addresses: &Addresses<'a>,
-) -> BTreeMap<&'a str, &'a str> {
-    let map = src.topology;
-    let to = |from: &str| {
-        let from = from.to_string();
-        map.links
-            .iter()
-            .filter(move |link| link.from == from)
-            .map(|link| link.to.as_str())
-    };
+) -> BTreeMap<&'a str, Vec<&'a str>> {
     let mut out = BTreeMap::new();
     for one in src.services {
         let service = &one.service;
-        let said = service.runs_on.as_deref();
-        if let Some((machine, _)) = said.and_then(|said| machines.get_key_value(said)) {
-            out.insert(service.id.as_str(), *machine);
+        let found = on_the_map(&one.found.machines, machines);
+        if !found.is_empty() {
+            out.insert(service.id.as_str(), found);
             continue;
         }
-        // Its endpoint, and what the name of it resolves to.
-        let ends = map.links.iter().filter(|link| {
-            link.source.as_deref() == Some(service.id.as_str())
-                && link.from.starts_with("registered:")
-                && link.label.as_deref() == Some("endpoint")
-        });
-        let held = ends
-            .flat_map(|end| std::iter::once(end.to.as_str()).chain(to(&end.to)))
-            .find_map(|at| addresses.owner.get(at));
-        if let Some(machine) = held {
-            out.insert(service.id.as_str(), *machine);
+        let said = service.runs_on.as_deref();
+        if let Some((machine, _)) = said.and_then(|said| machines.get_key_value(said)) {
+            out.insert(service.id.as_str(), vec![*machine]);
         }
     }
     out
@@ -327,7 +350,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
             below.insert(to);
         }
     }
-    let homes = homes(src, &machines, &addresses);
+    let homes = homes(src, &machines);
     let mut runs: BTreeMap<&str, Vec<Run>> = BTreeMap::new();
     let mut homeless: Vec<&ServiceStatus> = Vec::new();
     let mut gate = None;
@@ -337,29 +360,50 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         if is_folder(&service.capabilities) {
             continue;
         }
-        let home = homes.get(service.id.as_str()).copied();
+        let homes = homes.get(service.id.as_str());
+        let homes = homes.map_or(&[][..], Vec::as_slice);
         if service.capabilities.contains(&Capability::Firewall) && gate.is_none() {
-            gate = Some((one, home));
+            gate = Some((one, homes.first().copied()));
         }
-        match home {
-            Some(home) => runs.entry(home).or_default().push(Run {
+        for home in homes {
+            runs.entry(*home).or_default().push(Run {
                 name: service.name.clone(),
                 service: Some(service.id.clone()),
                 state: said(one.health),
-            }),
-            None => homeless.push(one),
+                address: one.found.address(service.url.as_deref()).and_then(short),
+            });
+        }
+        if homes.is_empty() {
+            homeless.push(one);
         }
     }
+    let links = links(src, &machines);
+    for (app, homes) in &links {
+        for home in homes {
+            runs.entry(*home).or_default().push(Run {
+                name: app.name.clone(),
+                service: None,
+                state: said(app.health),
+                address: app.found.address(Some(&app.url)).and_then(short),
+            });
+        }
+    }
+    // What was written of a program that was found is not where it is.
+    let placed: BTreeSet<String> = runs
+        .values()
+        .flatten()
+        .map(|run| run.name.to_lowercase())
+        .collect();
     for (name, machine) in &machines {
         let known = runs.entry(name).or_default();
         for told in &machine.runs {
-            if !known.iter().any(|run| run.name.eq_ignore_ascii_case(told))
-                && !told.contains(" CPU ")
-            {
+            let new = !known.iter().any(|run| run.name.eq_ignore_ascii_case(told));
+            if new && !placed.contains(&told.to_lowercase()) && !told.contains(" CPU ") {
                 known.push(Run {
                     name: told.clone(),
                     service: None,
                     state: Some(Health::Unknown),
+                    address: None,
                 });
             }
         }
@@ -484,6 +528,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
     all.out.homeless = homeless
         .map(|one| (one.health, one.service.name.clone()))
         .collect();
+    all.out.links = links.iter().map(|(app, _)| app.health).collect();
     all.out
 }
 
@@ -567,7 +612,7 @@ fn rows(tx: &Texts<'_>, map: &Map) -> Block {
                 Cell::Empty
             } else {
                 Cell::Tags {
-                    tags: spot.runs.iter().map(|run| run.name.clone()).collect(),
+                    tags: spot.runs.iter().map(Run::told).collect(),
                 }
             },
             if machine || spot.state.is_some() {
@@ -606,6 +651,14 @@ fn headline(tx: &Texts<'_>, map: &Map) -> (String, Health) {
     }
     let homeless = map.homeless.iter();
     wrong.extend(homeless.map(|(state, name)| (*state, name.as_str())));
+    // A program on two machines is still one.
+    let mut told: Vec<(Health, &str)> = Vec::new();
+    for one in wrong {
+        if !told.contains(&one) {
+            told.push(one);
+        }
+    }
+    let wrong = told;
     for (state, key) in [
         (Health::Down, "map.silent"),
         (Health::Degraded, "map.needs"),
@@ -665,9 +718,12 @@ pub fn screen(tx: &Texts<'_>, src: &Sources<'_>) -> Screen {
         let programs = src
             .services
             .iter()
-            .filter(|one| !is_folder(&one.service.capabilities) && one.health != Health::Unknown);
-        let (up, all) = programs.fold((0, 0), |(up, all), one| {
-            (up + usize::from(one.health == Health::Up), all + 1)
+            .filter(|one| !is_folder(&one.service.capabilities))
+            .map(|one| one.health);
+        let programs = programs.chain(map.links.iter().copied());
+        let programs = programs.filter(|health| *health != Health::Unknown);
+        let (up, all) = programs.fold((0, 0), |(up, all), health| {
+            (up + usize::from(health == Health::Up), all + 1)
         });
         let mut facts = vec![Fact {
             value: of(map.answering, map.machines),

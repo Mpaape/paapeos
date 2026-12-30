@@ -20,6 +20,7 @@ use paapeos_core::settings::{
     Version,
 };
 use paapeos_core::shell::launcher::Shelf;
+use paapeos_core::whereabouts::Found;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -306,6 +307,38 @@ pub struct ServiceRow {
     pub entry: ServiceEntry,
     /// Its health now; `None` when it is disabled.
     pub health: Option<Health>,
+    /// Where it runs, and what opens it.
+    pub found: Found,
+}
+
+/// The services whose `runs_on` names a machine that they were not found on:
+/// what was found is what the screens say, and this is said here alone.
+fn on_other_machines(tx: &Texts<'_>, rows: &[ServiceRow]) -> Option<Block> {
+    let rows: Vec<Vec<Cell>> = rows
+        .iter()
+        .filter_map(|row| {
+            let declared = row.found.declared.as_deref()?;
+            Some(vec![
+                open(
+                    row.entry.display_name(),
+                    SettingsPart::Services,
+                    Some(&row.entry.id),
+                ),
+                Cell::text(declared),
+                Cell::text(row.found.machines.join(", ")),
+            ])
+        })
+        .collect();
+    (!rows.is_empty()).then(|| Block::Table {
+        title: tx.t("settings.elsewhere"),
+        note: Some(tx.t("settings.elsewhere_note")),
+        columns: vec![
+            Column::text(tx.t("settings.name")),
+            Column::text(tx.t("settings.runs_on")),
+            Column::text(tx.t("services.machine")),
+        ],
+        rows,
+    })
 }
 
 /// The services: each with its state and origin; the adapters to add one
@@ -366,6 +399,7 @@ pub fn services(
             rows: table,
         });
     }
+    blocks.extend(on_other_machines(tx, rows));
     if may_change(tx, basis) {
         blocks.push(Block::Table {
             title: tx.t("settings.add_service"),
@@ -571,6 +605,16 @@ pub fn service(
             Cell::optional(entry.url.as_deref()),
         ],
     ];
+    let machines = &row.found.machines;
+    let machines = (!machines.is_empty()).then(|| machines.join(", "));
+    for (key, value) in [
+        ("settings.opens", row.found.opens.clone()),
+        ("services.machine", machines),
+    ] {
+        if let Some(value) = value {
+            details.push(vec![Cell::text(tx.t(key)), Cell::text(value)]);
+        }
+    }
     for (field, path) in credential_files(entry) {
         details.push(vec![
             Cell::text(field),
@@ -1216,6 +1260,7 @@ mod tests {
         ServiceRow {
             entry,
             health: Some(Health::Up),
+            found: Found::default(),
         }
     }
 
@@ -1230,6 +1275,38 @@ mod tests {
     fn buttons(screen: &Screen) -> usize {
         let json = serde_json::to_string(screen).unwrap();
         json.matches("\"type\":\"command\"").count()
+    }
+
+    /// What is written and what is found may differ: that is said in the list,
+    /// once, and only of a service that it is true of.
+    #[test]
+    fn a_service_found_on_another_machine_is_listed_once() {
+        let file = toml::Table::new();
+        let current = Version::empty();
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+        };
+        let differ = |rows: &[ServiceRow]| -> Vec<Vec<Cell>> {
+            let screen = with(Role::Operator, |tx| services(tx, &basis, rows, &[]));
+            let lists = screen.blocks.into_iter().filter_map(|block| match block {
+                Block::Table { title, rows, .. } if title == "Found on another machine" => {
+                    Some(rows)
+                }
+                _ => None,
+            });
+            lists.flatten().collect()
+        };
+        assert!(differ(&[films()]).is_empty());
+        let mut moved = films();
+        moved.found.machines = vec!["rack-2".into()];
+        moved.found.declared = Some("rack-1".into());
+        let told = differ(&[films(), moved]);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0][1..], [Cell::text("rack-1"), Cell::text("rack-2")]);
     }
 
     #[test]

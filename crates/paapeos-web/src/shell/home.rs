@@ -33,6 +33,7 @@ use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::launcher::{is_folder, of_section, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
+use paapeos_core::whereabouts::{short, Found};
 use sections::one_icon_each;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -209,6 +210,29 @@ pub(crate) struct Home {
     pub dials: BTreeMap<String, String>,
     /// The first number of the screen of each app that says one, by key.
     pub numbers: BTreeMap<String, Number>,
+    /// Where each service and each link is, by key.
+    pub located: BTreeMap<String, Located>,
+    /// Whether the reader is told of machines: to anybody else a sheet says
+    /// nothing of them, and not that they are not known.
+    pub tells_machines: bool,
+}
+
+/// Where a service or a link is, in short.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Located {
+    /// The machines it was found on, by name; empty when that is not known.
+    pub machines: Vec<String>,
+    /// The host a browser opens it at.
+    pub address: Option<String>,
+}
+
+impl Located {
+    fn new(found: &Found, url: Option<&str>) -> Located {
+        Located {
+            machines: found.machines.clone(),
+            address: found.address(url).and_then(short),
+        }
+    }
 }
 
 /// What the screen of an app says first, for its glass on the home.
@@ -437,6 +461,7 @@ fn has_own_order(sections: &SectionCatalog, arrangement: &Arrangement) -> bool {
 pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     let mut items: Vec<Item> = Vec::new();
     let mut groups: Vec<Group> = Vec::new();
+    let mut located: BTreeMap<String, Located> = BTreeMap::new();
     // The sections: a group each, holding the section's own screen.
     let lab = Audience::Viewer.admits(src.caller);
     let shown = |id: &str| {
@@ -564,17 +589,24 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         let info = &status.service;
         // The link that is this same program: at its address or by its name.
         let own = info.url.as_deref().and_then(Address::of);
+        // The host in front of it is this same program too.
+        let front = status.found.opens.as_deref().and_then(Address::of);
         let same: Vec<&App> = of_links
             .iter()
-            .filter(|(app, at)| is_called(info, &app.name) || both(own.as_ref(), at.as_ref()))
+            .filter(|(app, at)| {
+                let known = [&own, &front];
+                is_called(info, &app.name)
+                    || known.iter().any(|one| both(one.as_ref(), at.as_ref()))
+            })
             .map(|(app, _)| *app)
             .collect();
         let link = same.first().copied();
-        let page = |url: &&str| url.starts_with("http://") || url.starts_with("https://");
-        let url = info.url.as_deref().filter(page);
-        let url = url.or_else(|| link.map(|link| link.url.as_str()).filter(page));
+        // Only what a browser reaches: the address that the server asks may be
+        // one of a cluster alone.
+        let url = status.found.address(info.url.as_deref());
+        let url = url.or_else(|| link.and_then(|link| link.found.address(Some(&link.url))));
         urls.extend(url.map(|url| url.trim_end_matches('/').to_string()));
-        sites.extend(own);
+        sites.extend(own.into_iter().chain(front));
         // The place of a link that is an app's site is the app's, also when
         // the program behind it is called as the link is.
         let own_site = url.map(Address::of).is_some_and(|at| is_site(at.as_ref()));
@@ -618,8 +650,10 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             (None, Some(files)) if folder => Stand::Within(files.clone()),
             (None, _) => Stand::On(by_kind),
         };
+        let key = format!("svc:{}", slug(&info.id));
+        located.insert(key.clone(), Located::new(&status.found, url));
         items.push(Item {
-            key: format!("svc:{}", slug(&info.id)),
+            key,
             name: info.name.clone(),
             icon: icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities),
             section,
@@ -668,7 +702,12 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         {
             continue;
         } else {
-            Open::Url(app.url.clone())
+            match app.found.address(Some(&app.url)) {
+                Some(url) => Open::Url(url.to_string()),
+                // Only a cluster reaches it: its page here, never that address.
+                None if lab => Open::Module(Module::Apps),
+                None => Open::Nothing,
+            }
         };
         let key = format!("web:{}", slug(&app.name));
         if key == "web:" || items.iter().any(|i| i.key == key) {
@@ -678,6 +717,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         // Whoever put the link somewhere by hand still has it, and what is
         // watched there is the app.
         let same = is_site(at.as_ref());
+        located.insert(key.clone(), Located::new(&app.found, Some(&app.url)));
         items.push(Item {
             key,
             name: short_name(&app.name).to_string(),
@@ -919,6 +959,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         hidden,
         dials: BTreeMap::new(),
         numbers: BTreeMap::new(),
+        located,
+        tells_machines: true,
     }
 }
 

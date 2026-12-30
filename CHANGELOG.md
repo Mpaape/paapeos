@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Every service and link says the machine it runs on now and the address that opens it** ([how it is found](docs/explanation/visual-shell.md#where-a-service-runs), [ADR 92](docs/adr/0092-one-place-each.md)): in its sheet, in Tools, on the map, in Services and in the API (`found`). It is followed from its address through the clusters, the proxies, the pool and the inventory, also when a pod moves or there are several. What nobody tells, or what the sources contradict each other about, is said as not known. When `runs_on` names another machine, Settings > Services lists it. A member is told the address and not the machine.
+- `endpoints` among the [options of the `kubernetes` adapter](docs/reference/adapters.md#kubernetes), off by default: with one more rule in the role, a service without a selector is found on the machine that it sends to.
+
+### Changed
+
+- **Breaking (Rust API):** `ServiceStatus` and `App` have the field `found`, `Run` has `address`, `KubernetesSettings` has `endpoints`, `Route` has `partial`, and `Service::listed_services` is what `Service::services` was.
+
+### Fixed
+
+- **An icon no longer opens an address that only the cluster reaches** (`*.svc`): it opens the host in front of the service, from `[forward_auth.apps]`, an ingress or a proxy, and without one the page of the service in paapeOS. So does a program that answers at an address and a port and has a host of its own. The button of the Vault screen does the same.
+- An app found from an ingress opens over `https` also when its `tls` entry names no host or a pattern (`*.example.org`).
+- The topology no longer draws a pod that ended, or is being deleted, on the machine it was on.
+
 ## [0.22.0] - 2026-12-30
 
 An app with a site of its own opens it from its icon, signed in, also on the

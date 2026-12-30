@@ -114,6 +114,7 @@ impl Runtime {
         let sections = sections.laid_out(&config.interface);
         let mut service = Service::new(providers, config.declared_apps(), self.limit)
             .with_agents(config.agents.clone())
+            .with_inventory(config.inventory.clone())
             .with_network(config.network.clone())
             .with_networking(config.networking.clone())
             .with_state(self.state.clone())

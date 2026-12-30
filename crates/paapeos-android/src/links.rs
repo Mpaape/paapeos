@@ -250,7 +250,7 @@ fn named(id: &str, server: &Url, local: &Url, listing: Option<&Listing>) -> Step
         .services
         .iter()
         .find(|status| status.service.id == id)
-        .and_then(|status| status.service.url.as_deref());
+        .and_then(|status| status.found.address(status.service.url.as_deref()));
     let Some(address) = address else {
         return Step::Undeclared;
     };
@@ -310,6 +310,7 @@ mod tests {
                 health_url: None,
             },
             health: Health::Up,
+            found: Default::default(),
         }
     }
 
@@ -346,6 +347,7 @@ mod tests {
                 source: AppSource::Declared,
                 health: Health::Up,
                 sign_in: None,
+                found: Default::default(),
             }],
         }
     }

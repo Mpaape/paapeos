@@ -54,6 +54,34 @@ tables, with the volumes and the DNS names of the whole server in one list.
    is known: the inventory, the pool, the monitoring, the clusters, the leases, and the services with `runs_on` or at an
    address a machine holds. A cable is one that was declared or that a neighbour reported by LLDP. A machine whose
    cable nobody told hangs from the router by a dashed line, and the list says how many there are. Nothing is guessed.
+
+   **What runs where is found, not written** (added on 2026-12-30). The address of each service and link is followed to
+   the machine: a name or an address of a cluster to its service and the pods behind it, a host to the ingress or the
+   route of a proxy that is read, an address of a machine to who holds it in the inventory, the pool or the cluster. It
+   is read again every few seconds, from the lists the topology reads already, so a pod that moved is on its new machine
+   and two replicas are on two. The rules are in `paapeos_core::whereabouts`, which names no product. A proxy that
+   answers for a host is not the machine of what is behind it: when nobody tells where it leads, the machine is not
+   known, and that is what is said. What an operator wrote in `runs_on` stays a word. When it names another machine than
+   the one found, what was found is shown, and Settings > Services says the difference, there alone. Where a cluster's
+   service without a selector sends is in a list that the shipped role does not grant: it is asked for only when the
+   operator grants it and says so (`options.endpoints`).
+
+   **An icon opens the front door** (added on 2026-12-30). The address in the configuration is the one this server asks,
+   and may be one that only a cluster reaches. What opens is, in this order: the host of the entry of
+   `[forward_auth.apps]` that names it, the host of an ingress or of a proxy's route that leads to the same program, its
+   own address when a browser reaches it, and else its page in paapeOS. A host that leads to several programs by the
+   path, where the proxy does not tell which, is the door of none. Neither is a route of some paths alone.
+
+   **What contradicts itself is not known** (added on 2026-12-30). Two programs may share a pod, or the address of a
+   machine: they are told apart by the port, and by the container that declares it. An ingress may stay behind when its
+   program moves: when the name servers send its host to another machine that is known, or another proxy sends the same
+   host there, the ingress is not believed. A name that shares its address with others, or that is resolved while a
+   proxy does not answer, may lead to a proxy that nobody reads, so the machine at that address is not said to run it.
+   While a cluster does not answer, a name that another one has too may be its own, unless this server runs in the
+   other. The answer is then that it is not known: a wrong machine costs more than none.
+
+   **The machines are told to whom they are shown** (added on 2026-12-30). A member whom a rule lets open a service is
+   given its address, and no machine, unless a rule lets them read the machines or the cluster.
 7. **What is missing is said with the way to it.** Without a machine there is no drawing: the screen says which sources
    fill it, and leads to enrolling a machine and to the services. With some, the list ends with what the map lacks: a
    router, the machine of a service, a cable.
@@ -87,6 +115,10 @@ counts each thing it watches.
 - **To let each person hide what they do not want.** They already may, sixty times. The first day is what people see.
 - **A summary as the first tab of the network.** It would tell again the counts and the alerts of the other tabs. The
   map says them beside the drawing.
+- **To take the machine from `runs_on` alone.** It is out of date with the first pod that moves, and most services had
+  none that names a machine.
+- **To grant the shipped role the endpoints of every service.** Few clusters have a service without a selector, and the
+  role says what paapeOS may read of everybody's.
 - **To redirect the old addresses to new ones.** Nothing would be gained: each address already names one tab.
 - **To draw the whole topology.** The graph of a small server has more than a hundred things, most of them volumes and
   names. It is still on the page of the map, one layer at a time, and in the API.

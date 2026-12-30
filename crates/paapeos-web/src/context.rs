@@ -220,9 +220,12 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following
     }
     for status in &snapshot.services {
         let service = &status.service;
+        let found = &status.found;
+        let machines = found.machines.join("+");
+        let machines = Some(machines.as_str()).filter(|all| !all.is_empty());
         let feeds: Vec<&str> = service.modules.iter().map(|m| m.slug()).collect();
         out.line(format!(
-            "- {} (id {}, adapter {}): {}, feeds {}, runs on {}, {}",
+            "- {} (id {}, adapter {}): {}, feeds {}, runs on {}, {}{}",
             service.name,
             service.id,
             service.adapter,
@@ -232,8 +235,12 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following
             } else {
                 feeds.join("+")
             },
-            service.runs_on.as_deref().unwrap_or("unknown"),
-            service.url.as_deref().unwrap_or("no address")
+            machines.or(service.runs_on.as_deref()).unwrap_or("unknown"),
+            service.url.as_deref().unwrap_or("no address"),
+            found
+                .opens
+                .as_ref()
+                .map_or_else(String::new, |url| format!(", opens at {url}"))
         ));
     }
 

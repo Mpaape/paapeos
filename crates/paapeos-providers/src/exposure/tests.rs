@@ -356,6 +356,21 @@ mod reading {
     }
 
     #[test]
+    fn an_ingress_of_some_paths_says_that_its_host_alone_leads_nowhere() {
+        let of = |paths: &[&str]| {
+            let mut wiki = ingress("wiki", "nginx", json!({}));
+            let backend = json!({"service": {"name": "wiki"}});
+            let paths = paths
+                .iter()
+                .map(|path| json!({"path": path, "backend": backend}));
+            wiki["spec"]["rules"][0]["http"]["paths"] = paths.collect();
+            parse_published(&[wiki], &[]).routes[0].partial
+        };
+        assert!(of(&["/wiki", "/api(/|$)(.*)"]));
+        assert!(!of(&["/api", "/"]) && !of(&[]));
+    }
+
+    #[test]
     fn an_ingress_says_where_it_sends() {
         let sends = |port: serde_json::Value, services: &[serde_json::Value]| {
             let mut wiki = ingress("wiki", "nginx", json!({}));

@@ -182,6 +182,10 @@ pub struct Route {
     /// that comes before theirs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub may_take: Vec<String>,
+    /// Whether it takes only some of the requests for its hosts, by their path
+    /// or by something else that they say: the host alone does not lead there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     /// The networks it lets in; empty for everyone.
     #[serde(default)]
     pub allow_list: Vec<Network>,
@@ -309,7 +313,7 @@ pub fn host_of(url: &str) -> Option<String> {
 
 /// The host and the port, when it has one, of an address, of `host:port` or
 /// of a URL without the port its scheme stands for.
-pub(super) fn endpoint(text: &str) -> Option<(String, Option<u16>)> {
+pub(crate) fn endpoint(text: &str) -> Option<(String, Option<u16>)> {
     // A bare IPv6 address has colons and no port.
     if let Ok(address) = text.parse::<IpAddr>() {
         return Some((address.to_string(), None));
@@ -324,7 +328,7 @@ pub(super) fn endpoint(text: &str) -> Option<(String, Option<u16>)> {
 }
 
 /// The port the scheme of `url` stands for.
-pub(super) fn usual_port(url: &str) -> Option<u16> {
+pub(crate) fn usual_port(url: &str) -> Option<u16> {
     match url.split_once("://")?.0 {
         "https" => Some(443),
         "http" => Some(80),
@@ -335,7 +339,7 @@ pub(super) fn usual_port(url: &str) -> Option<u16> {
 /// Whether `backend` (`host:port`) is the address `url` of a service: the
 /// same host and the same port, never the host alone, because one machine
 /// runs many services. An address of the proxy's own machine matches none.
-fn is_backend(url: &str, backend: &str) -> bool {
+pub(crate) fn is_backend(url: &str, backend: &str) -> bool {
     let Some((host, Some(port))) = endpoint(backend) else {
         return false;
     };
@@ -537,7 +541,7 @@ pub fn own_address<'a>(host: &str, url: &'a str) -> Option<&'a str> {
 
 /// Whether the name `pattern` of a route stands for `host`: `*` stands for
 /// one label.
-fn stands_for(pattern: &str, host: &str) -> bool {
+pub(crate) fn stands_for(pattern: &str, host: &str) -> bool {
     let (mut own, mut asked) = (pattern.trim_end_matches('.').split('.'), host.split('.'));
     loop {
         match (own.next(), asked.next()) {

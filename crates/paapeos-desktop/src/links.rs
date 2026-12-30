@@ -101,26 +101,33 @@ impl Declared {
         let mut found = Vec::new();
         for status in services {
             let info = &status.service;
-            let Some(url) = info.url.as_deref().and_then(acceptable) else {
-                continue;
-            };
             let mut logo_names = vec![info.adapter.clone(), info.id.clone()];
             logo_names.push(logo_name(&info.name));
-            found.push(DeclaredApp {
-                name: info.name.clone(),
-                url,
-                logo_names: unique(logo_names),
-            });
+            // Its own address, and the host that opens it in its place.
+            let own = [info.url.as_deref(), status.found.opens.as_deref()];
+            found.extend(
+                own.into_iter()
+                    .flatten()
+                    .filter_map(acceptable)
+                    .map(|url| DeclaredApp {
+                        name: info.name.clone(),
+                        url,
+                        logo_names: unique(logo_names.clone()),
+                    }),
+            );
         }
         for app in apps {
-            let Some(url) = acceptable(&app.url) else {
-                continue;
-            };
-            found.push(DeclaredApp {
-                name: app.name.clone(),
-                url,
-                logo_names: unique(vec![logo_name(&app.name)]),
-            });
+            let own = [Some(app.url.as_str()), app.found.opens.as_deref()];
+            found.extend(
+                own.into_iter()
+                    .flatten()
+                    .filter_map(acceptable)
+                    .map(|url| DeclaredApp {
+                        name: app.name.clone(),
+                        url,
+                        logo_names: unique(vec![logo_name(&app.name)]),
+                    }),
+            );
         }
         let safer: Vec<DeclaredApp> = found.iter().filter_map(DeclaredApp::over_tls).collect();
         found.extend(safer);

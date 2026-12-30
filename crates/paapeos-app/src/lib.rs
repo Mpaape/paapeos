@@ -87,6 +87,7 @@ pub mod study;
 mod told_once;
 mod topology;
 pub mod updates;
+pub mod whereabouts;
 pub mod workloads;
 
 pub use paapeos_core::ports::Providers;
@@ -210,7 +211,10 @@ struct Caches {
     overview: Cached<attention::Looked>,
     infra: Cached<Infra>,
     memory: Cached<Section<Vec<paapeos_core::model::WorkloadMemory>>>,
-    relations: Cached<Vec<topology::Batch>>,
+    relations: Cached<topology::Discovered>,
+    /// What the proxies publish, and whether one of them did not answer.
+    routes: Cached<(Arc<paapeos_core::exposure::reach::Published>, bool)>,
+    whereabouts: Cached<Arc<paapeos_core::whereabouts::Clues>>,
     storage: Cached<Storage>,
     network: Cached<Network>,
     networking: Cached<Networking>,
@@ -228,6 +232,8 @@ impl Caches {
             infra: Cached::new(DATA_TTL),
             memory: Cached::new(DATA_TTL),
             relations: Cached::new(DATA_TTL),
+            routes: Cached::new(SLOW_TTL),
+            whereabouts: Cached::new(DATA_TTL),
             storage: Cached::new(DATA_TTL),
             network: Cached::new(DATA_TTL),
             networking: Cached::new(PROBE_TTL),
@@ -442,6 +448,8 @@ pub struct Service {
     measures: Option<Arc<dyn paapeos_core::ports::MeasureHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
+    /// The machines by the names people gave them.
+    inventory: Vec<paapeos_core::config::HostEntry>,
     declared_agents: Vec<AgentEntry>,
     network: NetworkConfig,
     networking: NetworkingConfig,
@@ -610,6 +618,7 @@ impl Service {
             measures: None,
             retention: None,
             declared_apps,
+            inventory: Vec::new(),
             declared_agents: Vec::new(),
             network: NetworkConfig::default(),
             networking: NetworkingConfig::default(),
@@ -1606,16 +1615,20 @@ impl Service {
 
     /// The apps and whether each answers, probed at most once every `PROBE_TTL`.
     pub async fn apps(&self) -> Section<Vec<App>> {
-        let (apps, seen) = tokio::join!(self.listed_apps(), self.sign_ins());
+        let (apps, seen, clues) =
+            tokio::join!(self.listed_apps(), self.sign_ins(), self.whereabouts());
         match apps {
-            Section::Ready(apps) => Section::Ready(self.marked(apps, &seen)),
+            Section::Ready(apps) => {
+                Section::Ready(self.marked(self.located_apps(apps, &clues), &seen))
+            }
             other => other,
         }
     }
 
-    /// The same apps without how their sign-in stands, which waits for the
-    /// reverse proxies and for the applications' own addresses: for a page
-    /// that has a deadline and marks them itself ([`Service::marked`]).
+    /// The same apps without how their sign-in stands and where they run,
+    /// which waits for the reverse proxies, the clusters and the applications'
+    /// own addresses: for a page that has a deadline and marks them itself
+    /// ([`Service::marked`], [`Service::located_apps`]).
     pub async fn listed_apps(&self) -> Section<Vec<App>> {
         self.apps_cache.get(|| self.probe_apps()).await.apps
     }
@@ -1804,7 +1817,7 @@ impl Service {
         }
         let mut names: Vec<String> = self.network.names.clone();
         if self.network.check_app_hosts {
-            let apps = self.apps().await;
+            let apps = self.listed_apps().await;
             for app in apps.ready().into_iter().flatten() {
                 names.extend(dns_name_of(&app.url));
             }
@@ -1860,6 +1873,7 @@ impl Service {
                 health: Health::Unknown,
                 place: entry.place,
                 sign_in: None,
+                found: Default::default(),
             })
             .collect();
         // Those this caller knows by name alone: asked at their address
@@ -1874,6 +1888,7 @@ impl Service {
             health: Health::Unknown,
             place: entry.place,
             sign_in: None,
+            found: Default::default(),
         }));
         let named = opened..apps.len();
         let (discovered, outcomes) = joined(&self.providers.cluster, "apps", self.limit, |c| {
@@ -2108,7 +2123,10 @@ impl Service {
             Module::Networking => screens::networking::screen(tx, &self.networking().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
-            Module::Vault => screens::vault(tx, &self.vault().await),
+            Module::Vault => {
+                let (vault, services) = tokio::join!(self.vault(), self.services());
+                screens::vault(tx, &vault, &services)
+            }
             Module::Pool => {
                 let data = screens::pool::PoolOverview::load(
                     self.pool.as_deref(),
@@ -2131,8 +2149,17 @@ impl Service {
         &self.services
     }
 
-    /// The service map: every registered service and whether it answers.
+    /// The service map: every registered service, whether it answers, the
+    /// machine it runs on and the address that opens it.
     pub async fn services(&self) -> Vec<ServiceStatus> {
+        let (services, clues) = tokio::join!(self.listed_services(), self.whereabouts());
+        self.located(services, &clues)
+    }
+
+    /// The same services without where they are, which waits for the clusters
+    /// and the reverse proxies: for a page that has a deadline and tells it
+    /// itself ([`Service::located`]).
+    pub async fn listed_services(&self) -> Vec<ServiceStatus> {
         self.services_cache.get(|| self.probe_services()).await
     }
 
@@ -2199,6 +2226,7 @@ impl Service {
             ServiceStatus {
                 service: service.clone(),
                 health,
+                found: Default::default(),
             }
         });
         bounded(probes, PARALLEL).await
