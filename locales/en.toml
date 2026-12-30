@@ -4595,7 +4595,7 @@
 "map.found" = "Found on the network"
 "map.place" = "Place"
 "map.measured.same" = "Joined at the same point as {names}."
-"map.measured.same.limit" = "A switch that serves one device alone, or a cable faster than 1 Gb/s between switches, is not seen."
+"map.measured.same.limit" = "A switch that serves one device alone or only devices that do not measure, or a cable faster than 1 Gb/s between switches, is not seen."
 "map.measured.apart" = "Not joined at the same point as {names}."
 "map.measured.when" = "Measured {when}."
 "map.likely.cable" = "Answers like a cabled device. Not certain."

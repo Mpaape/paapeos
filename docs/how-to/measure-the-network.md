@@ -55,7 +55,8 @@ not known:
 | Not known: the measurements do not agree with each other | That device answers each machine in a way of its own: it is very busy or loses packets. The others are placed without it. When every device says so, look at the measuring machines |
 | Declared; the measurement disagrees since … | Look at the cable, then correct or remove it in `[[topology.links]]` |
 
-Two things are never seen: a switch that serves one device alone, and two switches joined
+Three things are never seen: a switch that serves one device alone, a switch that serves only
+devices that do not measure (enrol a machine on it, and it is seen), and two switches joined
 faster than 1 Gb/s, which look like one point. To show them,
 [declare the cable](../reference/configuration.md#topologylinks): it stays on the map beside
 what was measured.

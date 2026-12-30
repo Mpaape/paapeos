@@ -32,8 +32,8 @@ switch", a number of switches, "with a cable". What follows is what was left sta
    when. Nothing has to be declared.
 3. **The words say no more than was measured.**
    - Two devices are *joined at the same point*, or are not. Never "on the same switch".
-   - Beside that sentence stands always what is not seen: a switch that serves one device alone, and a cable faster than
-     1 Gb/s between two switches.
+   - Beside that sentence stands always what is not seen: a switch that serves one device alone or only devices that do
+     not measure, and a cable faster than 1 Gb/s between two switches.
    - No number of cables or of switches is given, nor "at least".
    - A point where branches meet has no invented name. It is a *switch detected* only when something that stores and
      forwards surely parts it from the router; otherwise it is a *meeting point*: a switch, or the router's own ports.
@@ -45,7 +45,7 @@ switch", a number of switches, "with a cable". What follows is what was left sta
    4 µs of error that more rounds do not take away: that much was seen on a real network.
 5. **A change needs three new rounds.** A round that asks for another tree is not averaged with the others. Three new ones
    are pooled; when they still ask for it, they take the place of the old. What moved is told once, as the event
-   `device_moved`. What only a computer that is off now could see is still known for a week.
+   `device_moved`: what becomes sure of that device in the days after is written into the same move. What only a computer that is off now could see is still known for a week.
 6. **It is light, on the server's own network, and can be turned off.** Under 100 packets a second, one machine at a time. A
    round every ten minutes while the network is new or something moved, then every six hours; between them three small
    echoes to each device every ten minutes, to know who is there. The server's own network is the one where the server
@@ -60,6 +60,8 @@ switch", a number of switches, "with a cable". What follows is what was left sta
    answers at. So:
    - A device that answers each machine in a way of its own, by a fault or on purpose, agrees with no tree. When the
      others agree with one without it, it alone is left out, with that as its reason, and the others are placed.
+   - A device that answers as if it stood half way along an edge cuts it in two, neither half sure. Two edges in a row
+     that are sure together are read as one, and what stands between them is not placed.
    - A name that a device announces is never taken for a machine of the pool.
    - An address in a table is timed after every device that ever answered, and asks for no round until it answers.
    - At most 256 devices of a network are kept. One that never answered makes room first, then one that is gone.
@@ -75,7 +77,9 @@ or when it is a phone.
 - Two enrolled machines with a cable on one network are enough for a map with places; more make it surer. With one, the map
   says who is there and not where.
 - A side of the network with no measuring machine is not told apart: its devices fall on the nearest point the others
-  see. The sentence about what is not seen covers it.
+  see, also when a switch serves them. The sentence about what is not seen says so. On the network the method was tried
+  on, with the one machine of the router's side left out, the router and a television were read at the point of the
+  four machines of the other switch.
 - Two switches joined at 10 Gb/s are read as one point. No timing repairs that. A switch that reports LLDP, or a declared
   cable, does.
 - A device that only pretends to be elsewhere is drawn there, and is told once as moved: its place is its own word.

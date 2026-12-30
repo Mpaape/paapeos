@@ -4595,7 +4595,7 @@
 "map.found" = "Encontrados en la red"
 "map.place" = "Lugar"
 "map.measured.same" = "Conectado en el mismo punto que {names}."
-"map.measured.same.limit" = "No se ve un conmutador que atienda un solo dispositivo, ni un cable de más de 1 Gb/s entre conmutadores."
+"map.measured.same.limit" = "No se ve un conmutador que atienda un solo dispositivo o solo dispositivos que no miden, ni un cable de más de 1 Gb/s entre conmutadores."
 "map.measured.apart" = "No está conectado en el mismo punto que {names}."
 "map.measured.when" = "Medido {when}."
 "map.likely.cable" = "Responde como un dispositivo con cable. No es seguro."
