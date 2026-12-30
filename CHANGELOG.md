@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
+An explorer of files: one window with the tree of the shared folders, small
+pictures, previews, a search, and, for whom an administrator allows it, new
+folders, sending, moving, copying and a trash.
+
 ### Added
 
 - **An explorer of files** ([the files](docs/explanation/visual-shell.md#the-files)): one icon and one tree, whose first level is the shared folders. A grid with small pictures or a list whose columns sort, the way to the folder, what is known of a file, several chosen at once, dragging, moving and copying with the folder chosen in the tree, the name changed in its place, a trash with undo, sending with progress, the search and the recent files. Pictures, video, sound, PDF and text open over the window. It works by touch on a phone, by the keyboard and with a screen reader, and shows only what you may do in each folder.
@@ -1265,7 +1271,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/Mpaape/paapeos/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Mpaape/paapeos/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Mpaape/paapeos/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Mpaape/paapeos/compare/v0.18.0...v0.18.1
