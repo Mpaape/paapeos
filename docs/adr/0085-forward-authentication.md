@@ -75,6 +75,22 @@ device, and what each person may open.
    is never sent back into the application by itself: it would go round for
    ever.
 
+   **A window of paapeOS on a person's own device** (added on 2026-12-30). The
+   applications for a computer and a phone show an application in a window that
+   stays on its host and holds nothing of paapeOS: it could not follow these
+   pages, and stayed empty. Now the program answers in their place. When the
+   application sends its window to `/login/continue`, the program asks
+   `POST /api/v1/session/application` with its own credential and the two values
+   of that address, and loads the ticket it is given. It asks only when the page
+   to come back to is of the window's own application, and loads only that
+   application's `/.paapeos/enter`: neither a page nor an answer takes the
+   window, or the ticket, to another host. The credential goes to paapeOS alone.
+   The try is in a cookie of the window, so the ticket is worth nothing in
+   another. The session is the device's, and signing it out ends the pass. Only a
+   person's own device is answered: one that signed in with their name and
+   password, or was let in for them. A program that acts for somebody is not,
+   because the application would take it for the person; there the page opens in
+   the system's browser.
 8. **Sessions are answered from memory, exactly.** A page of an application is
    many files, each asked about. The server keeps every session in memory, and
    each write goes to the state store and to the memory in one turn, to its end
@@ -152,6 +168,9 @@ settings page and run by the live tests.
 - **A stolen pass.** It opens one application, as long as the session lives, for
   `pass_hours` at most. The application receives it, as it would its own
   session's cookie; it is worth nothing on another host nor on paapeOS. Tested.
+- **A page in a window of paapeOS that asks to be let in elsewhere.** It is
+  answered for its own application alone, and the ticket is for the cookie of
+  that window. Tested.
 - **An open redirect.** `to` must be `https` with a host an entry names, and the
   way back is a path of that host. Tested.
 - **The state file.** It now holds the key of the passes, and the sessions' ids

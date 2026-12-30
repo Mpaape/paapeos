@@ -30,6 +30,15 @@ tables, with the volumes and the DNS names of the whole server in one list.
    an installed app, is that service or app, and the search finds it by the name of the link too. The address counts
    with its path: behind one name a proxy may keep many programs. Two addresses that a cluster gives of one name are one
    link. Two services with one name say which they are, by their machine or their id.
+   When an installed app has a site of its own behind the server's sign-in (an entry of `[forward_auth.apps]` names it
+   with `app`, [ADR 85](0085-forward-authentication.md)), a link or a service with a `place` at that entry's host is the
+   app too, and the operator's word wins over the manifest: the app stands where `place` says, also out of a section that
+   would hold it, `hidden` included, and its icon opens the site. The icon keeps the figure and the first number of the
+   app's own screen. A link at that host without a `place` changes nothing: an address that is known says where a thing
+   answers, not where a person wants it. The site opens as any other does: in a new tab of a browser, in a window of
+   its own in the applications for a computer and a phone. It is not put in a frame of the shell. That would need the
+   shell to let other hosts in, and each application to let itself be framed, which ends their protection against
+   a page drawn over them.
 4. **What is a part stands in its whole.** A source of files is a folder inside the files, a section that the server adds
    by itself when a source is configured and nobody declared it: no folder is an icon. The devices and the approval
    of one are in the settings. Films and series, and the requests, are in the media, which leads to them.

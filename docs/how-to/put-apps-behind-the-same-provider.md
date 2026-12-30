@@ -505,14 +505,16 @@ from another machine: it must not answer.
 
 ### 4. Read how each one stands
 
-The Apps page, the tiles of the shell and **Settings**, **Sign-in for
-applications** say of each entry:
+The Apps page and **Settings**, **Sign-in for applications** say of each entry:
 
 - **Sign-in required**: every route of the host asks this server, and the
   application's own address did not answer, or asked for a sign-in.
 - **Open on the network**: a route of the host asks nobody, or the address
   shown answers without paapeOS's sign-in. With `identity_headers`, any answer
-  of that address counts. It is also a finding in **Security**.
+  of that address counts. It is also a finding in **Security**. An address that
+  only a cluster reaches (`*.svc`, `*.svc.cluster.local`, the address it gives a
+  service) is not on the network: Security lists it apart, under **Only inside
+  the cluster**.
 - **Not verified**: paapeOS did not see it. It needs the
   [adapter of your proxy](../reference/adapters.md) to read its routes. A
   cluster `Ingress` and a tunnel do not say where their sign-in is asked, so an

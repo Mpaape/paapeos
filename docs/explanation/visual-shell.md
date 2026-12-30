@@ -283,6 +283,29 @@ A link with the address or the name of a service is that service, and is told
 once; under one host, another path is another program. Services of one name say
 their machine or their id. The search finds everything, with the place it is in.
 
+An installed app may have a site of its own behind the server's sign-in:
+[`[forward_auth.apps]`](../reference/configuration.md#forward_auth) names its host
+with `app`. A link or a service at that host with a `place` is the app: it stands
+there, whatever section its manifest names, and its icon opens the site, signed in.
+
+```toml
+[[apps]]
+name = "Tasks"
+url = "https://tasks.home.example.org"
+place = "everyday"
+
+[forward_auth.apps.tasks]
+host = "tasks.home.example.org"
+app = "tasks"
+
+[access.apps.tasks]   # who may open it
+household = "open"
+```
+
+Without the `place`, the app stays in its section and opens its screen in paapeOS.
+How the sign-in of an application stands is said in Security and in Settings, and
+not on its icon.
+
 To move one, write `place` on the [service](../reference/configuration.md#services)
 or on the [link](../reference/configuration.md#apps), or choose it in Settings >
 Services:
