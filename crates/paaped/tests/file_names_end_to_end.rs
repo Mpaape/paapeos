@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use support::house::{act, browser, device_of, get_as, page, version};
-use support::{toml_string, Lab, OPERATOR_TOKEN};
+use support::{toml_string, Lab, LabOptions, TempDir, OPERATOR_TOKEN, VIEWER_TOKEN};
 
 /// What an operator writes in the file for ana: a folder shared with them,
 /// which they may write in, and a service they may use.
@@ -195,4 +195,57 @@ async fn what_the_file_says_is_given_by_the_button_and_kept_and_undone() {
     assert!(!files.contains("shared"), "{files}");
     let (_, settings) = get_as(&lab, "api/v1/settings", OPERATOR_TOKEN).await;
     assert_eq!(told(settings), 2);
+}
+
+/// A folder somebody was taken out of in Settings, by an entry that this
+/// version of the server cannot build any more: the file still names them, and
+/// it stays closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_service_left_out_never_gives_back_what_was_taken_away() {
+    let folder = TempDir::new("names-closed-folder");
+    let extra = format!(
+        "[[services]]\nid = \"shared\"\nadapter = \"folder\"\n[services.options]\n\
+         path = {}\nreaders = [\"viewer\", \"operator\"]\n",
+        toml_string(&folder.path().display().to_string())
+    );
+    let options = LabOptions {
+        extra,
+        ..LabOptions::default()
+    };
+    let mut lab = Lab::start_with("names-closed", options).await;
+    let sees = |files: &str| files.contains("shared");
+    let (_, files) = get_as(&lab, "api/v1/files", VIEWER_TOKEN).await;
+    assert!(sees(&files), "{files}");
+    let v = version(&lab).await;
+    let (status, unlinked) = act(
+        &lab,
+        "people_link",
+        json!({ "name": "viewer", "service": "shared", "as": "reader", "linked": false, "version": v }),
+    )
+    .await;
+    assert_eq!(status, 200, "{unlinked}");
+    lab.kill().await;
+    {
+        let stores = paapeos_store::open(&paapeos_store::StateSettings {
+            path: Some(lab.dir.path().join("state.redb")),
+            ..Default::default()
+        })
+        .unwrap();
+        let key = paapeos_app::settings::CURRENT_KEY;
+        let saved = stores.state.get(key).await.unwrap().unwrap();
+        let mut saved: Value = serde_json::from_slice(&saved).unwrap();
+        saved["overlay"]["services"]["shared"]["entry"]["adapter"] = json!("gone");
+        let saved = serde_json::to_vec(&saved).unwrap();
+        stores.state.put(key, saved).await.unwrap();
+    }
+    lab.restart().await;
+    let (_, settings) = get_as(&lab, "api/v1/settings", OPERATOR_TOKEN).await;
+    let settings: Value = serde_json::from_str(&settings).unwrap();
+    assert_eq!(settings["left_out"][0]["key"], "services.shared");
+    for token in [VIEWER_TOKEN, OPERATOR_TOKEN] {
+        let (_, files) = get_as(&lab, "api/v1/files", token).await;
+        assert!(!sees(&files), "closed to everybody: {files}");
+        let (status, listing) = get_as(&lab, "api/v1/files/shared", token).await;
+        assert_eq!(status, 404, "{listing}");
+    }
 }
