@@ -3106,7 +3106,7 @@
 "settings.named.give" = "Dar aqui"
 "settings.named.give_all" = "Dar tudo"
 "settings.unfit.title" = "Alguns ajustes feitos aqui não estão em vigor"
-"settings.unfit.text" = "Eles não são compatíveis com o arquivo de configuração. O que eles tratam fica fechado até que sejam alterados ou voltem ao valor do arquivo."
+"settings.unfit.text" = "Eles não são compatíveis com o arquivo de configuração. O acesso que davam fica fechado até que sejam alterados ou voltem ao valor do arquivo."
 "settings.unfit.state" = "Sem efeito"
 "settings.unfit.why" = "Motivo"
 "settings.read_only" = "Somente leitura"

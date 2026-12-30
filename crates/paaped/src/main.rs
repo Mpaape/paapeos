@@ -1105,7 +1105,7 @@ fn does_not_fit(version: u64, error: &str) -> anyhow::Error {
 
 /// What is told of a saved setting that does not fit the file.
 fn left_out_of_it(one: &paapeos_core::settings::LeftOut) -> String {
-    format!("a setting changed from paapeOS does not fit the file and is left out; what it is about is closed, and the rest is in force. {one}")
+    format!("a setting changed from paapeOS does not fit the file and is left out; the others are in force, and the access it gave is closed. {one}")
 }
 
 /// `paaped settings ...`: with the server stopped, on the store the file
