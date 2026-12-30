@@ -1117,7 +1117,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/second-factor",
             Page,
-            "A step of turning the second factor of the signed-in user on or off (form: csrf, step = password, on or off, password, code); same site only",
+            "A step of turning the second factor of the signed-in user on or off (form: csrf, step = begin, later, password, create, prove, on or off, next, username, password, code); same site only",
             || post(second_factor::turn),
         )
         .with(Access::Act)

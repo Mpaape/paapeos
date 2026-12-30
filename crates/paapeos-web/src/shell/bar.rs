@@ -1,8 +1,9 @@
 //! The bar at the top, in two pieces of glass: the system and the window in
 //! front at the left, what is going on at the right. And the control centre,
-//! which comes down from it: the four themes, less motion, no blur and the
-//! ways to let somebody in. A control is here only when it does something in
-//! a browser: there is no brightness, no volume and no radio to pretend.
+//! which comes down from it: the four themes, less motion, no blur, the two
+//! steps of whoever reads it and the ways to let somebody in. A control is
+//! here only when it does something in a browser: there is no brightness, no
+//! volume and no radio to pretend.
 
 use super::glasses::{island, Playing};
 use super::icons::{self, line};
@@ -81,6 +82,12 @@ pub(super) fn sheets(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             div class="cc" {
                 div class="cc-ts" {
                     button class="cc-t" type="button" data-switch="full" aria-pressed="false" { (line("screen")) span { (tx.t("shell.full_screen")) } }
+                    @if let Some(on) = input.two_steps {
+                        button class="cc-t" type="button" data-act="second-factor" aria-pressed=[on.then_some("true")] {
+                            (line(if on { "shield-on" } else { "shield" }))
+                            span { (tx.t(if on { "second.tile.on" } else { "second.tile.off" })) }
+                        }
+                    }
                     @if let Some(devices) = &input.devices {
                         (act("add-device", "phone", &tx.t("shell.add_device")))
                         @if devices.operator { (act("invite-user", "add-person", &tx.t("shell.invite_user"))) }

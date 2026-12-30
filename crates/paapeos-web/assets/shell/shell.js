@@ -382,6 +382,16 @@
     if (id.startsWith('place:')) { location.href = { 'place:task_form': '/pool/tasks/new', 'place:outbox': '/outbox', 'place:topology': '/infra/topology', 'place:programs': '/get', 'place:notifications': '/notifications' }[id] || '/pool/enrol'; return; }
   }
 
+  /* two-step verification: its page when it is on; else the first step of turning it on, which changes something and is
+     sent as a form of this page */
+  SHELL.twoSteps = on => {
+    if (on) { location.href = '/second-factor'; return; }
+    const token = $('meta[name="csrf-token"]'), field = (name, value) => h('input', { type: 'hidden', name, value });
+    const form = h('form', { method: 'post', action: '/second-factor', hidden: '' }, field('csrf', token ? token.content : ''), field('step', 'begin'), field('next', '/shell'));
+    document.body.append(form);
+    form.submit();
+  };
+
   /* ---------- preferences: kept on the server, per person ---------- */
   let PREFS = DATA.prefs;
   async function savePrefs(change) {

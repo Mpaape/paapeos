@@ -1,21 +1,23 @@
 //! The pages of the second factor (ADR 90): the code asked after the
-//! password, and the page where a user turns it on and off.
+//! password, and the page where a user turns it off. The path that turns it
+//! on is in [`turning`], and what whoever may not yet is told in [`not_yet`].
+
+pub(crate) mod not_yet;
+pub(crate) mod turning;
 
 use super::password::{minutes, secret_field};
-use super::{gate, lines, link, problem, sentence, Frame, Moon, Panel};
-use crate::auth::Via;
+use super::{gate, link, problem, sentence, Frame, Moon, Panel};
 use crate::controllers::second_factor::{CODE_PATH, SECOND_FACTOR_PATH};
 use crate::icons::icon;
 use crate::views::{lately, Ctx};
 use maud::{html, Html};
 use paapeos_app::second_factor::{Offer, Standing};
-use paapeos_core::contract::SECOND_FACTOR_CLIENT;
 use paapeos_core::model::time;
 
 /// Below this many recovery codes the page says how to have more.
 const FEW_CODES: usize = 4;
-/// The name of the file the recovery codes are kept in.
-const CODES_FILE: &str = "paapeos-recovery-codes.txt";
+/// The form of a step of turning it on or off.
+const FORM: &str = "second-factor-form";
 
 /// What is wrong, as a page says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,111 +145,38 @@ pub(super) fn asks_for(cx: &Ctx, asked: &Asked<'_>, recovery: bool, wrong: Optio
     gate(cx, &Moon::Hour, None, &panel)
 }
 
-/// Where turning it on or off stands.
-pub(crate) enum Stage<'a> {
-    /// It is off, and the password is asked first. The applications of the
-    /// user that do not know how to ask for a code are named.
-    Password(&'a [String]),
-    /// A key waits for its first code.
-    Key(&'a Offer),
-    /// It is on.
-    On(Standing),
-}
-
-/// The page where the user `name` turns it on or off.
-pub(crate) fn turn(cx: &Ctx, name: &str, csrf: &str, stage: &Stage, wrong: Option<Wrong>) -> Html {
-    let form = "second-factor-form";
-    let said = html! { @if let Some(wrong) = wrong { (problem(&wrong.said(cx))) } };
+/// The page where the user of `path` turns off the one that stands so.
+pub(crate) fn is_on(
+    cx: &Ctx,
+    path: &turning::Path,
+    standing: Standing,
+    wrong: Option<Wrong>,
+) -> Html {
     let of_the_code = wrong.is_some_and(Wrong::of_the_code);
+    let label = cx.t("auth.password");
     let of_the_password = wrong == Some(Wrong::Password);
-    let form_of = |step: &str, fields: Html| {
-        html! {
-            form id=(form) method="post" action=(SECOND_FACTOR_PATH) {
-                input type="hidden" name="csrf" value=(csrf);
-                input type="hidden" name="step" value=(step);
-                (fields)
+    let fields = html! {
+        // For the password manager, which knows the password by the name.
+        input type="text" name="username" value=(path.name) autocomplete="username" hidden;
+        (secret_field(cx, "password", label, false, of_the_password, false))
+        (code_field(cx, Takes::Either, of_the_code, false))
+    };
+    let panel = Panel {
+        title: cx.t("second.title"),
+        close: None,
+        frame: Frame::Fields,
+        zone: html! {
+            @match wrong {
+                Some(wrong) => { (problem(&wrong.said(cx))) },
+                None => { (sentence(&stands(cx, standing))) },
             }
-        }
-    };
-    // For the password manager, which knows the password by the name.
-    let user =
-        html! { input type="text" name="username" value=(name) autocomplete="username" hidden; };
-    let password = |last: bool| {
-        let label = cx.t("auth.password");
-        html! { (user) (secret_field(cx, "password", label, false, of_the_password, last)) }
-    };
-    let button = |label: &str, class: &str| {
-        html! { button type="submit" form=(form) class=(class) { (cx.t(label)) } }
-    };
-    let back = html! { a href="/" { (cx.t("auth.back")) } };
-    let title = cx.t("second.title");
-    let panel = match stage {
-        Stage::Password(older) => Panel {
-            title,
-            close: None,
-            frame: Frame::Line,
-            zone: html! {
-                (said)
-                @if wrong.is_none() { (sentence(cx.t("second.lead"))) }
-                @if older.is_empty() {
-                    p class="meta" { (cx.t("second.clients").replace("{version}", SECOND_FACTOR_CLIENT)) }
-                } @else {
-                    p class="problem needs" {
-                        (icon("alert"))
-                        span {
-                            (cx.t("second.clients").replace("{version}", SECOND_FACTOR_CLIENT)) " "
-                            (cx.t("second.old_clients").replace("{devices}", &older.join(", ")))
-                        }
-                    }
-                }
-                (form_of("password", password(true)))
-            },
-            acts: html! {
-                (button("device.continue", "button primary"))
-                (link("/", cx.t("auth.back"), false))
-            },
-            last: None,
+            (path.form(Some("off"), None, &fields))
         },
-        Stage::Key(offer) => Panel {
-            title,
-            close: None,
-            frame: Frame::Form,
-            zone: html! {
-                @if wrong.is_none() { (sentence(cx.t("second.add"))) } @else { (said) }
-                // Nobody reads the screen of the telephone they hold: there
-                // the same address opens the application.
-                a class="button on-phone opens" href=(offer.address) { (cx.t("second.open")) }
-                div class="well on-computer" { (qr(cx, offer)) }
-                (key(cx, offer))
-                (form_of("on", code_field(cx, Takes::App, of_the_code, true)))
-            },
-            acts: button("second.turn_on", "button primary"),
-            last: Some(html! {
-                (back)
-                details class="on-phone" {
-                    summary { (cx.t("second.qr")) }
-                    div class="well" { (qr(cx, offer)) }
-                }
-            }),
+        acts: html! {
+            button type="submit" form=(FORM) class="button" { (cx.t("second.turn_off")) }
+            (link(path.next, cx.t("auth.back"), false))
         },
-        Stage::On(standing) => Panel {
-            title,
-            close: None,
-            frame: Frame::Fields,
-            zone: html! {
-                (said)
-                @if wrong.is_none() { (sentence(&stands(cx, *standing))) }
-                (form_of("off", html! {
-                    (password(false))
-                    (code_field(cx, Takes::Either, of_the_code, false))
-                }))
-            },
-            acts: html! {
-                (button("second.turn_off", "button"))
-                (link("/", cx.t("auth.back"), false))
-            },
-            last: None,
-        },
+        last: None,
     };
     gate(cx, &Moon::Hour, None, &panel)
 }
@@ -294,35 +223,4 @@ fn key(cx: &Ctx, offer: &Offer) -> Html {
         }
         div class="line groups" { code { @for group in &groups { span { (group) } wbr; } } }
     }
-}
-
-/// The recovery codes, this once. An application saves no file that a page
-/// makes: there they are copied.
-pub(crate) fn recovery_codes(cx: &Ctx, codes: &[String]) -> Html {
-    let text = codes.join("\n");
-    let keeps_files = cx.caller.via != Via::Token;
-    let panel = Panel {
-        title: cx.t("second.codes"),
-        close: None,
-        frame: Frame::Form,
-        zone: html! {
-            p { (lines(cx.t("second.codes_lead"))) }
-            div class="line recovery" { code { (text) } }
-        },
-        acts: html! {
-            div class="halves" {
-                button type="button" class="button" hidden data-send=(text) data-how="copy" data-done=(cx.t("copy.done")) data-refused=(cx.t("copy.refused")) {
-                    (icon("copy")) span { (cx.t("shell.copy")) }
-                }
-                @if keeps_files {
-                    button type="button" class="button" hidden data-keep=(text) data-file=(CODES_FILE) {
-                        (icon("download")) span { (cx.t("files.download")) }
-                    }
-                }
-            }
-            (link("/", cx.t("second.done"), true))
-        },
-        last: None,
-    };
-    gate(cx, &Moon::Hour, None, &panel)
 }

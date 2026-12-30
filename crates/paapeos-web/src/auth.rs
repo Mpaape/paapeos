@@ -695,6 +695,17 @@ pub(crate) enum Collected {
     Credential(DeviceCredential),
 }
 
+impl Collected {
+    /// The session that was opened, by its id.
+    pub(crate) fn session(&self) -> Option<&str> {
+        match self {
+            Collected::Cookie(cookie) => cookie.value.split_once('.').map(|(id, _)| id),
+            Collected::Credential(credential) => Some(&credential.session),
+            _ => None,
+        }
+    }
+}
+
 /// Why signing in from another device failed.
 #[derive(Debug)]
 pub(crate) enum DeviceLoginError {
@@ -1390,6 +1401,20 @@ impl Auth {
         passwords.confirms(holder_in(&roster, name)?)
     }
 
+    /// Whether the password of the user `name` was chosen on a device in its
+    /// first day: what it opens has that day too.
+    pub(crate) async fn password_is_of_today(&self, name: &str) -> bool {
+        let roster = self.roster();
+        let (Some(passwords), Some(who)) = (&self.passwords, holder_in(&roster, name)) else {
+            return false;
+        };
+        match passwords.chosen_under(who).await {
+            Ok(Some(id)) => self.first_day_under(&id, time::now_unix()).await.is_some(),
+            // One that cannot be read signs nobody in either.
+            Ok(None) | Err(_) => false,
+        }
+    }
+
     /// Makes `password` the one of the user `name`, by the word of `by`, from
     /// the session `session` when one chose it, whose holder gave the
     /// `current` one when it was asked. `false` when nobody has that name.
@@ -1492,7 +1517,7 @@ impl Auth {
     }
 
     /// The session `id`, live or not.
-    async fn record_of(&self, id: &str) -> Option<SessionRecord> {
+    pub(crate) async fn record_of(&self, id: &str) -> Option<SessionRecord> {
         self.sessions.as_ref()?.session(id).await.ok()?
     }
 
@@ -2946,6 +2971,9 @@ impl Auth {
         // nobody into an application (ADR 85).
         if let Some(openid) = &self.openid {
             openid.forget(id);
+        }
+        if let Some(factors) = &self.second_factors {
+            factors.forget_typed(id);
         }
         let unlocked = sessions
             .unlock(

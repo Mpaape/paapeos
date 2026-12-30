@@ -91,6 +91,9 @@ pub(crate) struct PageInput<'a> {
     /// this session has (ADR 89): the search and the menu lead to its page,
     /// and to that of the second factor.
     pub password: Option<bool>,
+    /// Whether their two-step verification is on, where they may say so (ADR
+    /// 90): the control centre shows it, and turns it on.
+    pub two_steps: Option<bool>,
     /// The person's preferences, as the API serves them.
     pub prefs: serde_json::Value,
     /// The service registry, with health.
@@ -643,9 +646,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         if !input.bearer {
             actions.push(json!({ "id": "password", "icon": "arrow", "name": tx.t(password_key(has)), "words": "password change create senha alterar criar contraseña cambiar crear" }));
         }
-        // It is asked after the password: whoever has none has nothing here.
-        if has {
-            actions.push(json!({ "id": "second-factor", "icon": "arrow", "name": tx.t("second.title"), "words": "two factor step verification authenticator 2fa duas etapas fator autenticação autenticador dos pasos verificación" }));
+        // It is asked after the password: whoever has none chooses it there.
+        if has || input.two_steps.is_some() {
+            actions.push(json!({ "id": "second-factor", "icon": "shield", "name": tx.t("second.title"), "words": "two factor step verification authenticator 2fa duas etapas fator autenticação autenticador dos pasos verificación" }));
         }
     }
     if input.csrf.is_some() {
@@ -799,7 +802,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                                 @if !input.bearer {
                                     a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
                                 }
-                                @if has {
+                                @if has || input.two_steps.is_some() {
                                     a role="menuitem" href="/second-factor" { span { (tx.t("second.title")) } (line("arrow")) }
                                 }
                             }
@@ -1058,7 +1061,8 @@ fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
 }
 
 /// The line icons search draws beside its actions, kept once in the page.
-const ACTION_ICONS: [&str; 17] = [
+const ACTION_ICONS: [&str; 18] = [
+    "shield",
     "moon",
     "sun",
     "pen",
