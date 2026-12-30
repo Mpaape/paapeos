@@ -21,7 +21,8 @@ mod network;
 mod sections;
 
 use super::icons;
-use names::{called, is_called, short_name, site, words_of, words_of_requests, words_of_titles};
+use names::{both, called, is_called, short_name, tell_apart, Address};
+use names::{words_of, words_of_requests, words_of_titles};
 use network::{folded, gather_network, network, tab_item, tab_name};
 use paapeos_app::sign_in::{Of, SignIn};
 use paapeos_core::api::Attention;
@@ -32,7 +33,7 @@ use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::launcher::{is_folder, of_section, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
 use sections::one_icon_each;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(crate) use names::slug;
 pub(crate) use network::NETWORK;
@@ -518,21 +519,27 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     let files = src.sections.get("files").filter(|_| shown("files"));
     let files = files.map(|files| files.names.get(src.lang).to_string());
     let mut urls: Vec<String> = Vec::new();
-    let mut sites: BTreeSet<&str> = BTreeSet::new();
+    let mut sites: Vec<Address> = Vec::new();
+    let of_links = src.apps.iter().map(|app| (app, Address::of(&app.url)));
+    let of_links: Vec<(&App, Option<Address>)> = of_links.collect();
     for status in src.services {
         let info = &status.service;
         // The link that is this same program: at its address or by its name.
-        let own = info.url.as_deref().and_then(site);
-        let link = src
-            .apps
+        let own = info.url.as_deref().and_then(Address::of);
+        let same: Vec<&App> = of_links
             .iter()
-            .find(|app| is_called(info, &app.name) || own.is_some() && own == site(&app.url));
+            .filter(|(app, at)| is_called(info, &app.name) || both(own.as_ref(), at.as_ref()))
+            .map(|(app, _)| *app)
+            .collect();
+        let link = same.first().copied();
         let page = |url: &&str| url.starts_with("http://") || url.starts_with("https://");
         let url = info.url.as_deref().filter(page);
         let url = url.or_else(|| link.map(|link| link.url.as_str()).filter(page));
         urls.extend(url.map(|url| url.trim_end_matches('/').to_string()));
         sites.extend(own);
-        let place = info.place.or_else(|| link.and_then(|link| link.place));
+        let place = info
+            .place
+            .or_else(|| same.iter().find_map(|link| link.place));
         if place == Some(Shelf::Hidden) {
             continue;
         }
@@ -568,7 +575,11 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             section,
             health: Some(status.health),
             open,
-            words: vec![info.adapter.clone(), info.id.clone()],
+            // What its links are called finds it as well.
+            words: [info.adapter.clone(), info.id.clone()]
+                .into_iter()
+                .chain(same.iter().map(|link| link.name.clone()))
+                .collect(),
             // Of its entry, or of the link that leads to the same place.
             sign_in: of_entry(
                 src.sign_ins,
@@ -585,8 +596,20 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             stand,
         });
     }
+    // The installed apps the caller sees, each at its address.
+    let theirs = src
+        .installed
+        .iter()
+        .filter(|one| one.state == AppState::Enabled && shown(one.manifest.app.section.as_str()));
+    let theirs: Vec<(&InstalledApp, Option<Address>)> = theirs
+        .map(|one| (one, one.endpoint.as_deref().and_then(Address::of)))
+        .collect();
+    let is_installed =
+        |one: &InstalledApp, own: Option<&Address>, link: &App, at: Option<&Address>| {
+            called(&link.name) == one.manifest.app.id.as_str() || both(own, at)
+        };
     // Web apps the registry does not already show.
-    for app in src.apps {
+    for (app, at) in &of_links {
         let url = app.url.trim_end_matches('/');
         // The same program as one of the registry, or as an installed app:
         // told once.
@@ -595,10 +618,9 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             .services
             .iter()
             .any(|one| is_called(&one.service, &app.name));
-        let installed = src.installed.iter().any(|one| {
-            let own = one.endpoint.as_deref().and_then(site);
-            own.is_some() && own == site(url) || known == one.manifest.app.id.as_str()
-        });
+        let installed = theirs
+            .iter()
+            .any(|(one, own)| is_installed(one, own.as_ref(), app, at.as_ref()));
         // Two addresses that a cluster gives of one thing.
         let twice = app.source == AppSource::Discovered
             && items
@@ -607,7 +629,9 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         if service
             || installed
             || twice
-            || site(url).is_some_and(|site| sites.contains(site))
+            || at
+                .as_ref()
+                .is_some_and(|at| sites.iter().any(|one| one.is(at)))
             || app.place == Some(Shelf::Hidden)
         {
             continue;
@@ -639,11 +663,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         });
     }
     // Installed apps the caller sees, in the section their manifest names.
-    for installed in src.installed {
+    for (installed, own) in &theirs {
         let info = &installed.manifest.app;
-        if installed.state != AppState::Enabled || !shown(info.section.as_str()) {
-            continue;
-        }
         let section = src
             .sections
             .get(info.section.as_str())
@@ -667,7 +688,9 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         let stand = match (place.and_then(of_section), &open, place) {
             // Without a screen of its own it opens its module's.
             (_, Open::Module(module), Some(place)) if !OWN_PARTS.contains(module) => {
-                Stand::Within(place.names.get(src.lang).to_string())
+                // Its part of the network is no place of its own.
+                let whole = NetworkTab::of(*module).map(|_| src.network_names.0);
+                Stand::Within(whole.unwrap_or(place.names.get(src.lang)).to_string())
             }
             (shelf, ..) => Stand::On(shelf.unwrap_or(Shelf::Everyday)),
         };
@@ -678,7 +701,14 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             section,
             health: installed.health,
             open,
-            words: vec![info.id.as_str().to_string()],
+            words: std::iter::once(info.id.as_str().to_string())
+                .chain(
+                    of_links
+                        .iter()
+                        .filter(|(app, at)| is_installed(installed, own.as_ref(), app, at.as_ref()))
+                        .map(|(app, _)| app.name.clone()),
+                )
+                .collect(),
             sign_in: of_entry(
                 src.sign_ins,
                 |of| matches!(of, Of::App(id) if id == info.id.as_str()),
@@ -686,7 +716,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             stand,
         });
     }
-    one_icon_each(&mut items, src);
+    let barren = one_icon_each(&mut items, src);
+    tell_apart(&mut items, src.services);
     // The shell's own: the folder of the tools shows the lab's machinery.
     if lab {
         items.push(Item {
@@ -836,6 +867,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             // Its one app was taken elsewhere: the section stands for itself.
             let own = format!("s:{}", groups[g].id);
             let own = items.iter().position(|item| item.key == own);
+            let own = own.filter(|_| !barren.contains(&groups[g].id));
             members.extend(own.filter(|i| !hidden.contains(i)));
         }
         groups[g].items = members;
@@ -843,7 +875,9 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     }
     // A group of one's own with nothing in it stays.
     let mut pages: Vec<Vec<usize>> = Vec::new();
-    let mut seen = vec![false; groups.len()];
+    // Nor does one stand that has nothing for who looks.
+    let empty = |g: &Group| barren.contains(&g.id) && g.items.is_empty();
+    let mut seen: Vec<bool> = groups.iter().map(empty).collect();
     for page in &arrangement.pages {
         // The network takes the first of the places its parts had.
         let of = |id: &String| {

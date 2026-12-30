@@ -847,3 +847,142 @@ fn slugs_are_narrow() {
     assert_eq!(slug("My Wiki (old)"), "my-wiki-old");
     assert_eq!(slug("ÄÖ"), "");
 }
+
+/// Behind one name a proxy may keep many programs, each under its path.
+#[test]
+fn two_programs_of_one_host_are_two() {
+    let services = [service(
+        "metrics",
+        "prometheus",
+        Module::Monitoring,
+        Some("https://lab.example.org/metrics"),
+    )];
+    let declared = |name: &str, url: &str| link(name, url, AppSource::Declared);
+    let links = [
+        declared("Boards", "https://lab.example.org/boards/"),
+        declared("Graph", "https://LAB.example.org:443/metrics/graph"),
+        declared("Metrics of old", "https://lab.example.org/metrics-old"),
+    ];
+    let built = home(&services, &links, &Arrangement::default());
+    let web = |key: &str| item(&built, key).is_some();
+    assert!(web("web:boards") && web("web:metrics-of-old"));
+    // A page of the service is the service, which its name finds too.
+    assert!(!web("web:graph"));
+    let metrics = item(&built, "svc:metrics").unwrap();
+    assert!(metrics.words.contains(&"Graph".to_string()));
+}
+
+#[test]
+fn services_of_one_name_say_which_they_are() {
+    let of = |id: &str, name: &str, on: Option<&str>| {
+        let mut one = service(id, "alertmanager", Module::Monitoring, None);
+        one.service.name = name.into();
+        one.service.runs_on = on.map(Into::into);
+        one
+    };
+    let names = |services: &[ServiceStatus]| -> Vec<String> {
+        let built = home(services, &[], &Arrangement::default());
+        let own = built.items.iter().filter(|one| one.key.starts_with("svc:"));
+        own.map(|one| one.name.clone()).collect()
+    };
+    let apart = [
+        of("one", "Alerts", Some("alfa")),
+        of("two", "Alerts", Some("beta")),
+        of("three", "Checks", None),
+    ];
+    assert_eq!(names(&apart), ["Alerts (alfa)", "Alerts (beta)", "Checks"]);
+    let together = [
+        of("one", "Alerts", Some("alfa")),
+        of("two", "alerts", Some("alfa")),
+    ];
+    assert_eq!(names(&together), ["Alerts (one)", "alerts (two)"]);
+}
+
+/// The home as `caller` sees it, with the folders they read.
+fn home_for(role: paapeos_core::model::Role, folders: &[&str], installed: &[InstalledApp]) -> Home {
+    let of = |id: &str| -> SectionDeclaration {
+        toml::from_str(&format!(
+            "id = \"{id}\"\nicon = \"{id}\"\norder = 35\naudience = \"member\"\nnames = {{ en = \"{id}\", es = \"{id}\", pt = \"{id}\" }}\n"
+        ))
+        .unwrap()
+    };
+    let sections = SectionCatalog::new(vec![of("finance"), of("files")]).unwrap();
+    build(
+        &Sources {
+            lang: "pt",
+            sections: &sections,
+            services: &[],
+            apps: &[],
+            installed,
+            attention: Some(&[]),
+            sign_ins: &[],
+            network_names: NAMES,
+            folders,
+            titles_name: None,
+            requests_name: None,
+            own_names: ("Ferramentas", "Ajustes", "Dispositivos", "Aprovar"),
+            caller: Some(&Principal {
+                name: "kid".into(),
+                role,
+            }),
+        },
+        &Arrangement::default(),
+    )
+}
+
+/// The server adds the files for every member: who reads none has no icon that
+/// opens "there is nothing here".
+#[test]
+fn the_files_are_an_icon_only_of_who_reads_some() {
+    use paapeos_core::model::Role;
+    let groups = |home: &Home| -> Vec<String> {
+        let shown = home.pages.iter().flatten();
+        shown.map(|g| home.groups[*g].id.clone()).collect()
+    };
+    let nothing = home_for(Role::Member, &[], &[]);
+    assert_eq!(groups(&nothing), ["finance"]);
+    assert_eq!(shelf(&nothing, Shelf::Everyday), ["finance"]);
+    let some = home_for(Role::Member, &["family"], &[installed("money", true)]);
+    assert_eq!(groups(&some), ["files", "finance"]);
+    assert_eq!(shelf(&some, Shelf::Everyday), ["files", "finance"]);
+    let operator = home_for(Role::Operator, &[], &[]);
+    let own = shelf(&operator, Shelf::Everyday);
+    assert!(own.contains(&"files") && own.contains(&"finance"));
+}
+
+#[test]
+fn an_app_without_a_screen_in_a_part_of_the_network_is_in_the_network() {
+    let mut app = installed("racks", false);
+    app.manifest.app.section = paapeos_core::sections::SectionId::new("infra").unwrap();
+    let built = home_with(&[], &[], &[app], &Arrangement::default());
+    let racks = item(&built, "app:racks").unwrap();
+    assert_eq!(racks.stand, Stand::Within("Rede".into()));
+    assert_eq!(racks.open, Open::Module(Module::Infra));
+}
+
+/// Its link is dropped only for who has the app instead.
+#[test]
+fn the_link_of_an_app_that_is_off_stays() {
+    let mut app = installed("money", true);
+    let links = [link(
+        "Money",
+        "https://money.example.org",
+        AppSource::Declared,
+    )];
+    let of = |app: &InstalledApp| {
+        home_with(
+            &[],
+            &links,
+            std::slice::from_ref(app),
+            &Arrangement::default(),
+        )
+    };
+    let on = of(&app);
+    assert!(item(&on, "web:money").is_none());
+    assert!(item(&on, "app:money")
+        .unwrap()
+        .words
+        .contains(&"Money".to_string()));
+    app.state = AppState::Disabled;
+    assert!(item(&of(&app), "web:money").is_some());
+}

@@ -48,8 +48,8 @@ struct Map {
     answering: usize,
     /// Machines that nobody said how they are joined.
     loose: usize,
-    /// Services that nobody said where they run.
-    homeless: usize,
+    /// Services that nobody said where they run, and how each is.
+    homeless: Vec<(Health, String)>,
     router: bool,
 }
 
@@ -324,7 +324,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
     }
     let homes = homes(src, &machines, &addresses);
     let mut runs: BTreeMap<&str, Vec<Run>> = BTreeMap::new();
-    let mut homeless = 0;
+    let mut homeless: Vec<&ServiceStatus> = Vec::new();
     let mut gate = None;
     for one in src.services {
         let service = &one.service;
@@ -342,7 +342,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
                 service: Some(service.id.clone()),
                 state: said(one.health),
             }),
-            None => homeless += 1,
+            None => homeless.push(one),
         }
     }
     for (name, machine) in &machines {
@@ -431,7 +431,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         });
         all.out.spots.push(spot);
         root = Some(id);
-        homeless -= 1;
+        homeless.retain(|other| !std::ptr::eq(*other, *one));
     }
     let root = root.unwrap_or_else(|| {
         let hub = plain(NETWORK, network, What::Network, None);
@@ -473,7 +473,10 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         .collect();
     all.out.machines = counted.len();
     all.out.answering = counted.iter().filter(|one| **one == Health::Up).count();
-    all.out.homeless = homeless;
+    let homeless = homeless.into_iter();
+    all.out.homeless = homeless
+        .map(|one| (one.health, one.service.name.clone()))
+        .collect();
     all.out
 }
 
@@ -498,8 +501,9 @@ fn lacks(tx: &Texts<'_>, src: &Sources<'_>, map: &Map) -> Vec<Card> {
     if !map.router {
         out.push(card("router", 1, "network", settings.clone()));
     }
-    if map.homeless > 0 {
-        out.push(card("services", map.homeless, "services", settings));
+    if !map.homeless.is_empty() {
+        let count = map.homeless.len();
+        out.push(card("services", count, "services", settings));
     }
     if map.loose > 0 {
         out.push(card("cables", map.loose, "networking", None));
@@ -583,7 +587,8 @@ fn rows(tx: &Texts<'_>, map: &Map) -> Block {
     }
 }
 
-/// What does not answer, by name: at most two, then how many more.
+/// What does not answer, by name: at most two, then how many more. A service
+/// without a machine is on no drawing, and it counts as the others do.
 fn headline(tx: &Texts<'_>, map: &Map) -> (String, Health) {
     let mut wrong: Vec<(Health, &str)> = Vec::new();
     for spot in &map.spots {
@@ -592,6 +597,8 @@ fn headline(tx: &Texts<'_>, map: &Map) -> (String, Health) {
         let runs = runs.filter_map(|run| Some((run.state?, run.name.as_str())));
         wrong.extend(own.into_iter().chain(runs));
     }
+    let homeless = map.homeless.iter();
+    wrong.extend(homeless.map(|(state, name)| (*state, name.as_str())));
     for (state, key) in [
         (Health::Down, "map.silent"),
         (Health::Degraded, "map.needs"),
@@ -646,10 +653,12 @@ pub fn screen(tx: &Texts<'_>, src: &Sources<'_>) -> Screen {
             text.replace("{part}", &part.to_string())
                 .replace("{whole}", &whole.to_string())
         };
+        // One that nothing asks, as a certificate in a file, neither answers
+        // nor is silent.
         let programs = src
             .services
             .iter()
-            .filter(|one| !is_folder(&one.service.capabilities));
+            .filter(|one| !is_folder(&one.service.capabilities) && one.health != Health::Unknown);
         let (up, all) = programs.fold((0, 0), |(up, all), one| {
             (up + usize::from(one.health == Health::Up), all + 1)
         });

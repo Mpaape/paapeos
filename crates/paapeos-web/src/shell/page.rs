@@ -974,9 +974,9 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
                             @let mark = super::home::worst(std::iter::once(status.health));
                             button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
-                                aria-pressed="false" aria-label=(format!("{}{}", info.name, state_label(tx, mark))) {
+                                aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
                                 (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities))) (badge(mark))
-                                span class="svt" { b { (info.name) } small { (state(status.health)) } (sign_in_mark(tx, item)) }
+                                span class="svt" { b { (item.name) } small { (state(status.health)) } (sign_in_mark(tx, item)) }
                             }
                         }
                         @for item in links() {
