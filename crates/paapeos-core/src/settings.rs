@@ -36,6 +36,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+mod named;
+mod settle;
+
+pub use named::{
+    file_service, give_named, leave_rights, named_in_file, opens_an_application, unlink,
+    NamedInFile,
+};
+pub use settle::{fitting, settle, LeftOut, Settled};
+
 /// One part of the settings screens.
 #[derive(
     Debug,
@@ -491,6 +500,20 @@ impl Overlay {
         }
     }
 
+    /// Takes the person `name` out of every service set here, the disabled
+    /// ones and those that do not fit the file included. One that named
+    /// nobody else is nobody's, so it is disabled.
+    pub fn forget_links(&mut self, name: &str) {
+        for change in self.services.values_mut() {
+            let Some(entry) = &mut change.entry else {
+                continue;
+            };
+            let before = named::holds_somebody(&entry.options);
+            unlink(&mut entry.options, name);
+            change.disabled |= before && !named::holds_somebody(&entry.options);
+        }
+    }
+
     /// Every key the overlay sets, sorted.
     #[must_use]
     pub fn keys(&self) -> Vec<String> {
@@ -606,6 +629,16 @@ fn to_value<T: Serialize>(value: &T) -> Result<toml::Value, String> {
     toml::Value::try_from(value).map_err(|error| error.to_string())
 }
 
+/// Why a change of a service that nothing defines cannot be laid over the file.
+fn no_such_service(id: &str) -> String {
+    format!("services.{id}: no [[services]] entry of the file has this id")
+}
+
+/// Why a person cannot be said to read `section`.
+fn no_such_section(name: &str, section: &str) -> String {
+    format!("people.{name}.sees: no section \"{section}\" names its readers; its audience alone decides who sees it")
+}
+
 /// The file's table with `overlay` laid over it. The result is read and
 /// checked afterwards, as the file alone would be.
 ///
@@ -648,9 +681,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
                 (Some(_), true) => {}
                 (Some(entry), false) => services.push(to_value(entry)?),
                 (None, _) => {
-                    return Err(format!(
-                        "services.{id}: no [[services]] entry of the file has this id"
-                    ))
+                    return Err(no_such_service(id));
                 }
             }
         }
@@ -697,6 +728,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
             access_place(key).ok_or_else(|| format!("{key}: not the key of an access rule"))?;
         table_mut(table_mut(&mut merged, "access")?, kind)?.insert(id.into(), to_value(rule)?);
     }
+    named::close_applications(file, overlay, &mut merged)?;
     Ok(merged)
 }
 
@@ -775,9 +807,7 @@ fn merge_person(
             }
         }
         if let Some(missing) = sees.iter().find(|id| !found.contains(**id)) {
-            return Err(format!(
-                "people.{name}.sees: no section \"{missing}\" names its readers; its audience alone decides who sees it"
-            ));
+            return Err(no_such_section(name, missing));
         }
     }
     if change.removed || change.generation.is_some_and(|generation| generation != 0) {
@@ -805,25 +835,14 @@ fn merge_person(
                 else {
                     return true;
                 };
-                let named = |options: &toml::Table| {
-                    options.contains_key("person")
-                        || options
-                            .get("readers")
-                            .and_then(toml::Value::as_array)
-                            .is_some_and(|readers| !readers.is_empty())
-                };
-                let before = named(options);
-                if options.get("person").and_then(toml::Value::as_str) == Some(name) {
-                    options.remove("person");
-                }
-                if let Some(toml::Value::Array(readers)) = options.get_mut("readers") {
-                    readers.retain(|reader| reader.as_str() != Some(name));
-                }
-                !before || named(options)
+                let before = named::holds_somebody(options);
+                unlink(options, name);
+                !before || named::holds_somebody(options)
             });
         }
         // Nor a grant (ADR 49). The rule stays, so what was private to them
-        // is nobody's, not everyone's.
+        // is nobody's, not everyone's. What keeps the name out stays too:
+        // without it a new person would get what everyone gets there.
         if let Some(access) = merged.get_mut("access").and_then(toml::Value::as_table_mut) {
             let rules = access
                 .iter_mut()
@@ -831,7 +850,9 @@ fn merge_person(
                 .flat_map(|kind| kind.iter_mut().filter_map(|(_, rule)| rule.as_table_mut()));
             for rule in rules {
                 if let Some(people) = rule.get_mut("people").and_then(toml::Value::as_table_mut) {
-                    people.remove(name);
+                    if change.removed || !people.get(name).is_some_and(named::keeps_out) {
+                        people.remove(name);
+                    }
                 }
             }
         }

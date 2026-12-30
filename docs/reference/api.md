@@ -555,7 +555,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/device/lookup` | api | act | What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code}) |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
-| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
+| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied` (whether all of it is in force), `ignored` (why it is not), `left_out` (each setting that [does not fit the file](configuration.md#a-change-that-does-not-fit-the-file): `key`, `why`), `named_in_file` (for an operator person, what the file gives by name to [users made in Settings](configuration.md#names-of-users-made-in-settings): `person`, `key`, `written`), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
 | `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person, and the key of a service that is gone only to who administers the server |
 | `POST` | `/api/v1/session/password` | api | public | Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89) |
 | `POST` | `/api/v1/session/code` | api | public | The second step of that sign-in, for a user with a second factor ({ticket, code}): answers as the first (ADR 90) |
@@ -1078,6 +1078,30 @@ A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: n
 | `not_granted` | 403 | The person is not granted `open` |
 | `unknown_application`, `not_configured` | 404 | No entry names the host of `to`, or it is not an `https` address |
 | `bad_try` | 400 | `try` is not one that `/forward-auth` made |
+
+### Where a service runs and what opens it
+
+Each entry of `GET /api/v1/services` and `GET /api/v1/apps` has `found`, when
+something was found that its own `url` does not say
+([how](../explanation/visual-shell.md#where-a-service-runs)):
+
+```json
+{ "id": "wiki", "url": "http://wiki.media.svc:3000", "runs_on": "cluster, media",
+  "found": { "machines": ["rack-1", "rack-2"], "opens": "https://wiki.example.org",
+             "inside": true } }
+```
+
+| Member | What |
+|---|---|
+| `machines` | The machines it runs on now, by name. Absent when that is not known |
+| `opens` | The address that a browser opens in place of `url` |
+| `inside` | `true` when no browser reaches `url`, because only the cluster does. Without `opens` there is then no address to open |
+| `declared` | The machine that `runs_on` names, when it was found on others |
+
+Whoever knows only that a service is there (`discover`) is not told any of it. A
+member who may open it is told `machines` and `declared`, and a `runs_on` that is
+the name of a machine, only when a rule lets them read the machines or the
+cluster.
 
 ### How the sign-in of an application stands
 

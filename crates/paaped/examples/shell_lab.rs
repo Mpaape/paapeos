@@ -59,9 +59,13 @@
 //! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm`,
 //! `stopped` or `alike`: the machines and the services of the day the figures are drawn
 //! with (`shell_lab/day.rs`), whose scope may be restarted.
+//! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
+//! (`shell_lab/places.rs`).
 
 #[path = "shell_lab/day.rs"]
 mod day;
+#[path = "shell_lab/places.rs"]
+mod places;
 #[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
 #[allow(dead_code)]
 mod stand_in;
@@ -561,6 +565,9 @@ const DEPLOYMENTS: [(&str, &str, u64, u64); 6] = [
 ];
 
 fn kubernetes(asked: &Asked) -> Option<Reply> {
+    if let Some(reply) = places::cluster(asked.path) {
+        return Some(reply);
+    }
     if let Some(reply) = day::asked().and_then(|day| day::cluster(&day, asked.path)) {
         return Some(reply);
     }
@@ -2126,6 +2133,9 @@ label = "1 GbE"
 "#,
         assistant = at("apps/assistant"),
     ));
+    if places::asked() {
+        text.push_str(places::CONFIG);
+    }
     Ok(text)
 }
 

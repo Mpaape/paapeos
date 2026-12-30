@@ -222,6 +222,7 @@ impl Target {
 ///     hosts: vec!["player.home.example.org".into()], service: None, addresses: vec![], backends: vec![],
 ///     public: None, sign_in: None, allow_list: vec![], client_address: Some(false),
 ///     asks: vec![], sign_in_by: None, tls: None, may_take: vec![],
+///     partial: false,
 /// };
 /// assert_eq!(
 ///     allow_list_refusal(&[route]),

@@ -750,3 +750,5 @@ fn only_the_key_of_a_rule_is_a_key_of_access() {
     };
     assert!(merge(&toml::Table::new(), &broken).is_err());
 }
+
+mod file_names;

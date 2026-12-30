@@ -871,9 +871,16 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
         let state = state.clone();
         async move { state.service.sign_ins().await }
     });
-    let ((prefs, kept), services, apps, overview, installed) = tokio::join!(
+    // So are the clusters and the proxies, which say where each thing runs: a
+    // reading that is late goes on, and the last one tells until it ends.
+    let clues = tokio::spawn({
+        let state = state.clone();
+        async move { state.service.whereabouts().await }
+    });
+    let ((prefs, kept), services, clues, apps, overview, installed) = tokio::join!(
         prefs_of(state, caller),
-        in_time(state.service.services()),
+        in_time(state.service.listed_services()),
+        tokio::time::timeout(deadline, clues),
         tokio::time::timeout(deadline, state.service.listed_apps()),
         tokio::time::timeout(deadline, state.service.overview()),
         tokio::time::timeout(deadline, installed),
@@ -887,6 +894,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
             .map(|info| paapeos_core::service::ServiceStatus {
                 service: info.clone(),
                 health: paapeos_core::model::Health::Unknown,
+                found: Default::default(),
             })
             .collect()
     });
@@ -894,10 +902,16 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
         Ok(paapeos_core::Section::Ready(apps)) => apps,
         _ => Vec::new(),
     };
+    let clues = match clues {
+        Ok(Ok(clues)) => clues,
+        _ => state.service.last_whereabouts(),
+    };
+    let services = state.service.located(services, &clues);
+    let apps = state.service.located_apps(apps, &clues);
     let installed = installed.unwrap_or_default();
     let i18n = &state.i18n;
     let overview = overview.ok();
-    let home = home::build(
+    let mut home = home::build(
         &home::Sources {
             lang: lang.code(),
             sections: &state.sections,
@@ -929,6 +943,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
         },
         &prefs.arrangement,
     );
+    home.tells_machines = state.service.tells_machines();
     Read {
         prefs,
         kept,

@@ -3,7 +3,8 @@
 //! is still there after a restart; a save on an older version is refused;
 //! viewers and agents are refused; a credential is never sent to an
 //! address it was not given again for; the last operator's way in stays;
-//! and a broken overlay never stops the server, which says why.
+//! and a setting that does not fit the file any more never stops the server,
+//! which leaves out that one alone and says why.
 
 mod support;
 
@@ -384,8 +385,16 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
     )
     .await
     .unwrap();
-    // The file drops the service the overlay disables: the overlay no
-    // longer fits, and the server starts on the file alone.
+    let v = version(&lab.operator).await;
+    call(
+        &lab.operator,
+        "settings_interface_set",
+        json!({ "default_lang": "pt", "version": v }),
+    )
+    .await
+    .unwrap();
+    // The file drops the service the overlay disables: that change no longer
+    // fits, and the server starts without it and with every other.
     let config = lab.dir.path().join("config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
     let start = text.find("[[services]]\nid = \"metrics\"").unwrap();
@@ -414,8 +423,40 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
             .contains("services.metrics"),
         "{settings}"
     );
-    assert!(lab.server_log().contains("runs on the file alone"));
-    // --ignore-settings starts on the file alone too, and says so.
+    assert_eq!(settings["left_out"][0]["key"], "services.metrics");
+    assert!(lab.server_log().contains("does not fit the file"));
+    let value = |settings: &Value, key: &str| {
+        let values = settings["values"].as_array().unwrap().iter();
+        let mut found = values.filter(|value| value["key"] == key);
+        found.next().map(|value| value["value"].clone())
+    };
+    assert_eq!(
+        value(&settings, "server.default_lang"),
+        Some(json!("\"pt\"")),
+        "what fits is in force: {settings}"
+    );
+    // It keeps nothing else from being changed, and going back to the file's
+    // value repairs it.
+    let v = version(&lab.operator).await;
+    call(
+        &lab.operator,
+        "people_set",
+        json!({ "name": "other", "display": "Other", "version": v }),
+    )
+    .await
+    .unwrap();
+    let settings = lab.operator.get_json("api/v1/settings").await.unwrap();
+    assert_eq!(settings["left_out"][0]["key"], "services.metrics");
+    call(
+        &lab.operator,
+        "settings_reset",
+        json!({ "key": "services.metrics", "version": v + 1 }),
+    )
+    .await
+    .unwrap();
+    let settings = lab.operator.get_json("api/v1/settings").await.unwrap();
+    assert_eq!(settings["applied"], true, "{settings}");
+    // --ignore-settings starts on the file alone, and says so.
     lab.kill().await;
     lab.boot_with(&["--ignore-settings"]).await;
     let settings = lab.operator.get_json("api/v1/settings").await.unwrap();
@@ -441,5 +482,5 @@ async fn a_broken_overlay_never_stops_the_server_and_can_be_left_out_or_reset() 
         .get_json("api/v1/settings/history")
         .await
         .unwrap();
-    assert_eq!(history["versions"].as_array().unwrap().len(), 4);
+    assert_eq!(history["versions"].as_array().unwrap().len(), 7);
 }

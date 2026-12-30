@@ -11,7 +11,8 @@ comments, and a test parses it, so it always matches this page.
 
 - **Unknown keys are errors**, in every section, so a typo fails at start
   instead of being ignored. `paaped --config <file> --check` validates a file
-  and exits; an error names the key or the service.
+  and exits; an error names the key or the service. Where the server runs, it
+  is checked [with the settings saved in it](#checking-a-new-file) too.
 - **Addresses** (`url` keys) start with `http://` or `https://`.
 - **Secrets never go in the file.** Keys ending in `_file` name a file whose
   content is the secret; API tokens are stored as SHA-256 hashes.
@@ -657,7 +658,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
-| `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
+| `runs_on` | string | no | Where it runs, in your own words; shown on the service map. The machine is [found by itself](../explanation/visual-shell.md#where-a-service-runs): when this names another one, Settings > Services says so. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, any other service among the tools. At the host of an installed app's entry in [`[forward_auth.apps]`](#forward_auth) it says where that app stands. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -675,6 +676,7 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `node-list` | `nodes` | list of strings | none (required) | The machines, from 1 to 64, each `name=address`: `http://` or `https://` for a `node_exporter`, `tcp://host:port` for a port that only has to answer. |
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
+| `kubernetes` | `endpoints` | boolean | `false` | Read where a service without a selector sends (`endpointslices`), to say on which machine it is. The shipped role does not grant it. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
 | `proxmox` | `ca_file` | path | none | The certificate authority of the cluster (PEM), trusted besides the public ones. |
 | `proxmox` | `machines` | boolean | `true` | List the nodes as machines too; `false` when another source already does. |
@@ -798,7 +800,7 @@ Each numbered connection has a row with its source and any reported ports.
 | Docker | Engine host, containers, network membership, named volume mounts and Compose services and dependencies when labelled. Requires read access to `/info` and `/containers/json`. |
 | Kubernetes | Nodes, workloads, pod placement, volume claims and ingress backends. Allow listing pods, services, ingresses and ReplicaSets. Without ReplicaSet permission the immediate controller is shown. Service selectors match labels in the same namespace. |
 | Network providers | Unexpired DHCP leases, local DNS address records and results of the configured DNS comparison. The map does not read DNS query history. |
-| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs. |
+| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs: that is [followed apart](../explanation/visual-shell.md#where-a-service-runs), through the clusters and the proxies, for the map and the services. |
 | Prometheus | Interfaces, LLDP neighbours, port VLANs, active system services, virtual machines, containers and datastores when exported. See below. |
 
 The Prometheus adapter reads `node_uname_info`, `node_network_up` and
@@ -1076,6 +1078,9 @@ A grant is one of these words, each including the ones before it, or
   misspelt `access.apps` id gives no warning, nor does the name of a television. A capability or a word that does not exist is an
   error.
 - Removing a person in Settings takes their name out of every rule.
+- The name of somebody made in Settings gives them nothing here: see
+  [names of users made in Settings](#names-of-users-made-in-settings). Only
+  `none` holds for whoever has the name.
 - The rules can be changed without editing this file, in Settings, with
   `paapeos people access` or with the action `access_set`. A service added in
   Settings is private to whoever added it. A rule about a television is
@@ -1131,7 +1136,9 @@ The server refuses to start, and `--check` fails, when:
 - `server.trusted_proxies` is empty: only the proxies named there are answered;
 - a host is this server's own, or is named twice;
 - a link, a service or the rule of an app does not exist in this file. For the
-  same reason a service named here cannot be removed in Settings.
+  same reason a service named here cannot be disabled in Settings. One that
+  named only users who were removed there, or made there, is nobody's: its
+  application is closed, unless a rule about the service says who gets in.
 
 The key that signs the passes is made once and kept in `[state]`. Without a
 `path` there, a restart ends every pass, as it ends every session.
@@ -1210,16 +1217,75 @@ Everything else stays in this file only: `[auth]` (but the people of
   again. A `kubernetes` service given a `url` here must give its own
   `token_file`. A secret is never written: an option named `password`,
   `token`, `secret`, `key` or `api_key` is refused.
-- `--check` checks this file alone. When the file and the changes made here
-  no longer fit together at start (a service they change left the file),
-  the server starts with the file and roster changes, logs why, and the settings screens
-  say so. `paaped --ignore-settings` applies only roster changes on purpose;
+- A change that no longer fits this file (a service it changes left the file)
+  is left out at start, alone: the server starts with every other one, logs
+  which and why, and Settings and `GET /api/v1/settings` (`left_out`) say so.
+  [What stands in its place](#a-change-that-does-not-fit-the-file) is closed.
+  `paaped --ignore-settings` applies only roster changes on purpose;
   `paaped settings reset`, with the server stopped, forgets every change
   and keeps the history.
 - Installed apps learn of a service added or removed here at the next
   restart; everything else applies at once.
 
 See [change settings from paapeOS](../how-to/change-settings-from-paapeos.md).
+
+### A change that does not fit the file
+
+What decides who reaches something is never dropped: it closes, until the
+change is repaired, taken back to the file's value, or the file is corrected.
+
+| Change left out | What runs instead |
+|---|---|
+| `services.<id>` | The file's service, which nobody reaches, whatever its rule; no service when this file has none. |
+| `access.*` | A rule that grants nobody anything. |
+| `people.<name>`: a section that no longer names its readers | The other sections of that user. |
+| `people.<name>`: an account that this file gives to somebody else | The user without accounts at the identity provider. |
+| `people.<name>`: a user whose role only this file gave, and does not any more | The user is removed. |
+| `network.*`, `comms.routes`, `server.*`, `interface.*` | This file's value. |
+
+Who was removed, and the role of each user, are never left out. When the file
+does not pass its checks even with these alone, the server does not start, and
+says why.
+
+### Names of users made in Settings
+
+`options.person`, `readers`, `writers` and `agents` of a service, the
+`readers` of a section and the rules of `[access]` may name a user who was
+made in Settings. By itself that gives them nothing
+([ADR 44](../adr/0044-people-in-settings.md)): the name may have been another
+person's when the file was written. The server starts, and says each one:
+
+- in its log, at start, and in `paaped --check`;
+- in Settings, on **People**, on the user's page and on the service's, with
+  the button **Give it here**, which writes in the settings what the file
+  says. It is a change like any other: audited, and undone from History. Also
+  `paapeos people from-file <name> [<key>]` and the action `people_from_file`;
+- in `GET /api/v1/settings` (`named_in_file`), to an operator person.
+
+It is said until it is given or the name leaves the file. Once a service was
+changed in Settings, its whole entry comes from there, not from this file. When
+it is another account since then, or somebody else's there, what this file says
+is not given: link the user on their page. Nor is a service that
+[does not fit this file](#a-change-that-does-not-fit-the-file), until it is
+repaired. **Give all of it** gives the rest.
+
+### Checking a new file
+
+`paaped --check` reads the settings saved in the server, writes nothing, and
+says which version it read. It needs to run where the server runs, and as its
+account or as root: it asks the server that runs, or reads its `[state]` when
+it is stopped. Anywhere else it says that it checked the file alone. `-` reads
+the file from the standard input, so a container checks a new file, with its
+own secrets and state, before the file is mounted:
+
+```sh
+sudo paaped --check --config new.toml                                         # a service of the system
+docker exec -i paapeos paaped --check --config - < new.toml                   # a container
+kubectl exec -i -n paapeos deploy/paapeos -- paaped --check --config - < new.toml   # a cluster
+```
+
+The new file must have the `[state] path` and the port of the running one:
+that is how the server is found.
 
 ## `[providers]` (deprecated)
 

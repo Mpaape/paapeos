@@ -198,6 +198,34 @@ fn what_is_asked_with_the_browsers_own_headers_does_not_count() {
     assert_eq!(own.judge(diary), Some(SignInBy::Other));
 }
 
+/// The host alone leads to the program only when the rule takes every page.
+#[test]
+fn a_rule_that_takes_some_pages_is_no_front_door() {
+    for (rule, some) in [
+        ("Host(`a.example.org`)", false),
+        ("Host(`a.example.org`) && PathPrefix(`/`)", false),
+        ("Host(`a.example.org`) && !PathPrefix(`/x`)", false),
+        ("Host(`a.example.org`) && ClientIP(`192.0.2.0/24`)", false),
+        ("Host(`a.example.org`) || PathPrefix(`/x`)", false),
+        ("Host(`a.example.org`) && PathPrefix(`/x`)", true),
+        (
+            "(Host(`a.example.org`) && (Path(`/x`) || PathPrefix(`/y`)))",
+            true,
+        ),
+        (
+            "Host(`a.example.org`) && (Path(`/x`) || PathPrefix(`/`))",
+            false,
+        ),
+        ("Host(`a.example.org`) && HeadersRegexp(`X`, `y`)", true),
+        (
+            "Host(`a.example.org`) || (Host(`b.example.org`) && Path(`/x`))",
+            true,
+        ),
+    ] {
+        assert_eq!(takes_some(rule), some, "{rule}");
+    }
+}
+
 /// A rule that names its host in one alternative and not in another may take
 /// what is meant for any host.
 #[test]

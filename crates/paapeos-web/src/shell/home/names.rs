@@ -139,23 +139,29 @@ pub(super) fn tell_apart(items: &mut [Item], services: &[ServiceStatus]) {
             item.name = format!("{} ({host})", item.name);
         }
     }
-    let mut by_name: BTreeMap<String, Vec<(usize, &ServiceInfo)>> = BTreeMap::new();
+    let mut by_name: BTreeMap<String, Vec<(usize, &ServiceStatus)>> = BTreeMap::new();
     for status in services {
         let info = &status.service;
         if let Some(at) = items.iter().position(|item| is_service(item, &info.id)) {
             let name = info.name.to_lowercase();
-            by_name.entry(name).or_default().push((at, info));
+            by_name.entry(name).or_default().push((at, status));
         }
     }
     for same in by_name.values().filter(|same| same.len() > 1) {
-        let machines: BTreeSet<&str> = same
+        // The machine it was found on, else the one that was written.
+        let machine_of = |status: &ServiceStatus| match status.found.machines.as_slice() {
+            [one] => Some(one.clone()),
+            _ => status.service.runs_on.clone(),
+        };
+        let machines: BTreeSet<String> = same
             .iter()
-            .filter_map(|(_, info)| info.runs_on.as_deref())
+            .filter_map(|(_, status)| machine_of(status))
             .collect();
-        for (at, info) in same {
-            let machine = info.runs_on.as_deref();
+        for (at, status) in same {
+            let info = &status.service;
+            let machine = machine_of(status);
             let which = machine.filter(|_| machines.len() == same.len());
-            let which = which.unwrap_or(&info.id);
+            let which = which.unwrap_or_else(|| info.id.clone());
             items[*at].name = format!("{} ({which})", info.name);
         }
     }

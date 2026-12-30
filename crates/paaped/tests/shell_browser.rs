@@ -91,6 +91,11 @@ impl Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
     }
 
+    /// The lab with services that only its cluster reaches.
+    fn with_places() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_PLACES", "1")), None)
+    }
+
     /// A server with nothing on it but the pages of signing in, in one of
     /// the lab's states.
     fn at_the_door(state: &str) -> Lab {
@@ -5149,6 +5154,99 @@ fn walk_wide_window(browser: &mut Browser, base: &str) {
     assert!(bar[1] > 400.0, "it went down: {bar:?}");
     browser.key("Escape", 27, 0);
     browser.nothing_went_wrong("a wide window");
+}
+
+/// What runs where, and what opens it (ADR 92): in Tools, in the sheet, on the
+/// map and in the settings, for whoever may see the machines.
+#[test]
+fn each_service_says_its_machine_and_opens_at_its_host() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::with_places();
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    sign_in(browser, base, &lab.token);
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
+        browser.emulate(width, height, phone, true);
+        // The page has a deadline: what was read before is what it draws.
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        for list in ["services", "apps"] {
+            let read = ask(browser, "GET", &format!("/api/v1/{list}"), "");
+            assert!(!read.is_null(), "{size}: the {list}");
+        }
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval("window.paapeosShell.services(null)");
+        browser.wait_for("the tools", "document.querySelector('#wins .sv')");
+        browser.shot(&format!("{size}-places-icons"));
+        browser.click("the list", "#wins [data-look='list']");
+        browser.wait_for("a list", "document.querySelector('#wins .svg.as-list')");
+        browser.shot(&format!("{size}-places-list"));
+        let said = browser.eval(
+            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:copies', 'web:charts'] \
+               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent]))",
+        );
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "svc:wiki": "node-1, node-2 \u{b7} wiki.homelab.example",
+                "svc:board": "node-3 \u{b7} board.homelab.example",
+                "svc:queue": "node-2",
+                "svc:copies": "backup-1 \u{b7} 192.0.2.30:8080",
+                "web:charts": "node-2 \u{b7} charts.homelab.example",
+            }),
+            "{size}"
+        );
+        assert_eq!(sticking_out(browser), "", "{size}");
+        for (id, opens) in [
+            ("wiki", Some("https://wiki.homelab.example")),
+            ("queue", None),
+        ] {
+            browser.open(&format!("{base}/shell"));
+            home(browser);
+            browser.eval("window.paapeosShell.services(null)");
+            browser.click("a service", &format!("#wins .sv[data-svc='{id}']"));
+            browser.wait_for("its sheet", "document.querySelector('#wins .fit .h1')");
+            browser.shot(&format!("{size}-places-{id}"));
+            let to = browser.eval(
+                "document.querySelector('#wins .fit').parentElement.querySelector('.acts a')?.getAttribute('href') ?? null",
+            );
+            assert_eq!(to, serde_json::json!(opens), "{size}: {id}");
+        }
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "network:map");
+        browser.wait_for(
+            "the map",
+            "document.querySelector('#wins .fr .k-map .alvos')",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{size}-places-map"));
+        browser.open(&format!("{base}/shell?settings=services#settings"));
+        browser.click(
+            "the services of the settings",
+            "#wins .sb[data-place='services']",
+        );
+        browser.wait_for("the services", "document.querySelector('#wins .wb .scr')");
+        // What was written and what was found differ, and that is said here.
+        let differ = "[...document.querySelectorAll('#wins .scr tr')].filter(row => /node-1/.test(row.textContent) && /node-3/.test(row.textContent))";
+        assert_eq!(browser.eval(&format!("{differ}.length")), 1, "{size}");
+        browser.eval(&format!(
+            "{differ}[0].scrollIntoView({{ block: 'center' }})"
+        ));
+        browser.shot(&format!("{size}-places-settings"));
+        browser.open(&format!("{base}/services"));
+        browser.wait_for(
+            "the page of the services",
+            "document.querySelector('table')",
+        );
+        browser.shot(&format!("{size}-places-services"));
+        browser.nothing_went_wrong(&format!("{size}: what runs where"));
+    }
 }
 
 #[test]

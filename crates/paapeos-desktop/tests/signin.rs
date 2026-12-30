@@ -568,6 +568,7 @@ async fn a_window_is_let_in_at_its_own_application_alone() {
         source: paapeos_core::model::AppSource::Declared,
         health: paapeos_core::model::Health::Up,
         sign_in: None,
+        found: Default::default(),
     }];
     let page = "https://tasks.homelab.example/week";
     let server = "https://paapeos.homelab.example".parse().unwrap();

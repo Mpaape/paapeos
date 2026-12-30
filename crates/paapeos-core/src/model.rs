@@ -559,6 +559,10 @@ pub struct App {
     /// How its sign-in stands, when `[forward_auth.apps]` names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInMark>,
+    /// The machines it runs on now, and what a browser opens in place of its
+    /// own address.
+    #[serde(default, skip_serializing_if = "crate::whereabouts::Found::is_empty")]
+    pub found: crate::whereabouts::Found,
 }
 
 /// How the sign-in of one application stands, as far as the server sees it

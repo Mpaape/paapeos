@@ -6,6 +6,9 @@ use paapeos_store::MemoryStore;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+mod closed;
+mod fit;
+
 const FILE: &str = r#"
 [server]
 default_lang = "es"
@@ -61,6 +64,15 @@ impl Apply for Fake {
             merged: merged.clone(),
             swapped: self.swapped.clone(),
         }))
+    }
+    /// As a start does, for an adapter this build does not have.
+    fn check(&self, merged: &toml::Table) -> Result<(), String> {
+        let gone =
+            |id: &str| service_in(merged, id).is_some_and(|service| service.adapter == "gone");
+        match ["films", "shared"].into_iter().find(|id| gone(id)) {
+            Some(id) => Err(format!("services.{id}: unknown adapter \"gone\"")),
+            None => Ok(()),
+        }
     }
     async fn probe(&self, merged: &toml::Table, id: &str) -> Result<Probe, String> {
         service_in(merged, id).ok_or("no such service")?;
