@@ -1,6 +1,6 @@
 //! Files (ADR 36): each person's folders and the folders shared with them.
-//! What changes them (ADR 93) is in the modules below: `write` (folders,
-//! names, the trash), `upload`, `copy`; `recent` keeps what a person last
+//! What changes them (ADR 93) is in the modules below: `write` (folders
+//! and names), `trash`, `upload`, `copy`; `recent` keeps what a person last
 //! did, and `thumbs` makes the small pictures.
 //!
 //! A source is shown only to the person it belongs to, or to one of the
@@ -18,6 +18,7 @@
 mod copy;
 mod recent;
 mod thumbs;
+mod trash;
 mod upload;
 mod write;
 
