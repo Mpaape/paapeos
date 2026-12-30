@@ -339,6 +339,9 @@ async fn ana(lab: &Lab, server: &Router) -> (String, Phone) {
     assert!(kept["set_at"].is_u64());
     kept["set_at"] = 1.into();
     lab.store.put(key, kept.to_string().into()).await.unwrap();
+    // The code that turned it on counts for the applications (ADR 90).
+    let openid = lab.auth.openid.clone().unwrap();
+    openid.forget(session_of(&cookie));
     (cookie, phone)
 }
 

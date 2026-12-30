@@ -233,7 +233,7 @@ async fn the_password_lifts_the_first_day_and_goes_on_to_the_key() {
     for part in [
         "Not yet from this device",
         "Let in today",
-        "approved from Firefox",
+        "approved from phone, Firefox",
         "It can be turned on from here after <time datetime=",
         "paaped password --user bo",
     ] {

@@ -18,11 +18,14 @@
   --control: 56px; --pair: calc(var(--control) * 2 + var(--g3)); --last: 48px; --mark: 44px; --radius: calc(20px * var(--r)); --radius-panel: min(28px, calc(40px * var(--r)));
   --zone: 80px;
   --h: 100vh;
+  /* The height the picture is drawn for: the script keeps it where a keyboard
+     takes a part of the screen. */
+  --sky-h: var(--h);
   --moon-x: 50vw;
   /* How large the picture is, and never so small that it ends on the screen. */
   --crop: 1.06;
 }
-body { --s: max(calc(var(--sky-h, var(--h)) / 941 * var(--crop)), calc(100vw / 900)); }
+body { --s: max(calc(var(--sky-h) / 941 * var(--crop)), calc(100vw / 900)); }
 @supports (height: 100svh) { :root { --h: 100svh; } }
 * { box-sizing: border-box; margin: 0; }
 html { background: var(--bg); }
@@ -236,7 +239,7 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 @media (min-width: 900px) {
   :root { --mark: 64px; --moon-x: 75.625vw; }
   body, .tall, .form { --crop: 1.1; }
-  body { --s: max(calc(var(--sky-h, var(--h)) / 941 * var(--crop)), calc(100vw / 1613)); }
+  body { --s: max(calc(var(--sky-h) / 941 * var(--crop)), calc(100vw / 1613)); }
   .sky::after { background: linear-gradient(90deg, rgb(var(--bg-rgb)/.6), transparent 52%); }
   .gate { justify-content: center; padding: var(--g5) 0 var(--g5) 96px; }
   .column { width: 432px; }
@@ -318,8 +321,8 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 .beside .opens { margin-top: var(--g5); }
 .beside form { margin-top: var(--g5); }
 .beside .on-phone + form .named-line { min-height: 32px; }
-.wide .acts:not(:has(> *)) { display: none; }
-.wide .zone:has(+ .acts:not(:has(> *))) { padding-bottom: 0; }
+.wide .acts:empty { display: none; }
+.wide .zone:has(+ .acts:empty) { padding-bottom: 0; }
 /* The keyboard takes the lower half of a telephone: the city stays as it was
    (the script keeps its height), and so does the hour. */
 @media (max-width: 899px) and (max-height: 806px) {

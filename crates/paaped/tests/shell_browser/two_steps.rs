@@ -153,7 +153,7 @@ fn walk_the_key(browser: &mut Browser, size: Size) -> Authenticator {
     size.looks(browser, "key", title, pressed);
     assert_eq!(
         browser.eval(
-            "[...document.querySelectorAll('a.opens, .beside > .on-computer .qr')].map(e => !!e.getClientRects().length)"
+            "[...document.querySelectorAll('a.opens, .beside > .on-computer')].map(e => !!e.getClientRects().length)"
         ),
         serde_json::json!([!size.phone, size.phone]),
         "the way that this device can use"
