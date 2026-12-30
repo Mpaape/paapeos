@@ -8,7 +8,7 @@
   if (!F || F.open) return;
   const { h, $, $$, phone } = S;
   const { t, count, size, when, daysAgo, glyph, button, chip, drawing, mini, madeOf, badge, kindOf, root, idOf, parentOf, nameOf, address, ask, keep, menu, makeTree } = F;
-  const KEY = 's:files', PAGE = 100, STALE = 20000;
+  const KEY = 's:files', PAGE = 100, MOST = 200, STALE = 20000;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const shown = () => !!F.win && S.window.W.get(KEY) === F.win;
   const chosen = () => F.entries.filter(one => F.sel.has(idOf(one)));
@@ -62,10 +62,13 @@
     F.roots = r.body.roots; F.configured = r.body.configured; F.person = r.body.person;
     return r;
   }
-  const pageOf = (p, offset) => address(p.source, '', { path: p.path, offset, limit: PAGE, sort: F.sort, ...(F.desc ? { dir: 'desc' } : {}), ...(F.only ? { only: F.only } : {}) });
+  const pageOf = (p, offset, limit = PAGE) => address(p.source, '', { path: p.path, offset, limit, sort: F.sort, ...(F.desc ? { dir: 'desc' } : {}), ...(F.only ? { only: F.only } : {}) });
   /* `quiet`: what is shown stays until the answer is here, and when there is none */
+  let looking = null;
   async function read(quiet) {
     const turnOf = ++asked, p = F.place;
+    /* a search nobody waits for any more is given up: the server walks the folders for as long as it is asked to */
+    if (looking) { looking.abort(); looking = null; }
     if (!quiet) { F.state = 'reading'; F.entries = []; F.total = 0; F.more = false; body(); }
     const late = () => {
       /* nothing is drawn anew under a hand that drags, nor under a name that is being written */
@@ -80,9 +83,9 @@
       F.total = F.entries.length;
     } else if (p.kind === 'folder') {
       /* read again, as far as it was read */
-      const pages = quiet ? Math.max(1, Math.ceil(F.entries.length / PAGE)) : 1, all = [];
+      const size = quiet && F.entries.length > PAGE ? MOST : PAGE, pages = quiet ? Math.max(1, Math.ceil(F.entries.length / size)) : 1, all = [];
       for (let i = 0; i < pages; i++) {
-        r = await ask('GET', pageOf(p, i * PAGE));
+        r = await ask('GET', pageOf(p, i * size, size));
         if (late()) return;
         if (!r.ok) break;
         all.push(...r.body.listing.entries.map(entry => inFolder(p.source, entry)));
@@ -95,8 +98,15 @@
       if (r.ok) { F.entries = r.body.recent; F.failed = r.body.failed; F.total = F.entries.length; }
     } else if (p.kind === 'search') {
       if (!p.q) { F.state = 'ready'; F.entries = []; body(); return; }
-      r = await ask('GET', `/api/v1/files/search?${new URLSearchParams({ q: p.q, ...(p.source ? { source: p.source } : {}) })}`);
-      if (late()) return;
+      const stop = looking = new AbortController();
+      for (let tries = 0; tries < 8; tries++) {
+        r = await ask('GET', `/api/v1/files/search?${new URLSearchParams({ q: p.q, ...(p.source ? { source: p.source } : {}) })}`, undefined, stop.signal);
+        if (late()) return;
+        /* a person reads a few things at a time: this one waits for its turn */
+        if (r.status !== 429) break;
+        await new Promise(go => setTimeout(go, 1200));
+        if (late()) return;
+      }
       if (r.ok) { F.entries = r.body.found; F.failed = r.body.failed; F.complete = r.body.complete; F.total = F.entries.length; }
     } else r = await F.readTrash(late);
     if (late() || !r) return;
@@ -108,17 +118,29 @@
     if (!quiet) { S.say(F.entries.length ? count('items', F.total) : t('empty.title')); if (F.after) { const after = F.after; F.after = null; after(); } }
   }
   function taken(listing) { F.total = listing.total; F.truncated = listing.truncated; F.leftOut = listing.left_out || 0; F.more = F.entries.length < listing.total; }
-  async function readMore() {
-    if (!F.more || F.reading || F.place.kind !== 'folder') return;
-    F.reading = true;
-    const turnOf = asked, from = F.entries.length, r = await ask('GET', pageOf(F.place, from));
-    F.reading = false;
-    if (turnOf !== asked || !shown() || !r.ok) return;
+  let reading = null;
+  /* answers whether something came */
+  const readMore = size => reading || (reading = more(size).finally(() => { reading = null; }));
+  async function more(size) {
+    if (!F.more || F.place.kind !== 'folder') return false;
+    const turnOf = asked, from = F.entries.length, r = await ask('GET', pageOf(F.place, from, size));
+    if (turnOf !== asked || !shown() || !r.ok) return false;
     const news = r.body.listing.entries.map(entry => inFolder(F.place.source, entry));
     F.entries.push(...news);
     taken(r.body.listing);
     if (!news.length) F.more = false;
+    F.at_ = Date.now();
     body(from);
+    return news.length > 0;
+  }
+  /* all there is in the folder, not only what was read of it: the rest is read, and the count goes up meanwhile */
+  async function chooseAll() {
+    const ids = () => F.entries.filter(one => !one.root).map(idOf), turnOf = asked;
+    choose(ids(), true);
+    for (let had = F.sel; F.more && F.place.kind === 'folder'; had = F.sel) {
+      if (!await readMore(MOST) || turnOf !== asked || F.sel !== had) return;
+      choose(ids(), true);
+    }
   }
   /* a storage that did not answer is asked again by itself */
   let later = 0;
@@ -129,7 +151,7 @@
   F.caughtUp = () => { if (F.missed) { F.missed = false; read(true); } };
   /* after a change: what is shown, and the tree */
   const refresh = () => Promise.all([read(true), F.tree && F.tree.reread()]);
-  const stale = () => { if (shown() && !F.win.el.hidden && document.visibilityState === 'visible' && F.state === 'ready' && Date.now() - F.at_ > STALE && !F.renaming && !F.seeing && !S.layered()) read(true); };
+  const stale = () => { if (shown() && !F.win.el.hidden && document.visibilityState === 'visible' && F.state === 'ready' && Date.now() - F.at_ > STALE * Math.max(1, F.entries.length / MOST) && !F.renaming && !F.seeing && !S.layered()) read(true); };
   document.addEventListener('visibilitychange', stale);
   addEventListener('focus', stale);
   setInterval(stale, STALE);
@@ -258,7 +280,7 @@
     if (F.picking) {
       const out = button('x', t('unselect'), () => { choose([]); steps(); }, { cls: 'secondary', quiet: true });
       const all = h('button', { type: 'button', class: 'fx-tb fx-all' }, t('all'));
-      all.addEventListener('click', () => choose(F.entries.map(idOf), true));
+      all.addEventListener('click', chooseAll);
       P.top.replaceChildren(out, h('h2', { 'aria-live': 'polite' }, n ? count('selected', n) : t('select')), h('span', { class: 'sp' }), all);
     } else {
       const quiet = (icon, label, run) => { const b = h('button', { type: 'button', class: 'fx-tb', 'aria-label': label }, glyph(icon)); b.addEventListener('click', e => run(e, b)); return b; };
@@ -348,7 +370,7 @@
       return h('th', { role: 'columnheader', scope: 'col', class: cls, 'aria-sort': on ? (F.desc ? 'descending' : 'ascending') : 'none' }, b);
     };
     P.every = h('input', { type: 'checkbox', class: 'glass-checkbox__input', 'aria-label': t('all') });
-    P.every.addEventListener('change', () => choose(P.every.checked ? F.entries.map(idOf) : []));
+    P.every.addEventListener('change', () => (P.every.checked ? chooseAll() : choose([])));
     const box = h('span', { class: 'glass-checkbox__box' }, S.lineIcon('M20 6 9 17l-5-5'));
     return h('table', { class: 'glass-table glass-table--sticky', role: 'grid', 'aria-multiselectable': 'true', 'aria-label': titleOf(), 'aria-rowcount': F.total },
       h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, h('th', { role: 'columnheader', class: 'glass-table__select' }, p.kind === 'home' ? '' : h('label', { class: 'glass-checkbox' }, P.every, box)), head('name', ''), columns.map(c => head(c, c === 'size' ? 'glass-table__num' : c)), h('th', { role: 'columnheader', class: 'glass-table__actions' }, h('span', { class: 'vh' }, t('actions'))))),
@@ -366,6 +388,7 @@
       const others = F.roots.filter(one => one.service !== p.source && one.top.state === 'ready').slice(0, 3);
       return empty('plugs', t('lost.title'), t('lost.text', { name }), [retry, ...others.map(one => button(one.shared ? 'users-three' : 'folder-user', t('open_name', { name: one.name }), () => openOne(one.service)))]);
     }
+    if (r.status === 429) return empty('warning', S.T.failed, F.why(r.body || {}), [retry]);
     if (r.status === 404) return empty('folder', t('gone.title'), t('gone.text'), [button('arrow-left', t('up'), up)]);
     const f = S.failure(r, t('home'));
     return empty('warning', f ? f.title : S.T.failed, f ? f.text : '', r.status === 401 ? [button(null, S.T.sign_in, () => { location.href = '/login?next=/shell'; }, { cls: 'primary' })] : [retry]);
@@ -440,7 +463,7 @@
     if (F.state === 'ready') {
       if ((p.kind === 'search' || p.kind === 'recent' || p.kind === 'trash') && (F.failed || []).length) tell('warning', t('failed_sources', { names: F.failed.map(s => (root(s) || { name: s }).name).join(', ') }), button(null, t('retry'), () => read()));
       else if (p.kind === 'search' && p.q && F.complete === false) tell('info', t('search.cut'));
-      if (p.kind === 'folder' && F.truncated) tell('info', t('truncated'));
+      if (p.kind === 'folder' && F.truncated) tell('info', t('truncated', { count: F.total.toLocaleString(S.DATA.lang) }));
     }
     P.note.replaceChildren(...out);
   }
@@ -564,7 +587,7 @@
       if (e.altKey && e.key === 'ArrowRight') { done(); forward(); return; }
       if ((e.altKey && e.key === 'ArrowUp') || (e.key === 'Backspace' && inside)) { done(); F.focusBack = true; up(); return; }
       if (cmd && e.key.toLowerCase() === 'i') { done(); F.info = !F.info; keep(); drawBar(); drawInfo(); return; }
-      if (cmd && e.key.toLowerCase() === 'a' && inside) { done(); choose(all.filter(one => !one.root).map(idOf)); return; }
+      if (cmd && e.key.toLowerCase() === 'a' && inside) { done(); chooseAll(); return; }
       if (F.key && F.key(e, inside)) { done(); return; }
       if (!inside || e.target.closest('button') || e.altKey) return;
       const move = to => {

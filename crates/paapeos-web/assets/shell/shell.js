@@ -46,13 +46,14 @@
   } catch { /* no storage: nothing was kept */ }
 
   /* `limit`: how many milliseconds to wait, when the answer is a window's */
-  function api(method, path, body, limit) {
+  /* `limit`: how long it may take; `stop`: a signal that gives it up */
+  function api(method, path, body, limit, stop) {
     const headers = { accept: 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (csrf) headers['x-csrf-token'] = csrf;
     const lang = DATA.lang;
     if (lang) headers['accept-language'] = lang;
-    const signal = limit && AbortSignal.timeout ? AbortSignal.timeout(limit) : undefined;
+    const late = limit && AbortSignal.timeout ? AbortSignal.timeout(limit) : undefined, signal = late && stop && AbortSignal.any ? AbortSignal.any([late, stop]) : late;
     return fetch(path, { method, headers, credentials: 'same-origin', signal, body: body === undefined ? undefined : JSON.stringify(body) })
       .then(async r => {
         const said = await r.text().catch(e => { if (signal && signal.aborted) throw e; return ''; });

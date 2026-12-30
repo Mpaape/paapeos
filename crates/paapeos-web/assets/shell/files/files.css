@@ -219,7 +219,7 @@
 #os .fxw .glass-empty__icon{display:grid;place-items:center;width:72px;height:72px;border-radius:50%;color:var(--at);background:rgb(var(--edge-l)/.1)}#os .fxw .glass-empty__icon .gp{width:36px;height:36px}
 #os .fxw .glass-empty__title{margin-top:8px;font-size:22px;line-height:28px;font-weight:740;color:var(--ink)}#os .fxw .glass-empty__text{max-width:46ch;font-size:15px;line-height:22px;color:var(--soft)}
 #os .fxw .glass-empty__action{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
-.bones .fx-it{gap:8px}#os .bones .glass-skeleton__block{aspect-ratio:4/3;border-radius:12px}#os .bones .fx-it .glass-skeleton__line{width:62%;margin:0 auto}#os .bones .fx-ln .glass-skeleton__line{flex:1;height:14px}
+.bones .fx-it{gap:8px}#os .bones .glass-skeleton__block{aspect-ratio:4/3;border-radius:12px}#os .bones .fx-it .glass-skeleton__line{width:62%;margin:0 auto}#os .bones .fx-ln{flex-direction:row}#os .bones .fx-ln .glass-skeleton__line{flex:1;width:100%;height:14px}
 
 /* ---------- a file over the window ---------- */
 #os .win.fxw.seeing .fx-cab{display:none}#os .win.fxw .fx-see-h{flex:1;min-width:0;min-height:0;padding:0 2px 0 0}

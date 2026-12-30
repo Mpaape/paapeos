@@ -10,7 +10,7 @@
   const P = F.parts;
   const jobs = [];
   /* small parts tell more often how far it is, and lose less when the connection falls */
-  const PART = 8 * 1024 * 1024, TWO = 2, TRIES = 6;
+  const PART = 8 * 1024 * 1024, TWO = 2, TRIES = 6, LINES = 40;
   let folded = false, last = 0;
 
   /* ---------- one part ---------- */
@@ -21,7 +21,7 @@
       x.responseType = 'json';
       if (S.csrf) x.setRequestHeader('x-csrf-token', S.csrf);
       x.upload.addEventListener('progress', e => { job.sent = offset + e.loaded; pace(job); });
-      x.addEventListener('load', () => (x.status === 200 ? yes(x.response) : no(Object.assign(new Error((x.response && F.why(x.response)) || S.T.failed), { status: x.status }))));
+      x.addEventListener('load', () => (x.status === 200 ? yes(x.response) : no(Object.assign(new Error((x.response && F.why(x.response)) || S.T.failed), { status: x.status, needs: x.response && x.response.kind !== 'failed' }))));
       x.addEventListener('error', () => no(Object.assign(new Error(S.T.failed), { status: 0 })));
       x.addEventListener('abort', () => no(Object.assign(new Error(''), { stopped: true })));
       x.send(blob);
@@ -36,10 +36,35 @@
   }
 
   /* ---------- one file ---------- */
+  /* what may pass by itself: no connection, too many at once, a storage that does not answer */
+  const passing = e => [0, 408, 429, 500, 503, 504].includes(e.status) || (e.status === 502 && !e.needs);
+  /* a while, or until the connection is back */
+  const pause = n => new Promise(go => {
+    const end = () => { clearTimeout(late); removeEventListener('online', end); go(); }, late = setTimeout(end, Math.min(15000, 700 * 2 ** Math.min(n, 5)));
+    addEventListener('online', end);
+  });
+  /* `go` is asked again until it is answered: without a connection for as long as that takes, else a few times. It is
+     given how many times it was asked before. */
+  async function patient(job, go) {
+    for (let n = 0, tries = 0; ; n++) {
+      try { const r = await go(n); job.waits = false; return r; }
+      catch (e) {
+        if (job.state === 'stopped' || !passing(e) || (e.status && ++tries > TRIES)) { job.waits = false; throw e; }
+        job.waits = true; draw();
+        await pause(n + 1);
+        if (job.state === 'stopped') throw e;
+      }
+    }
+  }
+  const second = iso => Math.floor(Date.parse(iso) / 1000);
+  /* the same file, and not another of its name, which no other line is sending */
+  const same = (job, u) => u.path === job.path && u.size === job.file.size && !!u.modified && second(u.modified) === Math.floor(job.file.lastModified / 1000) && !jobs.some(j => j !== job && live(j) && j.id === u.id);
   async function open(job, how) {
     const args = { source: job.to.source, path: job.path, size: job.file.size, modified: new Date(job.file.lastModified).toISOString(), ...(how ? { if_exists: how } : {}) };
-    try { return await F.act('files_upload_open', args); }
-    catch (e) {
+    try {
+      /* asked again, the first time may have been heard: then it waits there already */
+      return await patient(job, async n => (n && (await waitingIn(job.to.source)).find(u => same(job, u))) || F.act('files_upload_open', args));
+    } catch (e) {
       if (!e.taken || how) throw e;
       const rule = job.batch.rule !== undefined ? { said: job.batch.rule } : await inTurn(() => job.batch.rule !== undefined ? { said: job.batch.rule } : F.taken(nameOf(job.path), jobs.some(j => j.batch === job.batch && j.state === 'waiting'), can(job.to.source, 'trash')));
       if (rule.all) job.batch.rule = rule.said;
@@ -53,33 +78,40 @@
   const inTurn = go => (asking = asking.then(go, go));
   async function run(job) {
     job.state = 'sending'; job.sent = 0; job.rate = 0; job.marks = []; draw();
-    /* the same file, and not another of its name */
-    const kept = job.batch.kept.find(u => u.path === job.path && u.size === job.file.size && u.modified && Date.parse(u.modified) === Math.floor(job.file.lastModified / 1000) * 1000);
+    const kept = job.batch.kept.find(u => same(job, u));
     const up = kept || await open(job);
     if (!up) { job.state = 'skipped'; return undefined; }
     job.id = up.id;
-    let at = up.received, tries = 0;
+    let at = up.received, tries = 0, n = 0;
     while (at < job.file.size) {
       if (job.state === 'stopped') return undefined;
       try {
         const r = await put(job, job.file.slice(at, Math.min(job.file.size, at + Math.min(PART, up.part_max))), at);
-        at = r.received; tries = 0;
+        at = r.received; tries = n = 0; job.waits = false;
       } catch (e) {
         if (e.stopped || job.state === 'stopped') return undefined;
         /* the one that waited is not there any more: it goes from the beginning */
         if (kept && e.status === 404) { job.batch.kept = job.batch.kept.filter(u => u !== kept); return run(job); }
         /* refused for good: no room, no right, no such upload */
-        if (![0, 408, 409, 429, 500, 502, 503, 504].includes(e.status) || ++tries > TRIES) throw e;
+        if (!(passing(e) || e.status === 409) || (e.status && ++tries > TRIES)) { job.waits = false; throw e; }
         job.waits = true; draw();
-        await new Promise(go => setTimeout(go, Math.min(15000, 700 * 2 ** tries)));
+        await pause(++n);
         const now = await ask('GET', address(job.to.source, 'uploads/' + encodeURIComponent(job.id), {}));
-        job.waits = false;
         if (now.ok) at = now.body.received;
       }
     }
     job.sent = job.file.size; job.state = 'ending'; draw();
     const args = { source: job.to.source, upload: job.id };
-    const end = how => F.act('files_upload_finish', { ...args, ...(how ? { if_exists: how } : {}) });
+    const end = how => patient(job, async n => {
+      try { return await F.act('files_upload_finish', { ...args, ...(how ? { if_exists: how } : {}) }); }
+      catch (e) {
+        /* asked again, the first time may have been heard: then the file has its name */
+        if (!n || e.status !== 404) throw e;
+        const r = await ask('GET', address(job.to.source, 'item', { path: job.path })), there = r.ok && r.body.entry;
+        if (!there || there.size !== job.file.size || second(there.modified) !== Math.floor(job.file.lastModified / 1000)) throw e;
+        return r.body;
+      }
+    });
     try { await end(job.how); }
     catch (e) {
       /* the name was taken while it was on its way */
@@ -132,7 +164,7 @@
   async function drop(job) {
     for (let tries = 0; tries < 8; tries++) {
       try { await F.act('files_upload_cancel', { source: job.to.source, upload: job.id }); return; }
-      catch (e) { if (!e.moved) return; }
+      catch (e) { if (!e.moved && e.status) return; }
       await new Promise(go => setTimeout(go, 600));
     }
   }
@@ -140,22 +172,28 @@
     const had = job.state;
     job.state = 'stopped'; job.told = true;
     if (job.request) job.request.abort();
-    if (job.op) F.act('files_copy_stop', { operation: job.op }).catch(e => F.tell(e.message, 'warning'));
+    if (!job.file) { if (job.op) F.act('files_copy_stop', { operation: job.op }).catch(() => null); }
     else if (job.id && had !== 'done') drop(job);
     draw(); next();
   }
-  async function retry(job) { job.batch = { ...job.batch, kept: await waitingIn(job.to.source) }; job.state = 'waiting'; job.told = false; draw(); next(); }
+  async function retry(list) {
+    const kept = new Map();
+    for (const job of list) if (!kept.has(job.to.source)) kept.set(job.to.source, await waitingIn(job.to.source));
+    for (const job of list) { job.batch = { ...job.batch, kept: kept.get(job.to.source) }; job.state = 'waiting'; job.sent = 0; job.told = false; }
+    draw(); next();
+  }
 
   /* ---------- what the server does by itself: a copy, a move to another folder, erasing ---------- */
-  /* it is told once it takes more than a moment */
-  F.follow = (icon, text) => {
-    const job = { icon, text, state: 'going', far: 0, hidden: true };
+  /* it is told once it takes more than a moment. `stops`: it is many things, one after the other, and may end before the last */
+  F.follow = (icon, text, stops) => {
+    const job = { icon, text, stops, state: 'going', far: 0, hidden: true };
     const show = setTimeout(() => { job.hidden = false; draw(); }, 900);
     jobs.push(job);
     return {
       at: (i, n, one) => { job.far = i / n; job.now = one.entry.name; draw(); },
       op: (op, i, n) => { const r = op.result || {}, part = r.bytes ? r.bytes_done / r.bytes : r.files ? r.files_done / r.files : 0; job.op = op.id; job.far = (i + part) / n; job.said = r.bytes ? t('of', { done: size(r.bytes_done), all: size(r.bytes) }) : ''; draw(); },
       busy: () => { job.far = null; draw(); },
+      over: () => job.state === 'stopped',
       end: () => { clearTimeout(show); jobs.splice(jobs.indexOf(job), 1); draw(); },
     };
   };
@@ -173,12 +211,18 @@
     const said = job.file ? { waiting: t('in_line'), sending: job.waits ? t('waits') : [t('of', { done: size(job.sent), all: size(job.file.size) }), job.rate ? t('rate', { rate: size(job.rate) }) : ''].filter(Boolean).join(' · '), ending: t('ending'), done: t('done_size', { size: size(job.file.size) }), failed: job.why, stopped: t('stopped'), skipped: t('skipped') }[job.state] : job.said || job.now || '';
     return h('li', { class: job.state }, h('i', { class: 'fx-gl', 'aria-hidden': 'true' }, glyph(job.file ? { image: 'file-image', video: 'file-video', audio: 'file-audio' }[job.file.type.split('/')[0]] || 'file' : job.icon)),
       h('span', {}, h('b', {}, name), goes ? meter(job.file ? (job.file.size ? job.sent / job.file.size : 1) : job.far, name) : '', h('em', {}, said)),
-      job.state === 'done' ? h('i', { class: 'fx-ok', 'aria-hidden': 'true' }, glyph('check-circle')) : job.state === 'failed' && job.file ? x(t('retry'), () => retry(job), 'arrows-clockwise') : (job.file && live(job)) || job.op ? x(t('stop'), () => stop(job)) : '');
+      job.state === 'done' ? h('i', { class: 'fx-ok', 'aria-hidden': 'true' }, glyph('check-circle')) : job.state === 'failed' && job.file ? x(t('retry'), () => retry([job]), 'arrows-clockwise') : live(job) && (job.file || job.stops) ? x(t('stop'), () => stop(job)) : '');
   }
   function far() {
     const mine = jobs.filter(j => j.file && !['stopped', 'skipped'].includes(j.state)), all = mine.reduce((n, j) => n + j.file.size, 0), sent = mine.reduce((n, j) => n + (j.state === 'done' ? j.file.size : j.sent || 0), 0);
     const others = jobs.filter(j => !j.file && !j.hidden), rate = mine.filter(j => j.state === 'sending').reduce((n, j) => n + (j.rate || 0), 0);
     return { mine, all, sent, done: mine.filter(j => j.state === 'done').length, others, share: mine.length ? (all ? sent / all : 1) : others.length ? others[0].far : 1, rate };
+  }
+  /* what goes on first, then what failed: of a thousand files, those are the ones to see */
+  const RANK = { sending: 0, ending: 0, going: 0, failed: 1, waiting: 2, done: 3 };
+  function linesOf() {
+    const all = jobs.filter(j => !j.hidden).map((j, i) => [RANK[j.state] ?? 4, i, j]).sort(([a, i], [b, k]) => a - b || i - k).map(([, , j]) => j), more = all.length - LINES;
+    return [...all.slice(0, LINES).map(lineOf), more > 0 ? h('li', { class: 'more' }, count('and_more', more)) : ''];
   }
   const heading = f => f.mine.some(live) ? count('sending', f.mine.length) : f.others.length ? f.others[0].text : f.mine.some(j => j.state === 'failed') ? t('not_all_sent') : count('sent', f.done);
   function draw() {
@@ -195,8 +239,9 @@
     const out = jobs.some(live) ? button('x', t('stop_all'), () => jobs.filter(live).forEach(stop), { cls: 'tertiary', quiet: true }) : button('x', S.T.close, clear, { cls: 'tertiary', quiet: true });
     const ring = h('i', { class: 'fx-ring', 'aria-hidden': 'true' });
     ring.style.setProperty('--p', Math.round((f.share || 0) * 100));
+    const lost = jobs.filter(j => j.file && j.state === 'failed'), again = lost.length > 1 && !jobs.some(live) ? h('div', { class: 'fx-again' }, button('arrows-clockwise', count('retry_all', lost.length), () => retry(lost), { cls: 'primary' })) : '';
     box.replaceChildren(h('header', {}, small ? ring : '', h('div', {}, h('b', {}, heading(f)), said ? h('em', {}, said) : ''), fold, out),
-      small ? '' : meter(f.share, heading(f)), small ? '' : h('ul', {}, jobs.filter(j => !j.hidden).map(lineOf)));
+      small ? '' : meter(f.share, heading(f)), again, small ? '' : h('ul', {}, linesOf()));
     if (!box.isConnected) P.mid.append(box);
     const list = $('ul', box);
     if (list) list.scrollTop = top;

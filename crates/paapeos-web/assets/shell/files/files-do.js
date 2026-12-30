@@ -36,6 +36,7 @@
 
   /* ---------- the note of what was done, with the way back ---------- */
   let noteAt = 0;
+  /* `undo` is given what tells how far it is */
   function tell(text, icon = 'check-circle', undo) {
     if (!shown()) { S.toast(text); return; }
     $$('.fx-toast', P.mid).forEach(x => x.remove());
@@ -43,7 +44,7 @@
     const x = h('button', { type: 'button', class: 'glass-toast__close', 'aria-label': S.T.close }, glyph('x')), el = h('div', { class: 'glass-toast is-visible fx-toast', role: 'status' }, h('span', { class: 'glass-toast__icon' }, glyph(icon)), h('span', { class: 'glass-toast__text' }, text));
     if (undo) {
       const b = h('button', { type: 'button', class: 'glass-toast__action' }, S.T.undo);
-      b.addEventListener('click', async () => { el.remove(); try { await undo(); tell(t('undone'), 'arrow-counter-clockwise'); } catch (e) { tell(e.message, 'warning'); } F.refresh(); });
+      b.addEventListener('click', async () => { el.remove(); const job = follow('arrow-counter-clockwise', S.T.undo); try { await undo(job); tell(t('undone'), 'arrow-counter-clockwise'); } catch (e) { tell(e.message, 'warning'); } job.end(); F.refresh(); });
       el.append(b);
       F.undo = () => { if (el.isConnected) { b.click(); return true; } return false; };
     } else F.undo = null;
@@ -68,12 +69,15 @@
       acts[acts.length - 1].focus();
     });
   }
-  /* runs `one` for each of `list`, asking about the names that are taken; the sentence of the first that failed is kept */
-  async function each(list, one, replaces) {
+  /* runs `one` for each of `list`, asking about the names that are taken; the sentence of the first that failed is kept.
+     `job` tells how far it is, and may end it before the last. */
+  async function each(list, one, replaces, job) {
     const out = [];
     let failed = null, rule;
     for (let i = 0; i < list.length; i++) {
       let how = rule;
+      if (job && job.over()) { failed = failed || new Error(t('stopped')); break; }
+      if (job) job.at(i, list.length, list[i]);
       for (; ;) {
         try { out.push(await one(list[i], how === undefined ? undefined : how, i)); }
         catch (e) {
@@ -81,13 +85,15 @@
             const { said, all } = await taken(nameOf(list[i].entry.path), list.length - i > 1, replaces);
             if (all) rule = said;
             if (said) { how = said; continue; }
-          } else if (!(e.taken && how === null)) failed = failed || e;
+          } else if (!(e.taken && how === null)) failed = failed || (job && job.over() ? new Error(t('stopped')) : e);
         }
         break;
       }
     }
     return { out, failed };
   }
+  /* the way back of many things: one that cannot go back does not keep the others from it */
+  const backAll = async (list, one, job) => { const { failed } = await each(list, one, true, job); if (failed) throw failed; };
   const args = (one, how, more) => ({ source: one.service, path: one.entry.path, ...more, ...(how ? { if_exists: how } : {}) });
 
   /* ---------- moving and copying ---------- */
@@ -102,22 +108,19 @@
   async function carry(list, to, copy) {
     if (!list.length || !mayGo(list, to, copy)) return;
     const name = to.path ? nameOf(to.path) : (root(to.source) || {}).name, froms = list.map(one => ({ one, from: parentOf(one.entry.path) }));
-    const job = follow(copy ? 'copy' : 'arrows-out-cardinal', count(copy ? 'copying' : 'moving', list.length, { name }));
+    const job = follow(copy ? 'copy' : 'arrows-out-cardinal', count(copy ? 'copying' : 'moving', list.length, { name }), true);
     choose([]);
     const { out, failed } = await each(list, async (one, how, i) => {
       if (how === null) return null;
-      job.at(i, list.length, one);
       return { ...(await F.act(copy ? 'files_copy' : 'files_move', args(one, how, { to_source: to.source, folder: to.path }), op => job.op(op, i, list.length))), was: froms[i] };
-    }, can(to.source, 'trash'));
+    }, can(to.source, 'trash'), job);
     job.end();
     const done = out.filter(Boolean), left = done.reduce((n, r) => n + (r.left_out || 0), 0);
     F.refresh();
-    if (failed) { tell(done.length ? t('part_done', { done: done.length, all: list.length, why: failed.message }) : failed.message, 'warning'); return; }
-    if (!done.length) return;
+    if (!done.length) { if (failed) tell(failed.message, 'warning'); return; }
     const back = done.every(r => !r.replaced) && (copy ? done.every(r => can(r.service, 'trash')) : done.every(r => mayGo([r], { source: r.was.one.service, path: r.was.from }, false)));
-    tell(count(copy ? 'copied' : 'moved', done.length, { name }) + (left ? ' ' + count('left_out', left) : ''), 'check-circle', back ? async () => {
-      for (const r of done) await (copy ? F.act('files_trash', args(r)) : F.act('files_move', args(r, null, { to_source: r.was.one.service, folder: r.was.from })));
-    } : null);
+    tell(failed ? t('part_done', { done: done.length, all: list.length, why: failed.message }) : count(copy ? 'copied' : 'moved', done.length, { name }) + (left ? ' ' + count('left_out', left) : ''), failed ? 'warning' : 'check-circle', back ? job =>
+      backAll(done, (r, how) => copy ? F.act('files_trash', args(r)) : F.act('files_move', args(r, how, { to_source: r.was.one.service, folder: r.was.from })), job) : null);
   }
   F.carry = carry;
 
@@ -155,24 +158,40 @@
     if (!list.length || !list.every(one => can(one.service, 'trash'))) return;
     const next = F.entries[Math.min(F.entries.length - 1, F.entries.findIndex(one => idOf(one) === idOf(list[list.length - 1])) + 1)];
     choose([]);
-    const { out, failed } = await each(list, one => F.act('files_trash', args(one)));
+    const job = follow('trash', count('moving', list.length, { name: t('trash') }), true);
+    const { out, failed } = await each(list, one => F.act('files_trash', args(one)), false, job);
+    job.end();
     if (next && !list.includes(next)) F.at = idOf(next);
     F.refresh();
-    if (failed) { tell(out.length ? t('part_done', { done: out.length, all: list.length, why: failed.message }) : failed.message, 'warning'); return; }
-    tell(out.length === 1 ? t('trashed_name', { name: nameOf(out[0].entry.path) }) : count('trashed', out.length), 'trash', out.every(one => can(one.service, 'restore')) ? async () => { for (const one of out) await F.act('files_restore', { source: one.service, id: one.id }); } : null);
+    if (!out.length) { if (failed) tell(failed.message, 'warning'); return; }
+    tell(failed ? t('part_done', { done: out.length, all: list.length, why: failed.message }) : out.length === 1 ? t('trashed_name', { name: nameOf(out[0].entry.path) }) : count('trashed', out.length), failed ? 'warning' : 'trash', out.every(one => can(one.service, 'restore')) ? job =>
+      backAll(out, (one, how) => F.act('files_restore', { source: one.service, id: one.id, ...(how ? { if_exists: how } : {}) }), job) : null);
   }
   /* what every source that may be written holds in its trash, the newest first */
   F.readTrash = async late => {
-    const all = await Promise.all(F.roots.filter(r => (r.rights || []).length).map(r => ask('GET', address(r.service, 'trash', { limit: 200 })).then(a => ({ r, a }))));
+    const whole = async r => {
+      const a = await ask('GET', address(r.service, 'trash', { limit: 200 }));
+      /* what comes after the first page is as much there; past this many, only the count says so */
+      for (let n = 200; a.ok && n < Math.min(a.body.total, 5000); n += 200) {
+        const next = await ask('GET', address(r.service, 'trash', { limit: 200, offset: n }));
+        if (!next.ok || late()) break;
+        a.body.trashed.push(...next.body.trashed);
+      }
+      return { r, a };
+    };
+    const all = await Promise.all(F.roots.filter(r => (r.rights || []).length).map(whole));
     if (late()) return null;
     const good = all.filter(({ a }) => a.ok);
     if (all.length && !good.length) return all[0].a;
     F.failed = all.filter(({ a }) => !a.ok).map(({ r }) => r.service);
     F.trashAll = good.flatMap(({ a }) => a.body.trashed).sort((a, b) => b.at.localeCompare(a.at));
+    F.trashTotal = new Map(good.map(({ r, a }) => [r.service, a.body.total]));
     F.entries = F.trashAll.map(one => ({ ...one, entry: { ...one.entry, path: `${one.id}/${one.entry.path}` }, thing: one }));
     F.total = good.reduce((n, { a }) => n + a.body.total, 0);
     return { ok: true };
   };
+  /* when it was thrown away, and in a shared folder by whom */
+  const thrown = one => { const r = root(one.service), at = F.when(one.at); return r && r.shared && one.thing.by ? t('act.by_program', { act: at, program: one.thing.by }) : at; };
   const daysLeft = one => Math.max(0, -F.daysAgo(new Date(one.until)));
   F.trashed = list => {
     const urgent = one => (daysLeft(one.thing) <= 3 ? ' bad' : '');
@@ -180,24 +199,26 @@
     const was = one => [(root(one.service) || {}).name, ...parentOf(one.thing.entry.path).split('/')].filter(Boolean).join(' › ');
     /* the thing has no place any more: its small picture is that of its kind */
     const bare = one => ({ ...one, gone: true });
-    if (phone()) return F.group('fx-lines', list.map(one => { const el = F.line(bare(one), `${t('trash.until')} ${gone(one)}${one.entry.size == null ? '' : ' · ' + size(one.entry.size)}`); $('.fx-dots', el).remove(); if (urgent(one)) $('em', el).classList.add('bad'); return el; }));
+    if (phone()) return F.group('fx-lines', list.map(one => { const el = F.line(bare(one), `${thrown(one)} · ${t('trash.until')} ${gone(one)}`); $('.fx-dots', el).remove(); if (urgent(one)) $('em', el).classList.add('bad'); return el; }));
     const head = (text, cls) => h('th', { role: 'columnheader', scope: 'col', class: cls }, text);
     return h('table', { class: 'glass-table glass-table--sticky', role: 'grid', 'aria-multiselectable': 'true', 'aria-label': t('trash') },
       h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, head('', 'glass-table__select'), head(t('by.name')), head(t('trash.when')), head(t('trash.was')), head(t('by.size'), 'glass-table__num'), head(t('trash.until')))),
       h('tbody', { role: 'rowgroup' }, list.map(one => h('tr', { role: 'row', class: 'fx-r', 'data-id': idOf(one), tabindex: '-1' },
         h('td', { role: 'gridcell', class: 'glass-table__select' }, F.tick()), h('td', { role: 'gridcell' }, h('span', { class: 'fx-l' }, F.badge(one.entry), h('b', { class: 'fx-n' }, one.entry.name))),
-        h('td', { role: 'gridcell', class: 'glass-table__muted' }, F.when(one.at)), h('td', { role: 'gridcell', class: 'glass-table__muted' }, was(one)), h('td', { role: 'gridcell', class: 'glass-table__num' }, size(one.entry.size)), h('td', { role: 'gridcell', class: 'glass-table__muted' + urgent(one) }, gone(one))))));
+        h('td', { role: 'gridcell', class: 'glass-table__muted' }, thrown(one)), h('td', { role: 'gridcell', class: 'glass-table__muted' }, was(one)), h('td', { role: 'gridcell', class: 'glass-table__num' }, size(one.entry.size)), h('td', { role: 'gridcell', class: 'glass-table__muted' + urgent(one) }, gone(one))))));
   };
   async function restore(list) {
     choose([]);
-    const { out, failed } = await each(list.map(one => ({ ...one, entry: one.thing.entry })), (one, how) => how === null ? null : F.act('files_restore', { source: one.service, id: one.id, ...(how ? { if_exists: how } : {}) }), list.every(one => can(one.service, 'trash')));
+    const job = follow('arrow-counter-clockwise', t('restore'), true);
+    const { out, failed } = await each(list.map(one => ({ ...one, entry: one.thing.entry })), (one, how) => how === null ? null : F.act('files_restore', { source: one.service, id: one.id, ...(how ? { if_exists: how } : {}) }), list.every(one => can(one.service, 'trash')), job);
+    job.end();
     const done = out.filter(Boolean);
     F.refresh();
-    if (failed) tell(failed.message, 'warning'); else if (done.length) tell(count('restored', done.length), 'arrow-counter-clockwise');
+    if (failed) tell(done.length ? t('part_done', { done: done.length, all: list.length, why: failed.message }) : failed.message, 'warning'); else if (done.length) tell(count('restored', done.length), 'arrow-counter-clockwise');
   }
   /* for good: asked first, with what it does written. Without `list`, all of it. */
   function erase(list, from) {
-    const sources = F.roots.filter(r => can(r.service, 'erase'));
+    const sources = F.roots.filter(r => can(r.service, 'erase')), held = sources.reduce((n, r) => n + ((F.trashTotal && F.trashTotal.get(r.service)) || 0), 0);
     const run = async () => {
       S.closeLayer();
       choose([]);
@@ -207,7 +228,7 @@
       tell(failed ? failed.message : list ? count('erased', list.length) : t('emptied'), failed ? 'warning' : 'check-circle');
     };
     const yes = button('trash', t('erase'), run, { cls: 'danger' });
-    sheet(list ? count('erase_ask', list.length) : t('empty_ask'), [h('p', { class: 'fx-say' }, t('erase_text'))], from, { cls: 'ask', acts: [h('span', { class: 'sp' }), button(null, S.T.cancel, () => S.closeLayer(), { cls: 'tertiary' }), yes] });
+    sheet(count('erase_ask', list ? list.length : held), [h('p', { class: 'fx-say' }, t(!list && sources.some(r => r.shared) ? 'empty_text' : 'erase_text'))], from, { cls: 'ask', acts: [h('span', { class: 'sp' }), button(null, S.T.cancel, () => S.closeLayer(), { cls: 'tertiary' }), yes] });
     yes.focus();
   }
 
@@ -258,7 +279,7 @@
           F.focusItem(F.entries.find(x => idOf(x) === F.at));
           return;
         }
-        if (failed) tell(failed.message, 'warning');
+        if (failed) { tell(failed.message, 'warning'); if (failed.status === 404) F.missed = true; }
       }
       F.renaming = null;
       field.replaceWith(name); el.classList.remove('naming');
@@ -450,6 +471,6 @@
     field.click();
   }
   /* what goes on by itself is told by files-send.js */
-  const follow = (icon, text) => F.follow(icon, text);
+  const follow = (...what) => F.follow(...what);
   F.taken = taken;
 })();

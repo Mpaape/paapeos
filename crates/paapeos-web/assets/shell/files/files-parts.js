@@ -62,7 +62,7 @@
   const nameOf = path => path.split('/').pop();
   const joined = (path, name) => path ? `${path}/${name}` : name;
   const address = (source, what, params) => `/api/v1/files/${encodeURIComponent(source)}${what ? '/' + what : ''}?${new URLSearchParams(params)}`;
-  const ask = (method, path, body) => S.api(method, path, body, 45000).catch(e => ({ status: 0, ok: false, body: null, lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable' }));
+  const ask = (method, path, body, stop) => S.api(method, path, body, 45000, stop).catch(e => ({ status: 0, ok: false, body: null, lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable' }));
 
   /* ---------- small pieces ---------- */
   /* a button of glass: `quiet`, only its glyph, with its name for who does not see it */
@@ -154,8 +154,14 @@
     const nodes = new Map();
     const node = (source, path) => { const id = `${source}:${path}`; if (!nodes.has(id)) nodes.set(id, { id, source, path, open: false, kids: null }); return nodes.get(id); };
     async function kids(n) {
-      const r = await ask('GET', address(n.source, '', { path: n.path, limit: 200, only: 'folders' }));
-      if (r.ok) n.kids = r.body.listing.entries.map(e => node(n.source, e.path));
+      const all = [];
+      let r;
+      do {
+        r = await ask('GET', address(n.source, '', { path: n.path, offset: all.length, limit: 200, only: 'folders' }));
+        if (!r.ok || !r.body.listing.entries.length) break;
+        all.push(...r.body.listing.entries);
+      } while (all.length < Math.min(r.body.listing.total, 2000));
+      if (r.ok) n.kids = all.map(e => node(n.source, e.path));
       n.failed = !r.ok;
     }
     async function open(n, on = !n.open) {
@@ -171,7 +177,8 @@
       const line = h('div', { class: 'glass-tree__row' + (n.open ? ' is-expanded' : '') + (is ? ' is-selected' : '') + (dead ? ' is-disabled' : '') }, twist,
         h('span', { class: 'glass-tree__icon', 'aria-hidden': 'true' }, glyph(r ? (r.shared ? 'users-three' : 'folder-user') : n.open && !leaf ? 'folder-open' : 'folder')),
         h('span', { class: 'glass-tree__label' }, name), lost ? h('span', { class: 'fx-lost', title: t('no_answer') }, glyph('plugs')) : '');
-      line.style.setProperty('--gl-tree-level', level);
+      /* past some levels the names would have no room */
+      line.style.setProperty('--gl-tree-level', Math.min(level, 6));
       twist.addEventListener('click', e => { e.stopPropagation(); if (!leaf) open(n); });
       line.addEventListener('click', () => { if (!dead) pick(n.source, n.path); });
       li.append(line);
