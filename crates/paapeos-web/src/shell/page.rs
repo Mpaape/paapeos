@@ -944,7 +944,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         h3 class="sdh" { (tx.t("shell.by_function")) }
                         @for (id, name, icon) in &functions {
                             button class="sb" data-filter=(format!("f:{id}")) aria-current="false" {
-                                (tile(&icons::Icon::Glyph((*icon).to_string()))) span { (name) }
+                                (tile_of(&icons::Icon::Glyph((*icon).to_string()), name)) span { (name) }
                             }
                         }
                     }
