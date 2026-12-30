@@ -2936,7 +2936,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/figure",
             Page,
-            "The figure of a screen the caller may see, as SVG (?module=, ?app=&screen=&item=, ?machine=&measure=, or the ring of their home ?home=ring; &frame=phone, wide or mini); 404 when it has none (ADR 88)",
+            "The figure of a screen the caller may see, as SVG (?module=, ?app=&screen=&item=, ?machine=&measure=, or of their home the ring, ?home=ring, and the glasses as a piece of the page, ?home=glasses; &frame=phone, wide or mini, and for a wide one the box it is shown in, &w=&h=); 404 when it has none (ADR 88)",
             || get(shell::figure),
         )
         .for_members(),
@@ -2966,7 +2966,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/assets/{file}",
             System,
-            "The shell's script and stylesheet",
+            "The shell's scripts, stylesheets, the picture behind its launcher and the map of its lens",
             || get(shell::asset),
         ),
         route(

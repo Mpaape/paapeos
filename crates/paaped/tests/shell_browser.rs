@@ -761,9 +761,23 @@ fn home(browser: &mut Browser) {
     );
 }
 
+/// Gives whoever is signed in a home of their own hand: every group, in an
+/// order the server does not give, six to a page. The home shows the groups a
+/// person made something of, and nobody else's.
+fn arrange_by_hand(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    let kept = browser.eval(
+        "(ids => paapeosShell.savePrefs(prefs => { const pages = []; while (ids.length) pages.push(ids.splice(0, 6)); prefs.arrangement = { pages }; }))\
+         ([...document.querySelectorAll('template[id^=group-]')].map(t => t.id.slice(6)).reverse())",
+    );
+    assert_eq!(kept, true, "the home arranged by hand is kept");
+}
+
 /// One walk through the shell at one size and colour scheme.
 fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let shot = |browser: &mut Browser, step: &str| browser.shot(&format!("{size}-{step}"));
+    arrange_by_hand(browser, base);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // A browser's session installs the shell's worker (ADR 5).
@@ -782,7 +796,8 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     assert_eq!(cut, 0, "{size}: dock icons cut at the screen's edge");
 
-    // The groups are on the home screen at every size, each with its name.
+    // The groups a person arranged are on the home at every size, each with
+    // its name.
     let groups = browser.eval(
         "[...document.querySelectorAll('#pages [data-group]')].filter(g => g.offsetParent !== null && g.querySelector('.nm').textContent.trim()).length",
     );
@@ -790,8 +805,9 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         groups.as_u64().unwrap_or(0) > 0,
         "{size}: the home screen shows no group"
     );
-    // The dock holds what is pinned and open, not every group; each of its
-    // icons has a name, and on a desktop a tooltip says it.
+    // The dock holds the places of every day, what is pinned and what is
+    // open, not every group; each of its icons has a name, and on a desktop a
+    // tooltip says it.
     let unnamed = browser.eval(
         "[...document.querySelectorAll('#dock .di')].filter(d => !(d.getAttribute('aria-label') || '').trim()).length",
     );
@@ -1029,6 +1045,11 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.click("the tools", "#layers .lpw .tools");
     browser.wait_for(
         "the folder of the tools",
+        "[...document.querySelectorAll('#layers .lpw .folder .gi')].filter(one => one.offsetParent).length > 10",
+    );
+    browser.click("all of the tools", "#layers .lpw .folder .lnk");
+    browser.wait_for(
+        "the window of the tools",
         "document.querySelectorAll('#wins .sv').length > 10",
     );
     // One that is used every day goes to the dock by its menu, and out of it.
@@ -1620,7 +1641,9 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
         browser.wait_for(name, condition);
         browser.wait_for(
             "its pictures",
-            "[...document.querySelectorAll('#wins .ci')].filter(i => { const r = i.getBoundingClientRect(); return r.top < innerHeight && r.left < innerWidth; }).every(i => i.complete && i.naturalWidth > 0)",
+            // Those in the part of the window that is in sight: one further
+            // on is asked for when somebody goes there.
+            "(seen => [...document.querySelectorAll('#wins .ci')].filter(i => { const r = i.getBoundingClientRect(); return r.top < Math.min(innerHeight, seen.bottom) && r.left < Math.min(innerWidth, seen.right); }).every(i => i.complete && i.naturalWidth > 0))(document.querySelector('#wins .wb').getBoundingClientRect())",
         );
         // Neither the page nor the window grows wider than what it is in.
         let wide = browser.eval(
@@ -3458,6 +3481,7 @@ fn walk_home(browser: &mut Browser, base: &str) {
         );
     };
     browser.emulate(1440, 900, false, true);
+    arrange_by_hand(browser, base);
     fresh(browser);
     browser.eval(
         "localStorage.setItem('paapeos.shell.single', '1'); localStorage.removeItem('paapeos.shell.hint'); \
@@ -3476,11 +3500,12 @@ fn walk_home(browser: &mut Browser, base: &str) {
          (document.querySelector('#ring .hit').getBoundingClientRect())";
     holds(browser, "the ring goes round the moon", round_the_moon);
 
-    // From the bell on: the ring, the search, the pages, the groups.
+    // From the bell on: the ring, the search, the glasses, the pages, the
+    // groups.
     browser.eval("document.querySelector('#b-bell').focus()");
-    let stop = "(a => a.id || (a.matches('.finder') ? 'search' : a.closest('#dots') ? 'page' : a.dataset.group ? 'group' : a.className))(document.activeElement)";
+    let stop = "(a => a.id || (a.matches('.finder') ? 'search' : a.matches('.wdg') ? 'glass' : a.closest('#dots') ? 'page' : a.dataset.group ? 'group' : a.className))(document.activeElement)";
     let mut stops = Vec::new();
-    for _ in 0..12 {
+    for _ in 0..16 {
         browser.key("Tab", 9, 0);
         let stop = browser.eval(stop);
         let stop = stop.as_str().expect("a stop").to_string();
@@ -3491,7 +3516,7 @@ fn walk_home(browser: &mut Browser, base: &str) {
             break;
         }
     }
-    assert_eq!(stops, ["ring", "search", "page", "group"]);
+    assert_eq!(stops, ["ring", "search", "glass", "page", "group"]);
 
     // Enter on the ring: up to three sentences, each to its screen.
     browser.eval("document.querySelector('#ring').focus()");
@@ -3644,8 +3669,8 @@ fn walk_home(browser: &mut Browser, base: &str) {
     );
     holds(
         browser,
-        "the wordmark leaves",
-        "!document.querySelector('#workspace .wordmark').offsetParent",
+        "the wordmark is whole, under the head of the figure",
+        "(r => r.height > 0 && r.top >= innerHeight * .847 * 290 / 941 - 1)(document.querySelector('#workspace .wordmark').getBoundingClientRect())",
     );
     assert_eq!(browser.eval(groups), all, "no group is lost");
     browser.nothing_went_wrong("the home on a telephone");
@@ -3686,7 +3711,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     let controls = "(c => c.length === 3 && c.every(e => { const r = e.getBoundingClientRect(); return r.height >= 56 && Math.abs(r.top - c[0].getBoundingClientRect().top) < 1 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }))([...document.querySelectorAll('.fr .pe button')])";
     holds(browser, "three controls on one line", controls);
     assert_eq!(
-        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
+        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .resp .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
         serde_json::json!(["Monitoramento", "3h40", "Fotos não responde", "Sem resposta desde 18:36. As outras 21 respondem.", "Fotos não responde há 3 horas e 40 minutos."])
     );
     holds(
@@ -3786,7 +3811,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "nothing is cut",
-        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
+        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .resp .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
     );
 
     // A computer: the list is open at the right, the action under the answer.
@@ -3800,10 +3825,10 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     browser.shot("1440-figure");
     holds(
         browser,
-        "the wordmark at the left opens the menu, and the dock holds the way to every app alone",
-        "((shown, brand) => shown.length === 1 && shown[0].dataset.sys === 'launcher' && getComputedStyle(brand, '::after').content === '\"paapeOS\"' \
-         && brand.getBoundingClientRect().left + parseFloat(getComputedStyle(brand).paddingLeft) === 24 && !document.querySelector('#appname').offsetParent)\
-         ([...document.querySelectorAll('#dock>*')].filter(e => e.offsetParent), document.querySelector('#b-brand'))",
+        "the window is over the width between the bar and the dock, which are whole at both ends of it",
+        "((win, bar, dock) => win.left === 8 && win.right === innerWidth - 8 && win.top >= bar.bottom && win.bottom <= dock.top \
+         && [...document.querySelectorAll('#dock .di')].filter(e => e.offsetParent).length > 3 && document.querySelector('#appname').textContent !== '')\
+         (...['#wins>.fw', '#pil-l', '#dock'].map(q => document.querySelector(q).getBoundingClientRect()))",
     );
     let about = |a: &str, b: u32| format!("Math.abs({a} - {b}) < 1");
     holds(
@@ -3821,7 +3846,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "the list open at the right",
-        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1344 && !document.querySelector('.fr .lst').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
+        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1404 && !document.querySelector('.fr .lst').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
     );
     holds(
         browser,
@@ -3858,7 +3883,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "a panel at the right",
-        &format!("{sheet}.offsetWidth === 420 && {sheet}.getBoundingClientRect().right === 1076"),
+        &format!("{sheet}.offsetWidth === 420 && {sheet}.getBoundingClientRect().right === 1084"),
     );
     browser.key("Escape", 27, 0);
     browser.wait_for(
@@ -3916,6 +3941,7 @@ fn a_figure_moves_to_its_next_reading_and_a_screen_opens_from_what_was_touched()
     let focused = "document.activeElement.getAttribute('aria-label')";
     browser.emulate(1440, 900, false, true);
     sign_in(browser, &lab.url, &lab.token);
+    arrange_by_hand(browser, &lab.url);
     let tile = open_moving_figure(browser, &lab.url, false);
 
     // The same elements: the number moves in the drawing that was there, and
@@ -4077,7 +4103,7 @@ fn one_machine(browser: &mut Browser, name: &str, parts: usize) {
 /// rows of both (ADR 88), in Portuguese, on a telephone and on a computer.
 fn walk_machines(browser: &mut Browser, base: &str) {
     let answer =
-        "[...document.querySelectorAll('.fr .val,.fr .s,.fr .resp .nt')].map(e => e.textContent)";
+        "[...document.querySelectorAll('.fr .val,.fr .resp .s,.fr .resp .nt')].map(e => e.textContent)";
     let focus = "document.activeElement.dataset.open || document.activeElement.className";
     let sheet = "document.querySelector('.fr>.tray[data-tray=one].open')";
 
@@ -4172,7 +4198,7 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.key("ArrowRight", 39, 0);
     browser.wait_for(
         "the disk",
-        "document.querySelector('.fr .s').textContent === 'Disco dentro do limite' && document.querySelector('.fr .tps [aria-checked=true]') === document.activeElement",
+        "document.querySelector('.fr .resp .s').textContent === 'Disco dentro do limite' && document.querySelector('.fr .tps [aria-checked=true]') === document.activeElement",
     );
     browser.wait_for("its figure", "!document.querySelector('.fr .alvos [role]')");
     browser.shot("390-machine-disk");
@@ -4368,7 +4394,7 @@ fn the_machines_are_drawn_against_their_limits() {
         browser.emulate(390, 844, true, true);
         open_machines(&mut browser, &lab.url);
         browser.shot(&format!("390-machines-{day}"));
-        let marks = "[document.querySelectorAll('.fr .desenho [fill=\"#ffc24b\"]').length, document.querySelectorAll('.fr .desenho [stroke=\"#ff6b78\"]').length, document.querySelector('.fr .s').textContent]";
+        let marks = "[document.querySelectorAll('.fr .desenho [fill=\"#ffc24b\"]').length, document.querySelectorAll('.fr .desenho [stroke=\"#ff6b78\"]').length, document.querySelector('.fr .resp .s').textContent]";
         let said = if day == "calm" {
             serde_json::json!([0, 0, "Dentro do limite"])
         } else {
@@ -4385,6 +4411,529 @@ fn the_machines_are_drawn_against_their_limits() {
         browser.nothing_went_wrong(day);
         browser.leave();
     }
+}
+
+/// The launcher at one size: over the whole window, by the keyboard alone and
+/// with less motion.
+fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    let step = |name: &str| format!("{size}: {name}");
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("document.querySelector('#dock [data-sys=launcher]').focus()");
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("the launcher", "document.querySelector('.lpw .gi')");
+    // Once it stopped moving.
+    browser.wait_for(
+        "the launcher at rest",
+        "document.querySelector('.lpw').getAnimations().every(one => one.playState === 'finished')",
+    );
+    let covers = "(() => { const r = document.querySelector('.lpw').getBoundingClientRect(); \
+         return [r.left, r.top, r.right - innerWidth, r.bottom - innerHeight].map(Math.round); })()";
+    assert_eq!(
+        browser.eval(covers),
+        serde_json::json!([0, 0, 0, 0]),
+        "{size}: the launcher does not cover the window"
+    );
+    // Nothing of the home is in reach at its edges, nor in the middle of them.
+    let through = browser.eval(
+        "[[2, innerHeight / 2], [innerWidth - 2, innerHeight / 2], [innerWidth / 2, innerHeight - 2], [2, innerHeight - 2], [innerWidth - 2, innerHeight - 2], [innerWidth / 2, innerHeight / 2]] \
+         .map(([x, y]) => document.elementFromPoint(x, y)).filter(one => !one.closest('.lpw')).map(one => one.outerHTML.slice(0, 80))",
+    );
+    assert_eq!(through, serde_json::json!([]), "{size}: under the launcher");
+    // It is a dialog with a name, and what is in it is named too.
+    let named = browser.eval(
+        "(box => box.getAttribute('role') === 'dialog' && box.getAttribute('aria-modal') === 'true' && !!box.getAttribute('aria-label') \
+           && [...box.querySelectorAll('button, a, input:not([type=hidden])')].every(one => (one.getAttribute('aria-label') || one.textContent).trim() !== ''))(document.querySelector('.lpw'))",
+    );
+    assert_eq!(named, true, "{}", step("a control has no name"));
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-1").replace(": ", "-"));
+
+    // The arrows go from icon to icon.
+    let focused = "(document.activeElement.closest('.lpw .gi') || { dataset: {} }).dataset.key";
+    let first = browser.eval(focused);
+    assert_eq!(
+        first,
+        browser.eval("document.querySelector('.lpw .gi').dataset.key"),
+        "{}",
+        step("where the focus begins")
+    );
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(
+        browser.eval(focused),
+        browser.eval("document.querySelectorAll('.lpw .gi')[1].dataset.key"),
+        "{}",
+        step("the right arrow")
+    );
+    browser.key("ArrowDown", 40, 0);
+    let below = browser.eval(
+        "document.activeElement.getBoundingClientRect().top > document.querySelectorAll('.lpw .gi')[1].getBoundingClientRect().bottom - 9",
+    );
+    assert_eq!(below, true, "{}", step("the down arrow"));
+
+    // The folder opens in its place, whole and in sight, and Esc closes it.
+    let programs =
+        "[...document.querySelectorAll('.lpw .folder .gi')].filter(one => one.offsetParent).length";
+    assert_eq!(browser.eval(programs), 0, "{}", step("the folder is shut"));
+    browser.eval("document.querySelector('.lpw .tools').focus()");
+    browser.click("the folder of the tools", ".lpw .tools");
+    browser.wait_for("its programs", &format!("{programs} > 10"));
+    assert_eq!(
+        browser.eval("document.querySelector('.lpw .tools').getAttribute('aria-expanded')"),
+        "true",
+        "{size}"
+    );
+    browser.shot(&step("launcher-2-folder").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the folder shut again", &format!("{programs} === 0"));
+    assert_eq!(
+        browser.eval("document.activeElement.matches('.lpw .tools')"),
+        true,
+        "{}",
+        step("the focus after the folder")
+    );
+
+    // A letter goes to the search, which finds what is behind the places, and
+    // Esc steps back one thing at a time.
+    browser.eval("document.querySelector('.lpw input').focus()");
+    browser.type_text("metri");
+    browser.wait_for(
+        "the best result",
+        "document.querySelector('.lp-best mark')?.textContent.toLowerCase() === 'metri'",
+    );
+    browser.wait_for(
+        "how many there are, told",
+        "/[1-9]/.test(document.querySelector('.lp-n[role=status]').textContent)",
+    );
+    browser.shot(&step("launcher-3-search").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the shelves again",
+        "document.querySelector('.lpw .shelf').offsetParent && document.querySelector('.lpw input').value === ''",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    assert_eq!(
+        browser.eval("document.activeElement.matches('#dock [data-sys=launcher]')"),
+        true,
+        "{}",
+        step("the focus goes back to its button")
+    );
+
+    // Where less motion is asked for, it is there at once.
+    browser.call(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]}),
+    );
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    let lasts = browser
+        .eval("Math.max(...getComputedStyle(document.querySelector('.lpw')).animationDuration.split(',').map(parseFloat))");
+    assert!(
+        lasts.as_f64().is_some_and(|seconds| seconds < 0.001),
+        "{size}: it moves for {lasts}"
+    );
+    browser.click("the way out", ".lpw .lp-x");
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    browser.nothing_went_wrong(&step("the launcher"));
+    browser.emulate(
+        if phone { 393 } else { 1440 },
+        if phone { 851 } else { 900 },
+        phone,
+        true,
+    );
+}
+
+#[test]
+fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in [
+        ("computer", 1440, 900, false),
+        ("telephone", 393, 851, true),
+    ] {
+        browser.emulate(width, height, phone, true);
+        walk_launcher(&mut browser, &lab.url, size, phone);
+    }
+}
+
+/// Where the first thing `selector` finds stands: left, top, right, bottom.
+fn stands(browser: &mut Browser, selector: &str) -> Vec<f64> {
+    let at = browser.eval(&format!(
+        "(r => [r.left, r.top, r.right, r.bottom])(document.querySelector(\"{selector}\").getBoundingClientRect())"
+    ));
+    serde_json::from_value(at).expect("four numbers")
+}
+
+/// Takes the window in front by its bar and lets it go at `to`; `on the way`
+/// is what the page says before the button is up.
+fn drag_window(browser: &mut Browser, to: (f64, f64), on_the_way: &str) -> serde_json::Value {
+    let bar = stands(browser, "#wins>.on .tt");
+    let from = (bar[0] + 40.0, f64::midpoint(bar[1], bar[3]));
+    let mouse = |browser: &mut Browser, kind: &str, (x, y): (f64, f64)| {
+        browser.call(
+            "Input.dispatchMouseEvent",
+            serde_json::json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1 }),
+        );
+    };
+    mouse(browser, "mousePressed", from);
+    for part in [0.1, 0.5, 1.0] {
+        let along = |a: f64, b: f64| a + (b - a) * part;
+        mouse(
+            browser,
+            "mouseMoved",
+            (along(from.0, to.0), along(from.1, to.1)),
+        );
+    }
+    let seen = browser.eval(on_the_way);
+    mouse(browser, "mouseReleased", to);
+    browser.wait_for("the window at rest", AT_REST);
+    seen
+}
+
+/// The home nobody arranged, the dock, the windows and the control centre of a
+/// computer.
+fn walk_desk(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    // One thing that was read on each glass, and each leads somewhere.
+    let glasses = browser.eval(
+        "[...document.querySelectorAll('#glasses .wdg')].map(g => [g.querySelector('.wd-v').textContent.trim() !== '', !!g.dataset.open, !!g.getAttribute('aria-label')])",
+    );
+    let glasses: Vec<[bool; 3]> = serde_json::from_value(glasses).expect("the glasses");
+    assert!((1..=4).contains(&glasses.len()), "{glasses:?}");
+    assert!(glasses.iter().flatten().all(|one| *one), "{glasses:?}");
+    // Nothing is told twice: no group, no icon of a place, one search beside
+    // the dock's, one state, and what plays only on its glass.
+    assert_eq!(
+        browser.eval(
+            "[document.querySelectorAll('#pages [data-group]').length, ...['#everyday', '#b-search', '#b-health', '.isl'].map(q => document.querySelector(q)).map(e => !!e && e.getClientRects().length > 0)]"
+        ),
+        serde_json::json!([0, false, false, false, false])
+    );
+    // The dock has the places of every day, in the order of their shelf.
+    let same = browser.eval(
+        "(dock => dock.length > 5 && dock.length <= 10 && dock.every((key, i) => key === [...document.querySelector('#launcher').content.querySelectorAll('[data-shelf=everyday] .gi')][i].dataset.key))([...document.querySelectorAll('#dock .di.day')].map(d => d.dataset.key))",
+    );
+    assert_eq!(same, true, "the dock and the shelf of every day");
+    browser.shot("desk-1-home");
+
+    // A window is over the whole width, and the home steps back.
+    let full = [8.0, 52.0, 1432.0, 804.0];
+    browser.click("the media", "#dock .di[data-key='m:media']");
+    browser.wait_for("its screen", "document.querySelector('#wins .on .scr')");
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(stands(browser, "#wins>.on"), full);
+    assert_eq!(
+        browser.eval("[getComputedStyle(document.querySelector('#workspace')).visibility, document.querySelector('#dock .di[data-key=\"m:media\"]').classList.contains('open')]"),
+        serde_json::json!(["hidden", true])
+    );
+    browser.shot("desk-2-window");
+    // Another one stands over it, and by the keys they share the width.
+    browser.click("the files", "#dock .di[data-key='s:files']");
+    browser.wait_for(
+        "its screen",
+        "document.querySelector('#wins .on .scr') && document.querySelectorAll('#wins>.under').length === 1",
+    );
+    let (left, right) = ([8.0, 52.0, 716.0, 804.0], [724.0, 52.0, 1432.0, 804.0]);
+    browser.key("ArrowLeft", 37, 3);
+    browser.wait_for("the halves at rest", AT_REST);
+    assert_eq!(stands(browser, "#wins>.on"), left);
+    assert_eq!(stands(browser, "#wins>:not(.on)"), right);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins>.under').length"),
+        0
+    );
+    browser.shot("desk-3-halves");
+    // By its bar to the other edge: a pane shows the place, and they change.
+    let pane =
+        "[document.querySelector('#snap').hidden, document.querySelector('#snap').dataset.place]";
+    let seen = drag_window(browser, (1436.0, 400.0), pane);
+    assert_eq!(seen, serde_json::json!([false, "right"]));
+    assert_eq!(stands(browser, "#wins>.on"), right);
+    assert_eq!(stands(browser, "#wins>:not(.on)"), left);
+    // Anywhere else it is loose, where it was let go, and up it is whole.
+    let seen = drag_window(browser, (800.0, 300.0), pane);
+    assert_eq!(seen[0], true, "no pane away from an edge");
+    let loose = stands(browser, "#wins>.on");
+    assert!(
+        loose[2] - loose[0] < 1000.0 && loose[1] > 200.0,
+        "{loose:?}"
+    );
+    browser.shot("desk-4-loose");
+    drag_window(browser, (800.0, 4.0), pane);
+    assert_eq!(stands(browser, "#wins>.on"), full);
+    // The menu of the window says the same places in words.
+    browser.click("the menu of the window", "#b-window");
+    browser.click(
+        "the right half",
+        "#layers [role=menuitem][data-stand=right]",
+    );
+    browser.wait_for("the halves at rest", AT_REST);
+    assert_eq!(stands(browser, "#wins>.on"), right);
+    // Closed one by one, the home is back.
+    for _ in 0..2 {
+        browser.click("closing it", "#wins>.on .ctl2 .wc:last-child");
+    }
+    browser.wait_for(
+        "the home",
+        "!document.querySelector('#wins>*') && getComputedStyle(document.querySelector('#workspace')).visibility === 'visible'",
+    );
+    browser.nothing_went_wrong("the windows of a computer");
+
+    // The control centre: the four themes, less motion and no blur, each at
+    // once, and what this device was asked stays with it.
+    browser.click("the control centre", "#b-control");
+    browser.wait_for(
+        "its themes",
+        "document.querySelectorAll('#layers .cs [data-light]').length === 4",
+    );
+    browser.shot("desk-5-control");
+    let lit = "getComputedStyle(document.documentElement).getPropertyValue('--lit').trim()";
+    for (theme, moon) in [
+        ("clear", "#ee4468"),
+        ("deep-blue", "#7fb2ff"),
+        ("graphite", "#d8d9dd"),
+        ("cyberpunk", "#ff3d63"),
+    ] {
+        browser.click("a theme", &format!("#layers .cs [data-light='{theme}']"));
+        browser.wait_for(
+            &format!("the light of {theme}"),
+            &format!("{lit} === '{moon}' && document.querySelector('#os').hasAttribute('data-moon') && document.querySelector('#layers .cs [data-light=\"{theme}\"]').getAttribute('aria-pressed') === 'true'"),
+        );
+    }
+    browser.click("no blur", "#layers .cs [data-switch=solid]");
+    assert_eq!(
+        browser.eval("[document.querySelector('#os').dataset.glass, getComputedStyle(document.querySelector('#dock .gl')).backdropFilter, document.querySelector('#layers .cs [data-switch=solid]').getAttribute('aria-checked')]"),
+        serde_json::json!(["solid", "none", "true"])
+    );
+    browser.click("less motion", "#layers .cs [data-switch=still]");
+    assert_eq!(
+        browser.eval("document.querySelector('#os').dataset.motion"),
+        "none"
+    );
+    browser.open(&format!("{base}/shell?again"));
+    home(browser);
+    browser.wait_for(
+        "both, on this device",
+        "document.querySelector('#os').dataset.glass === 'solid' && document.querySelector('#os').dataset.motion === 'none'",
+    );
+    browser.eval("['solid', 'still'].forEach(k => localStorage.removeItem('paapeos.shell.' + k))");
+
+    // A place taken off the dock does not come back, and may be put there.
+    let docked = "!!document.querySelector('#dock .di.mv[data-key=\"s:files\"]')";
+    for (from, word, then) in [
+        ("#dock .di[data-key='s:files']", "unpin", false),
+        ("#wins .on", "", false),
+    ] {
+        if word.is_empty() {
+            browser.open(&format!("{base}/shell?dock"));
+            home(browser);
+        } else {
+            browser.eval(&format!("document.querySelector(\"{from}\").dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true }}))"));
+            browser.eval(&format!("[...document.querySelectorAll('#layers .cm [role=menuitem]')].find(b => b.textContent === paapeosShell.T.{word}).click()"));
+        }
+        browser.wait_for("the dock", &format!("{docked} === {then}"));
+    }
+    assert_eq!(
+        browser.eval(
+            "paapeosShell.savePrefs(prefs => { prefs.arrangement = {}; prefs.theme = 'default'; })"
+        ),
+        true
+    );
+    browser.nothing_went_wrong("the control centre and the dock");
+}
+
+/// The home and the shell nobody arranged: on a computer, and what a phone
+/// shows in place of the dock's places.
+#[test]
+fn a_computer_has_a_dock_windows_side_by_side_and_a_control_centre() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, base, &lab.token);
+    browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    walk_desk(browser, base);
+
+    browser.emulate(393, 851, true, true);
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    // The places of every day are on the home, whole over the dock, and the
+    // dock does not say them again: the search takes their room.
+    assert_eq!(
+        browser.eval(
+            "(grid => [grid.length <= 8 && grid.length > 3, grid.every(g => g.getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top), \
+              [...document.querySelectorAll('#dock .day')].some(d => d.getClientRects().length), document.querySelector('#dock [data-sys=search]').offsetWidth > 200])([...document.querySelectorAll('#everyday .gi')])"
+        ),
+        serde_json::json!([true, true, false, true])
+    );
+    assert_eq!(sticking_out(browser), "");
+    browser.shot("desk-phone-home");
+    browser.click("the control centre", "#b-control");
+    browser.wait_for(
+        "its themes",
+        "document.querySelector('#layers .cs.from-top [data-light]')",
+    );
+    browser.wait_for("the sheet at rest", AT_REST);
+    assert_eq!(sticking_out(browser), "");
+    browser.shot("desk-phone-control");
+    browser.eval("history.back()");
+    browser.wait_for("the home", "!document.querySelector('#layers>*')");
+    browser.nothing_went_wrong("the home of a phone");
+}
+
+/// What a wide window holds stands whole in it: the map of the network laid
+/// out for its room, the tabs of the network on the line of the title also
+/// over a page that scrolls, and a page with its first number large beside
+/// its lists. A loose window is never left under the dock.
+fn walk_wide_window(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "network:map");
+    browser.wait_for(
+        "the map, laid out for the room of its box",
+        "(fig => fig && fig.room && fig.querySelector('svg')?.getAttribute('viewBox') === `0 0 ${fig.room[0]} ${fig.room[1]}`)(document.querySelector('#wins .on .fig.k-map'))",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    // Every thing of it is in sight at its real size, and nothing scrolls.
+    assert_eq!(
+        browser.eval(
+            "(fig => { const box = fig.getBoundingClientRect(), svg = fig.querySelector('svg'), things = [...fig.querySelectorAll('.alvos rect[role=button]')]; \
+             return [fig.scrollHeight <= fig.clientHeight, things.length > 3, \
+               things.every(r => (b => b.top >= box.top - 1 && b.bottom <= box.bottom + 1 && b.left >= box.left - 1 && b.right <= box.right + 1)(r.getBoundingClientRect())), \
+               Math.abs(svg.getBoundingClientRect().width - fig.room[0]) < 2, \
+               [...svg.querySelectorAll('text')].every(t => Number(t.getAttribute('font-size')) >= 12)]; })(document.querySelector('#wins .on .fig.k-map'))"
+        ),
+        serde_json::json!([true, true, true, true, true]),
+        "the map in its window"
+    );
+    // The controls of the window stay at its right, clear of the tabs.
+    let apart = "(win => win.querySelector('.pbar').getBoundingClientRect().right <= win.querySelector('.ctl2').getBoundingClientRect().left && win.querySelector('.ctl2').getBoundingClientRect().right <= win.getBoundingClientRect().right)(document.querySelector('#wins .on'))";
+    assert_eq!(browser.eval(apart), true, "the tabs and the controls");
+    browser.shot("wide-1-map");
+
+    // A tab that is a page: its tabs stand on the line of the title, over
+    // nothing of the page, and there is one bar of them.
+    browser.click("the addresses", "#wins .on .cab .pbar button:nth-child(3)");
+    browser.wait_for(
+        "the page of the addresses",
+        "document.querySelector('#wins .on .tb>.pbar [aria-current]') && document.querySelector('#wins .on .place .pflow>*')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(
+        browser.eval(
+            "(win => { const at = q => win.querySelector(q).getBoundingClientRect(), bar = at('.tb>.pbar'), line = at('.tb'); \
+             return [bar.top >= line.top && bar.bottom <= line.bottom, bar.bottom <= at('.wb').top + 1, win.querySelectorAll('.pbar').length, \
+               win.querySelector('.pbar [aria-current]') === win.querySelectorAll('.pbar button')[2]]; })(document.querySelector('#wins .on'))"
+        ),
+        serde_json::json!([true, true, 1, true]),
+        "the tabs over a page"
+    );
+    assert_eq!(browser.eval(apart), true, "the tabs and the controls");
+    // What the page says stands at the left, its first number large, and
+    // its lists beside it.
+    let page = "#wins .on .place>.pflow";
+    assert_eq!(
+        browser.eval(&format!(
+            "(page => {{ const hero = page.querySelector(':scope>.hero'), edge = hero.getBoundingClientRect().right, rest = [...page.children].filter(e => e !== hero); \
+             return [getComputedStyle(page).display, parseFloat(getComputedStyle(hero.querySelector('.hv .bv')).fontSize) >= 52, \
+               getComputedStyle(hero.querySelector('.facts>div')).display, rest.length > 0 && rest.every(e => e.getBoundingClientRect().left >= edge)]; }})(document.querySelector('{page}'))"
+        )),
+        serde_json::json!(["grid", true, "none", true]),
+        "a page in a wide window"
+    );
+    browser.shot("wide-2-page");
+    // In half the width the page is one column again, and says its first
+    // number once.
+    browser.key("ArrowLeft", 37, 3);
+    browser.wait_for(
+        "the page in one column",
+        &format!("getComputedStyle(document.querySelector('{page}')).display !== 'grid' && getComputedStyle(document.querySelector('{page} .hv')).display === 'none'"),
+    );
+    assert_eq!(
+        browser.eval(&format!(
+            "getComputedStyle(document.querySelector('{page} .facts>div')).display"
+        )),
+        "flex"
+    );
+    // Back on the map the bar of the title is the figure's own again.
+    browser.key("ArrowUp", 38, 3);
+    browser.click("the map", "#wins .on .tb>.pbar button:nth-child(1)");
+    browser.wait_for(
+        "the map again",
+        "document.querySelector('#wins .on .cab .pbar [aria-current]') && !document.querySelector('#wins .on .tb>.pbar') && document.querySelector('#wins .on .fig.k-map svg')",
+    );
+
+    // A loose window moved down by the keys stops with its bar over the dock.
+    browser.key("ArrowDown", 40, 3);
+    browser.wait_for(
+        "a loose window",
+        "document.querySelector('#wins .on').dataset.place === 'free'",
+    );
+    browser.eval("document.querySelector('#wins .on').focus()");
+    for _ in 0..40 {
+        browser.key("ArrowDown", 40, 1);
+    }
+    browser.wait_for("the window at rest", AT_REST);
+    let (bar, dock) = (stands(browser, "#wins>.on .tb"), stands(browser, "#dock"));
+    assert!(bar[3] <= dock[1], "the bar {bar:?} over the dock {dock:?}");
+    assert!(bar[1] > 400.0, "it went down: {bar:?}");
+    browser.key("Escape", 27, 0);
+    browser.nothing_went_wrong("a wide window");
+}
+
+#[test]
+fn a_wide_window_holds_the_map_whole_and_a_page_beside_its_first_number() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, base, &lab.token);
+    browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    walk_wide_window(browser, base);
+    browser.emulate(1920, 1080, false, true);
+    walk_wide_window(browser, base);
+
+    // On a phone a window has the icon of its app beside its title, in a
+    // page and over a figure.
+    browser.emulate(393, 851, true, true);
+    for (open, line) in [("section:money", ".tb"), ("network:map", ".cab")] {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, open);
+        browser.wait_for(
+            "its screen",
+            &format!("document.querySelector('#wins .on {line} .ic') && document.querySelector('#wins .on .scr')"),
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        let title = if line == ".tb" { ".tt" } else { ".h" };
+        assert_eq!(
+            browser.eval(&format!(
+                "(line => {{ const icon = line.querySelector(':scope>.ic').getBoundingClientRect(), title = line.querySelector('{title}').getBoundingClientRect(); \
+                 return [icon.width >= 28, icon.right <= title.left, icon.top < title.bottom && icon.bottom > title.top]; }})(document.querySelector('#wins .on {line}'))"
+            )),
+            serde_json::json!([true, true, true]),
+            "{open}"
+        );
+        assert_eq!(sticking_out(browser), "");
+    }
+    browser.shot("wide-phone-title");
+    browser.nothing_went_wrong("a phone's window");
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the
@@ -5015,6 +5564,7 @@ fn each_application_says_how_its_sign_in_stands() {
                 home(&mut browser);
                 browser.click("All apps in the dock", "#dock [data-sys='launcher']");
                 browser.click("the tools", "#layers .lpw .tools");
+                browser.click("all of the tools", "#layers .lpw .folder .lnk");
                 browser.wait_for(
                     "all the applications",
                     "document.querySelector('#wins .si-beside')",
@@ -5677,22 +6227,44 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
     }
 }
 
-/// The home on a phone has the measures of the pages before it: 24 on each
-/// side, 56 for the search, 64 for a group and 72 for the dock; and the
-/// wordmark, where it stands, is below the whole head of the figure.
+/// The home on a phone: 16 on each side, 58 for the search under the thumb and
+/// for the way to every app; from it up the places of every day, the glasses
+/// and the wordmark, each whole and none over another; and the wordmark is
+/// below the whole head of the figure where the screen is tall. With groups of
+/// the person's own they stand in the place of the places, 64 high.
 fn stands_on_its_measures(home: &mut Browser) {
     let measured = "(() => { const r = q => document.querySelector(q).getBoundingClientRect(); \
-        const mark = r('#workspace .wordmark'), w = innerWidth; \
+        const w = innerWidth, pile = ['#workspace .wordmark', '#glasses', '#everyday', '.group-entry', '#dock'] \
+          .map(q => document.querySelector(q)).filter(e => e && e.offsetHeight).map(e => e.getBoundingClientRect()); \
         return JSON.stringify([ \
-          ...['.finder', '#pages', '#dock'].flatMap(q => [r(q).left, w - r(q).right]), \
-          r('.finder').height, r('.group-entry').height, r('#dock').height, \
-          mark.height === 0 || mark.top >= innerHeight * .847 * 290 / 941 - 1, \
-          getComputedStyle(document.querySelector('.finder')).fontFamily.startsWith('Archivo')]); })()";
-    for (width, height, group) in [(390, 844, 64), (360, 640, 64), (360, 740, 64)] {
+          ...['#workspace', '#dock'].flatMap(q => [r(q).left, w - r(q).right]), \
+          ...['launcher', 'search'].map(q => r(`#dock [data-sys=${q}]`).height), \
+          document.querySelector('#pages').offsetHeight ? r('.group-entry').height : r('#everyday').height > 100, \
+          pile[0].top >= 48 && pile.every((e, i) => !i || e.top >= pile[i - 1].bottom), \
+          getComputedStyle(document.querySelector('.wordmark')).fontFamily.startsWith('Archivo')]); })()";
+    for (width, height, by_hand) in [
+        (390, 844, false),
+        (360, 640, false),
+        (360, 740, false),
+        (390, 844, true),
+        (360, 640, true),
+    ] {
         home.emulate(width, height, true, false);
+        let base = home.eval("location.origin");
+        let base = base.as_str().expect("an origin").to_owned();
+        if by_hand {
+            arrange_by_hand(home, &base);
+        }
+        home.open(&format!("{base}/shell"));
+        crate::home(home);
         home.wait_for("the phone's home", "document.querySelector('#os.mobile')");
-        let wanted = format!("[24,24,24,24,24,24,56,{group},72,true,true]");
+        let part = if by_hand { "64" } else { "true" };
+        let wanted = format!("[16,16,16,16,58,58,{part},true,true]");
         assert_eq!(home.eval(measured), wanted.as_str(), "{width} by {height}");
+        if !by_hand {
+            home.shot(&format!("{width}x{height}-home"));
+            continue;
+        }
         // No name of a group is cut inside a word, a long one among them; and
         // the line above the dock, when it stands there, is read whole.
         assert_eq!(
@@ -5701,8 +6273,10 @@ fn stands_on_its_measures(home: &mut Browser) {
             "a group with a long word in its name"
         );
         assert_eq!(home.eval(CUT_SHORT), "", "{width} by {height}");
-        home.shot(&format!("{width}x{height}-home"));
+        home.shot(&format!("{width}x{height}-home-by-hand"));
     }
+    let restored = home.eval("paapeosShell.savePrefs(prefs => { prefs.arrangement = {}; })");
+    assert_eq!(restored, true);
 }
 
 /// The names of groups that take more lines than they have words, and the
@@ -5882,9 +6456,15 @@ fn leaves_the_password_for_later(other: &mut Browser) {
     other.eval("document.querySelector('.acts a.button').click()");
 }
 
+/// Opens the panel that adds a device, from the control centre.
+fn add_device(home: &mut Browser) {
+    home.click("the control centre", "#b-control");
+    home.click("Add device", "#layers .cs [data-act='add-device']");
+}
+
 fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
     keep_given(home, "/device/offer");
-    home.click("Add device", "#b-add");
+    add_device(home);
     home.wait_for("its panel", "document.querySelector('.dv-add .dv-qr')");
     let title = home.eval("document.querySelector('.dv h2').textContent");
     assert_eq!(title, "Adicionar dispositivo");
@@ -5925,7 +6505,7 @@ fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)
 fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
     let name = format!("Caio {}", size.0);
     keep_given(home, "/device/invitations");
-    home.click("Add device", "#b-add");
+    add_device(home);
     home.click("Invite user", ".dv-add .dv-last button");
     home.wait_for("the name", "document.querySelector('.dv-field input')");
     let title = home.eval("document.querySelector('.dv h2').textContent");

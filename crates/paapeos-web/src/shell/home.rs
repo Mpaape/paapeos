@@ -33,7 +33,7 @@ use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::launcher::{is_folder, of_section, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
 use sections::one_icon_each;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use names::slug;
 pub(crate) use network::NETWORK;
@@ -191,19 +191,82 @@ pub(crate) struct Home {
     pub groups: Vec<Group>,
     /// The groups on each page, as indices into `groups`.
     pub pages: Vec<Vec<usize>>,
-    /// The apps in the dock, as indices into `items`.
+    /// The groups the person made something of, as indices into `groups`:
+    /// the home shows these. The others are the shelves of the launcher over
+    /// again.
+    pub by_hand: BTreeSet<usize>,
+    /// The places of every day the dock shows by itself, as indices into
+    /// `items`: those the person neither put in it nor took off it.
+    pub everyday: Vec<usize>,
+    /// The apps the person put in the dock, as indices into `items`.
     pub dock: Vec<usize>,
     /// Apps taken off the home screen (still in "All apps").
     pub hidden: Vec<usize>,
     /// The small dials of the apps whose screen has a figure (ADR 88), by
     /// key, each without its document.
     pub dials: BTreeMap<String, String>,
+    /// The first number of the screen of each app that says one, by key.
+    pub numbers: BTreeMap<String, Number>,
 }
+
+/// What the screen of an app says first, for its glass on the home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Number {
+    /// The number, as its screen writes it.
+    pub value: String,
+    /// What it counts; empty when the headline says it.
+    pub label: String,
+    /// The sentence it is the answer of.
+    pub headline: String,
+}
+
+/// The most places of every day the dock shows by itself.
+const DOCK_OWN: usize = 10;
 
 /// The most things the ring tells apart; past them, a piece is a group.
 const RING_MAX: usize = 60;
 
+/// The places of every day, as indices into `items`: each app where its
+/// section is, and what is of none last.
+fn every_day(items: &[Item], groups: &[Group]) -> Vec<usize> {
+    let all = items.iter().enumerate();
+    let on = all.filter(|(_, item)| item.stand == Stand::On(Shelf::Everyday));
+    let mut places: Vec<usize> = on.map(|(i, _)| i).collect();
+    places.sort_by_key(|i| {
+        let of = |id: &String| groups.iter().position(|group| &group.id == id);
+        items[*i]
+            .section
+            .as_ref()
+            .and_then(of)
+            .unwrap_or(usize::MAX)
+    });
+    places
+}
+
 impl Home {
+    /// The places of every day, in the order of their shelf, as indices into
+    /// `items`.
+    pub(crate) fn every_day(&self) -> Vec<usize> {
+        every_day(&self.items, &self.groups)
+    }
+
+    /// The same, but for those taken off the home screen.
+    pub(crate) fn today(&self) -> impl Iterator<Item = &Item> {
+        let all = self.every_day().into_iter();
+        all.filter(|i| !self.hidden.contains(i))
+            .map(|i| &self.items[i])
+    }
+
+    /// The groups the home shows, page by page.
+    pub(crate) fn shown(&self) -> Vec<Vec<usize>> {
+        let of = |page: &Vec<usize>| -> Vec<usize> {
+            let own = page.iter().filter(|g| self.by_hand.contains(g));
+            own.copied().collect()
+        };
+        let pages = self.pages.iter().map(of);
+        pages.filter(|page| !page.is_empty()).collect()
+    }
+
     /// The state of everything the home watches, in the order the person
     /// gave it: page by page, group by group, app by app, and last what no
     /// group holds. The order changes only when they move something.
@@ -338,6 +401,33 @@ fn watch(items: &mut [Item], src: &Sources<'_>) {
             items[at].health = worst(both).or(Some(read));
         }
     }
+}
+
+/// Whether the pages of `arrangement` are in an order of the person's own.
+/// Any change of theirs keeps the pages as they were drawn, so the order the
+/// server gives, in this version or before the places of every day came first,
+/// is nobody's.
+fn has_own_order(sections: &SectionCatalog, arrangement: &Arrangement) -> bool {
+    let named: Vec<&str> = arrangement
+        .pages
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .filter(|id| !id.starts_with("own:"))
+        .collect();
+    let given: Vec<&str> = sections.all().iter().map(|s| s.id.as_str()).collect();
+    let mut shelves = given.clone();
+    shelves.sort_by_key(|id| {
+        let shelf = sections.get(id).and_then(of_section);
+        shelf != Some(Shelf::Everyday)
+    });
+    let follows = |order: &[&str]| {
+        let at = named
+            .iter()
+            .map(|id| order.iter().position(|one| one == id));
+        at.flatten().is_sorted()
+    };
+    !follows(&given) && !follows(&shelves)
 }
 
 /// Builds the apps and groups, then arranges them as `arrangement` says.
@@ -831,6 +921,19 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             pages.push(ids);
         }
     }
+    let ordered = has_own_order(src.sections, arrangement);
+    let by_hand: BTreeSet<usize> = groups
+        .iter()
+        .enumerate()
+        .filter(|(g, group)| {
+            group.id.starts_with("own:")
+                || arrangement.names.contains_key(&group.id)
+                || arrangement.order.contains_key(&group.id)
+                || arrangement.places.values().any(|id| id == &group.id)
+                || ordered && seen[*g]
+        })
+        .map(|(g, _)| g)
+        .collect();
     // Groups no page names (a new section, say) go after, six to a page: first
     // what is used every day, then the system.
     let per_page = paapeos_core::shell::prefs::PER_PAGE_MAX;
@@ -851,13 +954,24 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         .iter()
         .filter_map(|key| items.iter().position(|i| &i.key == key))
         .collect();
+    let everyday: Vec<usize> = every_day(&items, &groups)
+        .into_iter()
+        .filter(|i| {
+            let off = arrangement.undocked.contains(&items[*i].key);
+            !off && !hidden.contains(i) && !dock.contains(i)
+        })
+        .take(DOCK_OWN)
+        .collect();
     Home {
         items,
         groups,
         pages,
+        by_hand,
+        everyday,
         dock,
         hidden,
         dials: BTreeMap::new(),
+        numbers: BTreeMap::new(),
     }
 }
 

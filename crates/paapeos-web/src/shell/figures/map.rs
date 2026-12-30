@@ -80,12 +80,31 @@ impl Tree {
 
 pub(super) fn paint(spots: &[Spot], frame: Frame, words: &Words) -> String {
     let (width, least) = frame.size();
-    let (width, least) = (f64::from(width), f64::from(least));
+    draw(
+        spots,
+        frame,
+        (f64::from(width), f64::from(least)),
+        false,
+        words,
+    )
+}
+
+/// The wide one for a box of `room`, in the units of the screen it is shown
+/// on: all of it in sight while a line can still be read, the machines in two
+/// columns before that, and only then taller than its box.
+pub(super) fn paint_in(spots: &[Spot], room: (u32, u32), words: &Words) -> String {
+    let room = (f64::from(room.0), f64::from(room.1));
+    draw(spots, Frame::Wide, room, true, words)
+}
+
+fn draw(spots: &[Spot], frame: Frame, room: (f64, f64), fit: bool, words: &Words) -> String {
+    let (width, least) = room;
     let tree = Tree::of(spots);
-    let (mut places, tall) = if frame == Frame::Wide {
-        across(spots, &tree, width)
+    let (mut places, tall, mut round) = if frame == Frame::Wide {
+        across(spots, &tree, width, fit.then_some(least - LEGEND - 4.0))
     } else {
-        down(spots, &tree, width)
+        let (places, tall) = down(spots, &tree, width);
+        (places, tall, vec![None; spots.len()])
     };
     // What takes less than the box stands in the middle of it.
     let height = (tall + LEGEND).max(least);
@@ -93,12 +112,15 @@ pub(super) fn paint(spots: &[Spot], frame: Frame, words: &Words) -> String {
     for place in &mut places {
         place.y += free;
     }
+    for (_, y) in round.iter_mut().flatten() {
+        *y += free;
+    }
     let (mut lines, mut cards, mut controls) = (String::new(), String::new(), String::new());
     for (i, spot) in spots.iter().enumerate() {
         let to = spot.to.as_ref();
         let to = to.and_then(|to| spots.iter().position(|one| one.id == *to));
         if let Some(to) = to {
-            lines += &joined(spot, places[to], places[i], frame);
+            lines += &joined(spot, places[to], places[i], frame, round[i]);
         }
         let small = frame == Frame::Wide && tree.joins(i, spots);
         let told = to.map(|to| spots[to].name.as_str());
@@ -115,18 +137,89 @@ pub(super) fn paint(spots: &[Spot], frame: Frame, words: &Words) -> String {
     sized((width, height), &(lines + &cards + &legend), &controls)
 }
 
+/// How the last column is laid out.
+#[derive(Clone, Copy)]
+struct Grid {
+    /// The height a line takes.
+    step: f64,
+    /// Two columns rather than one.
+    two: bool,
+}
+
+impl Grid {
+    /// The tallest line, and the shortest one that is still read.
+    const MOST: f64 = 80.0;
+    const LEAST: f64 = 44.0;
+
+    /// For `lines` things: as tall as can be when nobody tells the room; in
+    /// `room`, each its share of it, and two columns once that share is too
+    /// little.
+    fn of(lines: usize, room: Option<f64>) -> Grid {
+        let Some(room) = room else {
+            return Grid {
+                step: Self::MOST,
+                two: false,
+            };
+        };
+        let share = |lines: usize| room / as_f64(lines.max(1));
+        if share(lines) >= Self::LEAST {
+            return Grid {
+                step: share(lines).min(Self::MOST),
+                two: false,
+            };
+        }
+        // Over the first line of two columns a line goes round.
+        let rows = as_f64(lines.div_ceil(2));
+        Grid {
+            step: ((room - 8.0) / rows).clamp(Self::LEAST, Self::MOST),
+            two: true,
+        }
+    }
+
+    /// The space between two cards, one over the other.
+    fn gap(self) -> f64 {
+        if self.step < 64.0 {
+            8.0
+        } else {
+            12.0
+        }
+    }
+}
+
+/// The way of a line round the first column to a card of the second: where
+/// it turns before that column, and how high it passes between two lines.
+type Round = Option<(f64, f64)>;
+
 /// From left to right: what joins the others by how deep it stands, and the
-/// rest in one column, a line each.
-fn across(spots: &[Spot], tree: &Tree, width: f64) -> (Vec<Place>, f64) {
-    const STEP: f64 = 80.0;
-    const LEAF: f64 = 372.0;
+/// rest in the last column, a line each; in two columns when `room`, the
+/// height there is for them, is too little for one.
+fn across(
+    spots: &[Spot],
+    tree: &Tree,
+    width: f64,
+    room: Option<f64>,
+) -> (Vec<Place>, f64, Vec<Round>) {
     const GAP: f64 = 26.0;
     let joins: Vec<bool> = (0..spots.len()).map(|i| tree.joins(i, spots)).collect();
     let levels = (0..spots.len()).filter(|i| joins[*i]);
     let levels = levels.map(|i| tree.depth[i] + 1).max().unwrap_or(0);
-    let room = width - LEAF - 2.0 * GAP;
     let count = as_f64(levels.max(1));
-    let wide = ((room - GAP * (count - 1.0)) / count).clamp(72.0, 132.0);
+    let leaves = joins.iter().filter(|joins| !**joins).count();
+    let grid = Grid::of(leaves, room);
+    // Between the two columns, the room of what is written on a cable.
+    let told = (0..spots.len()).any(|i| !joins[i] && spots[i].label.is_some());
+    let between = if told { 66.0 } else { GAP };
+    let leaf = match (grid.two, room) {
+        (true, _) => {
+            let trunk = count * (72.0 + GAP);
+            ((width - GAP - between - trunk) / 2.0).clamp(200.0, 380.0)
+        }
+        (false, Some(_)) => (width * 0.44).clamp(340.0, 520.0),
+        (false, None) => 372.0,
+    };
+    let columns = if grid.two { 2.0 * leaf + between } else { leaf };
+    let spare = width - columns - 2.0 * GAP;
+    let wide = ((spare - GAP * (count - 1.0)) / count).clamp(72.0, 132.0);
     let step = wide + GAP;
     let mut places = vec![
         Place {
@@ -137,26 +230,43 @@ fn across(spots: &[Spot], tree: &Tree, width: f64) -> (Vec<Place>, f64) {
         };
         spots.len()
     ];
-    let mut line = 2.0;
+    let mut round = vec![None; spots.len()];
+    let column = width - columns - 2.0;
+    // Over the first line of two columns, the room of a line that goes round.
+    let mut line = if grid.two { 8.0 } else { 2.0 };
+    let mut second = false;
     for &i in &tree.order {
         if !joins[i] {
             places[i] = Place {
-                x: width - LEAF - 2.0,
+                x: if second { width - leaf - 2.0 } else { column },
                 y: line,
-                w: LEAF,
-                h: STEP - 12.0,
+                w: leaf,
+                h: grid.step - grid.gap(),
             };
-            line += STEP;
+            if second {
+                round[i] = Some((column - 12.0, line - grid.gap() / 2.0));
+            }
+            if second || !grid.two {
+                line += grid.step;
+            }
+            second = grid.two && !second;
         } else if tree.below[i].is_empty() {
             // It joins nothing yet: a line of its own.
+            if second {
+                line += grid.step;
+                second = false;
+            }
             places[i].y = line;
-            line += STEP + 8.0;
+            line += Grid::MOST + 8.0;
         }
         places[i].x = if joins[i] {
             as_f64(tree.depth[i]) * step + 2.0
         } else {
             places[i].x
         };
+    }
+    if second {
+        line += grid.step;
     }
     // From the last to the first: each in the middle of what hangs from it.
     for &i in tree.order.iter().rev() {
@@ -166,7 +276,7 @@ fn across(spots: &[Spot], tree: &Tree, width: f64) -> (Vec<Place>, f64) {
         let middle = f64::midpoint(places[*first].middle(), places[*last].middle());
         places[i].y = middle - places[i].h / 2.0;
     }
-    (places, line)
+    (places, line, round)
 }
 
 /// One under the other, each a little further in than what it hangs from.
@@ -198,11 +308,14 @@ fn as_f64(count: usize) -> f64 {
 
 /// The line from what a thing hangs from: whole for a cable, thin for the
 /// air, in pieces when nobody told how it is joined or it does not answer.
-fn joined(spot: &Spot, from: Place, to: Place, frame: Frame) -> String {
+fn joined(spot: &Spot, from: Place, to: Place, frame: Frame, via: Round) -> String {
     let path = if frame == Frame::Wide {
-        let (x0, y0, x1, y1) = (from.x + from.w, from.middle(), to.x, to.middle());
+        let (x0, y0) = (from.x + from.w, from.middle());
+        // To a card of the second column it passes between two lines of the
+        // first, and comes down before its own.
+        let (x1, y1) = via.unwrap_or((to.x, to.middle()));
         let half = f64::midpoint(x0, x1);
-        format!(
+        let reach = format!(
             "M{} {}C{h} {} {h} {} {} {}",
             f2(x0),
             f2(y0),
@@ -211,7 +324,16 @@ fn joined(spot: &Spot, from: Place, to: Place, frame: Frame) -> String {
             f2(x1),
             f2(y1),
             h = f2(half),
-        )
+        );
+        match via {
+            Some(_) => format!(
+                "{reach}H{}V{}H{}",
+                f2(to.x - 13.0),
+                f2(to.middle()),
+                f2(to.x)
+            ),
+            None => reach,
+        }
     } else {
         let x = from.x + 12.0;
         format!(
@@ -238,13 +360,15 @@ fn joined(spot: &Spot, from: Place, to: Place, frame: Frame) -> String {
         return drawn;
     };
     let how = Type {
-        size: 11.5,
+        size: 12.0,
         anchor: Anchor::End,
         name: true,
         outlined: true,
         ..Type::default()
     };
-    drawn + &text(to.x - 8.0, to.middle() - 7.0, &cut(label, 10), how)
+    // Beside the line that comes down to a card of the second column.
+    let before = if via.is_some() { 19.0 } else { 8.0 };
+    drawn + &text(to.x - before, to.middle() - 7.0, &cut(label, 10), how)
 }
 
 /// The ground of a card: hollow for what has no reading, darker for what
@@ -344,12 +468,12 @@ fn knot(spot: &Spot, place: Place) -> String {
     let middle = place.x + place.w / 2.0;
     let mut out = ground(place, spot.state) + &sign(spot.what, middle, place.y + 23.0);
     let has = spot.address.is_some();
-    let written = cut(&called(spot), fits(place.w - 10.0, 13.5));
+    let written = cut(&called(spot), fits(place.w - 6.0, 13.5));
     let low = if has { 48.0 } else { 54.0 };
     out += &text(middle, place.y + low, &written, name(13.5, Anchor::Middle));
     if let Some(address) = &spot.address {
-        let address = cut(address, fits(place.w - 8.0, 10.5));
-        out += &text(middle, place.y + 63.0, &address, note(10.5, Anchor::Middle));
+        let address = cut(address, fits(place.w - 8.0, 12.0));
+        out += &text(middle, place.y + 64.0, &address, note(12.0, Anchor::Middle));
     }
     if let Some(state) = State::of(spot.state) {
         out += &mark(place.x + place.w - 6.0, place.y + 6.0, state, 7.0);
@@ -358,33 +482,42 @@ fn knot(spot: &Spot, place: Place) -> String {
 }
 
 /// A machine with what runs on it, and the controls of those that open
-/// something.
+/// something. On a short card all of it stands on one line.
 fn leaf(spot: &Spot, place: Place, words: &Words) -> (String, String) {
-    let Place { x, y, w, .. } = place;
-    let mut out = ground(place, spot.state) + &sign(spot.what, x + 28.0, place.middle());
+    let Place { x, y, w, h } = place;
+    let short = h < 60.0;
+    let sign_at = if short { 24.0 } else { 28.0 };
+    let from = x + sign_at + 26.0;
+    let mut out = ground(place, spot.state) + &sign(spot.what, x + sign_at, place.middle());
     let address = spot.address.as_deref().unwrap_or_default();
     let taken = length(address, 12.0);
     let written = cut(&called(spot), fits(w - 100.0 - taken, 15.0));
-    let level = if spot.runs.is_empty() {
+    let level = if short || spot.runs.is_empty() {
         place.middle() + 5.0
     } else {
         y + 25.0
     };
-    out += &text(x + 54.0, level, &written, name(15.0, Anchor::Start));
+    out += &text(from, level, &written, name(15.0, Anchor::Start));
+    let mut end = from + length(&written, 15.5);
     if let Some(state) = State::of(spot.state) {
-        let end = x + 54.0 + length(&written, 15.5) + 13.0;
-        out += &mark(end, level - 5.0, state, 7.5);
+        out += &mark(end + 13.0, level - 5.0, state, 7.5);
+        end += 26.0;
     }
     if !address.is_empty() {
         out += &text(x + w - 14.0, level, address, note(12.0, Anchor::End));
     }
-    let (chips, controls) = chips(spot, (x + 54.0, y + 36.0, x + w - 12.0), words);
+    let row = if short {
+        (end + 12.0, place.middle() - 10.5, x + w - 24.0 - taken)
+    } else {
+        (from, y + 36.0, x + w - 12.0)
+    };
+    let (chips, controls) = chips(spot, row, words);
     (out + &chips, controls)
 }
 
 /// What runs on a machine, each a word with its state, as many as fit.
 fn chips(spot: &Spot, (from, y, to): (f64, f64, f64), words: &Words) -> (String, String) {
-    const SIZE: f64 = 11.5;
+    const SIZE: f64 = 12.0;
     let (mut out, mut controls, mut x) = (String::new(), String::new(), from);
     for (at, run) in spot.runs.iter().enumerate() {
         let left = spot.runs.len() - at;
@@ -392,8 +525,11 @@ fn chips(spot: &Spot, (from, y, to): (f64, f64, f64), words: &Words) -> (String,
         let wide = length(&written, SIZE) + 26.0;
         let more = if left > 1 { 34.0 } else { 0.0 };
         if x + wide + more > to {
-            let rest = format!("+{left}");
-            out += &text(x + 4.0, y + 14.5, &rest, note(SIZE, Anchor::Start));
+            // How many more there are, where that at least is read.
+            if x + 34.0 <= to {
+                let rest = format!("+{left}");
+                out += &text(x + 4.0, y + 14.5, &rest, note(SIZE, Anchor::Start));
+            }
             break;
         }
         out += &format!(

@@ -4,27 +4,34 @@
 //! Without script, every app is still a link (to its page in the current
 //! interface, or to its own address).
 
+use super::bar::{bar, sheets, theme_name};
 use super::dials::{icon, sheet};
+use super::dock;
 use super::figures::{ring, sign};
+use super::glasses::{self, Playing};
 use super::home::{Home, Item, Open, Stand, TOOLS};
-use super::icons::{self, line, tile};
+use super::icons::{self, line, tile, tile_of};
 use super::launcher;
 use super::state::{sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
-use paapeos_core::api::Attention;
+use paapeos_core::api::{Attention, Overview};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::shell::prefs::SERVER_THEME;
-use paapeos_core::shell::theme::{self, Motion, Role, Theme, WallpaperName};
+use paapeos_core::shell::theme::{self, Base, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
 use std::collections::BTreeMap;
 
 /// The most apps a group shows before "See all".
 const GROUP_SHOWN: usize = 8;
+
+/// The most places of every day on the home of a phone: two rows. The
+/// launcher has them all.
+const TODAY: usize = 8;
 
 /// What the page needs besides the home screen.
 pub(crate) struct PageInput<'a> {
@@ -36,6 +43,10 @@ pub(crate) struct PageInput<'a> {
     pub health: Option<Health>,
     /// What needs a person, worst first.
     pub attention: &'a [Attention],
+    /// The overview, for who reads the lab.
+    pub overview: Option<&'a Overview>,
+    /// What plays now, for who is shown the media.
+    pub playing: Option<&'a Playing>,
     /// The theme drawn by day (for the motion and the base).
     pub theme: &'a Theme,
     /// Whether its wallpaper has the moon the ring goes round.
@@ -108,6 +119,12 @@ pub(crate) struct Devices {
 pub(super) struct Tx<'a> {
     i18n: &'a I18n,
     lang: Lang,
+}
+
+impl<'a> Tx<'a> {
+    pub(super) fn new(i18n: &'a I18n, lang: Lang) -> Tx<'a> {
+        Tx { i18n, lang }
+    }
 }
 
 impl Tx<'_> {
@@ -207,8 +224,17 @@ fn sign_in_mark(tx: &Tx<'_>, item: &Item) -> Html {
     }
 }
 
-/// One app as a link: a square tile and its name.
+/// One app as a link: its small dial or its icon, and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
+    link(tx, home, item, class, &icon(home, item))
+}
+
+/// One place of the launcher as a link: always its icon, and its name.
+pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
+    link(tx, home, item, class, &tile_of(&item.icon, &item.name))
+}
+
+fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
     let signed = item
@@ -235,7 +261,7 @@ pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
         a class=(class) href=(link) data-key=(item.key) data-open=(opens(&item.open))
             data-name=(item.name) data-words=(item.words.join(" ")) data-in=[within(home, item)] aria-label=(label)
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
-            (icon(home, item)) (badge(mark)) i class="rm" aria-hidden="true" {}
+            (icon) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
             (sign_in_mark(tx, item))
         }
@@ -262,7 +288,7 @@ fn pile(home: &Home, group: &super::home::Group) -> Html {
     html! {
         span class="pile" {
             @if let Some(item) = face { (icon(home, item)) }
-            @else { (tile(&icons::Icon::Glyph(group.icon.clone()))) }
+            @else { (tile_of(&icons::Icon::Glyph(group.icon.clone()), &group.name)) }
         }
     }
 }
@@ -325,10 +351,7 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
 /// The page.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn render(input: &PageInput<'_>) -> Html {
-    let tx = Tx {
-        i18n: input.i18n,
-        lang: input.lang,
-    };
+    let tx = Tx::new(input.i18n, input.lang);
     let home = input.home;
     let health = health_word(input.health);
     let health_label = format!(
@@ -347,6 +370,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("search", "shell.search"),
         ("nothing_for", "shell.nothing_for"),
         ("all_apps", "shell.all_apps"),
+        ("best", "shell.best"),
+        ("results_one", "shell.results.one"),
+        ("results_other", "shell.results.other"),
+        ("kind_place", "shell.kind.place"),
         ("kind_app", "shell.kind.app"),
         ("kind_group", "shell.kind.group"),
         ("kind_action", "shell.kind.action"),
@@ -412,6 +439,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("done", "shell.done"),
         ("no_session", "shell.no_session"),
         ("services", "shell.tools"),
+        ("control", "shell.control"),
+        ("half", "shell.window.half"),
+        ("full", "shell.window.full"),
         ("unreadable", "shell.unreadable"),
         ("restored", "shell.restored"),
         ("edit_themes", "shell.edit_themes"),
@@ -648,19 +678,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('&', "\\u0026");
-    let others: Vec<&Item> = home
-        .items
-        .iter()
-        .filter(|item| {
-            item.is_place() && item.section.is_none() && !item.key.starts_with("sys:")
-                || item
-                    .section
-                    .as_ref()
-                    .is_some_and(|s| !home.groups.iter().any(|g| &g.id == s))
-        })
-        .collect();
     // No group to show on any page of the home.
     let bare = home.pages.iter().all(Vec::is_empty);
+    let pages = home.shown();
+    let today: Vec<&Item> = home.today().take(TODAY).collect();
+    let glasses = glasses::all(&tx, home, input.overview, input.playing);
     let hint = tx.t("shell.first_hint");
     let watched = home.watched();
     html! {
@@ -679,52 +701,47 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                 link rel="manifest" href="/manifest.webmanifest";
                 meta name="apple-mobile-web-app-capable" content="yes";
                 meta name="mobile-web-app-capable" content="yes";
+                link rel="stylesheet" href=(super::GLASSKIT);
                 link rel="stylesheet" href="/shell/assets/shell.css";
+                link rel="stylesheet" href="/shell/assets/glass.css";
+                link rel="stylesheet" href="/shell/assets/launcher.css";
                 link rel="stylesheet" href="/shell/theme.css" id="theme-css";
                 script src="/shell/assets/shell.js" defer {}
+                script src="/shell/assets/launcher.js" defer {}
+                script src="/shell/assets/lens.js" defer {}
+                script src="/shell/assets/desk.js" defer {}
             }
             body {
-                div id="os" class="desktop" data-motion=(motion) data-health=(health) data-moon[input.moon] {
+                div id="os" class="desktop" data-motion=(motion) data-health=(health) data-moon[input.moon] data-home=(if pages.is_empty() { "glasses" } else { "groups" }) {
                     div id="wall" aria-hidden="true" {}
-                    header id="bar" aria-label=(tx.t("shell.bar")) {
-                        button class="bb" id="b-brand" aria-label=(tx.t("shell.menu")) aria-haspopup="menu" aria-expanded="false" { (line("mark")) }
-                        span id="appname" {}
-                        span class="sp" {}
-                        button id="b-new" class="bt" hidden { (line("plus")) span { (tx.t("shell.new_group")) } }
-                        button id="b-done" class="bt" hidden { i { (line("check")) } span { (tx.t("shell.done")) } }
-                        button class="bb" id="b-search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K /" { (line("search")) }
-                        button class="bb" id="b-health" aria-label=(health_label) aria-haspopup="dialog" { (icons::health(health)) }
-                        @if input.devices.is_some() {
-                            button class="bb" id="b-add" aria-label=(tx.t("shell.add_device")) aria-haspopup="dialog" { (line("add-person")) }
-                        }
-                        @if input.centre {
-                            button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }
-                        }
-                        time id="clock" {}
-                    }
+                    (bar(&tx, input, health, &health_label, input.playing))
                     div id="offline" role="status" hidden {}
                     (Html::from_already_escaped(ring(&watched, &state_of(input.i18n, input.lang, &watched))))
                     main id="workspace" aria-label=(tx.t("shell.home")) {
                         h1 class="wordmark" { "paape" span { "OS" } }
-                        button class="finder" data-sys="search" aria-haspopup="dialog" {
-                            (line("search")) (tx.t("shell.search_placeholder"))
+                        button class="finder v" data-sys="search" data-ask=(tx.t("shell.search_placeholder")) aria-haspopup="dialog" {
+                            i class="gl" {} (line("search")) span { (tx.t("shell.search_placeholder")) }
                             kbd { "Ctrl K" }
                         }
-                        div class="page-heading" {
-                            h2 { (tx.t(if bare { "shell.your_apps" } else { "shell.kind.group" })) }
-                            nav id="dots" aria-label=(tx.t("shell.pages")) {}
-                        }
-                        // Somebody shown no group, as whoever just came in
-                        // may be, sees what is theirs, or who can give it.
-                        @if bare {
-                            @if others.is_empty() {
-                                p class="own-none" { (tx.t("shell.nothing_yet")) }
-                            } @else {
-                                div class="grid own-apps" { @for item in &others { (app(&tx, home, item, "gi")) } }
+                        (glasses::draw(&glasses))
+                        // On a phone the places of every day are here; on a
+                        // computer they are in the dock.
+                        @if !today.is_empty() {
+                            div id="everyday" class="grid v" {
+                                i class="gl" {}
+                                @for item in &today { (place(&tx, home, item, "gi mv")) }
                             }
                         }
+                        // Somebody shown nothing at all learns who can give it.
+                        @if bare && today.is_empty() { p class="own-none" { (tx.t("shell.nothing_yet")) } }
+                        // The groups the person made something of. The others
+                        // are the shelves of the launcher, and stand only there.
+                        div class="page-heading" hidden[pages.is_empty()] {
+                            h2 { (tx.t("shell.kind.group")) }
+                            nav id="dots" aria-label=(tx.t("shell.pages")) {}
+                        }
                         div id="pages" {
-                            @for (p, page) in home.pages.iter().enumerate() {
+                            @for (p, page) in pages.iter().enumerate() {
                                 section class="pg" aria-label=(tx.t("shell.page").replace("{n}", &(p + 1).to_string())) {
                                     @for g in page {
                                         (group_entry(&tx, home, &home.groups[*g]))
@@ -736,21 +753,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                     }
                     div id="notice" role="status" hidden {}
                     div id="wins" {}
-                    nav id="dock" aria-label=(tx.t("shell.dock")) {
-                        button class="di sys" data-sys="search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" {
-                            (tile(&icons::Icon::Glyph("search".into()))) span class="tip" aria-hidden="true" { (tx.t("shell.search")) }
-                        }
-                        button class="di sys" data-sys="launcher" aria-label=(tx.t("shell.all_apps")) aria-haspopup="dialog" {
-                            (tile(&icons::Icon::Glyph("launcher".into()))) span class="tip" aria-hidden="true" { (tx.t("shell.all_apps")) }
-                        }
-                        @for i in &home.dock {
-                            @let item = &home.items[*i];
-                            (app(&tx, home, item, "di mv"))
-                        }
-                        // The groups are on the home screen, at every size;
-                        // the dock holds All apps, the apps you pinned and
-                        // the windows that are open.
-                    }
+                    (dock::draw(&tx, home))
                     div id="layers" {}
                     div id="toast" role="status" aria-live="polite" {}
                     div id="say" class="vh" role="status" aria-live="assertive" {}
@@ -768,14 +771,14 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             }
                         }
                     }
-                    (launcher::draw(&tx, home, input.csrf))
+                    (sheets(&tx, input))
+                    (launcher::draw(&tx, input))
                     (services_explorer(&tx, input))
                     (settings(&tx, input))
                     template id="health" { (sentences(input)) }
                     (sheet(home))
                     template id="menu" {
                         div role="menu" {
-                            button role="menuitem" data-act="theme-toggle" { span { (tx.t("shell.theme_dark")) } (line("moon")) }
                             button role="menuitem" data-act="edit" { span { (tx.t("shell.edit_home")) } (line("pen")) }
                             button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
                             button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
@@ -941,7 +944,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         h3 class="sdh" { (tx.t("shell.by_function")) }
                         @for (id, name, icon) in &functions {
                             button class="sb" data-filter=(format!("f:{id}")) aria-current="false" {
-                                (tile(&icons::Icon::Glyph((*icon).to_string()))) span { (name) }
+                                (tile_of(&icons::Icon::Glyph((*icon).to_string()), name)) span { (name) }
                             }
                         }
                     }
@@ -972,7 +975,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let mark = super::home::worst(std::iter::once(status.health));
                             button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
                                 aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
-                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities))) (badge(mark))
+                                (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), &item.name)) (badge(mark))
                                 span class="svt" { b { (item.name) } small { (state(status.health)) } (sign_in_mark(tx, item)) }
                             }
                         }
@@ -983,7 +986,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item))
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
-                                (tile(&item.icon)) (badge(mark))
+                                (tile_of(&item.icon, &item.name)) (badge(mark))
                                 span class="svt" { b { (item.name) } small { (state(health)) } (sign_in_mark(tx, item)) }
                             }
                         }
@@ -998,7 +1001,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             @let item = input.home.items.iter().find(|item| super::home::is_service(item, &info.id));
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
-                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities)))
+                    (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), item.map_or(&info.name, |item| &item.name)))
                     div {
                         h3 class="h1" { (item.map_or(&info.name, |item| &item.name)) }
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
@@ -1075,6 +1078,14 @@ fn mini(id: &str) -> Html {
     }
 }
 
+/// The address of a wallpaper on a theme of `base`.
+fn wall(name: WallpaperName, base: Base) -> String {
+    match name.picture(base) {
+        Some(file) => format!("/shell/wallpapers/{file}"),
+        None => format!("/shell/wallpapers/{}-{}.svg", name.slug(), base.slug()),
+    }
+}
+
 fn theme_button(id: &str, name: &str, extra: Option<&str>) -> Html {
     html! {
         button class="tm" data-theme=(id) aria-pressed="false" {
@@ -1090,7 +1101,8 @@ fn theme_button(id: &str, name: &str, extra: Option<&str>) -> Html {
 fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let built_in: Vec<(String, String)> = theme::BUILT_IN_IDS
         .iter()
-        .filter_map(|id| theme::builtin(id).map(|t| ((*id).to_string(), t.name)))
+        .filter_map(|id| theme::builtin(id).map(|t| (id, t.name)))
+        .map(|(id, own)| ((*id).to_string(), theme_name(tx, id, &own)))
         .collect();
     let all: Vec<(String, String)> = built_in
         .iter()
@@ -1175,7 +1187,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             div class="wls" role="group" aria-label=(tx.t("shell.wallpaper")) {
                                 @for wp in WallpaperName::ALL {
                                     button class="wl" data-wall=(wp.slug()) aria-pressed="false" aria-label=(tx.t(&format!("shell.wp.{}", wp.slug()))) {
-                                        img src={ "/shell/wallpapers/" (wp.slug()) "-light.svg" } data-wp=(wp.slug()) alt="" loading="lazy";
+                                        img src=(wall(wp, Base::Light)) data-light=(wall(wp, Base::Light)) data-dark=(wall(wp, Base::Dark)) alt="" loading="lazy";
                                     }
                                 }
                             }

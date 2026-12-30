@@ -13,15 +13,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `place` on a [service](docs/reference/configuration.md#services) and on a [link](docs/reference/configuration.md#apps) moves it in the launcher: `everyday`, `system`, `tools` or `hidden`. It is also in Settings > Services, in `paapeos settings service --place` and in `settings_service_set`.
 - The place `network` of the [screens of the API](docs/reference/blocks.md#target), the figure `map`, and `network` in `GET /shell/figure`.
 
+- **Four themes of one glass** ([the themes](docs/explanation/visual-shell.md#themes), [reference](docs/reference/theme-format.md#built-in-themes)): Cyberpunk, still the default, Clear for the day, Deep blue and Graphite, on the same picture, each in its own light.
+- **The control centre** ([what it has](docs/explanation/visual-shell.md#the-home-screen)): in the bar, on a computer and on a phone. The four themes, less motion and no blur for this device, the full screen, what plays, adding a device and inviting a user.
+- **The glasses of the home**: what plays now, how many machines answer and what is worst among them, and the first number of the apps you use every day. One with nothing to say is not there.
+- **Windows side by side** ([how to place one](docs/explanation/visual-shell.md#windows-and-services)): take a window by its bar to an edge, use its controls, Ctrl Alt and an arrow, or **Window** in the bar. A loose window cannot be left under the dock or out of the screen.
+- **The map of the network fits its window** ([how](docs/explanation/visual-shell.md#the-network)): on a computer the whole way from the internet to the machines is in sight at once, in one column of machines and then in two; it scrolls only beyond that, and no text of it is under 12 pixels. A machine that only its address names stands after those with a name. `GET /shell/figure` takes the box of a wide figure, `&w=&h=`.
+- **A page in a wide window uses its width**: its first number stands large at the left, with its sentence, and its lists beside it, in place of a few lines at the top of an empty window.
+- A program or a link without a logo and without a figure of what it does has **its letter on a plate of its own colour**, and no longer the same grey square as the others.
+- `GET /shell/figure?home=glasses`, `undocked` in the [preferences](docs/reference/theme-format.md#a-persons-preferences) of a person, and the wallpapers `city-day`, `city-blue` and `city-graphite`.
+
 ### Changed
 
+- **The shell is made of glass** ([the material](docs/explanation/visual-shell.md#the-glass)): the bar, the dock, the windows, the sheets and the home blur the picture behind them and stay readable over any of it. In Chrome and Edge on a computer their edges bend it as a lens. Weak devices, and whoever asks, have a plain tint; less motion is respected.
+- **A window opens over the whole width**, between the bar and the dock, and no longer as a small box over the home. A screen with a figure is in a window as any other, beside the dock.
+- **The dock has the places of every day**, then what you put there, up to 16, and what is open. **The home shows only the groups you made something of**: the others repeated All apps. What you arranged by hand stays.
+- On a phone the places of every day are on the home and the search is at the foot, under the thumb. The window of an app has its icon beside its title.
+- The small dial of an app and the lit part of a figure wear the light of the theme in every browser: in Deep blue and Graphite a current Chrome, and Firefox, drew them in the pink of the night. The letter of a plate, what plays in the bar and the note of a glass by day on a phone are read with the contrast of AA.
+- The menus of the bar and of an icon are of the same glass as the sheets. The ring round the moon fades under the bar, where a mark of it was cut by the edge of the screen or stood on a word.
+- **Add device** and **Invite user** moved from the bar to the control centre. "Dark theme" and "Light theme" in the search choose Cyberpunk and Clear.
+- The picture of the city in the shell weighs 0.2 MB, and no longer 2.3.
+- The same **transparency** of a theme is a thinner tint than before.
+- **All apps covers the whole screen** ([the launcher](docs/explanation/visual-shell.md#the-home-screen)), over the wallpaper blurred, and no longer a box: what is used every day, the system, and the folder of the tools, which opens in its own place with the programs by what they are for. Its search shows the best result first; the arrows, Enter and Esc do all of it, and on a phone the search is under the thumb. Its controls are those of GlassKit (MIT).
+- **The icons are one family**: a rounded plate of glass in the colours of the thing, with a figure of its own, the same in every theme. Six more programs have their logo: cert-manager, Debian, Docker, FlareSolverr, GitHub and Kubernetes.
 - **All apps and the home show the places of the system** ([ADR 92](docs/adr/0092-one-place-each.md), [where a thing stands](docs/explanation/visual-shell.md#where-a-thing-stands)): what is used every day, then the system. The programs of the registry and the links are in one folder, **Tools**, a shared folder is inside the files, and films, series and requests are inside the media. A section and its application are one icon, and a link that is a service is told once. The search finds everything. What you arranged by hand stays.
-- **All apps takes the whole screen** on a computer.
 - **The network is one place with five tabs**: the map, the machines, the addresses, the connection and the alerts, in place of Infrastructure, Lab topology, Network, Networking and Monitoring. The old addresses lead to their tabs.
 - **Files have a section of their own as soon as a source of files is configured** ([how to](docs/how-to/set-up-files.md#show-it)), for members too. One you declared stays as it is.
 - What two monitoring programs report of the same machine, disk, pool, interface or alert is told once, in the network, in the storage and on the home.
 - The number of the machines screen says that it counts the measured ones.
 - The module Machine pool is called **Tasks**, and Machine learning **Models**. Their addresses are the same.
+- **Breaking (Rust API):** `Arrangement` has the field `undocked`, and `BUILT_IN_IDS` and `WallpaperName::ALL` are longer.
 - **Breaking (Rust API):** `App`, `ServiceInfo`, `AppEntry` and `ServiceEntry` have the field `place`, `Target` the variant `Network`, and `Figure` the variant `Map`: write `place: None`.
 
 ## [0.19.0] - 2026-12-30
