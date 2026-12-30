@@ -39,7 +39,10 @@ use std::path::{Component, Path, PathBuf};
 mod named;
 mod settle;
 
-pub use named::{give_named, leave_rights, named_in_file, unlink, NamedInFile};
+pub use named::{
+    file_service, give_named, leave_rights, named_in_file, opens_an_application, unlink,
+    NamedInFile,
+};
 pub use settle::{fitting, settle, LeftOut, Settled};
 
 /// One part of the settings screens.
@@ -497,6 +500,20 @@ impl Overlay {
         }
     }
 
+    /// Takes the person `name` out of every service set here, the disabled
+    /// ones and those that do not fit the file included. One that named
+    /// nobody else is nobody's, so it is disabled.
+    pub fn forget_links(&mut self, name: &str) {
+        for change in self.services.values_mut() {
+            let Some(entry) = &mut change.entry else {
+                continue;
+            };
+            let before = named::holds_somebody(&entry.options);
+            unlink(&mut entry.options, name);
+            change.disabled |= before && !named::holds_somebody(&entry.options);
+        }
+    }
+
     /// Every key the overlay sets, sorted.
     #[must_use]
     pub fn keys(&self) -> Vec<String> {
@@ -711,6 +728,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
             access_place(key).ok_or_else(|| format!("{key}: not the key of an access rule"))?;
         table_mut(table_mut(&mut merged, "access")?, kind)?.insert(id.into(), to_value(rule)?);
     }
+    named::close_applications(file, overlay, &mut merged)?;
     Ok(merged)
 }
 

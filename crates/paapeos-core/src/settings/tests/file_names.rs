@@ -336,3 +336,106 @@ fn a_service_disabled_here_that_the_file_dropped_is_left_out() {
     assert_eq!(keys_left(&settled), ["services.ghost"]);
     assert_eq!(settled.overlay.theme.as_deref(), Some("dark"));
 }
+
+#[test]
+fn an_application_of_a_service_that_is_nobodys_is_closed() {
+    use crate::config::Config;
+    use crate::forward_auth::Server;
+    let mut file = people_file();
+    let proxy = "[apps.mail]\nhost = \"mail.example.org\"\nservice = \"mail\"\n\
+                 [apps.films]\nhost = \"films.example.org\"\nservice = \"films\"\n";
+    let films = toml::toml! { id = "films" adapter = "web" };
+    let services = file["services"].as_array_mut().unwrap();
+    services.push(films.into());
+    file.insert(
+        "forward_auth".into(),
+        toml::from_str::<toml::Table>(proxy).unwrap().into(),
+    );
+    let passes = |merged: &toml::Table| -> Result<(), String> {
+        let mut table = merged.clone();
+        for key in ["people", "auth", "sections"] {
+            table.remove(key);
+        }
+        let config = Config::from_table(table).map_err(|error| error.to_string())?;
+        let server = Server {
+            open: false,
+            public_url: Some("https://paapeos.example.org"),
+            trusts_a_proxy: true,
+        };
+        config
+            .forward_auth
+            .as_ref()
+            .unwrap()
+            .check(&config, &server)
+    };
+    let mail = access_key("services", "mail");
+    passes(&file).unwrap();
+    assert_eq!(rule_in(&file, &mail), None);
+
+    // Taken out, taken out with the service written here without them, and
+    // somebody new with the name.
+    let removed = with_tv(PersonChange {
+        removed: true,
+        ..PersonChange::default()
+    });
+    let mut written = removed.clone();
+    let nobodys = ServiceChange {
+        entry: Some(entry("mail", "matrix", "https://matrix.example.org")),
+        disabled: true,
+    };
+    written.services.insert("mail".into(), nobodys);
+    for overlay in [removed, written, with_tv(made_here())] {
+        let merged = merge(&file, &overlay).unwrap();
+        assert_eq!(rule_in(&merged, &mail), Some(Rule::default()));
+        passes(&merged).unwrap();
+        let settled = settle(&file, &overlay, &passes).unwrap();
+        assert!(settled.left_out.is_empty(), "{:?}", settled.left_out);
+    }
+    // One disabled on purpose is not closed like this: the file needs it.
+    let mut overlay = Overlay::default();
+    let disabled = ServiceChange {
+        entry: None,
+        disabled: true,
+    };
+    overlay.services.insert("films".into(), disabled);
+    let merged = merge(&file, &overlay).unwrap();
+    assert!(passes(&merged).unwrap_err().contains("films"));
+    let settled = settle(&file, &overlay, &passes).unwrap();
+    assert_eq!(keys_left(&settled), ["services.films"]);
+}
+
+#[test]
+fn what_is_written_of_a_service_changed_here_takes_it_from_nobody() {
+    let file = names_tv();
+    let named = |key: &str, overlay: &Overlay| {
+        let merged = merge(&file, overlay).unwrap();
+        let mut found = named_in_file(&file, overlay, &merged).into_iter();
+        (found.find(|one| one.key == key).unwrap(), merged)
+    };
+    let mut overlay = with_tv(made_here());
+    let mut mail: ServiceEntry = file["services"][0].clone().try_into().unwrap();
+    mail.options.insert("person".into(), "ops".into());
+    let change = |entry: ServiceEntry| ServiceChange {
+        entry: Some(entry),
+        disabled: false,
+    };
+    overlay.services.insert("mail".into(), change(mail.clone()));
+    let (one, merged) = named("services.mail", &overlay);
+    let mut given = overlay.clone();
+    let refused = give_named(&file, &mut given, &merged, &one).unwrap_err();
+    assert!(refused.contains("changed in Settings"), "{refused}");
+    assert_eq!(given, overlay, "it stays with ops");
+
+    // Theirs already, but for what they may change there.
+    let mut shared: ServiceEntry = file["services"][1].clone().try_into().unwrap();
+    for key in ["readers", "writers"] {
+        shared.options.remove(key);
+    }
+    shared.options.insert("person".into(), "tv".into());
+    overlay.services.insert("shared".into(), change(shared));
+    let (one, merged) = named("services.shared", &overlay);
+    give_named(&file, &mut overlay, &merged, &one).unwrap();
+    let options = &overlay.services["shared"].entry.as_ref().unwrap().options;
+    assert!(options.contains_key("writers"));
+    assert!(!options.contains_key("readers"), "one or the other");
+}
