@@ -1057,8 +1057,6 @@ mod media_tools_tests;
 #[cfg(test)]
 mod network_tests;
 #[cfg(test)]
-mod openid_tests;
-#[cfg(test)]
 mod personal_tests;
 #[cfg(test)]
 mod reports_tests;

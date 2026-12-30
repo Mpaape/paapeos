@@ -3205,6 +3205,8 @@ mod gate_ways_tests;
 mod home_tests;
 #[path = "known_tests.rs"]
 mod known_tests;
+#[path = "openid_tests.rs"]
+mod openid_tests;
 #[path = "password_tests.rs"]
 mod password_tests;
 #[path = "second_factor_tests.rs"]
