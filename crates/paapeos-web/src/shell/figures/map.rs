@@ -484,14 +484,35 @@ fn called(spot: &Spot) -> String {
     }
 }
 
+/// `name` on two lines of at most `most` letters, when one does not hold it
+/// and it has a second word.
+fn two_lines(name: &str, most: usize) -> Option<(&str, &str)> {
+    if name.chars().count() <= most {
+        return None;
+    }
+    let breaks = name.match_indices(' ').rev();
+    breaks
+        .map(|(at, _)| (&name[..at], &name[at + 1..]))
+        .find(|(first, _)| first.chars().count() <= most)
+}
+
 /// What joins the others: its sign, and its name under it.
 fn knot(spot: &Spot, place: Place) -> String {
     let middle = place.x + place.w / 2.0;
     let mut out = ground(place, spot.state) + &sign(spot.what, middle, place.y + 23.0);
     let has = spot.address.is_some();
-    let written = cut(&called(spot), fits(place.w - 6.0, 13.5));
-    let low = if has { 48.0 } else { 54.0 };
-    out += &text(middle, place.y + low, &written, name(13.5, Anchor::Middle));
+    let (called, most) = (called(spot), fits(place.w - 6.0, 13.5));
+    let mut write = |low: f64, words: &str| {
+        let words = cut(words, most);
+        out += &text(middle, place.y + low, &words, name(13.5, Anchor::Middle));
+    };
+    match two_lines(&called, most).filter(|_| !has) {
+        Some((first, second)) => {
+            write(47.0, first);
+            write(63.0, second);
+        }
+        None => write(if has { 48.0 } else { 54.0 }, &called),
+    }
     if let Some(address) = &spot.address {
         let address = cut(address, fits(place.w - 8.0, 12.0));
         out += &text(middle, place.y + 64.0, &address, note(12.0, Anchor::Middle));

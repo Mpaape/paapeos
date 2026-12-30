@@ -104,6 +104,21 @@ fn a_thing_says_whether_its_place_is_measured_or_not_known() {
 }
 
 #[test]
+fn a_long_name_of_what_joins_the_others_takes_two_lines() {
+    let mut all = lab();
+    all[2].name = "Conmutador detectado".into();
+    let drawn = paint(&all, Frame::Wide, &words());
+    assert!(drawn.contains(">Conmutador<") && drawn.contains(">detectado<"));
+    // One word alone is cut, and one that fits is left on its line.
+    assert_eq!(two_lines("Conmutadordetectado", 12), None);
+    assert_eq!(two_lines("Switch", 12), None);
+    assert_eq!(
+        two_lines("Ponto de jun\u{e7}\u{e3}o", 12),
+        Some(("Ponto de", "jun\u{e7}\u{e3}o"))
+    );
+}
+
+#[test]
 fn a_long_list_makes_the_box_taller() {
     let mut many = lab();
     let one = many.pop().unwrap();
