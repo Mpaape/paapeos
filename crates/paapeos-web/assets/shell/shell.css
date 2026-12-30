@@ -101,7 +101,7 @@ template{display:none}
 .ic.sys svg{width:78%;height:78%}.ic.sys .fg{width:107%;height:107%}
 /* what has neither a logo nor a figure of what it does: its letter, on a plate of its own */
 .ic.mono b{font:800 calc(var(--s)*.52)/1 var(--sans);font-stretch:112%;color:#fff;text-shadow:0 calc(var(--s)*.03) calc(var(--s)*.05) rgb(6 3 18/.34)}
-.m0{--g1:#8ab8ff;--g2:#2f6be0}.m1{--g1:#74e0c6;--g2:#12957c}.m2{--g1:#ffb780;--g2:#de671a}.m3{--g1:#c8a4ff;--g2:#7440dc}.m4{--g1:#ffa0b8;--g2:#dc3868}.m5{--g1:#f2d468;--g2:#c08f08}.m6{--g1:#a0e07c;--g2:#3c962a}.m7{--g1:#8adcf8;--g2:#1f86c0}
+.ic.mono.m0{--g1:#8ab8ff;--g2:#2f6be0}.ic.mono.m1{--g1:#74e0c6;--g2:#12957c}.ic.mono.m2{--g1:#ffb780;--g2:#de671a}.ic.mono.m3{--g1:#c8a4ff;--g2:#7440dc}.ic.mono.m4{--g1:#ffa0b8;--g2:#dc3868}.ic.mono.m5{--g1:#f2d468;--g2:#c08f08}.ic.mono.m6{--g1:#a0e07c;--g2:#3c962a}.ic.mono.m7{--g1:#8adcf8;--g2:#1f86c0}
 /* a figure of the family: the front, what is behind it, a hole, a line of light and a line cut in the front */
 .fg .f{fill:#f8f9ff}.fg .b{fill:#fff;opacity:.44}.fg .d{fill:rgb(12 8 30/.62)}
 .fg .s{fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}.fg .t{fill:none;stroke:rgb(12 8 30/.64);stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
@@ -311,6 +311,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-poster .ci{max-height:none;aspect-ratio:3/4}
 .c-poster:has(.ci){grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
 .ct{font-size:15px}.cs,.cl,.cf{color:var(--ink2s);font-size:13.5px}
+/* a long word of a card, an address, breaks inside it */
+.card>*{max-width:100%;overflow-wrap:anywhere}
 /* ---------- films and series (ADR 64): one thing large, and rows that slide.
    Chosen by the style of the cards and the place each leads to. ---------- */
 .wb{--side:28px;--lap:56px}.mapp .wb{--side:24px;--lap:8px}

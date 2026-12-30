@@ -468,7 +468,7 @@ fn knot(spot: &Spot, place: Place) -> String {
     let middle = place.x + place.w / 2.0;
     let mut out = ground(place, spot.state) + &sign(spot.what, middle, place.y + 23.0);
     let has = spot.address.is_some();
-    let written = cut(&called(spot), fits(place.w - 10.0, 13.5));
+    let written = cut(&called(spot), fits(place.w - 6.0, 13.5));
     let low = if has { 48.0 } else { 54.0 };
     out += &text(middle, place.y + low, &written, name(13.5, Anchor::Middle));
     if let Some(address) = &spot.address {
