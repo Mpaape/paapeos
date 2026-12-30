@@ -55,6 +55,17 @@ switch", a number of switches, "with a cable". What follows is what was left sta
    of neighbours. No raw socket, no captured traffic, no address swept: only devices the machines have met are timed.
 8. **What is kept of a device** is its addresses, the name it announces, the kinds of its services and when it last
    answered. There is no history of when it was there, and nothing of it leaves the server.
+9. **Whoever is on the network changes what is said of their own device, and of no other.** A device may answer late on
+   purpose and so stand where it likes, announce any name, and fill the tables of the machines with addresses nobody
+   answers at. So:
+   - A device that answers each machine in a way of its own, by a fault or on purpose, agrees with no tree. When the
+     others agree with one without it, it alone is left out, with that as its reason, and the others are placed.
+   - A name that a device announces is never taken for a machine of the pool.
+   - An address in a table is timed after every device that ever answered, and asks for no round until it answers.
+   - At most 256 devices of a network are kept. One that never answered makes room first, then one that is gone.
+   - An address is of the device that was met there last.
+
+   Whoever answers in the place of another device, by taking its address, has the network itself: no map tells that.
 
 A machine does not measure from inside a virtual machine or a container with a network of its own, on Wi-Fi, on its battery,
 or when it is a phone.
@@ -67,6 +78,7 @@ or when it is a phone.
   see. The sentence about what is not seen covers it.
 - Two switches joined at 10 Gb/s are read as one point. No timing repairs that. A switch that reports LLDP, or a declared
   cable, does.
+- A device that only pretends to be elsewhere is drawn there, and is told once as moved: its place is its own word.
 - At most 16 devices with a cable are placed on one network: each one more doubles the work of the fit. The machines
   that measure come first, and the list says which were left out.
 - A heartbeat may carry up to some hundred kilobytes, once a round.
