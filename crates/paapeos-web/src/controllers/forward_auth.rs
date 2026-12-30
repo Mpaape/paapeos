@@ -6,6 +6,7 @@
 //! answers or refuses by itself: a proxy takes any `2xx` for a yes. Only
 //! [`yes`] makes one here.
 
+use super::password::sent_as_json;
 use super::sso::{moving_on, place, Peer};
 use crate::auth::{Caller, Via};
 use crate::controllers::pages::not_found;
@@ -20,6 +21,7 @@ use paapeos_core::access::Subject;
 use paapeos_core::forward_auth::{About, Destination, Entry, ForwardAuth};
 use paapeos_core::model::{time, Principal};
 use paapeos_core::ports::ProviderResult;
+use paapeos_core::session::{ApplicationEntrance, ApplicationSignIn};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -282,6 +284,21 @@ impl<'a> Desk<'a> {
             .into_response()
     }
 
+    /// The address of the application's host that gives a pass to the browser
+    /// whose try is `attempt`, with a ticket for the session `session`; `None`
+    /// when the system has no randomness to give.
+    fn entrance(&self, session: &str, to: &Destination, attempt: &str) -> Option<String> {
+        let handover = Handover {
+            session: session.to_string(),
+            host: to.entry.host.clone(),
+            back: to.back.to_string(),
+            challenge: attempt.to_string(),
+        };
+        let ticket = self.passes.issue(handover, self.now)?;
+        let enter = paapeos_core::forward_auth::ENTER;
+        Some(format!("https://{}{enter}?ticket={ticket}", to.entry.host))
+    }
+
     /// `/.paapeos/enter`: a ticket for a pass.
     async fn enter(
         &self,
@@ -474,21 +491,49 @@ pub(crate) async fn go_on(
         // there, with the cookie that ties the ticket to this browser.
         return go_on_to(&to.address());
     }
-    let ticket = desk.passes.issue(
-        Handover {
-            session: session.clone(),
-            host: to.entry.host.clone(),
-            back: to.back.to_string(),
-            challenge: query.attempt.clone(),
-        },
-        desk.now,
-    );
-    match ticket {
-        Some(ticket) => go_on_to(&format!(
-            "https://{}{}?ticket={ticket}",
-            to.entry.host,
-            paapeos_core::forward_auth::ENTER
-        )),
+    match desk.entrance(session, &to, &query.attempt) {
+        Some(enter) => go_on_to(&enter),
+        None => no(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+    }
+}
+
+/// `POST /api/v1/session/application`: the same for an application of paapeOS
+/// on a person's own device, whose window of an application was sent to sign
+/// in. It asks with its credential, which that window never holds, and the
+/// ticket is good only in the window, whose cookie has the try.
+pub(crate) async fn enter_from_a_device(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    request: Request,
+) -> Response {
+    let Some((apps, desk)) = Desk::of(&state) else {
+        return no(StatusCode::NOT_FOUND, "not_configured");
+    };
+    // A browser goes by `/login/continue`, and a program that acts for
+    // somebody opens no application as them.
+    let own = caller.person_in_session();
+    let Some((who, session)) = own.filter(|_| caller.via == Via::Token) else {
+        return no(StatusCode::FORBIDDEN, "device_session_required");
+    };
+    let fields = "{\"to\", \"try\"}";
+    let ask: ApplicationSignIn = match sent_as_json(&state, request, fields).await {
+        Ok(ask) => ask,
+        Err(refused) => return refused,
+    };
+    let Some(to) = apps.destination(&ask.to) else {
+        return no(StatusCode::NOT_FOUND, "unknown_application");
+    };
+    if !is_random(&ask.attempt) {
+        return no(StatusCode::BAD_REQUEST, "bad_try");
+    }
+    if !granted(&state, who, to.entry) {
+        return no(StatusCode::FORBIDDEN, "not_granted");
+    }
+    match desk.entrance(session, &to, &ask.attempt) {
+        Some(enter) => {
+            let kept = [(header::CACHE_CONTROL, "no-store")];
+            (kept, Json(ApplicationEntrance { enter })).into_response()
+        }
         None => no(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }
 }

@@ -4,6 +4,7 @@
 //! catalog; nothing here shows a token.
 
 use super::access::{may_use, Thing};
+use super::file::named;
 use super::{asking, button, call, header, open, screen, test_or_save, text_field, Basis, Texts};
 use crate::actions::catalog::{
     PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_REVOKE, PEOPLE_SET,
@@ -170,6 +171,7 @@ fn provider_accounts(
 #[must_use]
 pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
     let mut blocks = header(tx, basis);
+    blocks.extend(named(tx, basis, None, |_| true));
     let rows: Vec<Vec<Cell>> = data
         .roster
         .people()
@@ -382,6 +384,7 @@ pub fn person(
             },
         ],
     });
+    blocks.extend(named(tx, basis, Some(&person.name), |_| true));
     blocks.push(sees(tx, basis, person, may));
     blocks.extend(may_use(tx, basis, person, things));
     blocks.push(Block::Table {
@@ -764,6 +767,8 @@ person = "ana"
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let data = People {
             roster: &roster,
@@ -817,6 +822,8 @@ person = "ana"
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let links = [Link {
             person: "ana".into(),
@@ -887,6 +894,8 @@ person = "ana"
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let data = People {
             roster: &roster,
@@ -924,6 +933,8 @@ person = "ana"
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let data = People {
             roster: &roster,

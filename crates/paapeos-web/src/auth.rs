@@ -2410,10 +2410,7 @@ impl Auth {
             SessionKind::Browser => !self.just_proved(&record, now),
             _ => record.unproven,
         };
-        // A program such a device approved (`ana/laptop`) has a person's
-        // origin too, but is a program all the same.
-        let for_person =
-            record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/');
+        let for_person = of_a_person(&record);
         let mut first_day = FirstDay::of(&record, now);
         // A password that was chosen on such a device does not end its day.
         // Whatever it opened is no older than the device: a day on, both are over.
@@ -2466,11 +2463,13 @@ impl Auth {
         }
     }
 
-    /// Who the browser session `id` is of, when it lives at `now`, for a
-    /// pass to an application (ADR 85): the checks of [`resume`](Self::resume)
+    /// Who the session `id` is of, when it lives at `now`, for a pass to an
+    /// application (ADR 85): the checks of [`resume`](Self::resume)
     /// without the secret, which is neither presented nor replaced. It
-    /// counts as a use of the session. With them, whether the browser is
-    /// remembered: what it is given then outlives its closing.
+    /// counts as a use of the session. With them, whether the device is
+    /// remembered: what it is given then outlives its closing. The session is
+    /// a browser's or that of an application on the person's own device: a
+    /// program that acts for somebody passes nowhere as them.
     pub(crate) async fn behind_a_pass(&self, id: &str, now: u64) -> Option<(Principal, bool)> {
         let sessions = self.sessions.as_ref()?;
         let record = match sessions.live(id, now).await {
@@ -2480,7 +2479,10 @@ impl Auth {
                 return None;
             }
         };
-        let principal = self.standing(&record, SessionKind::Browser, now).await?;
+        if record.kind != SessionKind::Browser && !of_a_person(&record) {
+            return None;
+        }
+        let principal = self.standing(&record, record.kind, now).await?;
         if let Err(error) = sessions.touch(&record, now).await {
             report(&error);
         }
@@ -4095,6 +4097,12 @@ fn as_person(
     }
 }
 
+/// Whether `record` is of somebody's own device, and not of a program: one
+/// that such a device approved (`ana/laptop`) has a person's origin too.
+fn of_a_person(record: &SessionRecord) -> bool {
+    record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/')
+}
+
 /// An error of the sessions use case met while serving a request is not the
 /// caller's business: the request goes on as if it carried no session. It
 /// goes to the standard error, which the service manager's log collects.
@@ -4420,6 +4428,63 @@ mod tests {
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(parse_hash(&hash), Some(digest(&one)));
         assert_eq!(hash_token(&format!(" {one}\n")), hash, "spaces are trimmed");
+    }
+
+    impl Auth {
+        /// A program signed in on a device as `name`, who is of the roster:
+        /// the id of its session, and its credential.
+        pub(crate) async fn opened_on_a_device(&self, name: &str, role: Role) -> (String, String) {
+            let person = paapeos_core::credentials::holder(name);
+            let generation = self.roster().get(person).map(|one| one.access_generation);
+            let new = |id, secret| NewSession {
+                id,
+                secret,
+                principal: Principal {
+                    name: name.to_string(),
+                    role,
+                },
+                origin: paapeos_core::roster::person_origin(person, generation.unwrap_or(0)),
+                origin_role: role,
+                kind: SessionKind::Device,
+                device: "paapeOS Android".to_string(),
+                approved_from: None,
+                approved_by: None,
+                reads: Vec::new(),
+                owner_generation: None,
+                approval: None,
+                password_of: None,
+                unproven: false,
+                first_day: None,
+                remember: true,
+            };
+            let opened = self.open(new, time::now_unix()).await;
+            let Ok((record, secret)) = opened else {
+                panic!("a session of {name}");
+            };
+            let credential = format!("{DEVICE_CREDENTIAL_PREFIX}{}_{secret}", record.id);
+            (record.id, credential)
+        }
+    }
+
+    /// A pass stands for a browser or for the person's own device: the
+    /// session of a program that acts for them is worth nothing there.
+    #[tokio::test]
+    async fn only_a_persons_own_session_is_behind_a_pass() {
+        let store: Arc<MemoryStore> = Arc::default();
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        auth.set_roster(roster("[people.ana]\nrole = \"viewer\"\n"));
+        let now = time::now_unix();
+        for (name, passes) in [("ana", true), ("ana/laptop", false)] {
+            let (id, credential) = auth.opened_on_a_device(name, Role::Viewer).await;
+            assert!(auth.resume_credential(&credential, now).await.is_some());
+            let behind = auth.behind_a_pass(&id, now).await;
+            assert_eq!(
+                behind.map(|(who, _)| who.name),
+                passes.then(|| name.to_string())
+            );
+            auth.end_session(&id).await;
+            assert!(auth.behind_a_pass(&id, now).await.is_none());
+        }
     }
 
     #[tokio::test]

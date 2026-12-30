@@ -976,6 +976,8 @@ async fn services_are_explored_by_function_and_machine_with_only_what_is_known()
     let prom = &html[html.find("<template id=\"svc-prom\">").unwrap()..];
     let prom = &prom[..prom.find("</template>").unwrap()];
     assert!(!prom.contains("Runs on"));
+    // Nobody found a machine, and the sheet says that and not a guess.
+    assert!(prom.contains("Not known") && prom.contains("prom.example.org"));
     // Nothing is said about what a service needs: the API does not know.
     assert!(!html.contains("Needs") && !html.contains("Used by"));
     // The real logo of a real app; the home's media group holds plex.
@@ -1542,6 +1544,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
                 health_url: None,
             },
             health: *health,
+            found: Default::default(),
         })
         .collect();
     let sections = paapeos_core::sections::SectionCatalog::default();
@@ -1554,7 +1557,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             apps: &[],
             installed: &[],
             attention: None,
-            sign_ins: &[],
+            sites: &[],
             network_names: (
                 "Rede",
                 ["Mapa", "Máquinas", "Endereços", "Conexão", "Alertas"],

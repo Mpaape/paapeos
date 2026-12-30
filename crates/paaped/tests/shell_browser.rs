@@ -96,6 +96,11 @@ impl Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_NETWORK", "measured")), None)
     }
 
+    /// The lab with services that only its cluster reaches.
+    fn with_places() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_PLACES", "1")), None)
+    }
+
     /// A server with nothing on it but the pages of signing in, in one of
     /// the lab's states.
     fn at_the_door(state: &str) -> Lab {
@@ -500,8 +505,10 @@ impl Browser {
     fn wait_for(&mut self, what: &str, condition: &str) {
         let started = Instant::now();
         loop {
-            // A page on its way to the next one is asked again there.
-            let asked = self.eval_unless_it_left(&format!("!!({condition})"));
+            // A page on its way to the next one is asked again there, and for
+            // a moment the next one is a document with nothing in it.
+            let asked =
+                self.eval_unless_it_left(&format!("!!(document.documentElement && ({condition}))"));
             if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
@@ -5154,6 +5161,99 @@ fn walk_wide_window(browser: &mut Browser, base: &str) {
     browser.nothing_went_wrong("a wide window");
 }
 
+/// What runs where, and what opens it (ADR 92): in Tools, in the sheet, on the
+/// map and in the settings, for whoever may see the machines.
+#[test]
+fn each_service_says_its_machine_and_opens_at_its_host() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::with_places();
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    sign_in(browser, base, &lab.token);
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
+        browser.emulate(width, height, phone, true);
+        // The page has a deadline: what was read before is what it draws.
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        for list in ["services", "apps"] {
+            let read = ask(browser, "GET", &format!("/api/v1/{list}"), "");
+            assert!(!read.is_null(), "{size}: the {list}");
+        }
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval("window.paapeosShell.services(null)");
+        browser.wait_for("the tools", "document.querySelector('#wins .sv')");
+        browser.shot(&format!("{size}-places-icons"));
+        browser.click("the list", "#wins [data-look='list']");
+        browser.wait_for("a list", "document.querySelector('#wins .svg.as-list')");
+        browser.shot(&format!("{size}-places-list"));
+        let said = browser.eval(
+            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:copies', 'web:charts'] \
+               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent]))",
+        );
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "svc:wiki": "node-1, node-2 \u{b7} wiki.homelab.example",
+                "svc:board": "node-3 \u{b7} board.homelab.example",
+                "svc:queue": "node-2",
+                "svc:copies": "backup-1 \u{b7} 192.0.2.30:8080",
+                "web:charts": "node-2 \u{b7} charts.homelab.example",
+            }),
+            "{size}"
+        );
+        assert_eq!(sticking_out(browser), "", "{size}");
+        for (id, opens) in [
+            ("wiki", Some("https://wiki.homelab.example")),
+            ("queue", None),
+        ] {
+            browser.open(&format!("{base}/shell"));
+            home(browser);
+            browser.eval("window.paapeosShell.services(null)");
+            browser.click("a service", &format!("#wins .sv[data-svc='{id}']"));
+            browser.wait_for("its sheet", "document.querySelector('#wins .fit .h1')");
+            browser.shot(&format!("{size}-places-{id}"));
+            let to = browser.eval(
+                "document.querySelector('#wins .fit').parentElement.querySelector('.acts a')?.getAttribute('href') ?? null",
+            );
+            assert_eq!(to, serde_json::json!(opens), "{size}: {id}");
+        }
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "network:map");
+        browser.wait_for(
+            "the map",
+            "document.querySelector('#wins .fr .k-map .alvos')",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{size}-places-map"));
+        browser.open(&format!("{base}/shell?settings=services#settings"));
+        browser.click(
+            "the services of the settings",
+            "#wins .sb[data-place='services']",
+        );
+        browser.wait_for("the services", "document.querySelector('#wins .wb .scr')");
+        // What was written and what was found differ, and that is said here.
+        let differ = "[...document.querySelectorAll('#wins .scr tr')].filter(row => /node-1/.test(row.textContent) && /node-3/.test(row.textContent))";
+        assert_eq!(browser.eval(&format!("{differ}.length")), 1, "{size}");
+        browser.eval(&format!(
+            "{differ}[0].scrollIntoView({{ block: 'center' }})"
+        ));
+        browser.shot(&format!("{size}-places-settings"));
+        browser.open(&format!("{base}/services"));
+        browser.wait_for(
+            "the page of the services",
+            "document.querySelector('table')",
+        );
+        browser.shot(&format!("{size}-places-services"));
+        browser.nothing_went_wrong(&format!("{size}: what runs where"));
+    }
+}
+
 #[test]
 fn a_wide_window_holds_the_map_whole_and_a_page_beside_its_first_number() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -5855,9 +5955,9 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     }
 }
 
-/// How the sign-in of each application stands (ADR 85) is said where the
-/// application is and in Settings, in Portuguese, without a page wider than
-/// the phone.
+/// How the sign-in of each application stands (ADR 85) is said on the page of
+/// the applications and in Settings, in Portuguese, without a page wider than
+/// the phone; no icon of the shell wears it.
 #[test]
 fn each_application_says_how_its_sign_in_stands() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -5895,11 +5995,30 @@ fn each_application_says_how_its_sign_in_stands() {
                 browser.click("all of the tools", "#layers .lpw .folder .lnk");
                 browser.wait_for(
                     "all the applications",
-                    "document.querySelector('#wins .si-beside')",
+                    "document.querySelector('#wins .sv[data-key=\"web:handbook\"]')",
                 );
-                browser.eval(
-                    "document.querySelector('#wins .si-beside').scrollIntoView({block: 'center'})",
+                browser.shot(&format!("{width}-sign-in-{name}"));
+                let worn = browser.eval(&format!(
+                    "[...document.querySelectorAll('[data-key]'), \
+                      ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll('[data-key]')])] \
+                     .map(e => e.textContent + (e.getAttribute('aria-label') || '')) \
+                     .filter(t => {}.some(w => t.includes(w))).join()",
+                    serde_json::json!(marks.map(|(_, words)| words))
+                ));
+                assert_eq!(worn, "", "an icon says it at {width}");
+                // The app with a site of its own opens it, once, from where
+                // its operator put it, and its link is no second icon.
+                let site = browser.eval(
+                    "[...document.querySelector('#launcher').content.querySelectorAll( \
+                       '[data-shelf=\"everyday\"] [href^=\"https://bookmarks.homelab.example\"]')] \
+                     .map(a => [a.dataset.key, a.getAttribute('href'), a.target, a.rel].join(' ')).join()",
                 );
+                assert_eq!(
+                    site,
+                    "app:bookmarks https://bookmarks.homelab.example/all _blank noopener noreferrer"
+                );
+                assert_eq!(sticking_out(&mut browser), "", "{path} at {width}");
+                continue;
             }
             browser.shot(&format!("{width}-sign-in-{name}"));
             let said = browser.eval("document.body.innerText + document.body.textContent");

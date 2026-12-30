@@ -153,6 +153,7 @@ adapter = "kubernetes"
 [services.options]
 discover_ingresses = true
 longhorn = false
+# endpoints = true   # where a service without a selector sends; needs `list` on endpointslices
 # ca_file = "/etc/paapeos/kubernetes-ca.crt"
 
 # Nodes, virtual machines and containers of a Proxmox VE cluster. Read-only:

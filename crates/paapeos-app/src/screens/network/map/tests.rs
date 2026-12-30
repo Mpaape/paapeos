@@ -61,6 +61,7 @@ fn service(id: &str, runs_on: Option<&str>, health: Health) -> ServiceStatus {
             health_url: None,
         },
         health,
+        found: Default::default(),
     }
 }
 
@@ -81,6 +82,7 @@ fn drawn(map: &Topology, services: &[ServiceStatus]) -> Map {
     let src = Sources {
         topology: map,
         services,
+        links: &[],
         measured: &measured,
         detected: &Detected::default(),
         enrols: true,
@@ -195,33 +197,21 @@ fn a_service_stands_on_its_machine_or_on_the_one_that_holds_its_address() {
     let devices = vec![
         machine("alfa", None, Health::Up),
         machine("beta", None, Health::Up),
-        device("registered:mail//mail", "registered", Health::Unknown),
     ];
-    let end = |from: &str, to: &str, source: &str, label: &str| {
-        link(Layer::Applications, from, to, Some(source), Some(label))
-    };
-    let links = vec![
-        holds("beta", "192.0.2.12"),
-        end(
-            "registered:mail//mail",
-            "dns:mail.example.org",
-            "mail",
-            "endpoint",
-        ),
-        link(
-            Layer::Logical,
-            "dns:mail.example.org",
-            "address:192.0.2.12",
-            Some("dns"),
-            Some("DNS"),
-        ),
-    ];
+    let address: IpAddr = "192.0.2.12".parse().unwrap();
+    let mut clues = paapeos_core::whereabouts::Clues::default();
+    clues.held("beta", [address]);
+    clues.resolves("mail.example.org", address);
+    let mut mail = service("mail", None, Health::Up);
+    mail.service.url = Some("https://mail.example.org".into());
+    mail.found = clues.service(&mail.service, None);
     let services = [
         service("wiki", Some("alfa"), Health::Up),
         service("photos", Some("alfa"), Health::Down),
-        service("mail", None, Health::Up),
+        mail,
         service("lost", Some("somewhere"), Health::Up),
     ];
+    let links = vec![holds("beta", "192.0.2.12")];
     let map = drawn(&topology(devices, links), &services);
     let runs = |id: &str| {
         let spot = map.spots.iter().find(|spot| spot.id == id).unwrap();
@@ -293,12 +283,68 @@ fn screen_of(map: &Topology, services: &[ServiceStatus]) -> Screen {
     let src = Sources {
         topology: map,
         services,
+        links: &[],
         measured: &BTreeSet::new(),
         detected: &Detected::default(),
         enrols: true,
         settings: true,
     };
     screen(&tx, &src)
+}
+
+/// What was found wins over what was written, a program on two machines is on
+/// both, and a link is on the map as a service is.
+#[test]
+fn a_program_stands_on_the_machines_it_was_found_on() {
+    // The topology keeps what was written of the wiki.
+    let mut alfa = machine("alfa", None, Health::Up);
+    alfa.runs = vec!["Wiki".into(), "Backups".into()];
+    let map = topology(vec![alfa, machine("beta", None, Health::Up)], Vec::new());
+    let mut wiki = service("wiki", Some("alfa"), Health::Down);
+    wiki.service.url = Some("http://wiki.media.svc:3000".into());
+    wiki.found.machines = vec!["beta".into()];
+    wiki.found.opens = Some("https://wiki.example.org".into());
+    let mut shop = service("shop", None, Health::Up);
+    shop.found.machines = vec!["alfa".into(), "beta".into()];
+    let link = |name: &str, url: &str, on: &[&str]| App {
+        name: name.into(),
+        url: url.into(),
+        category: "apps".into(),
+        source: paapeos_core::model::AppSource::Declared,
+        health: Health::Up,
+        place: None,
+        sign_in: None,
+        found: paapeos_core::whereabouts::Found {
+            machines: on.iter().map(|one| one.to_string()).collect(),
+            ..Default::default()
+        },
+    };
+    let services = [wiki, shop];
+    let links = [
+        link("Photos", "https://photos.example.org", &["alfa"]),
+        // The same address as the wiki, and one that nobody knows the machine of.
+        link("Encyclopedia", "https://wiki.example.org/", &["beta"]),
+        link("Elsewhere", "https://example.com", &[]),
+    ];
+    let src = Sources {
+        topology: &map,
+        services: &services,
+        links: &links,
+        measured: &BTreeSet::new(),
+        enrols: true,
+        settings: true,
+    };
+    let map = build(&src, NAMES.map(Into::into));
+    let runs = |id: &str| -> Vec<String> {
+        let spot = map.spots.iter().find(|spot| spot.id == id).unwrap();
+        spot.runs.iter().map(Run::told).collect()
+    };
+    assert_eq!(
+        runs("alfa"),
+        ["Backups", "Photos \u{b7} photos.example.org", "shop"]
+    );
+    assert_eq!(runs("beta"), ["wiki \u{b7} wiki.example.org", "shop"]);
+    assert!(map.homeless.is_empty());
 }
 
 #[test]

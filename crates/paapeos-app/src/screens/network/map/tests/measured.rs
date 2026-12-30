@@ -102,6 +102,7 @@ fn drawn_with(map: &Topology, detected: &Detected) -> Map {
     let src = Sources {
         topology: map,
         services: &[],
+        links: &[],
         measured: &BTreeSet::new(),
         detected,
         enrols: true,
@@ -271,6 +272,7 @@ fn the_list_says_how_sure_each_place_is_and_always_what_is_not_seen() {
         let src = Sources {
             topology: &machines(),
             services: &[],
+            links: &[],
             measured: &BTreeSet::new(),
             detected: &detected,
             enrols: false,

@@ -289,7 +289,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes; what its ingresses publish, and applying a reach (ADR 33)",
         capabilities: &[Capability::Cluster, Capability::Volumes, Capability::Routes],
         needs_url: false,
-        options: &["ca_file", "discover_ingresses", "longhorn"],
+        options: &["ca_file", "discover_ingresses", "endpoints", "longhorn"],
         token: TokenUse::Optional,
         accounts: Accounts::Unknown,
         build: kubernetes,
@@ -892,6 +892,10 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             .unwrap_or(true),
         longhorn: entry
             .boolean("longhorn")
+            .map_err(|e| e.to_string())?
+            .unwrap_or(false),
+        endpoints: entry
+            .boolean("endpoints")
             .map_err(|e| e.to_string())?
             .unwrap_or(false),
     };
@@ -1525,6 +1529,7 @@ fn cert_manager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             .map(PathBuf::from),
         discover_ingresses: false,
         longhorn: false,
+        endpoints: false,
     };
     let file = entry.string("authority_file").map_err(|e| e.to_string())?;
     let map = entry

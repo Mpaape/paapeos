@@ -180,6 +180,44 @@ fn takes_unnamed(rule: &str) -> bool {
     rule.starts_with('!') || hosts(rule).is_empty()
 }
 
+/// Whether a rule takes only some of the requests for a host that it names, by
+/// their path or something else that they say.
+fn takes_some(rule: &str) -> bool {
+    let rule = bare(rule);
+    let either = split(rule, "||");
+    if either.len() > 1 {
+        let mut named = either.into_iter().filter(|one| !hosts(one).is_empty());
+        return named.any(takes_some);
+    }
+    let all = split(rule, "&&");
+    all.len() > 1
+        && all.into_iter().any(|one| {
+            if hosts(one).is_empty() {
+                narrows(one)
+            } else {
+                takes_some(one)
+            }
+        })
+}
+
+/// Whether a part of a rule that names no host leaves the first page of one
+/// out. Who asks, and what is denied, does not.
+fn narrows(rule: &str) -> bool {
+    let rule = bare(rule).to_ascii_lowercase();
+    let either = split(&rule, "||");
+    if either.len() > 1 {
+        return either.into_iter().all(narrows);
+    }
+    let all = split(&rule, "&&");
+    if all.len() > 1 {
+        return all.into_iter().any(narrows);
+    }
+    let path = rule.strip_prefix("pathprefix(");
+    let path = path.map(|rest| rest.trim_matches([' ', ')', '`', '"']));
+    let of_all = ["!", "hostregexp(", "clientip("];
+    path != Some("/") && !of_all.iter().any(|start| rule.starts_with(start))
+}
+
 /// Where each character of a rule outside quotes is, and how many
 /// parentheses it is inside.
 fn unquoted(rule: &str) -> Vec<(usize, usize)> {
@@ -536,6 +574,7 @@ impl Api {
                     sign_in_by: None,
                     tls: Some(secure(router)),
                     may_take: self.may_take(router),
+                    partial: takes_some(&text(router, "/rule").unwrap_or_default()),
                 }
             })
             .collect();
@@ -964,7 +1003,7 @@ impl PublishedRoutes for Traefik {
                 .api()
                 .await?
                 .routes(&self.front, machine(&self.base_url)),
-            listeners: Vec::new(),
+            ..Published::default()
         })
     }
 }

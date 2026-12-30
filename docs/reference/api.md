@@ -555,10 +555,11 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/device/lookup` | api | act | What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code}) |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
-| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
+| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied` (whether all of it is in force), `ignored` (why it is not), `left_out` (each setting that [does not fit the file](configuration.md#a-change-that-does-not-fit-the-file): `key`, `why`), `named_in_file` (for an operator person, what the file gives by name to [users made in Settings](configuration.md#names-of-users-made-in-settings): `person`, `key`, `written`), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
 | `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person, and the key of a service that is gone only to who administers the server |
 | `POST` | `/api/v1/session/password` | api | public | Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89) |
 | `POST` | `/api/v1/session/code` | api | public | The second step of that sign-in, for a user with a second factor ({ticket, code}): answers as the first (ADR 90) |
+| `POST` | `/api/v1/session/application` | api | act | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) in a window of paapeOS on a person's own device (`{to, try}`): its address with a ticket |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
@@ -1067,7 +1068,40 @@ A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: n
 
 `GET /forward-auth?style=status` is for a proxy that reads only `2xx`, `401` and `403` of the answer, as the `auth_request` of nginx does. The two rows above that answer `302` about a request (what came by `http`, and a page being opened) answer `401` instead, with the address in `X-Forward-Auth-Location` and the same `Set-Cookie`, and the proxy's configuration sends the redirect. The other rows do not change.
 
-`GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: only a person's browser session opens an application.
+`GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: this page is for browsers.
+
+`POST /api/v1/session/application` is the same for paapeOS on a computer or a phone, whose window of an application was sent to `/login/continue`: the program sends the `to` and the `try` of that address, `{"to", "try"}`, with its own credential, which the window never holds. The answer is `{"enter": "<address>"}`, on the application's own host, with a ticket as above. The window goes there and is let in as the person.
+
+| Error | Status | Why |
+|---|---|---|
+| `device_session_required` | 403 | The caller is not a person's own device: a browser, an API token, a program that acts for somebody |
+| `not_granted` | 403 | The person is not granted `open` |
+| `unknown_application`, `not_configured` | 404 | No entry names the host of `to`, or it is not an `https` address |
+| `bad_try` | 400 | `try` is not one that `/forward-auth` made |
+
+### Where a service runs and what opens it
+
+Each entry of `GET /api/v1/services` and `GET /api/v1/apps` has `found`, when
+something was found that its own `url` does not say
+([how](../explanation/visual-shell.md#where-a-service-runs)):
+
+```json
+{ "id": "wiki", "url": "http://wiki.media.svc:3000", "runs_on": "cluster, media",
+  "found": { "machines": ["rack-1", "rack-2"], "opens": "https://wiki.example.org",
+             "inside": true } }
+```
+
+| Member | What |
+|---|---|
+| `machines` | The machines it runs on now, by name. Absent when that is not known |
+| `opens` | The address that a browser opens in place of `url` |
+| `inside` | `true` when no browser reaches `url`, because only the cluster does. Without `opens` there is then no address to open |
+| `declared` | The machine that `runs_on` names, when it was found on others |
+
+Whoever knows only that a service is there (`discover`) is not told any of it. A
+member who may open it is told `machines` and `declared`, and a `runs_on` that is
+the name of a machine, only when a rule lets them read the machines or the
+cluster.
 
 ### How the sign-in of an application stands
 

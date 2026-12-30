@@ -279,3 +279,40 @@ async fn one_sign_in_opens_every_application_and_its_end_closes_them() {
         assert_eq!(question.send().await.unwrap().status().as_u16(), status);
     }
 }
+
+/// The file gives the notes to ana alone, and the proxy asks about them. Ana
+/// was made in Settings, so the notes are nobody's: that closes the
+/// application to everybody and does not stop the server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_application_whose_service_is_nobodys_is_closed_and_the_server_starts() {
+    let mut lab = Lab::start_with("forward-nobody", options()).await;
+    lab.configure(|text| text.replace("[people.ana]\nrole = \"member\"\ndisplay = \"Ana\"\n", ""));
+    lab.restart().await;
+    let version = support::house::version(&lab).await;
+    let ana = serde_json::json!({ "name": "ana", "role": "member", "version": version });
+    let (status, added) = support::house::act(&lab, "people_add", ana).await;
+    assert_eq!(status, 200, "{added}");
+    let folder = lab.dir.path().join("notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = support::toml_string(&folder.display().to_string());
+    lab.configure(|text| {
+        let web = "adapter = \"web\"\nurl = \"http://127.0.0.1:1\"\n";
+        assert!(text.contains(web), "{text}");
+        let files = format!(
+            "adapter = \"folder\"\n[services.options]\npath = {folder}\nreaders = [\"ana\"]\n"
+        );
+        text.replace(web, &files)
+    });
+    lab.restart().await;
+    for cookies in [
+        browser(&lab, support::OPERATOR_TOKEN).await,
+        browser(&lab, support::VIEWER_TOKEN).await,
+        browser_of(&lab, "ana").await,
+    ] {
+        let person = Browser::new(&lab).holding(&cookies);
+        let (notes, _) = person.arrive(&format!("https://{NOTES}/today")).await;
+        assert_eq!(notes.status, 403, "{}", notes.body);
+        let (wiki, _) = person.arrive(&format!("https://{WIKI}/")).await;
+        assert_eq!(wiki.status, 200, "{}", wiki.body);
+    }
+}

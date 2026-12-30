@@ -481,6 +481,20 @@ pub struct Run {
     /// Its state; absent when in order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Health>,
+    /// The host that opens it, with its port when that has to be said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+impl Run {
+    /// Its name, and the host that opens it after it.
+    #[must_use]
+    pub fn told(&self) -> String {
+        match &self.address {
+            Some(address) => format!("{} \u{b7} {address}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// One pool of [`Figure::Store`].

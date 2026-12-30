@@ -141,7 +141,7 @@ pub(super) fn href(open: &Open) -> (String, bool) {
     match open {
         Open::Module(module) => (page_path(*module).to_string(), false),
         Open::Section(id) => (format!("/sections/{id}"), false),
-        Open::Url(url) => (url.clone(), true),
+        Open::Url(url) | Open::Site { url, .. } => (url.clone(), true),
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
         Open::Page(path) => ((*path).to_string(), false),
@@ -184,7 +184,7 @@ pub(super) fn opens(open: &Open) -> String {
     match open {
         Open::Module(module) => format!("module:{}", module.slug()),
         Open::Section(id) => format!("section:{id}"),
-        Open::Url(_) => "url".to_string(),
+        Open::Url(_) | Open::Site { .. } => "url".to_string(),
         Open::Service(id) => format!("service:{id}"),
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
@@ -221,17 +221,6 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
     }
 }
 
-/// How the sign-in of `item` stands, under its name.
-fn sign_in_mark(tx: &Tx<'_>, item: &Item) -> Html {
-    let Some(seen) = &item.sign_in else {
-        return html! {};
-    };
-    let (words, sentence) = paapeos_app::sign_in::words(tx.i18n, tx.lang, seen);
-    html! {
-        span class={ "si si-" (seen.state.slug()) } title=[sentence.as_deref()] { (words) }
-    }
-}
-
 /// One app as a link: its small dial or its icon, and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
     link(tx, home, item, class, &icon(home, item))
@@ -245,20 +234,10 @@ pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html 
 fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
-    let signed = item
-        .sign_in
-        .as_ref()
-        .map(|seen| paapeos_app::sign_in::words(tx.i18n, tx.lang, seen));
     let label = format!(
-        "{}{}{}{}",
+        "{}{}{}",
         item.name,
         state_label(tx, mark),
-        signed
-            .as_ref()
-            .map_or_else(String::new, |(state, sentence)| match sentence {
-                Some(sentence) => format!(", {state}. {sentence}"),
-                None => format!(", {state}"),
-            }),
         if outside {
             format!(", {}", tx.t("shell.opens_outside"))
         } else {
@@ -271,7 +250,6 @@ fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (icon) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
-            (sign_in_mark(tx, item))
         }
     }
 }
@@ -886,6 +864,9 @@ fn tab_of(tx: &Tx<'_>, module: Module, section: &str) -> String {
     }
 }
 
+/// What parts the names of several machines in an attribute of the page.
+const MACHINES: &str = "|";
+
 /// The folder of the tools: the programs behind the places, by function (the
 /// sections a service's data shows in) and by where they run, as icons or a
 /// list, and one sheet per service with only what the registry knows. A link
@@ -916,13 +897,14 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             functions.push((id, name, whole.icon.as_str()));
         }
     }
-    let mut machines: Vec<&str> = input
-        .services
-        .iter()
-        .filter_map(|s| s.service.runs_on.as_deref())
-        .collect();
-    machines.sort_unstable();
-    machines.dedup();
+    let nowhere = super::home::Located::default();
+    let located = |key: &str| input.home.located.get(key).unwrap_or(&nowhere);
+    // Those it was found on, else what its operator wrote.
+    let runs_on = |key: &str, word: Option<&str>| -> Option<String> {
+        let machines = &located(key).machines;
+        let found = (!machines.is_empty()).then(|| machines.join(MACHINES));
+        found.or_else(|| word.map(str::to_string))
+    };
     let state = |health: Health| tx.t(&format!("shell.state.{}", health_word(Some(health))));
     let mut sorted: Vec<&ServiceStatus> = input.services.iter().collect();
     sorted.sort_by_key(|s| s.service.name.to_lowercase());
@@ -943,6 +925,25 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let links = || {
         let all = input.home.items.iter();
         all.filter(|item| item.is_tool() && item.key.starts_with("web:"))
+    };
+    let mut machines: Vec<String> = Vec::new();
+    for status in input.services {
+        let key = format!("svc:{}", super::home::slug(&status.service.id));
+        machines.extend(runs_on(&key, status.service.runs_on.as_deref()));
+    }
+    machines.extend(links().filter_map(|item| runs_on(&item.key, None)));
+    let mut machines: Vec<&str> = machines
+        .iter()
+        .flat_map(|all| all.split(MACHINES))
+        .collect();
+    machines.sort_unstable();
+    machines.dedup();
+    // The machine and the host, in short, under the name of a tool.
+    let place = |key: &str| {
+        let own = located(key);
+        let machines = (!own.machines.is_empty()).then(|| own.machines.join(", "));
+        let said: Vec<String> = machines.into_iter().chain(own.address.clone()).collect();
+        html! { @if !said.is_empty() { small class="svm" { (said.join(" \u{b7} ")) } } }
     };
     html! {
         template id="services" {
@@ -984,21 +985,21 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let info = &status.service;
                             @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
                             @let mark = super::home::worst(std::iter::once(status.health));
-                            button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
+                            button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[runs_on(&item.key, info.runs_on.as_deref())]
                                 aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
                                 (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(status.health)) } (sign_in_mark(tx, item)) }
+                                span class="svt" { b { (item.name) } small { (state(status.health)) } (place(&item.key)) }
                             }
                         }
                         @for item in links() {
                             @let health = item.health.unwrap_or(Health::Unknown);
                             @let mark = super::home::worst(std::iter::once(health));
                             @let (link, _) = href(&item.open);
-                            a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item))
+                            a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item)) data-m=[runs_on(&item.key, None)]
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
                                 (tile_of(&item.icon, &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(health)) } (sign_in_mark(tx, item)) }
+                                span class="svt" { b { (item.name) } small { (state(health)) } (place(&item.key)) }
                             }
                         }
                     }
@@ -1018,13 +1019,29 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
                     }
                 }
-                @if let Some(url) = info.url.as_deref().filter(|u| u.starts_with("http://") || u.starts_with("https://")) {
+                @let address = status.found.address(info.url.as_deref());
+                @if let Some(url) = address {
                     div class="acts" {
                         a class="btn acc" href=(url) target="_blank" rel="noopener noreferrer" { (tx.t("shell.open")) }
                     }
                 }
-                @if let Some(machine) = info.runs_on.as_deref() {
-                    dl class="facts" { div { dt { (tx.t("shell.runs_on")) } dd { (machine) } } }
+                @let machines = &status.found.machines;
+                dl class="facts" {
+                    @if input.home.tells_machines {
+                        div {
+                            dt { (tx.t("shell.machine")) }
+                            dd { @if machines.is_empty() { (tx.t("shell.not_known")) } @else { (machines.join(", ")) } }
+                        }
+                    }
+                    @if let Some(address) = address.and_then(paapeos_core::whereabouts::short) {
+                        div { dt { (tx.t("shell.address")) } dd { (address) } }
+                    } @else if status.found.inside {
+                        div { dt { (tx.t("shell.address")) } dd { (tx.t("security.inside")) } }
+                    }
+                    // What its operator wrote, when it says something else.
+                    @if let Some(word) = info.runs_on.as_deref().filter(|word| !machines.iter().any(|one| one.eq_ignore_ascii_case(word))) {
+                        div { dt { (tx.t("shell.runs_on")) } dd { (word) } }
+                    }
                 }
                 @let shows: Vec<(Module, String)> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| (*m, tab_of(tx, *m, s.1)))).collect();
                 @if !shows.is_empty() {

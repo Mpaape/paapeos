@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 
 /// Interfaces of the machine's own inside, whose address nobody dials.
-fn inner(interface: &str) -> bool {
+pub(crate) fn inner(interface: &str) -> bool {
     [
         "lo",
         "docker",

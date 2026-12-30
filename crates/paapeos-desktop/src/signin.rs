@@ -8,16 +8,17 @@
 //! it must sign in. A credential the server no longer accepts is forgotten
 //! there.
 
+use crate::links::{entrance, DeclaredApp};
 use crate::vault::{Keeper, Kept};
 use paapeos_client::approval;
 pub use paapeos_client::approval::SignInError;
-use paapeos_client::{Client, ClientConfig, ClientError, PasswordAnswer};
+use paapeos_client::{Client, ClientConfig, ClientError, PasswordAnswer, Url};
 use paapeos_core::contract::feature;
 use paapeos_core::model::time::now_unix;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::session::{
-    CodeSignIn, DeviceAuthorization, PasswordRefusal, PasswordRefusalBody, PasswordSignIn,
-    CODE_WAITS_FOR,
+    ApplicationSignIn, CodeSignIn, DeviceAuthorization, PasswordRefusal, PasswordRefusalBody,
+    PasswordSignIn, CODE_WAITS_FOR,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -541,6 +542,20 @@ impl SignedOut {
             ),
         }
     }
+}
+
+/// Where the window of `app` goes on to, when the application sent it to sign
+/// in with `asked` (ADR 85): the server that `config` names is asked with the
+/// credential it carries, and only an address of the application itself is
+/// taken from it. `None` when it lets nobody in.
+pub async fn enter(
+    config: ClientConfig,
+    app: &DeclaredApp,
+    asked: &ApplicationSignIn,
+) -> Option<Url> {
+    let client = Client::new(config).ok()?;
+    let answer = client.enter_application(asked).await.ok()?;
+    entrance(app, &answer.enter)
 }
 
 /// Ends, on the server `config` names, the session of the device whose

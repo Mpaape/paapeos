@@ -314,6 +314,8 @@ mod tests {
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         serde_json::to_string(&comms(&tx, &basis, settings)).unwrap()
     }

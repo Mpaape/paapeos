@@ -22,6 +22,7 @@ fn service(id: &str, adapter: &str, module: Module, url: Option<&str>) -> Servic
             health_url: None,
         },
         health: Health::Up,
+        found: Default::default(),
     }
 }
 
@@ -61,7 +62,7 @@ fn home_of(
             apps,
             installed,
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &["family"],
             titles_name: None,
@@ -109,7 +110,7 @@ fn watching(states: &[Health], attention: Option<&[Attention]>) -> Home {
             apps: &[],
             installed: &[],
             attention,
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &[],
             titles_name: None,
@@ -360,6 +361,7 @@ fn link(name: &str, url: &str, source: AppSource) -> App {
         source,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     }
 }
 
@@ -402,6 +404,41 @@ fn the_same_program_is_told_once() {
     );
 }
 
+/// What a service answers this server at may be an address of a cluster alone:
+/// its icon opens the host in front of it, and never that address.
+#[test]
+fn an_icon_never_opens_an_address_that_no_browser_reaches() {
+    let inside = "http://wiki.media.svc:3000";
+    let mut wiki = service("wiki", "web", Module::Apps, Some(inside));
+    let of = |one: &ServiceStatus, links: &[App]| {
+        let built = home(std::slice::from_ref(one), links, &Arrangement::default());
+        let open = item(&built, "svc:wiki").unwrap().open.clone();
+        (built, open)
+    };
+    // Nobody knows its door: its own sheet, or the page of the link that is it.
+    assert_eq!(of(&wiki, &[]).1, Open::Service("wiki".into()));
+    let page = "https://pages.example.org/wiki";
+    let same = [link("Wiki", page, AppSource::Declared)];
+    assert_eq!(of(&wiki, &same).1, Open::Url(page.into()));
+    // The link at the door is the same program, whatever it is called.
+    wiki.found.opens = Some("https://wiki.example.org".into());
+    wiki.found.machines = vec!["rack-1".into(), "rack-2".into()];
+    let door = "https://wiki.example.org";
+    let links = [
+        link("Encyclopedia", door, AppSource::Declared),
+        link("Notes", "http://notes.media.svc:80", AppSource::Declared),
+    ];
+    let (built, open) = of(&wiki, &links);
+    assert_eq!(open, Open::Url(door.into()));
+    assert!(item(&built, "web:encyclopedia").is_none());
+    let notes = item(&built, "web:notes").unwrap();
+    assert_eq!(notes.open, Open::Module(Module::Apps));
+    let at = &built.located["svc:wiki"];
+    assert_eq!(at.machines, ["rack-1", "rack-2"]);
+    assert_eq!(at.address.as_deref(), Some("wiki.example.org"));
+    assert_eq!(built.located["web:notes"], Located::default());
+}
+
 #[test]
 fn a_shared_folder_is_inside_the_files() {
     let folder = |id: &str| {
@@ -439,7 +476,7 @@ fn a_shared_folder_is_inside_the_files() {
                 apps: &[],
                 installed: &[],
                 attention: Some(&[]),
-                sign_ins: &[],
+                sites: &[],
                 network_names: NAMES,
                 folders: &["family"],
                 titles_name: None,
@@ -643,6 +680,7 @@ fn services_stand_behind_the_group_of_their_module_with_their_logo() {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     }];
     let built = home(&services, &apps, &Arrangement::default());
     let media = group(&built, "media").unwrap();
@@ -684,6 +722,7 @@ fn a_member_has_a_tile_for_each_service_they_are_served() {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     };
     // The last two are known by name alone; one of them is a service.
     let apps = [
@@ -699,7 +738,7 @@ fn a_member_has_a_tile_for_each_service_they_are_served() {
             apps: &apps,
             installed: &[],
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &[],
             titles_name: Some("Films and series"),
@@ -756,6 +795,7 @@ fn a_service_of_no_module_goes_where_its_category_says() {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     };
     for (category, group) in [
         ("mídia", Some("media")),
@@ -784,7 +824,7 @@ fn films_and_series_are_offered_only_to_who_has_some_to_open() {
             apps: &[],
             installed: &[],
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &["family"],
             titles_name: Some("Filmes e séries"),
@@ -946,6 +986,305 @@ fn the_app_of_a_section_stands_where_the_section_does() {
     );
 }
 
+/// A home with the apps of `installed`, whose sites are at `<id>.example.org`
+/// where `links` or `services` were declared with a place.
+fn home_sited(
+    links: &[App],
+    services: &[ServiceStatus],
+    installed: &[InstalledApp],
+    arrangement: &Arrangement,
+) -> Home {
+    let declared = links
+        .iter()
+        .filter_map(|link| Some((link.url.as_str(), link.place?)))
+        .chain(services.iter().filter_map(|one| {
+            let info = &one.service;
+            Some((info.url.as_deref()?, info.place?))
+        }));
+    let declared: Vec<(&str, Shelf)> = declared.collect();
+    let sites = installed.iter().map(|one| {
+        let id = one.manifest.app.id.as_str();
+        let host = format!("{id}.example.org");
+        let site = |(url, place): &(&str, Shelf)| AppSite::new(id, &host, url, *place);
+        let site = declared.iter().find_map(site);
+        site.unwrap_or_else(|| AppSite::unplaced(id, &host))
+    });
+    let sites: Vec<AppSite> = sites.collect();
+    build(
+        &Sources {
+            lang: "pt",
+            sections: &catalog(),
+            services,
+            apps: links,
+            installed,
+            attention: Some(&[]),
+            sites: &sites,
+            network_names: NAMES,
+            folders: &[],
+            titles_name: None,
+            requests_name: None,
+            own_names: ("Ferramentas", "Ajustes", "Dispositivos", "Aprovar"),
+            caller: None,
+        },
+        arrangement,
+    )
+}
+
+/// The place that an operator gave to the site of an app is the app's: it
+/// comes out of the section that hid it, and its icon opens the site.
+#[test]
+fn an_app_stands_where_its_site_was_put_and_opens_it() {
+    let mut board = installed("board", false);
+    board.manifest.app.section = paapeos_core::sections::SectionId::new("code").unwrap();
+    let at = |name: &str, url: &str, place| App {
+        place,
+        ..link(name, url, AppSource::Declared)
+    };
+    let inside = |home: &Home| item(home, "app:board").unwrap().stand.clone();
+    let site = "http://board.example.org/today";
+    let of = |links: &[App]| {
+        let board = std::slice::from_ref(&board);
+        home_sited(links, &[], board, &Arrangement::default())
+    };
+
+    // Without a place, or at another host, the app stays inside its section.
+    for links in [
+        vec![],
+        vec![at("Tarefas da casa", site, None)],
+        vec![at(
+            "Tarefas",
+            "https://other.example.org",
+            Some(Shelf::Everyday),
+        )],
+        vec![at(
+            "Tarefas",
+            "https://board.example.org:8443",
+            Some(Shelf::Everyday),
+        )],
+    ] {
+        let built = of(&links);
+        assert_eq!(inside(&built), Stand::Within("Código".into()), "{links:?}");
+        let own = Open::Module(Module::Code);
+        assert_eq!(item(&built, "app:board").unwrap().open, own);
+    }
+
+    for place in [Shelf::Everyday, Shelf::System, Shelf::Tools] {
+        let built = of(&[at("Tarefas", site, Some(place))]);
+        let app = item(&built, "app:board").unwrap();
+        assert_eq!(app.stand, Stand::On(place));
+        // Never in clear, at the page that was declared.
+        let url = "https://board.example.org/today".to_string();
+        assert_eq!(app.open, Open::Site { url, first: None });
+        // One icon, that the name of the link finds too.
+        assert_eq!(item(&built, "web:tarefas").unwrap().stand, Stand::Same);
+        assert!(app.words.contains(&"Tarefas".to_string()));
+        // The code is still a place of its own.
+        assert!(item(&built, "m:code").unwrap().is_place());
+    }
+
+    let hidden = of(&[at("Tarefas", site, Some(Shelf::Hidden))]);
+    assert!(item(&hidden, "app:board").is_none());
+    assert!(item(&hidden, "web:tarefas").is_none());
+    assert!(item(&hidden, "m:code").unwrap().is_place());
+}
+
+#[test]
+fn a_service_puts_the_app_of_its_address_too_and_the_section_of_one_app_is_it() {
+    let mut shop = service(
+        "shop-web",
+        "web",
+        Module::Apps,
+        Some("https://money.example.org"),
+    );
+    let apps = [installed("money", true)];
+    let of = |shop: &ServiceStatus| {
+        let services = std::slice::from_ref(shop);
+        home_sited(&[], services, &apps, &Arrangement::default())
+    };
+    shop.service.place = Some(Shelf::System);
+    let built = of(&shop);
+    let app = item(&built, "app:money").unwrap();
+    // The one app of a section that would only name it is called as it is.
+    assert_eq!(
+        (app.name.as_str(), &app.stand),
+        ("Finanças", &Stand::On(Shelf::System))
+    );
+    assert_eq!(item(&built, "s:finance").unwrap().stand, Stand::Same);
+    assert_eq!(item(&built, "svc:shop-web").unwrap().stand, Stand::Same);
+    // What the home tells of it is still its first screen's.
+    let first = Some(("money".to_string(), "all".to_string()));
+    let url = "https://money.example.org".to_string();
+    assert_eq!(app.open, Open::Site { url, first });
+    // Nowhere: nor by the screen of the section that would name it.
+    shop.service.place = Some(Shelf::Hidden);
+    let built = of(&shop);
+    assert!(item(&built, "app:money").is_none() && item(&built, "svc:shop-web").is_none());
+    assert_eq!(item(&built, "s:finance").unwrap().stand, Stand::Same);
+    assert!(group(&built, "finance").unwrap().items.is_empty());
+}
+
+/// The apps of a home with the app `board`, whose site is at
+/// `board.example.org`, and `links`: the key, the name and the place of each
+/// icon that is one.
+fn beside_the_board(links: &[App], services: &[ServiceStatus]) -> Vec<(String, String, Stand)> {
+    let mut board = installed("board", false);
+    board.manifest.app.section = paapeos_core::sections::SectionId::new("code").unwrap();
+    board.manifest.app.name = "Board".into();
+    board.manifest.app.names = paapeos_core::apps::Translations::default();
+    let built = home_sited(links, services, &[board], &Arrangement::default());
+    let icons = built.items.iter().filter(|one| {
+        let kinds = ["app:", "web:", "svc:"];
+        one.stand != Stand::Same && kinds.iter().any(|kind| one.key.starts_with(kind))
+    });
+    icons
+        .map(|one| (one.key.clone(), one.name.clone(), one.stand.clone()))
+        .collect()
+}
+
+/// The name of the app at another host is another program: its place counts,
+/// and its name says which of the two it is.
+#[test]
+fn a_link_called_as_an_app_and_at_another_host_is_another_program() {
+    let at = |url: &str, place| App {
+        place,
+        ..link("board", url, AppSource::Declared)
+    };
+    let elsewhere = at("https://other.example.org/board", Some(Shelf::Everyday));
+    let app = (
+        "app:board".to_string(),
+        "Board".to_string(),
+        Stand::Within("Código".into()),
+    );
+    let other = (
+        "web:board".to_string(),
+        "board (other.example.org)".to_string(),
+        Stand::On(Shelf::Everyday),
+    );
+    assert_eq!(beside_the_board(&[elsewhere], &[]), [other, app.clone()]);
+    // Without a place the name says what it is, as of any other link.
+    let plain = at("https://other.example.org/board", None);
+    assert_eq!(beside_the_board(&[plain], &[]), [app]);
+}
+
+/// Behind the name of the app's site a proxy may keep other pages, each with a
+/// place of its own; and what a cluster finds at the site itself is the app.
+#[test]
+fn another_page_of_the_host_of_an_app_is_no_second_door_of_it() {
+    let at = |name: &str, url: &str, place| App {
+        place,
+        ..link(name, url, AppSource::Declared)
+    };
+    let front = at(
+        "Tarefas",
+        "https://board.example.org",
+        Some(Shelf::Everyday),
+    );
+    let admin = at(
+        "Ajustes das tarefas",
+        "https://board.example.org/admin",
+        Some(Shelf::Tools),
+    );
+    let found = link(
+        "board-web.example.org",
+        "http://board.example.org/",
+        AppSource::Discovered,
+    );
+    let icons = beside_the_board(&[front, admin, found], &[]);
+    let icons: Vec<(&str, &Stand)> = icons.iter().map(|one| (one.0.as_str(), &one.2)).collect();
+    assert_eq!(
+        icons,
+        [
+            ("web:ajustes-das-tarefas", &Stand::On(Shelf::Tools)),
+            ("app:board", &Stand::On(Shelf::Everyday)),
+        ]
+    );
+}
+
+/// The program behind the app is called as its link is, and answers at an
+/// address of its own: it is among the tools, and the app is one icon.
+#[test]
+fn the_program_behind_an_app_does_not_take_its_place() {
+    let mut own = service(
+        "kanban",
+        "web",
+        Module::Apps,
+        Some("http://192.0.2.10:3000"),
+    );
+    let link = |place| App {
+        place: Some(place),
+        ..link("Kanban", "https://board.example.org", AppSource::Declared)
+    };
+    let of = |own: &ServiceStatus, place| {
+        let icons = beside_the_board(&[link(place)], std::slice::from_ref(own));
+        let icons = icons.into_iter().map(|one| (one.0, one.2));
+        icons.collect::<Vec<_>>()
+    };
+    let app = ("app:board".to_string(), Stand::On(Shelf::Everyday));
+    let tool = |shelf| ("svc:kanban".to_string(), Stand::On(shelf));
+    assert_eq!(of(&own, Shelf::Everyday), [tool(Shelf::Tools), app.clone()]);
+    // What is hidden is hidden whole, and its own place is its own.
+    assert!(of(&own, Shelf::Hidden).is_empty());
+    own.service.place = Some(Shelf::System);
+    assert_eq!(of(&own, Shelf::Everyday), [tool(Shelf::System), app]);
+}
+
+/// An app that was removed, or that somebody turned off, leaves its link what
+/// it was: a link, in the place it was given.
+#[test]
+fn the_link_of_an_app_that_is_gone_is_a_link_again() {
+    let links = [App {
+        place: Some(Shelf::Everyday),
+        ..link("Tarefas", "https://board.example.org", AppSource::Declared)
+    }];
+    let sites =
+        [AppSite::new("board", "board.example.org", &links[0].url, Shelf::Everyday).unwrap()];
+    let mut off = installed("board", true);
+    off.state = AppState::Disabled;
+    for installed in [&[][..], &[off]] {
+        let catalog = catalog();
+        let built = build(
+            &Sources {
+                lang: "pt",
+                sections: &catalog,
+                services: &[],
+                apps: &links,
+                installed,
+                attention: Some(&[]),
+                sites: &sites,
+                network_names: NAMES,
+                folders: &[],
+                titles_name: None,
+                requests_name: None,
+                own_names: ("Ferramentas", "Ajustes", "Dispositivos", "Aprovar"),
+                caller: None,
+            },
+            &Arrangement::default(),
+        );
+        assert!(item(&built, "app:board").is_none());
+        let link = item(&built, "web:tarefas").unwrap();
+        assert_eq!(link.stand, Stand::On(Shelf::Everyday));
+        assert_eq!(link.open, Open::Url("https://board.example.org".into()));
+        assert_eq!(link.health, Some(Health::Up));
+    }
+}
+
+/// Whoever put the link in the dock before still has it there.
+#[test]
+fn a_link_that_became_an_app_stays_where_a_person_put_it() {
+    let mut board = installed("board", true);
+    board.manifest.app.section = paapeos_core::sections::SectionId::new("code").unwrap();
+    let links = [App {
+        place: Some(Shelf::Everyday),
+        ..link("Tarefas", "https://board.example.org", AppSource::Declared)
+    }];
+    let arrangement = Arrangement {
+        dock: vec!["web:tarefas".into()],
+        ..Arrangement::default()
+    };
+    let built = home_sited(&links, &[], &[board], &arrangement);
+    assert_eq!(keys_at(&built, &built.dock), ["web:tarefas"]);
+}
+
 /// The home as `caller` sees it, with the folders they read.
 fn home_for(role: paapeos_core::model::Role, folders: &[&str], installed: &[InstalledApp]) -> Home {
     let of = |id: &str| -> SectionDeclaration {
@@ -963,7 +1302,7 @@ fn home_for(role: paapeos_core::model::Role, folders: &[&str], installed: &[Inst
             apps: &[],
             installed,
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders,
             titles_name: None,

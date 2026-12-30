@@ -49,12 +49,16 @@ pub fn without_the_way_to_the_map(screen: &mut Screen) {
 impl Service {
     /// The map, of what is already known of the machines and the services.
     async fn map_screen(&self, config: &Config, tx: &Texts<'_>) -> Screen {
-        let (topology, services, infra, detected) = tokio::join!(
+        let (topology, services, links, infra, clues, detected) = tokio::join!(
             self.topology(config),
-            self.services(),
+            self.listed_services(),
+            self.listed_apps(),
             self.infra(),
-            self.detected()
+            self.whereabouts(),
         );
+        let services = self.located(services, &clues);
+        let links = links.ready().cloned().unwrap_or_default();
+        let links = self.located_apps(links, &clues);
         let machines = infra.machines.ready().into_iter().flatten();
         let measured: BTreeSet<String> = machines.map(|one| one.name.clone()).collect();
         let acts = tx.caller.is_some_and(|caller| caller.role.may_act());
@@ -63,6 +67,7 @@ impl Service {
             &map::Sources {
                 topology: &topology,
                 services: &services,
+                links: &links,
                 measured: &measured,
                 detected: &detected,
                 enrols: acts && self.pool().is_some(),

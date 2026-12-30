@@ -5,15 +5,26 @@ use super::*;
 use crate::{ActionLimit, Providers};
 use async_trait::async_trait;
 use paapeos_core::exposure::enforce::Change;
-use paapeos_core::exposure::reach::{PageProbe, PageProber, PublishedRoutes, RouteKind};
+use paapeos_core::exposure::reach::{InCluster, PageProbe, PageProber, PublishedRoutes, RouteKind};
+use paapeos_core::exposure::within::ClusterService;
 use paapeos_core::exposure::Network;
-use paapeos_core::model::Role;
+use paapeos_core::model::{Health, Role};
 use paapeos_core::network::firewall::{Firewall, FirewallRule, PortForward, Zone};
 use paapeos_core::ports::{AuditLog, ProviderError, ProviderResult};
 use paapeos_core::service::ServiceInfo;
 use paapeos_store::MemoryStore;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+
+/// A cluster, with what it says of its own services.
+struct Clustered(Published);
+
+#[async_trait]
+impl PublishedRoutes for Clustered {
+    async fn published(&self) -> ProviderResult<Published> {
+        Ok(self.0.clone())
+    }
+}
 
 struct Routes(Vec<Route>);
 
@@ -22,7 +33,7 @@ impl PublishedRoutes for Routes {
     async fn published(&self) -> ProviderResult<Published> {
         Ok(Published {
             routes: self.0.clone(),
-            listeners: vec![],
+            ..Published::default()
         })
     }
 }
@@ -142,6 +153,7 @@ fn route(client_address: Option<bool>, sign_in: Option<bool>) -> Route {
         sign_in_by: None,
         tls: None,
         may_take: Vec::new(),
+        partial: false,
     }
 }
 
@@ -246,6 +258,124 @@ async fn the_view_compares_and_says_what_is_not_known() {
         .with_services(lab.service.services.clone());
     let view = bare.security().await;
     assert_eq!(view.reach.not_known(), 1);
+}
+
+/// An application whose own address only the cluster reaches is not open on
+/// the network: nothing asks for anybody, and Security says it apart.
+#[tokio::test]
+async fn an_address_only_the_cluster_reaches_is_a_note_and_no_concern() {
+    use crate::screens::{security, settings};
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+    use paapeos_core::presentation::ui::Block;
+
+    let public = "https://paapeos.home.example.org";
+    let inside = "http://player.media.svc:3000";
+    let network = "http://192.0.2.21:3000";
+    // What the cluster says of the port: nothing, when it was not read.
+    let (alone, reached, not_told) = (Some(Some(false)), Some(Some(true)), Some(None));
+    for (url, told, state) in [
+        (inside, alone, SignInState::Required),
+        (inside, reached, SignInState::Beside),
+        (inside, not_told, SignInState::Unknown),
+        (inside, None, SignInState::Unknown),
+        (network, alone, SignInState::Beside),
+    ] {
+        let open = state == SignInState::Beside;
+        let judged = state != SignInState::Unknown;
+        let mut asks = route(None, Some(true));
+        asks.asks = vec![vec![format!("{public}/forward-auth")]];
+        let published = Published {
+            routes: vec![asks],
+            cluster: told
+                .map(|port| ClusterService {
+                    name: "player.media".into(),
+                    addresses: Vec::new(),
+                    ports: [(3000, port)].into(),
+                    ours: true,
+                })
+                .into_iter()
+                .collect(),
+            ..Published::default()
+        };
+        let providers = Providers {
+            routes: vec![Source::new(
+                "cluster",
+                "Cluster",
+                Arc::new(Clustered(published)) as Arc<dyn PublishedRoutes>,
+            )],
+            ..Providers::default()
+        };
+        let link = paapeos_core::config::AppEntry {
+            name: "Player".into(),
+            url: url.into(),
+            category: "apps".into(),
+            place: None,
+        };
+        let entries = toml::from_str(
+            "[apps.player]\nhost = \"player.home.example.org\"\nname = \"Player\"\nlink = \"player\"\n",
+        );
+        let mut part = SecurityPart::new(Settings::default());
+        part.prober = Some(Arc::new(Pages::default()));
+        let service = Service::new(providers, vec![link], Duration::from_millis(500))
+            .with_security(part)
+            .with_sign_in(&entries.unwrap(), Some(public), Vec::new());
+
+        let seen = service.sign_ins().await;
+        let address = url.to_string();
+        let wanted = if open {
+            (state, Some(address), None)
+        } else {
+            let alone = judged;
+            (state, None, Some(InCluster { address, alone }))
+        };
+        let [one] = &seen[..] else {
+            panic!("{seen:?}");
+        };
+        assert_eq!((one.state, one.address.clone(), one.inside.clone()), wanted);
+
+        let view = service.security().await;
+        assert_eq!(view.concerns.is_empty(), !open, "{:?}", view.concerns);
+        assert_eq!(view.inside.len(), usize::from(!open));
+        let i18n = I18n::load().unwrap();
+        let tx = crate::screens::Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let screen = security::overview(&tx, &view);
+        let Block::Hero { health, .. } = &screen.blocks[0] else {
+            panic!("{screen:?}");
+        };
+        // What could not be judged is never said to be as declared.
+        let wanted = match state {
+            SignInState::Beside => Health::Down,
+            _ => Health::Unknown,
+        };
+        assert_eq!(*health, wanted);
+        let shown = serde_json::to_string(&screen).unwrap();
+        let not_safe = "that does not mean they are safe";
+        assert_eq!(shown.contains(not_safe), !judged, "{shown}");
+        let nothing = "Nothing on the network reaches these addresses.";
+        assert_eq!(shown.contains(nothing), !open && judged, "{shown}");
+        let sentence = if judged {
+            format!(
+                "{url} lets in without this server's sign-in, and only from inside the cluster."
+            )
+        } else {
+            format!("{url} is an address of a cluster and lets in without this server's sign-in.")
+        };
+        let told = settings::sign_in(&tx, &seen, &Default::default(), &[], false);
+        let told = serde_json::to_string(&told).unwrap();
+        assert_eq!(told.contains("Open on the network"), open, "{told}");
+        let required = state == SignInState::Required;
+        assert_eq!(told.contains("Sign-in required"), required, "{told}");
+        for shown in [shown, told] {
+            assert_eq!(shown.contains(&sentence), !open, "{shown}");
+        }
+    }
 }
 
 #[tokio::test]

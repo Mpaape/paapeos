@@ -11,21 +11,33 @@ use paapeos_core::pool::{Connectivity, InterfaceAddress};
 use paapeos_core::section::SourceOutcome;
 use paapeos_core::service::ServiceInfo;
 use paapeos_core::topology::{Device, Entity, Layer, Link, Relation, Topology};
+use paapeos_core::whereabouts::Seen;
 use paapeos_core::Section;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct Batch {
-    id: String,
-    part: &'static str,
-    rows: Section<Vec<Relation>>,
+    pub(crate) id: String,
+    pub(crate) part: &'static str,
+    pub(crate) rows: Section<Vec<Relation>>,
+}
+
+/// What the sources said at one reading: their relations, and where the
+/// programs of each cluster are.
+#[derive(Clone, Default)]
+pub(super) struct Discovered {
+    pub(crate) batches: Vec<Batch>,
+    pub(crate) clusters: Vec<(String, Arc<Seen>)>,
+    /// Whether a cluster that names its programs did not answer.
+    pub(crate) silent: bool,
 }
 
 impl Service {
     /// Supplemental provider reads share the same expiry and concurrency
     /// behaviour as Infra. No query logs, workload logs or service secrets.
-    async fn discover(&self) -> Vec<Batch> {
+    pub(crate) async fn discover(&self) -> Discovered {
         let p = &self.providers;
         let machine = join_all(p.machines.iter().map(|s| async {
             Batch {
@@ -35,11 +47,21 @@ impl Service {
             }
         }));
         let clusters = join_all(p.cluster.iter().map(|s| async {
-            Batch {
+            let (rows, seen) = match section(Some(s.sight()), self.limit).await {
+                Section::Ready(sight) => (Section::Ready(sight.relations), Some(sight.seen)),
+                Section::Failed(error) => (Section::Failed(error), None),
+                Section::NotConfigured => (Section::NotConfigured, None),
+            };
+            let batch = Batch {
                 id: s.source.clone(),
                 part: "placement",
-                rows: section(Some(s.relations()), self.limit).await,
-            }
+                rows,
+            };
+            let silent = seen.is_none() && s.names_programs();
+            (
+                batch,
+                (seen.map(|seen| (s.source.clone(), Arc::new(seen))), silent),
+            )
         }));
         let filters = join_all(p.filters.iter().map(|s| async {
             let (leases, records) = tokio::join!(
@@ -60,10 +82,15 @@ impl Service {
         }));
         let (mut rows, clusters, filters, firewalls) =
             tokio::join!(machine, clusters, filters, firewalls);
-        rows.extend(clusters);
+        let (placed, clusters): (Vec<Batch>, Vec<_>) = clusters.into_iter().unzip();
+        rows.extend(placed);
         rows.extend(filters.into_iter().flatten());
         rows.extend(firewalls);
-        rows
+        Discovered {
+            batches: rows,
+            silent: clusters.iter().any(|(_, silent)| *silent),
+            clusters: clusters.into_iter().filter_map(|(seen, _)| seen).collect(),
+        }
     }
 
     /// All views are projections of one graph. Reuse the same cached data
@@ -71,7 +98,7 @@ impl Service {
     pub async fn topology(&self, config: &Config) -> Topology {
         let (infra, apps, storage, dns, extra, detected, pool) = tokio::join!(
             self.infra(),
-            self.apps(),
+            self.listed_apps(),
             self.storage(),
             self.dns_cache.get(|| self.compare_dns()),
             self.caches.relations.get(|| self.discover()),
@@ -85,7 +112,7 @@ impl Service {
         );
         let mut graph = Graph::base(config, infra);
         graph.storage(storage);
-        for batch in extra {
+        for batch in extra.batches {
             graph.batch(batch);
         }
         if let Some(result) = pool {
@@ -720,6 +747,7 @@ mod tests {
             url: "https://private@WWW.example.org:443/private?private".into(),
             health: Health::Up,
             sign_in: None,
+            found: Default::default(),
         });
         g.edge(
             "resolver",

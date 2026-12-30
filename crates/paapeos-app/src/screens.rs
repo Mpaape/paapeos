@@ -235,6 +235,14 @@ fn display_name(app: &App) -> &str {
     }
 }
 
+/// What opens an app: the host in front of it, else its own address, and
+/// nothing when only a cluster reaches that.
+fn app_address(app: &App) -> Option<&str> {
+    let own = Some(app.url.as_str()).filter(|url| !url.is_empty());
+    let web = own.is_some_and(paapeos_core::config::is_http_url);
+    app.found.address(own).or(own.filter(|_| !web))
+}
+
 #[allow(clippy::cast_precision_loss)]
 fn used_percent(size: u64, avail: u64) -> Option<f64> {
     if size > 0 {
@@ -337,17 +345,20 @@ fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
                     title: display_name(app).to_string(),
                     eyebrow: (!app.category.is_empty()).then(|| app.category.clone()),
                     // Someone may know an app is there and not where (ADR 49).
-                    subtitle: (!app.url.is_empty()).then(|| host_of(&app.url).to_string()),
+                    subtitle: (!app.url.is_empty())
+                        .then(|| host_of(app_address(app).unwrap_or(&app.url)).to_string()),
                     status: Some(tx.status(app.health)),
-                    lines: app
-                        .sign_in
-                        .as_ref()
-                        .map(|mark| {
+                    lines: {
+                        let machines = &app.found.machines;
+                        let machines = (!machines.is_empty()).then(|| machines.join(", "));
+                        let marked = app.sign_in.as_ref().map(|mark| {
                             let (state, sentence) = crate::sign_in::words(tx.i18n, tx.lang, mark);
-                            [Some(state), sentence].into_iter().flatten().collect()
-                        })
-                        .unwrap_or_default(),
-                    url: (!app.url.is_empty()).then(|| app.url.clone()),
+                            [Some(state), sentence]
+                        });
+                        let marked = marked.into_iter().flatten().flatten();
+                        marked.chain(machines).collect()
+                    },
+                    url: app_address(app).map(str::to_string),
                     ..Card::default()
                 })
                 .collect(),
@@ -1969,7 +1980,13 @@ fn transfer_row(tx: &Texts, item: &ModelTransfer) -> Vec<Cell> {
 }
 
 /// The vault screen: whether the password vault answers, and its version.
-pub fn vault(tx: &Texts, data: &Vault) -> Screen {
+/// Of the `services`, the vault's own says what opens it: this server may ask
+/// it at an address that only a cluster reaches.
+pub fn vault(tx: &Texts, data: &Vault, services: &[ServiceStatus]) -> Screen {
+    let mut own = services.iter().map(|one| (&one.service, &one.found));
+    let own = own.find(|(service, _)| service.capabilities.contains(&Capability::Vault));
+    let nothing = paapeos_core::whereabouts::Found::default();
+    let found = own.map_or(&nothing, |(_, found)| found);
     let block = tx.section(
         String::new(),
         &data.status,
@@ -1978,7 +1995,10 @@ pub fn vault(tx: &Texts, data: &Vault) -> Screen {
             title,
             style: CardStyle::Panel,
             cards: vec![Card {
-                title: status.url.clone(),
+                title: found
+                    .address(Some(&status.url))
+                    .unwrap_or(&status.url)
+                    .to_string(),
                 status: Some(tx.status(Health::Up)),
                 lines: status
                     .version
@@ -1986,9 +2006,9 @@ pub fn vault(tx: &Texts, data: &Vault) -> Screen {
                     .map(|version| format!("{} {version}", tx.t("vault.version")))
                     .collect(),
                 footer: Some(tx.t("vault.note")),
-                action: Some(Action {
+                action: found.address(Some(&status.url)).map(|url| Action {
                     label: tx.t("vault.open"),
-                    url: status.url.clone(),
+                    url: url.to_string(),
                 }),
                 ..Card::default()
             }],
@@ -2025,6 +2045,14 @@ fn trend_cell(tx: &Texts, samples: &[Health]) -> Cell {
         .count("services.history_label", known.len() as u64)
         .replace("{percent}", &format::percent(percent));
     Cell::Trend { points, label }
+}
+
+/// What opens a service: the host in front of it, else its own address. One
+/// that is no page (`smb://`) is still where it answers.
+fn service_address(status: &ServiceStatus) -> Option<&str> {
+    let own = status.service.url.as_deref();
+    let web = own.is_some_and(paapeos_core::config::is_http_url);
+    status.found.address(own).or(own.filter(|_| !web))
 }
 
 /// The service map: every registered service, its adapter, the modules it
@@ -2080,7 +2108,7 @@ pub fn services(
                         .map(|module| tx.t(module.text_key()))
                         .collect();
                     let mut row = vec![
-                        Cell::link(service.name.as_str(), service.url.as_deref()),
+                        Cell::link(service.name.as_str(), service_address(status)),
                         Cell::code(service.id.as_str()),
                         Cell::code(service.adapter.as_str()),
                         if feeds.is_empty() {
@@ -2088,7 +2116,13 @@ pub fn services(
                         } else {
                             Cell::Tags { tags: feeds }
                         },
-                        Cell::optional(service.runs_on.as_deref()),
+                        // Where it was found, else what its operator wrote.
+                        Cell::text(if status.found.machines.is_empty() {
+                            let word = service.runs_on.clone();
+                            word.unwrap_or_else(|| tx.t("services.not_known"))
+                        } else {
+                            status.found.machines.join(", ")
+                        }),
                         tx.status_cell(status.health),
                     ];
                     if marked {
@@ -2194,6 +2228,7 @@ mod tests {
                 health_url: None,
             },
             health: Health::Up,
+            found: Default::default(),
         }
     }
 
@@ -2281,6 +2316,7 @@ mod tests {
                     &Vault {
                         status: Section::NotConfigured,
                     },
+                    &[],
                 ),
                 services(tx, &[], &HashMap::new(), &[]),
                 pool::overview(tx, &pool::PoolOverview::off(0)),
@@ -2480,6 +2516,7 @@ mod tests {
             source,
             health: Health::Unknown,
             sign_in: None,
+            found: Default::default(),
         };
         assert_eq!(
             display_name(&app("git.example.test", AppSource::Discovered)),
@@ -2965,6 +3002,60 @@ mod tests {
             panic!("a table of services");
         };
         assert_eq!(columns.len(), 6, "no history kept, no column");
+    }
+
+    #[test]
+    fn the_vault_opens_at_its_front_door_or_not_at_all() {
+        let url = "http://vault.home.svc:80";
+        let data = Vault {
+            status: Section::Ready(paapeos_core::model::VaultStatus {
+                url: url.into(),
+                version: None,
+            }),
+        };
+        let mut own = status("vault", Some(url));
+        own.service.capabilities = vec![Capability::Vault];
+        let opens = |one: &ServiceStatus| {
+            let all = std::slice::from_ref(one);
+            let screen = with(Lang::En, &[], |tx| vault(tx, &data, all));
+            let Some(Block::Cards { cards, .. }) = screen.blocks.into_iter().next() else {
+                panic!("a card");
+            };
+            cards[0].action.as_ref().map(|action| action.url.clone())
+        };
+        assert_eq!(opens(&own), None);
+        own.found.opens = Some("https://vault.example.org".into());
+        assert_eq!(opens(&own).as_deref(), Some("https://vault.example.org"));
+    }
+
+    #[test]
+    fn a_service_says_its_machine_and_what_opens_it() {
+        let row = |one: ServiceStatus| {
+            let screen = with(Lang::En, &[], |tx| {
+                services(tx, &[one], &HashMap::new(), &[])
+            });
+            let Some(Block::Table { rows, .. }) = screen.blocks.into_iter().next() else {
+                panic!("a table of services");
+            };
+            let [name, _, _, _, on, _] = <[Cell; 6]>::try_from(rows[0].clone())
+                .unwrap_or_else(|row| panic!("{} cells", row.len()));
+            (name, on)
+        };
+        let inside = Some("http://films.media.svc:80");
+        let mut films = status("films", inside);
+        // The name leads to no address that only a cluster reaches.
+        films.service.runs_on = None;
+        let unknown = (Cell::text("FILMS"), Cell::text("Not known"));
+        assert_eq!(row(films.clone()), unknown);
+        films.service.runs_on = Some("the shelf".into());
+        assert_eq!(row(films.clone()).1, Cell::text("the shelf"));
+        films.found.machines = vec!["rack-1".into(), "rack-2".into()];
+        films.found.opens = Some("https://films.example.org".into());
+        let found = (
+            Cell::link("FILMS", Some("https://films.example.org")),
+            Cell::text("rack-1, rack-2"),
+        );
+        assert_eq!(row(films), found);
     }
 
     #[test]

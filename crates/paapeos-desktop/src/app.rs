@@ -9,13 +9,14 @@ use paapeos_client::reports;
 use paapeos_client::{Client, Url};
 use paapeos_core::failure::{self, Report};
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_core::session::PasswordSignIn;
+use paapeos_core::session::{ApplicationSignIn, PasswordSignIn};
 use paapeos_desktop::attempt::Owed;
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
 use paapeos_desktop::download::{self, Cancel, Saved};
 use paapeos_desktop::failure::{Desk, Failure};
 use paapeos_desktop::links::{
-    decide, in_service, Ask, Declared, DeclaredApp, Destination, Pace, Step,
+    decide, in_service, sign_in_asked, sign_in_elsewhere, Ask, Declared, DeclaredApp, Destination,
+    Pace, Shown, Step,
 };
 use paapeos_desktop::page::{
     message_from, native_navigation, progress, render, take_native_navigation, Download, Message,
@@ -92,6 +93,11 @@ enum UserEvent {
     FromService(Destination),
     /// A service's logo, found for its window.
     Logo(WindowId, Vec<u8>),
+    /// The application of a service's window sent it to sign in here.
+    SignIn(WindowId, DeclaredApp, ApplicationSignIn),
+    /// Where that window goes on to; without an answer, the page it was
+    /// opening is for the system's browser.
+    Entrance(WindowId, Result<Url, String>),
     /// What became of reading a computer to play on, for the page of this
     /// number.
     Play(u64, Next),
@@ -163,7 +169,8 @@ fn next_proxy_slot(previous: &RwLock<ProxySlot>) -> ProxySlot {
 /// A service's window.
 struct AppWindow {
     window: Window,
-    _webview: WebView,
+    webview: WebView,
+    shown: Arc<Shown>,
 }
 
 /// The shell that is open.
@@ -887,6 +894,8 @@ impl App {
                     app.window.set_window_icon(Some(logo));
                 }
             }
+            UserEvent::SignIn(id, app, asked) => self.sign_in_window(id, app, asked),
+            UserEvent::Entrance(id, answer) => self.enter(id, answer),
             UserEvent::Play(page, next) => {
                 if page == self.page.load(Ordering::SeqCst) {
                     self.on_play(next);
@@ -1442,18 +1451,21 @@ impl App {
         let builder = WebViewBuilder::new_with_web_context(&mut self.services)
             .with_permission_handler(refuse_permission)
             .with_devtools(cfg!(debug_assertions));
+        let shown = Arc::new(Shown::new(address));
         // Where the engine says who started a navigation (WebView2), the
         // program asks it itself; elsewhere through `wry`, which does not say.
         #[cfg(not(windows))]
         let builder = {
+            let id = window.id();
             let navigation = self.shared.clone();
             let popups = self.shared.clone();
-            let this = app.clone();
-            let other = app.clone();
+            let this = (app.clone(), shown.clone());
+            let other = (app.clone(), shown.clone());
             builder
                 .with_navigation_handler(move |url| {
                     service_step(
                         &navigation,
+                        id,
                         &this,
                         &url,
                         Ask::Navigation(paapeos_desktop::links::Gesture::Unknown),
@@ -1462,6 +1474,7 @@ impl App {
                 .with_new_window_req_handler(move |url, _| {
                     service_step(
                         &popups,
+                        id,
                         &other,
                         &url,
                         Ask::NewWindow(paapeos_desktop::links::Gesture::Unknown),
@@ -1478,10 +1491,11 @@ impl App {
         };
         #[cfg(windows)]
         {
+            let id = window.id();
             let shared = self.shared.clone();
-            let this = app.clone();
+            let this = (app.clone(), shown.clone());
             let watched = crate::gesture::watch(&webview, move |url, ask| {
-                service_step(&shared, &this, &url, ask)
+                service_step(&shared, id, &this, &url, ask)
             });
             if let Err(error) = watched {
                 eprintln!("paapeos-desktop: cannot guard {}: {error}", app.name);
@@ -1497,10 +1511,67 @@ impl App {
             id,
             AppWindow {
                 window,
-                _webview: webview,
+                webview,
+                shown,
             },
         );
         self.find_logo(id, app.logo_names.clone());
+    }
+
+    /// Asks the server to let the window `id` of `app` in as this device's
+    /// person: the credential goes to the server alone, and the window is given
+    /// what the server answers for it.
+    fn sign_in_window(&mut self, id: WindowId, app: DeclaredApp, asked: ApplicationSignIn) {
+        let credential = self
+            .session
+            .as_ref()
+            .and_then(|session| session.credential.clone());
+        let config = self
+            .url
+            .as_ref()
+            .and_then(|url| self.settings.client_config(url).ok());
+        let (Some(credential), Some(config)) = (credential, config) else {
+            self.enter(id, Err(asked.to));
+            return;
+        };
+        // The first time is part of the opening, which was counted.
+        let first = self.apps.get(&id).is_some_and(|app| app.shown.first_ask());
+        if !first && !self.may_open(true) {
+            return;
+        }
+        let shared = self.shared.clone();
+        self.runtime.spawn(async move {
+            let config = config.with_token(credential.expose());
+            let answer = signin::enter(config, &app, &asked).await;
+            shared.send(UserEvent::Entrance(id, answer.ok_or(asked.to)));
+        });
+    }
+
+    /// Sends the window `id` on to where it is let in. When it is not, and it
+    /// has shown nothing yet, the page the person asked for is opened in the
+    /// system's browser, where they may sign in; one that is showing a page
+    /// opens nothing by itself.
+    fn enter(&mut self, id: WindowId, answer: Result<Url, String>) {
+        let Some(app) = self.apps.get(&id) else {
+            return;
+        };
+        match answer {
+            Ok(url) => {
+                app.shown.goes_to(url.as_str());
+                if app.webview.load_url(url.as_str()).is_err() {
+                    eprintln!("paapeos-desktop: cannot sign the window in");
+                }
+            }
+            Err(page) => {
+                if !app.shown.nothing() {
+                    return;
+                }
+                self.apps.remove(&id);
+                if let Ok(url) = Url::parse(&page) {
+                    outside::open(&url);
+                }
+            }
+        }
     }
 
     /// Looks for the service's logo among the shell's, by its names.
@@ -1588,12 +1659,28 @@ fn place_of(screen: &Screen) -> &'static str {
     }
 }
 
-/// What a service's window does with `address`, asked as `ask`: whether it
-/// may show it, after sending where it opens instead, if anywhere.
-fn service_step(shared: &Shared, app: &DeclaredApp, address: &str, ask: Ask) -> bool {
+/// What the service's window `id` does with `address`, asked as `ask`: whether
+/// it may show it, after sending where it opens instead, if anywhere.
+fn service_step(
+    shared: &Shared,
+    id: WindowId,
+    (app, shown): &(DeclaredApp, Arc<Shown>),
+    address: &str,
+    ask: Ask,
+) -> bool {
     let Some(server) = shared.server() else {
         return false;
     };
+    if matches!(ask, Ask::Navigation(_)) {
+        if let Some(asked) = sign_in_asked(app, address, &server) {
+            shared.send(UserEvent::SignIn(id, app.clone(), asked));
+            return false;
+        }
+        if let Some(page) = sign_in_elsewhere(app, address).filter(|_| shown.nothing()) {
+            shared.send(UserEvent::Entrance(id, Err(page)));
+            return false;
+        }
+    }
     match in_service(
         app,
         address,
@@ -1602,7 +1689,10 @@ fn service_step(shared: &Shared, app: &DeclaredApp, address: &str, ask: Ask) -> 
         &local_origin(),
         &shared.declared(),
     ) {
-        Step::Stay => true,
+        Step::Stay => {
+            shown.goes_to(address);
+            true
+        }
         Step::Cancel => false,
         Step::Open(destination) => {
             shared.send(UserEvent::FromService(destination));

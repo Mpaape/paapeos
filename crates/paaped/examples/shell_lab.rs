@@ -56,17 +56,20 @@
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
-//! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm` or
-//! `stopped`: the machines and the services of the day the figures are drawn
-//! with (`shell_lab/day.rs`), whose scope may be restarted. With
-//! `PAAPEOS_LAB_NETWORK` set to `measured` the server is told of no machine
-//! and no cable, and invented machines measure the network they are on
-//! (`shell_lab/network.rs`).
+//! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm`,
+//! `stopped` or `alike`: the machines and the services of the day the figures are drawn
+//! with (`shell_lab/day.rs`), whose scope may be restarted.
+//! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
+//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_NETWORK` set to `measured` the
+//! server is told of no machine and no cable, and invented machines measure the
+//! network they are on (`shell_lab/network.rs`).
 
 #[path = "shell_lab/day.rs"]
 mod day;
 #[path = "shell_lab/network.rs"]
 mod network;
+#[path = "shell_lab/places.rs"]
+mod places;
 #[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
 #[allow(dead_code)]
 mod stand_in;
@@ -566,6 +569,9 @@ const DEPLOYMENTS: [(&str, &str, u64, u64); 6] = [
 ];
 
 fn kubernetes(asked: &Asked) -> Option<Reply> {
+    if let Some(reply) = places::cluster(asked.path) {
+        return Some(reply);
+    }
     if let Some(reply) = day::asked().and_then(|day| day::cluster(&day, asked.path)) {
         return Some(reply);
     }
@@ -2041,6 +2047,13 @@ readers = ["{OPERATOR}"]
                  [forward_auth.apps.{id}]\nhost = \"{host}\"\nname = \"{name}\"\nlink = \"{id}\"\n\n"
             ));
         }
+        // The installed app has a site of its own there too, which its
+        // operator put among the things of every day (ADR 92).
+        text.push_str(&format!(
+            "[[apps]]\nname = \"Links\"\nurl = \"https://bookmarks.homelab.example/all\"\nplace = \"everyday\"\n\n\
+             [forward_auth.apps.bookmarks]\nhost = \"bookmarks.homelab.example\"\nname = \"Bookmarks\"\napp = \"bookmarks\"\n\n\
+             [access.apps.bookmarks]\npeople = {{ {OPERATOR} = \"operate\" }}\n\n"
+        ));
         text.push_str(&format!(
             "[[services]]\nid = \"proxy\"\nname = \"Proxy\"\nadapter = \"traefik\"\nurl = {url}\n\n",
             url = at("traefik")
@@ -2125,6 +2138,9 @@ label = "1 GbE"
 "#,
         assistant = at("apps/assistant"),
     ));
+    if places::asked() {
+        text.push_str(places::CONFIG);
+    }
     Ok(text)
 }
 

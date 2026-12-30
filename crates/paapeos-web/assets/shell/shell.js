@@ -2629,7 +2629,7 @@
       const f = b.dataset.filter;
       title.textContent = b.querySelector('span:last-child').textContent;
       grid.querySelectorAll('.sv').forEach(s => {
-        s.hidden = !(f === 'all' || (f.startsWith('f:') && s.dataset.f.split(' ').includes(f.slice(2))) || (f.startsWith('m:') && s.dataset.m === f.slice(2)));
+        s.hidden = !(f === 'all' || (f.startsWith('f:') && s.dataset.f.split(' ').includes(f.slice(2))) || (f.startsWith('m:') && (s.dataset.m || '').split('|').includes(f.slice(2))));
       });
     }));
     root.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => {

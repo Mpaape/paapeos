@@ -321,6 +321,30 @@ A link with the address or the name of a service is that service, and is told
 once; under one host, another path is another program. Services of one name say
 their machine or their id. The search finds everything, with the place it is in.
 
+An installed app may have a site of its own behind the server's sign-in:
+[`[forward_auth.apps]`](../reference/configuration.md#forward_auth) names its host
+with `app`. A link or a service at that host with a `place` is the app: it stands
+there, whatever section its manifest names, and its icon opens the site, signed in.
+
+```toml
+[[apps]]
+name = "Tasks"
+url = "https://tasks.home.example.org"
+place = "everyday"
+
+[forward_auth.apps.tasks]
+host = "tasks.home.example.org"
+app = "tasks"
+
+[access.apps.tasks]   # who may open it
+household = "open"
+```
+
+Without the `place`, the app stays in its section and opens its screen in paapeOS.
+Another page of the same host, declared with a longer path, is a link of its own.
+How the sign-in of an application stands is said in Security and in Settings, and
+not on its icon.
+
 To move one, write `place` on the [service](../reference/configuration.md#services)
 or on the [link](../reference/configuration.md#apps), or choose it in Settings >
 Services:
@@ -368,13 +392,57 @@ the machines.
 | A measured line, a switch detected, a meeting point | What the machines of the pool [measured](../how-to/measure-the-network.md) of the network they are on |
 | A printer, a television, a console | A device that announces itself on the network, once its place is measured |
 | Wi-Fi | A cable whose `label` says Wi-Fi or a frequency, or one that starts at a wireless point |
-| What runs on a machine | `runs_on` of a service, or the address it answers at; `runs` of the inventory |
+| What runs on a machine | The services and the links, each on the machines [it was found on](#where-a-service-runs), with the host that opens it; `runs_on` of a service when that names a machine and nothing was found; `runs` of the inventory |
 | Other devices | The devices that answer and have no place on the drawing; without a measurement, the DHCP leases of no known machine |
 
 A dashed line is a place that is not known. The list behind the map says of each
 device found on the network where it is joined, how sure that is, and what no
 measurement sees, then what moved lately. It ends with what is missing, and with nothing connected the screen says what to
 connect first. See [the topology in the configuration](../reference/configuration.md#topologylinks).
+
+### Where a service runs
+
+paapeOS follows the address of each service and each link to the machine it is
+on now, and reads that again every few seconds:
+
+| The address | Leads to |
+|---|---|
+| A name (`*.svc`) or an address that a cluster gives a service, a load balancer's, a port of every machine | The machines of the pods behind that service: several when there are several |
+| A host | The service of the ingress that names it, or the address that the route of a proxy (Traefik, Caddy, a tunnel) sends to |
+| A service of the cluster without a selector | The address outside that it sends to, when the [role allows reading it](../reference/adapters.md#kubernetes) or a proxy that is read says where it sends the same host |
+| An address of a machine | The machine of the inventory, of the pool or of the cluster that holds it |
+| A name that the DNS filter or the name servers resolve | The machine that holds its address, unless a proxy may answer there |
+
+What nobody tells is **Not known**, and never the machine of the proxy in front.
+So is what the sources contradict each other about, or may:
+
+- A name at port 80 or 443 of an address that has other names too, or while a
+  proxy does not answer: who answers there may pass each name on. The machine's
+  own name (`nas.example.org` of `nas`) is of the machine.
+- A name of a cluster (`*.svc`) that two clusters have, or that one of them may
+  have while it does not answer. When paapeOS runs in one of them, it is that
+  one's.
+- An address that two machines have.
+
+An ingress whose host the name servers send to another machine is not believed:
+it stayed behind when the program moved.
+
+The machine and the host that opens the service are in its sheet, in Tools and
+on the map. `runs_on` stays as you wrote it. When it names a machine and the
+service was found on another, the one that was found is shown, and Settings >
+Services lists the difference.
+
+An icon opens an address that your browser reaches: the host of the entry of
+[`[forward_auth.apps]`](../reference/configuration.md) that names the service,
+else the host of the ingress or of the proxy's route that leads to it, else its
+own address. A service that only a cluster reaches opens its sheet. A host
+counts only when it leads to the same program: the port tells apart two programs
+of one pod or on the network of one machine, and a route of some paths alone
+does not make its host a way in.
+
+Machines are told to viewers and operators, and to a member whom a rule lets
+read the machines or the cluster. Any other member who may open a service has
+its address and nothing of where it runs.
 
 ## Settings and the theme editor
 

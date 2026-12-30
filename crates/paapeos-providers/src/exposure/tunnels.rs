@@ -60,6 +60,7 @@ fn route(name: String, hosts: Vec<String>, mut backends: Vec<String>) -> Route {
         sign_in_by: None,
         tls: None,
         may_take: Vec::new(),
+        partial: false,
     }
 }
 
@@ -132,7 +133,7 @@ pub fn parse_cloudflared(body: &Value, machine: Option<IpAddr>) -> ProviderResul
     routes.extend(any.map(|seen| published(ANY_HOST.to_string(), Vec::new(), seen)));
     Ok(Published {
         routes,
-        listeners: Vec::new(),
+        ..Published::default()
     })
 }
 
@@ -183,7 +184,7 @@ pub fn parse_frp(body: &Value, machine: Option<IpAddr>) -> ProviderResult<Publis
     routes.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Published {
         routes,
-        listeners: Vec::new(),
+        ..Published::default()
     })
 }
 

@@ -46,6 +46,7 @@ pub mod studio;
 pub mod study;
 pub mod topology;
 pub mod updates;
+pub mod whereabouts;
 pub mod workload;
 
 pub use section::Section;
