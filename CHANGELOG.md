@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-30
+
+An app with a site of its own opens it from its icon, signed in, also on the
+telephone, and stands where its link says. What is open on the network is
+asked of the cluster, and what could not be judged is never called safe.
+
 ### Added
 
 - **Every service and link says the machine it runs on now and the address that opens it** ([how it is found](docs/explanation/visual-shell.md#where-a-service-runs), [ADR 92](docs/adr/0092-one-place-each.md)): in its sheet, in Tools, on the map, in Services and in the API (`found`). It is followed from its address through the clusters, the proxies, the pool and the inventory, also when a pod moves or there are several. What nobody tells, or what the sources contradict each other about, is said as not known. When `runs_on` names another machine, Settings > Services lists it. A member is told the address and not the machine.
@@ -1291,7 +1297,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/Mpaape/paapeos/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/Mpaape/paapeos/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Mpaape/paapeos/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Mpaape/paapeos/compare/v0.18.1...v0.19.0

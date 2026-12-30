@@ -1,6 +1,14 @@
 /* A module whose figure is of one number, `motion.n`, with three parts that each lead to a screen of its own: what
    `shell_browser.rs` reads twice, opens and goes back from. All else is asked of the server. */
 (() => {
+  /* The clock of the page goes on by 50 ms a frame at the most. On a busy machine the frame after next comes when a
+     movement of half a second is over: what is looked at here is the movement, not how late the frames are. */
+  const clock = performance.now.bind(performance), paint = window.requestAnimationFrame.bind(window);
+  let frame = 0, last = clock(), lost = 0;
+  const tick = now => { if (now !== frame) { frame = now; lost += Math.max(0, now - lost - last - 50); last = Math.max(last, now - lost); } return last; };
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => Math.min(clock() - lost, last + 50) });
+  window.requestAnimationFrame = step => paint(now => step(tick(now)));
+  (function always(now) { if (now) tick(now); paint(always); })();
   const ask = window.fetch, names = ['alfa', 'beta', 'gama'], json = body => Promise.resolve(new Response(JSON.stringify(body)));
   const to = name => ({ kind: 'network_filter', source: name });
   const screen = (title, n) => ({ module: 'media', title, blocks: [
