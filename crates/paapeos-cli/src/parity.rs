@@ -85,6 +85,9 @@ const COMMS: &str = "the outbox is a screen of the web and the shell; in the ter
 const REPLY: &str =
     "the interface opens a conversation and marks it read, but has no text box; paapeos messages reply answers";
 
+/// Why changing files, and what comes with it, are commands only.
+const FILES_CHANGED: &str = "the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent";
+
 /// Why a folder, a search and a download are commands only.
 const FILES: &str = "the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads";
 
@@ -1057,7 +1060,13 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/search", "files find", Tui::Gap(FILES)),
     entry("PUT", "/api/v1/files/sent", "actions run", Tui::Gap(APP_BYTES)),
+    entry("GET", "/api/v1/files/recent", "files recent", Tui::Gap(FILES_CHANGED)),
     entry("GET", "/api/v1/files/{source}", "files ls", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}/thumb", "files thumb", Tui::Gap(FILES_CHANGED)),
+    entry("GET", "/api/v1/files/{source}/trash", "files trash", Tui::Gap(FILES_CHANGED)),
+    entry("GET", "/api/v1/files/{source}/uploads", "files uploads", Tui::Gap(FILES_CHANGED)),
+    entry("GET", "/api/v1/files/{source}/uploads/{upload}", "files put", Tui::Gap(FILES_CHANGED)),
+    entry("PUT", "/api/v1/files/{source}/uploads/{upload}", "files put", Tui::Gap(FILES_CHANGED)),
     entry("GET", "/api/v1/files/{source}/item", "files ls", Tui::Gap(FILES)),
     entry("GET", "/api/v1/files/{source}/content", "files get", Tui::Gap(FILES)),
     entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),

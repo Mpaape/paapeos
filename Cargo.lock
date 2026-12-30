@@ -59,6 +59,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "alphanumeric-sort"
+version = "1.5.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a97de3ad85c4425a2c267a5e91adbe49f9f14e650bd9c78e96b6bc00e5f6673a"
+
+[[package]]
 name = "ambient-authority"
 version = "0.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -906,6 +912,12 @@ dependencies = [
  "spki",
  "x509-cert",
 ]
+
+[[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "colorchoice"
@@ -2111,6 +2123,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "color_quant",
+ "weezl",
+]
+
+[[package]]
 name = "gio"
 version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2634,10 +2656,14 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "color_quant",
+ "gif",
  "image-webp",
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3892,7 +3918,7 @@ dependencies = [
 
 [[package]]
 name = "paaped"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3930,7 +3956,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-agent"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3961,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-android"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "getrandom 0.4.4",
@@ -3988,7 +4014,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-app"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -3998,12 +4024,14 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "hmac",
+ "image",
  "openidconnect",
  "p256",
  "p384",
  "paapeos-core",
  "paapeos-store",
  "percent-encoding",
+ "quick_cache",
  "rsa",
  "serde",
  "serde_json",
@@ -4014,11 +4042,12 @@ dependencies = [
  "totp-rs",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
 name = "paapeos-app-sdk"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "paapeos-core",
@@ -4032,7 +4061,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-cli"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "clap",
@@ -4077,7 +4106,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-client"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "paapeos-app",
@@ -4095,8 +4124,9 @@ dependencies = [
 
 [[package]]
 name = "paapeos-core"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
+ "alphanumeric-sort",
  "async-trait",
  "icu_normalizer",
  "icu_properties",
@@ -4115,7 +4145,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-desktop"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "clap",
@@ -4149,11 +4179,11 @@ dependencies = [
 
 [[package]]
 name = "paapeos-docs"
-version = "0.20.0"
+version = "0.21.0"
 
 [[package]]
 name = "paapeos-example-rss-kernel"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "async-trait",
  "paapeos-core",
@@ -4162,7 +4192,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-example-rss-reader"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4176,7 +4206,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-provenance"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "p256",
@@ -4192,7 +4222,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-providers"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "async-trait",
  "auditable-info",
@@ -4217,6 +4247,7 @@ dependencies = [
  "reqwest",
  "roxmltree",
  "rsa",
+ "rustix 1.1.6",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -4240,7 +4271,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-release"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "clap",
  "paapeos-core",
@@ -4253,7 +4284,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-service"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -4262,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-store"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "paapeos-core",
  "redb",
@@ -4276,7 +4307,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-tv"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64 0.23.1",
  "js-sys",
@@ -4291,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-tv-tls"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "httparse",
  "ring",
@@ -4306,7 +4337,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-web"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4785,6 +4816,16 @@ name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+
+[[package]]
+name = "quick_cache"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "403c1a912fec895cafb223201e368234842acb9220aaf08ab042ae89ba5f135c"
+dependencies = [
+ "equivalent",
+ "hashbrown 0.17.2",
+]
 
 [[package]]
 name = "quinn"
@@ -6753,6 +6794,7 @@ version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
+ "getrandom 0.4.4",
  "js-sys",
  "serde_core",
  "wasm-bindgen",
@@ -7012,6 +7054,12 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
 ]
+
+[[package]]
+name = "weezl"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wide"
@@ -7936,6 +7984,21 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
+]
 
 [[package]]
 name = "zvariant"

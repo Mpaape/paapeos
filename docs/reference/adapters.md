@@ -51,8 +51,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `gbs-control` | consoles | required, a private address over `http` | refused (it has no sign-in) | `consoles` (required), `socket_port` | none |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
 | `comfyui` | images | required | refused (ComfyUI has none) | – | none |
-| `folder` | files | none | refused | `path` (required), `person` or `readers` | shared |
-| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers` | own |
+| `folder` | files | none | refused | `path` (required), `person` or `readers`, `writers`, `agents` | shared |
+| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers`, `writers`, `agents` | own |
 | `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` | shared |
 | `pihole` | dns_filter | required | optional, the password or an application password | – | shared |
 | `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` | unknown |
@@ -751,7 +751,8 @@ One person's photo library on an Immich server, read only, written from Immich's
 ## folder
 
 A folder of the machine paaped runs on, local or mounted (a disk, an NFS or
-SMB mount the system made), as a source of files, read only ([ADR 36](../adr/0036-files.md)).
+SMB mount the system made), as a source of files ([ADR 36](../adr/0036-files.md)), read only until
+`options.writers` says who may change it ([who writes](#who-writes)).
 `options.path` is its absolute path; `options.person` names the one person
 it belongs to, or `options.readers` the people it is shared with.
 
@@ -762,18 +763,18 @@ it belongs to, or `options.readers` the people it is shared with.
 | Did not answer | A root that cannot be opened (a disk not mounted) is "the folder cannot be opened", never an empty folder |
 | Windows | A `:` in any name is refused (a drive, or a stream of a file) |
 | Threads | At most 4 at a time per folder: a mount that hangs keeps its threads, not the server's |
-| Writes | Nothing |
+| Writes | Nothing without `options.writers`. With it, only beneath the root, never through a link that leads out, and never over a name that is taken: the system's rename that refuses one (Linux, macOS), or a second name for the file, which a file system without hard links does not have and then nothing is renamed |
 | Logs | Nothing; an error names `folder`, never a path |
 
 ## smb
 
 A share of an SMB server (Samba, Windows, a storage box), as a source of
-files, read only, through [`smb2`](https://crates.io/crates/smb2), a client
+files, through [`smb2`](https://crates.io/crates/smb2), a client
 in pure Rust: no `mount`, no `smbclient`, no C library ([ADR 36](../adr/0036-files.md)).
 `url` is `smb://server[:port]/share[/folder]` (port 445 by default; the
 folder, when given, is the source's root); `options.user` is the account,
 `token_file` its password; `options.person` or `options.readers` say who
-reads it.
+reads it, and `options.writers` [who writes](#who-writes): nobody without it.
 
 | | |
 |---|---|
@@ -782,9 +783,40 @@ reads it.
 | Limits | SMB 2 is refused on a connection that only negotiates, before the password is sent; a listing is read a batch at a time and stops past 10 000 entries; each call runs within `[http] timeout_seconds`, and a call cut short drops its session |
 | Names | Characters Windows forbids are carried the way macOS and Windows clients carry them (U+F0xx); on Samba, give the share `vfs objects = catia` (or `fruit`) with the same mapping, or those names are shown mangled |
 | Permissions | Those of the one account it signs in with; paapeOS decides which people see the source, the server what the account reads |
-| Writes | Nothing |
+| Writes | Nothing without `options.writers`. With it, the account needs write access to the whole source, its root included. Never over a name that is taken, and never through a link: the server is asked what it calls each place first (`FileNormalizedNameInformation`), since Samba follows links without saying so. A server that does not answer that (Windows before version 1803, SMB 3.0.2) is written, but nothing is erased there. A copy within the share is made by the server when it can |
 | Logs | Nothing; an error names `smb` and what went wrong, never a path or the password |
 | Tested | Against Samba in a container in the Linux CI (`samba` job) |
+
+### Who writes
+
+For both `folder` and `smb` ([ADR 93](../adr/0093-writing-files.md)). A source
+is read only until its options say who may do what:
+
+```toml
+[services.options]
+readers = ["ana", "bruno"]
+writers = { ana = ["all"], bruno = ["upload"] }
+agents = { ana = ["new_folder", "upload"] }
+```
+
+`writers` is by person, who must also be the `person` or among the `readers`.
+`agents` is what the programs of that person may do, with a credential
+granted `files`: never more than the person, and nothing when it is left out.
+
+| Right | What it allows |
+|---|---|
+| `new_folder` | Making a folder |
+| `rename` | Another name in the same folder |
+| `move` | Another folder; to another source, with `trash` here and `copy` there |
+| `copy` | A copy put in this source |
+| `upload` | Sending a file to it |
+| `trash` | Sending something to the trash, also to make room for what replaces it |
+| `restore` | Taking something back from the trash |
+| `erase` | Erasing what is in the trash before its 30 days end |
+| `all` | Every one of them |
+
+What paapeOS keeps in a source, the trash and what is on its way in, is in the
+folder `.paapeos` at its root. Other programs see it; paapeOS shows it nowhere.
 
 ## comfyui
 

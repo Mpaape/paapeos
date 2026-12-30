@@ -11,6 +11,7 @@ pub(crate) mod contract;
 pub(crate) mod credentials;
 pub(crate) mod device;
 pub(crate) mod files;
+pub(crate) mod files_write;
 pub(crate) mod forward_auth;
 pub(crate) mod games;
 pub(crate) mod gaming;

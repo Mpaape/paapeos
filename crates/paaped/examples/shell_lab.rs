@@ -30,7 +30,8 @@
 //! its API: this computer joins the pool with the real agent (its state in
 //! `<dir>/agent`), runs one task (`paaped --version`), the operator gets a
 //! study deck, and an app is installed that answers with the manifest and the
-//! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`.
+//! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`, which
+//! the operator may change, and `<dir>/shelf` is one they only read.
 //!
 //! `--door <state>` opens the pages of signing in (ADR 86) instead, on a
 //! server with nothing else on it, and prints `LOGIN_URL=...`,
@@ -1483,7 +1484,8 @@ fn secrets(dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(secrets)
 }
 
-/// The files of the lab's folder source.
+/// The files of the lab's folder source, which the operator may change, and
+/// beside it those of `shelf`, shared and only read.
 fn folder(dir: &Path) -> anyhow::Result<PathBuf> {
     let files = dir.join("files");
     std::fs::create_dir_all(files.join("documents"))?;
@@ -1497,6 +1499,9 @@ fn folder(dir: &Path) -> anyhow::Result<PathBuf> {
         "# Notes\n\nThe lab of the shell.\n",
     )?;
     std::fs::write(files.join("photos").join("pixel.png"), PIXEL_PNG)?;
+    let shelf = dir.join("shelf");
+    std::fs::create_dir_all(shelf.join("manuals"))?;
+    std::fs::write(shelf.join("read me.txt"), "Only to read.\n")?;
     Ok(files)
 }
 
@@ -1903,8 +1908,17 @@ adapter = "folder"
 [services.options]
 path = {files}
 person = "{OPERATOR}"
+writers = {{ {OPERATOR} = ["all"] }}
 
-"#
+[[services]]
+id = "shelf"
+adapter = "folder"
+[services.options]
+path = {shelf}
+readers = ["{OPERATOR}"]
+
+"#,
+        shelf = toml_path(&dir.join("shelf"))
     ));
     let sections = [
         ("home", "home", 15, "Home", "Casa", "Casa", None),

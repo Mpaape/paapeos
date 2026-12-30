@@ -508,10 +508,21 @@ impl Client {
     ///
     /// Any [`ClientError`].
     pub async fn start_download(&self, path: &str) -> Result<Download, ClientError> {
-        let response = self
-            .http
-            .get(self.url(path)?)
-            .timeout(DOWNLOAD_LIMIT)
+        self.start_range(path, None).await
+    }
+
+    /// [`start_download`](Self::start_download), only of what the `Range`
+    /// header `range` names.
+    pub(crate) async fn start_range(
+        &self,
+        path: &str,
+        range: Option<&str>,
+    ) -> Result<Download, ClientError> {
+        let mut request = self.http.get(self.url(path)?).timeout(DOWNLOAD_LIMIT);
+        if let Some(range) = range {
+            request = request.header("range", range);
+        }
+        let response = request
             .send()
             .await
             .map_err(|error| describe(&error, path))?;

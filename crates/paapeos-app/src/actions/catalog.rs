@@ -90,6 +90,30 @@ pub const STUDY_REVIEW: &str = "study_review";
 pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 /// Remove a study card.
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
+/// Make a folder in one of the caller's sources of files (ADR 93).
+pub const FILES_NEW_FOLDER: &str = "files_new_folder";
+/// Give a file or a folder another name.
+pub const FILES_RENAME: &str = "files_rename";
+/// Move a file or a folder, to another source too.
+pub const FILES_MOVE: &str = "files_move";
+/// Copy a file or a folder, to another source too.
+pub const FILES_COPY: &str = "files_copy";
+/// Stop a copy, or a move to another source.
+pub const FILES_COPY_STOP: &str = "files_copy_stop";
+/// Send a file or a folder to the trash of its source.
+pub const FILES_TRASH: &str = "files_trash";
+/// Take something back from the trash.
+pub const FILES_RESTORE: &str = "files_restore";
+/// Erase what is in the trash for good.
+pub const FILES_ERASE: &str = "files_erase";
+/// Begin an upload.
+pub const FILES_UPLOAD_OPEN: &str = "files_upload_open";
+/// Send a part of an upload.
+pub const FILES_UPLOAD_PART: &str = "files_upload_part";
+/// Give a whole upload its name.
+pub const FILES_UPLOAD_FINISH: &str = "files_upload_finish";
+/// Drop an upload.
+pub const FILES_UPLOAD_CANCEL: &str = "files_upload_cancel";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
 /// What the caller chooses to be told of.
@@ -320,6 +344,136 @@ fn accounts(description: &str) -> ActionParam {
 
 fn optional_text(name: &str, max: u32, description: &str) -> ActionParam {
     text(name, max, description).optional()
+}
+
+/// The actions on the caller's files (ADR 93). Which source, and what in it,
+/// the use case allows is the operator's configuration.
+fn files() -> Vec<ActionSpec> {
+    use paapeos_core::files::{IfExists, ACTION_PART_MAX, PATH_MAX};
+    let source = || text("source", 64, "The id of the source, as files_list gives it");
+    let path = |description: &str| text("path", PATH_MAX as u32, description);
+    let what = || path("What it is, from the top of the source, such as Photos/2026/beach.jpg");
+    let taken = || {
+        choice(
+            "if_exists",
+            &IfExists::WORDS,
+            "What to do when the name is taken: refuse (when left out), keep_both under the next free name, or replace, which sends what is there to the trash",
+        )
+        .optional()
+    };
+    let folder = || {
+        text(
+            "folder",
+            PATH_MAX as u32,
+            "The folder it goes into, from the top of the source; the top one when empty",
+        )
+        .optional()
+    };
+    let to_source = || {
+        text(
+            "to_source",
+            64,
+            "The id of the source it goes to; the same one when left out",
+        )
+        .optional()
+    };
+    let upload = || text("upload", 64, "The id files_upload_open answered");
+    vec![
+        Native {
+            params: vec![source(), path("The new folder, whose parent is there already")],
+            ..Native::own(FILES_NEW_FOLDER, "New folder", "Make a folder in one of the caller's sources of files. Refused when the name is taken, and in a source that is read only for the caller.")
+        }
+        .spec(),
+        Native {
+            params: vec![source(), what(), text("name", 255, "Its new name"), taken()],
+            ..Native::own(FILES_RENAME, "Rename", "Give a file or a folder of the caller another name in the same folder. Never replaces another in silence.")
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![source(), what(), to_source(), folder(), taken()],
+            ..Native::own(FILES_MOVE, "Move", "Move a file or a folder of the caller into another folder. To another source it is copied, and the original goes to the trash of its source once the copy is whole: follow the operation, whose result says how far it got.")
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![source(), what(), to_source(), folder(), taken()],
+            ..Native::own(FILES_COPY, "Copy", "Copy a file, or a folder with all it holds, into another folder of the same source or of another. Nothing is under the final name until the copy is whole. It goes on after the answer: follow the operation, whose result says how far it got; files_copy_stop stops it.")
+        }
+        .spec(),
+        Native {
+            params: vec![text("operation", 64, "The operation files_copy or files_move answered")],
+            ..Native::own(FILES_COPY_STOP, "Stop a copy", "Stop a copy, or a move to another source, the caller started: what was written is dropped and the original stays.")
+        }
+        .spec(),
+        Native {
+            confirm: Some("Move {path} to the trash? It stays there for 30 days."),
+            params: vec![source(), what()],
+            ..Native::own(FILES_TRASH, "Move to the trash", "Send a file or a folder of the caller to the trash of its source, where it stays for 30 days and files_restore takes it back. Use it only when the person asked.")
+        }
+        .spec(),
+        Native {
+            params: vec![source(), text("id", 64, "Its id in the trash, as files_trash_list gives it"), taken()],
+            ..Native::own(FILES_RESTORE, "Restore from the trash", "Take a file or a folder back from the trash to where it was, making its folder again when that is gone.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            follows: true,
+            confirm: Some("Erase it from the trash for good? It cannot be brought back."),
+            params: vec![source(), text("id", 64, "Its id in the trash; everything in it when left out").optional()],
+            ..Native::own(FILES_ERASE, "Erase for good", "Erase one thing from the trash of a source, or all it holds when id is left out. It cannot be brought back. Use it only when the person asked for exactly that.")
+        }
+        .spec(),
+        Native {
+            params: vec![
+                source(),
+                path("Where the file will be; its folder is there already"),
+                from(0, "size", "How many bytes the file has"),
+                optional_text("modified", 40, "When the file last changed, such as 2027-01-01T00:00:00Z; kept as its date"),
+                taken(),
+            ],
+            ..Native::own(FILES_UPLOAD_OPEN, "Begin an upload", "Say that a file is coming: how large it is and where it will be. Then send its parts in order with files_upload_part, and end with files_upload_finish. Nothing is under that name before the end.")
+        }
+        .spec(),
+        Native {
+            params: vec![
+                source(),
+                upload(),
+                from(0, "offset", "Where the part starts: how many bytes the upload received so far"),
+                text("data", (ACTION_PART_MAX / 3 * 4 + 4) as u32, "The bytes of the part, in base64, at most 512 KiB of them"),
+            ],
+            ..Native::own(FILES_UPLOAD_PART, "Send a part of an upload", "Send the next part of an upload, in base64. A larger part goes as it is to PUT /api/v1/files/{source}/uploads/{id}. Refused at another offset than where the upload got: files_uploads says where to go on.")
+        }
+        .spec(),
+        Native {
+            params: vec![source(), upload(), taken()],
+            ..Native::own(FILES_UPLOAD_FINISH, "End an upload", "Give an upload its name once every byte came. When the name was taken meanwhile it is refused and the upload is kept: end it again with another if_exists.")
+        }
+        .spec(),
+        Native {
+            params: vec![source(), upload()],
+            ..Native::own(FILES_UPLOAD_CANCEL, "Cancel an upload", "Drop an upload that did not end, and what came of it.")
+        }
+        .spec(),
+    ]
+}
+
+/// The right each action on files needs of the source; `None` for one that
+/// needs only what its other half did.
+pub(crate) fn file_right(id: &str) -> Option<paapeos_core::files::FileRight> {
+    use paapeos_core::files::FileRight;
+    Some(match id {
+        FILES_NEW_FOLDER => FileRight::NewFolder,
+        FILES_RENAME => FileRight::Rename,
+        FILES_MOVE => FileRight::Move,
+        FILES_COPY => FileRight::Copy,
+        FILES_TRASH => FileRight::Trash,
+        FILES_RESTORE => FileRight::Restore,
+        FILES_ERASE => FileRight::Erase,
+        id if id.starts_with("files_upload_") => FileRight::Upload,
+        _ => return None,
+    })
 }
 
 /// The actions of settings (ADR 30) and of people.
@@ -1360,6 +1514,7 @@ pub fn native() -> Vec<ActionSpec> {
         .spec(),
     ]
     .into_iter()
+    .chain(files())
     .chain(settings())
     .collect()
 }

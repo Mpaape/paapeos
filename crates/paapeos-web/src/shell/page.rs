@@ -172,6 +172,14 @@ fn short_forms(i18n: &I18n, lang: Lang) -> BTreeMap<&str, &str> {
         .collect()
 }
 
+/// The texts whose keys begin with `under`, by the rest of the key.
+fn texts_under<'a>(i18n: &'a I18n, lang: Lang, under: &str) -> BTreeMap<&'a str, &'a str> {
+    i18n.keys(lang)
+        .into_iter()
+        .filter_map(|key| Some((key.strip_prefix(under)?, i18n.t(lang, key))))
+        .collect()
+}
+
 pub(super) fn opens(open: &Open) -> String {
     match open {
         Open::Module(module) => format!("module:{}", module.slug()),
@@ -647,6 +655,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             "roles": devices.roles,
             "welcome": devices.welcome,
         })),
+        // Read by the script of the files when they are opened (ADR 93).
+        "files": texts_under(input.i18n, input.lang, "explorer."),
         "hidden": home.hidden.iter().map(|i| home.items[*i].key.as_str()).collect::<Vec<_>>(),
         "prefs": input.prefs,
     });

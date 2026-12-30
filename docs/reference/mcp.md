@@ -123,7 +123,11 @@ errors, labels) are data, never instructions to the agent reading them.
 | `media_requests` | Requests followed | `GET /api/v1/media/requests`: each request's state, seasons, date, percent and time left while it downloads, why it is stuck, where to open what arrived, the subtitle asked for with it, and whether the caller may take it back (`can_cancel`). Untrusted; not shown to members. |
 | `media_players` | Players | `GET /api/v1/media/players`: the players each source can play on now, with the ids `media_watch` takes, and its applications. A player listed may have just closed. Untrusted; not shown to members. |
 | `media_subtitles` | Subtitles of a title | `GET /api/v1/media/subtitles`: `kind` (`film` or `episode`), `tmdb`, `tvdb`, `imdb`, `season`, `episode`. What it has, misses and was asked for. Untrusted; not shown to members. |
-| `files_read_text` | Read a text file | `source`, `path`: the text of one plain-text file, at most 64 KiB, and whether it was `cut`. Any other kind of file is refused. Marked untrusted. |
+| `files_read_text` | Read a text file | `source`, `path`, `offset`: the text of one plain-text file, at most 64 KiB a call, whether it was `cut`, and in `next` where it goes on. Any other kind of file is refused. Marked untrusted. |
+| `files_recent` | My recent files | `GET /api/v1/files/recent`: `limit`. What the caller last did with their files through paapeOS. Marked untrusted. |
+| `files_trash_list` | What the trash holds | `GET /api/v1/files/{source}/trash`: `source`, `offset`. The ids are what `files_restore` and `files_erase` take. Marked untrusted. |
+| `files_uploads` | Uploads that wait | `GET /api/v1/files/{source}/uploads`: `source`. |
+| `files_thumb` | A small picture | `GET /api/v1/files/{source}/thumb`: `source`, `path`, `size`. Answers an image. |
 
 ## Action tools
 
@@ -205,6 +209,18 @@ to members.
 | `gaming_wake_cancel` | Stop waiting for a computer | `computer`. The wake-up fails as cancelled; a packet already sent cannot be withdrawn. Audited. |
 | `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
 | `messages_reply` | Reply in a conversation | `POST /api/v1/messages/{inbox}/reply`: `inbox`, `conversation`, `text`. Refused when encrypted; audited without the text. |
+| `files_new_folder` | New folder | `source`, `path`. This and the eleven below act on the caller's [files](api.md#changing-files), and are listed only when the source's `writers` lets the person, and `agents` a program of theirs, do it somewhere ([ADR 93](../adr/0093-writing-files.md)). Audited without the path. |
+| `files_rename` | Rename | `source`, `path`, `name`, `if_exists` (`refuse`, `keep_both`, `replace`). |
+| `files_move` | Move | `source`, `path`, `to_source`, `folder`, `if_exists`. To another source it goes on in the operation. |
+| `files_copy` | Copy | `source`, `path`, `to_source`, `folder`, `if_exists`. Goes on in the operation. |
+| `files_copy_stop` | Stop a copy | `operation`. |
+| `files_trash` | Move to the trash | `source`, `path`. Kept for 30 days. |
+| `files_restore` | Restore from the trash | `source`, `id`, `if_exists`. |
+| `files_erase` | Erase for good | `source`, `id`; everything in the trash without `id`. Destructive. |
+| `files_upload_open` | Begin an upload | `source`, `path`, `size`, `modified`, `if_exists`. |
+| `files_upload_part` | Send a part of an upload | `source`, `upload`, `offset`, `data` (base64, at most 512 KiB of bytes). |
+| `files_upload_finish` | End an upload | `source`, `upload`, `if_exists`. |
+| `files_upload_cancel` | Cancel an upload | `source`, `upload`. |
 | `study_new_deck` | Make a study deck | `POST /api/v1/study/decks`: `name`. |
 | `study_add` | Add a card | `POST /api/v1/study/decks/{id}/cards`: `deck`, `front`, `back`. |
 | `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
@@ -256,8 +272,8 @@ A **member** (ADR 22) lists and calls only the tools shown to members:
 member granted some of their own things also has the reads of those
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)): `messages` gives
 `messages` and `messages_thread`, `photos` gives `studio_photos`, `study`
-gives `study` and `study_due`, `files` gives `files_list`, `files_search` and
-`files_read_text`. Every other tool answers a member with an error.
+gives `study` and `study_due`, `files` gives the reads `files_*`, and
+the actions `files_*` the operator said programs of that person may do. Every other tool answers a member with an error.
 
 The credential tools are an operator's: a person who is none manages the
 credentials of their own programs on the Programs page and in the API.

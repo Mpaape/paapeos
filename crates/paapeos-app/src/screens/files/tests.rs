@@ -73,12 +73,14 @@ fn roots_say_sign_in_then_what_to_add_then_not_yours_then_the_folders() {
                     service: "ana-files".into(),
                     name: "Ana".into(),
                     shared: false,
+                    rights: Vec::new(),
                     top: Section::Ready(Entry::folder(RelPath::root(), None)),
                 },
                 FileRoot {
                     service: "family".into(),
                     name: "Family".into(),
                     shared: true,
+                    rights: Vec::new(),
                     top: Section::Failed(Failure::new(FailureKind::Unreachable, "smb: down")),
                 },
             ],
@@ -117,6 +119,7 @@ fn a_folder_draws_hostile_names_on_one_line_and_pages() {
             entries,
             total: 250,
             truncated: false,
+            left_out: 0,
         },
     };
     with(None, |tx| {

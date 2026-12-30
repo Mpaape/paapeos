@@ -260,9 +260,15 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `PUT` | `/api/v1/files/sent` | `paapeos actions run` | Gap | a terminal draws no images and says their words; paapeos actions run --file sends an app a file |
+| `GET` | `/api/v1/files/recent` | `paapeos files recent` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
 | `GET` | `/api/v1/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/api/v1/files/{source}/item` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/api/v1/files/{source}/content` | `paapeos files get` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/{source}/thumb` | `paapeos files thumb` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
+| `GET` | `/api/v1/files/{source}/trash` | `paapeos files trash` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
+| `GET` | `/api/v1/files/{source}/uploads` | `paapeos files uploads` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
+| `GET` | `/api/v1/files/{source}/uploads/{upload}` | `paapeos files put` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
+| `PUT` | `/api/v1/files/{source}/uploads/{upload}` | `paapeos files put` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
 | `GET` | `/api/v1/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/api/v1/projects/ui` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/api/v1/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |

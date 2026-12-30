@@ -505,8 +505,8 @@ pub struct Service {
     /// The applications a reverse proxy asks about, and what is seen of
     /// each (ADR 85).
     sign_in: sign_in::SignInPart,
-    /// The permits to read files' content (ADR 36).
-    file_reads: files::Reads,
+    /// What reading and writing files share over every request (ADR 36, 93).
+    files_part: Arc<files::FilesPart>,
     /// The language of what is written with no reader to ask (`[server]
     /// default_lang`).
     language: Lang,
@@ -651,7 +651,7 @@ impl Service {
             certificates: None,
             security: security::SecurityPart::default(),
             sign_in: sign_in::SignInPart::default(),
-            file_reads: files::Reads::default(),
+            files_part: Arc::default(),
             language: Lang::En,
             access: Arc::default(),
             view: None,
@@ -682,6 +682,7 @@ impl Service {
         self.sends = previous.sends.clone();
         self.played = previous.played.clone();
         self.subtitle_asks = previous.subtitle_asks.clone();
+        self.files_part = previous.files_part.clone();
         self
     }
 
@@ -4058,17 +4059,17 @@ mod tests {
             Ok(paapeos_core::files::Entry::folder(path.clone(), None))
         }
 
-        async fn list(
+        async fn view(
             &self,
             _path: &paapeos_core::files::RelPath,
-            _offset: usize,
-            _limit: usize,
+            _view: &paapeos_core::files::View,
         ) -> ProviderResult<paapeos_core::files::Listing> {
             if self.0 {
                 Ok(paapeos_core::files::Listing {
                     entries: Vec::new(),
                     total: 0,
                     truncated: false,
+                    left_out: 0,
                 })
             } else {
                 Err(ProviderError::Unreachable("smb: connection refused".into()))
@@ -4101,6 +4102,7 @@ mod tests {
             name: id.to_string(),
             holder: Holder::Person("ana".into()),
             library: Arc::new(Root(answers)),
+            writing: None,
         };
         let providers = Providers {
             // What the HTTP prober says of an address it cannot speak to.

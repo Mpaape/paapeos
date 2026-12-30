@@ -154,13 +154,7 @@ pub struct ComputersView {
 /// ```
 #[must_use]
 pub fn game_key(name: &str) -> String {
-    // Taken apart first: that may bring capitals (`™` is `TM`) and spaces.
-    let plain: String = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd()
-        .normalize(name)
-        .chars()
-        .filter(|letter| !('\u{300}'..='\u{36f}').contains(letter))
-        .collect();
-    plain.to_lowercase().trim().to_string()
+    crate::plain::plain(name).trim().to_string()
 }
 
 /// A computer as the choice of one for a game sees it.

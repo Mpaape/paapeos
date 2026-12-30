@@ -4,7 +4,7 @@
 
 use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
-    forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
+    files_write, forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
     media_subtitles, media_titles, media_watch, messages, network, openid, pages, password,
     personal, pool, projects, reports, second_factor, security, session, settings_pages, sso,
     study, system, topology, updates, workloads,
@@ -2466,9 +2466,18 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/files/recent",
+            Api,
+            "What the caller last did with their files through paapeOS (limit=), the newest first, only what is still there (ADR 93)",
+            || get(files_write::recent),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/files/{source}",
             Api,
-            "One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404",
+            "One page of a folder of the caller's source (path=, offset=, limit=; sort= name, modified, size or kind, dir=desc; only= folders, pictures, videos, sound or documents; view=ui for a screen); someone else's is 404",
             || get(files::folder),
         )
         .with(Access::Act)
@@ -2488,6 +2497,51 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always)",
             || get(files::content),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/thumb",
+            Api,
+            "A small picture of a picture of the caller's source (path=, size= for its longest side: 160, 320 or 640), made by the server; 415 for any other file (ADR 93)",
+            || get(files_write::thumb),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/trash",
+            Api,
+            "What the trash of the caller's source holds (offset=, limit=), the newest first: what it was, who threw it away and until when it is kept (ADR 93)",
+            || get(files_write::trash),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/uploads",
+            Api,
+            "The caller's uploads to the source that did not end (ADR 93)",
+            || get(files_write::uploads),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/uploads/{upload}",
+            Api,
+            "How far one of the caller's uploads got: where its next part starts (ADR 93)",
+            || get(files_write::upload),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "PUT",
+            "/api/v1/files/{source}/uploads/{upload}",
+            Api,
+            "The next part of an upload (offset=; the raw body, at most 32 MiB); what came of a part that was cut is kept, and 409 says to ask where to go on (ADR 93)",
+            || put(files_write::upload_part),
         )
         .with(Access::Act)
         .for_members(),
