@@ -12,6 +12,7 @@ use paapeos_core::ports::StateStore;
 use totp_rs::Totp;
 
 const KEPT: &str = "second-factor/ana";
+const KEPT_BO: &str = "second-factor/bo";
 
 /// No page of another site starts or answers anything, with the token of the
 /// form too; nor does a link, which only reads.
@@ -84,6 +85,62 @@ async fn the_password_of_one_session_is_not_typed_in_another() {
     let on = step(&server, &cookie, &format!("step=on&code={code}")).await;
     recovery_in(&on.body);
     assert!(store.get(KEPT).await.unwrap().is_some());
+}
+
+/// A device that another one let in today, as one let in by mistake would be,
+/// sends every step of the path itself, with the password that was chosen on
+/// it too: none shows it a key, none chooses a password, nothing is turned on.
+#[tokio::test]
+async fn a_device_let_in_today_is_shown_no_key_whatever_it_sends() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    let operator = sign_in(&server, OPERATOR, PHONE, true).await.0;
+    let home = Home::of(&server, &operator).await;
+    let [cookie, _, _] = let_in(&server, &home, "bo", serde_json::json!({})).await;
+    let chosen = crate::percent_encode(GOOD);
+    let steps = [
+        "step=begin".to_string(),
+        "step=later".to_string(),
+        format!("step=create&password={chosen}"),
+        format!("step=password&password={chosen}"),
+        "step=on&code=482913".to_string(),
+    ];
+    // Without a password: this is no place to choose one.
+    for sent in &steps {
+        let answer = step(&server, &cookie, sent).await;
+        assert!(!answer.body.contains("otpauth"), "{sent}: {}", answer.body);
+        assert!(answer.cookie(auth::SESSION_COOKIE).is_none(), "{sent}");
+    }
+    assert!(store.get("password/bo").await.unwrap().is_none());
+
+    // With one that was chosen under the approval of that same device.
+    give(&server, "bo", GOOD).await;
+    let record = store.sessions().await.unwrap();
+    let approval = record
+        .iter()
+        .find(|one| one.principal.name == "bo")
+        .and_then(|one| one.approval.as_ref())
+        .map(|given| given.id.clone())
+        .expect("let in by an approval");
+    let kept = store.get("password/bo").await.unwrap().unwrap();
+    let mut kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    kept["came_of"] = approval.into();
+    let kept = kept.to_string();
+    store.put("password/bo", kept.into()).await.unwrap();
+    // The form that the page does not offer, sent all the same.
+    let proved = step(&server, &cookie, &format!("step=prove&password={chosen}")).await;
+    assert!(!proved.body.contains("otpauth"), "{}", proved.body);
+    // Whatever that opened is of the same day.
+    let opened = proved.cookie(auth::SESSION_COOKIE);
+    let own = opened.map_or_else(|| cookie.clone(), |(own, _)| own);
+    for sent in &steps {
+        let answer = step(&server, &own, sent).await;
+        assert!(!answer.body.contains("otpauth"), "{sent}: {}", answer.body);
+    }
+    let shown = page(&server, "/second-factor", &own).await.body;
+    assert!(shown.contains("Not yet from this device"), "{shown}");
+    assert!(!shown.contains("otpauth"), "{shown}");
+    assert!(store.get(KEPT_BO).await.unwrap().is_none());
 }
 
 /// A cookie is worth what its session is: once that one was signed out, a copy
