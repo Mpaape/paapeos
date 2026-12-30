@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-30
+
+Two-step verification is one guided step, offered once after signing in: a
+button hands the key to the authenticator application of the telephone, six
+digits turn it on, and whoever came from another application goes back to it.
+
+### Added
+
+- **Two-step verification is offered once, right after signing in** ([how](docs/how-to/sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too), [ADR 90](docs/adr/0090-a-second-factor.md)), and is one path from there: on a telephone, one button hands the key to the authenticator app, the cursor waits in the field on the way back, a pasted code is taken and the sixth digit sends it; on a computer, a large QR code with the field beside it. **Later** is one tap, and nobody is asked twice.
+- The control centre turns two-step verification on and shows when it is on, **Devices** says how it stands, and the shell's **Settings** lead to it, under your name.
+- When no authenticator app is on the telephone, the page says which kind is needed and opens the system's store.
+- The recovery codes are kept with one button: the share sheet of a telephone, a file on a computer.
+- The application for Android says at once that no authenticator app is installed, raises the keyboard when you come back from it, pastes the code you copied and shares the recovery codes.
+
+### Changed
+
+- The password is not asked again to turn two-step verification on when you typed it in the same session, to sign in, less than five minutes ago.
+- An app that you sign in to with your account of paapeOS and that asks for a code leads whoever has none through turning it on, and opens at the end, without a second code.
+- A user without a password chooses one on the way to two-step verification, and goes on without typing it again.
+- **Breaking (Rust API):** `SecondFactors::begin` takes when the password was typed, beside the present time.
+
+### Fixed
+
+- A device that may not turn two-step verification on yet says why, and what to do now: it used to open the home without a word.
+
+### Security
+
+- The key and the recovery codes of two-step verification are shown once. A browser that kept that page in its memory, for whoever goes back to it, no longer shows them again: the page is asked for anew, and says only whether it is on.
+- A remembered browser that was signed out and is opened again with its button is no longer shown the key of two-step verification that waited there: for five minutes after the password, whoever pressed that button could turn it on with a telephone of their own. The password is asked again.
+
 ## [0.23.0] - 2026-12-30
 
 Every service and link says the machine it runs on now, and its icon opens an
@@ -61,30 +91,6 @@ asked of the cluster, and what could not be judged is never called safe.
 - **An application behind the server's sign-in opens in paapeOS for a computer and for Android, with no second sign-in** ([ADR 85](docs/adr/0085-forward-authentication.md)): its window stayed empty. It needs a device that signed in with your name and password, or that was let in for you; on any other the page opens in the browser. The server and the application on the device both have to be of this version.
 - **"Open on the network" is said only of an address that the network reaches.** One that the cluster says is its own alone (`*.svc`, or the address it gives a service) is listed apart in Security, under **Only inside the cluster**, and is no longer a warning. A service that also has a load balancer, a node port or another host is still one. Where the cluster was not read, or sends to another machine, Security lists the address under **Not known**, and the application is **Not verified**.
 - **The machines round the dial of Network keep the part of their name that differs**: machines called alike were cut to the same letters, `node-ald…` three times. Now it is `nod…-00` and `nod…-01`. A name stands outside the dial, no longer under a mark of attention.
-### Added
-
-- **Two-step verification is offered once, right after signing in** ([how](docs/how-to/sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too), [ADR 90](docs/adr/0090-a-second-factor.md)), and is one path from there: on a telephone, one button hands the key to the authenticator app, the cursor waits in the field on the way back, a pasted code is taken and the sixth digit sends it; on a computer, a large QR code with the field beside it. **Later** is one tap, and nobody is asked twice.
-- The control centre turns two-step verification on and shows when it is on, **Devices** says how it stands, and the shell's **Settings** lead to it, under your name.
-- When no authenticator app is on the telephone, the page says which kind is needed and opens the system's store.
-- The recovery codes are kept with one button: the share sheet of a telephone, a file on a computer.
-- The application for Android says at once that no authenticator app is installed, raises the keyboard when you come back from it, pastes the code you copied and shares the recovery codes.
-
-### Changed
-
-- The password is not asked again to turn two-step verification on when you typed it in the same session, to sign in, less than five minutes ago.
-- An app that you sign in to with your account of paapeOS and that asks for a code leads whoever has none through turning it on, and opens at the end, without a second code.
-- A user without a password chooses one on the way to two-step verification, and goes on without typing it again.
-- **Breaking (Rust API):** `SecondFactors::begin` takes when the password was typed, beside the present time.
-
-### Fixed
-
-- A device that may not turn two-step verification on yet says why, and what to do now: it used to open the home without a word.
-
-### Security
-
-- The key and the recovery codes of two-step verification are shown once. A browser that kept that page in its memory, for whoever goes back to it, no longer shows them again: the page is asked for anew, and says only whether it is on.
-- A remembered browser that was signed out and is opened again with its button is no longer shown the key of two-step verification that waited there: for five minutes after the password, whoever pressed that button could turn it on with a telephone of their own. The password is asked again.
-
 ## [0.21.0] - 2026-12-30
 
 An explorer of files: one window with the tree of the shared folders, small
@@ -1349,7 +1355,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/Mpaape/paapeos/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/Mpaape/paapeos/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/Mpaape/paapeos/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/Mpaape/paapeos/compare/v0.20.0...v0.21.0
