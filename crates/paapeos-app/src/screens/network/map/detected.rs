@@ -365,10 +365,15 @@ fn place(tx: &Texts<'_>, seen: &Seen<'_>, network: &SeenNetwork, device: &SeenDe
     if !device.present {
         return tx.t("map.absent").replace("{when}", &when(device.answered));
     }
-    let measured = network.measured.map(when).unwrap_or_default();
     let of = |key: &str, names: &[String]| {
-        let text = tx.t(key).replace("{when}", &measured);
+        let text = tx.t(key);
         text.replace("{names}", &seen.list(tx, network, names))
+    };
+    // When it was measured is said once, after all that was.
+    let dated = |said: String| {
+        let measured = network.measured.map(when).unwrap_or_default();
+        let dated = tx.t("map.measured.when").replace("{when}", &measured);
+        format!("{said} {dated}")
     };
     let unclear = |rounds: u32| {
         if rounds < ROUNDS {
@@ -397,9 +402,11 @@ fn place(tx: &Texts<'_>, seen: &Seen<'_>, network: &SeenNetwork, device: &SeenDe
             if said.is_empty() {
                 return unclear(ROUNDS);
             }
-            return said.join(" ");
+            return dated(said.join(" "));
         }
-        Place::Near { apart, .. } if !apart.is_empty() => return of("map.measured.apart", apart),
+        Place::Near { apart, .. } if !apart.is_empty() => {
+            return dated(of("map.measured.apart", apart));
+        }
         Place::Near { rounds, .. } => return unclear(*rounds),
         Place::Unknown(why) => *why,
     };

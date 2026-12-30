@@ -297,8 +297,13 @@ fn the_list_says_how_sure_each_place_is_and_always_what_is_not_seen() {
         let router = tx.t("map.what.router");
         assert!(rows[0].starts_with(&router), "{}", rows[0]);
         assert!(rows[1].contains(&router), "{}", rows[1]);
+        // When it was measured is said once of a device, after all that was.
+        let dated = tx.t("map.measured.when");
+        let dated = dated.split('{').next().unwrap_or_default();
+        assert!(rows[1].contains(dated), "{lang:?}: {}", rows[1]);
         for row in &rows {
             assert!(!row.contains(['{', '}']), "{lang:?}: {row}");
+            assert!(row.matches(dated).count() <= 1, "{lang:?}: {row}");
         }
         // What moved long ago is told no more.
         let (moves, _) = table(&screen, moved);
