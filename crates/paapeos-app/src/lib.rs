@@ -3772,9 +3772,7 @@ mod tests {
                 })
                 .collect(),
             names: names.iter().map(|name| name.to_string()).collect(),
-            check_app_hosts: true,
-            query_log: false,
-            remote_access: false,
+            ..NetworkConfig::default()
         }
     }
 

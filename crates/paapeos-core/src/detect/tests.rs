@@ -367,12 +367,22 @@ fn a_computer_turned_off_takes_nothing_with_it_and_moves_nothing() {
     let off = layout.clone().without("desk");
     assert!(hear(&mut memory, &off, 6, 8).is_empty());
     assert_eq!(apart(&mut memory), Verdict::Apart);
-    // Something new is placed meanwhile, and nothing is said to have moved.
+    // Of something new only the desk could say on which side it is: it is not
+    // placed, nothing else is lost by it, and nothing is said to have moved.
     let more = off.with("printer", "hall");
     assert!(hear(&mut memory, &more, 14, 4).is_empty());
     let printer = more.device("printer");
-    let machine = more.device("alfa");
-    assert_eq!(memory.found().fit.verdict(printer, machine), Verdict::Apart);
+    let said = memory.found().fit.verdict(printer, more.device("alfa"));
+    assert!(
+        matches!(said, Verdict::Unsure | Verdict::Unseen),
+        "{said:?}"
+    );
+    assert_eq!(apart(&mut memory), Verdict::Apart);
+    // The desk is back, and tells.
+    let back = layout.with("printer", "hall");
+    assert!(hear(&mut memory, &back, 18, 3).is_empty());
+    let said = memory.found().fit.verdict(printer, back.device("alfa"));
+    assert_eq!(said, Verdict::Apart);
 }
 
 #[test]

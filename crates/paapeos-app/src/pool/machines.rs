@@ -885,7 +885,7 @@ impl Pool {
         let caller = Caller {
             watcher: Watcher::Machine(machine.id.0),
             name: Some(&machine.name),
-            able: !machine.is_phone()
+            able: !machine.phone
                 && machine
                     .power()
                     .is_none_or(|power| power.charging != Some(false)),
