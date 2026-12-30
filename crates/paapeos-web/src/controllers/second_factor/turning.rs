@@ -439,6 +439,8 @@ pub(crate) async fn turn(
                 Ok(on) => {
                     let told = here(SecondFactorChange::TurnedOn);
                     tell_of_second_factor(&state, &who.name, told).await;
+                    // By whatever way they came: turned off, it is not offered.
+                    state.auth.answered_offer(&who.name).await;
                     // It is a code of the key as it now stands, typed here a
                     // moment ago: the application that asks for one has it
                     // (ADR 85). Each is good once, and it would wait for

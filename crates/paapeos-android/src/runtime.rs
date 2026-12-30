@@ -1070,9 +1070,7 @@ impl State {
     fn came_back(&self, webview: &wry::WebView) {
         if self.handed.take() && !self.own_page.load(Ordering::SeqCst) {
             let _ = webview.evaluate_script(CODE_FIELD);
-            webview
-                .handle()
-                .exec(|env, activity, webview| intent::raise_keyboard(env, activity, webview));
+            webview.handle().exec(intent::raise_keyboard);
         }
     }
 
