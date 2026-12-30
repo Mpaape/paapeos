@@ -109,6 +109,28 @@ impl<'a> Seen<'a> {
         own.unwrap_or_else(|| device.address.to_string())
     }
 
+    /// What a device is called in the list: the router by what it is, when
+    /// nothing tells its name.
+    fn called(&self, tx: &Texts<'_>, device: &SeenDevice) -> String {
+        let name = self.name(device);
+        if device.gateway && name == device.address.to_string() {
+            tx.t("map.what.router")
+        } else {
+            name
+        }
+    }
+
+    /// The names of `all`, devices of `network`, each as the list calls it.
+    fn list(&self, tx: &Texts<'_>, network: &SeenNetwork, all: &[String]) -> String {
+        let one = |name: &String| {
+            let mut devices = network.devices.iter();
+            // One without a name is told by its address.
+            let device = devices.find(|one| one.name.is_none() && one.address.to_string() == *name);
+            device.map_or_else(|| name.clone(), |device| self.called(tx, device))
+        };
+        all.iter().map(one).collect::<Vec<_>>().join(", ")
+    }
+
     /// The machine that is the gateway, when it is one that is known.
     pub(super) fn gateway_machine(&self) -> Option<&'a str> {
         let mut all = self.devices().filter(|(_, device, _)| device.gateway);
@@ -327,16 +349,26 @@ fn medium(tx: &Texts<'_>, device: &SeenDevice) -> Cell {
     })
 }
 
+/// Whether the place of a device is known, in a word. What a row says last is
+/// all that is seen of it until it is opened.
+fn known(tx: &Texts<'_>, device: &SeenDevice) -> String {
+    tx.t(match &device.place {
+        _ if !device.present => "figure.part_silent",
+        Place::At { with, apart, .. } if !with.is_empty() || !apart.is_empty() => "map.by.measured",
+        _ => "map.by.unknown",
+    })
+}
+
 /// Where a device is joined, in a sentence, with the reason when it is not
 /// known.
-fn place(tx: &Texts<'_>, network: &SeenNetwork, device: &SeenDevice) -> String {
+fn place(tx: &Texts<'_>, seen: &Seen<'_>, network: &SeenNetwork, device: &SeenDevice) -> String {
     if !device.present {
         return tx.t("map.absent").replace("{when}", &when(device.answered));
     }
     let measured = network.measured.map(when).unwrap_or_default();
     let of = |key: &str, names: &[String]| {
         let text = tx.t(key).replace("{when}", &measured);
-        text.replace("{names}", &names.join(", "))
+        text.replace("{names}", &seen.list(tx, network, names))
     };
     let unclear = |rounds: u32| {
         if rounds < ROUNDS {
@@ -381,16 +413,16 @@ fn place(tx: &Texts<'_>, network: &SeenNetwork, device: &SeenDevice) -> String {
     }
 }
 
-fn moved(one: &SeenMove) -> Vec<Cell> {
+fn moved(tx: &Texts<'_>, seen: &Seen<'_>, network: &SeenNetwork, one: &SeenMove) -> Vec<Cell> {
     let list = |all: &[String]| {
         if all.is_empty() {
             Cell::Empty
         } else {
-            Cell::text(all.join(", "))
+            Cell::text(seen.list(tx, network, all))
         }
     };
     vec![
-        Cell::text(&one.device),
+        list(std::slice::from_ref(&one.device)),
         Cell::text(when(one.at)),
         list(&one.from),
         list(&one.to),
@@ -415,9 +447,9 @@ pub(super) fn blocks(tx: &Texts<'_>, seen: &Seen<'_>, now: u64) -> Vec<Block> {
     let moves: Vec<Vec<Cell>> = seen
         .networks
         .iter()
-        .flat_map(|one| &one.network.moves)
-        .filter(|one| now.saturating_sub(one.at) <= MOVED_WITHIN)
-        .map(moved)
+        .flat_map(|one| one.network.moves.iter().map(move |it| (one.network, it)))
+        .filter(|(_, one)| now.saturating_sub(one.at) <= MOVED_WITHIN)
+        .map(|(network, one)| moved(tx, seen, network, one))
         .collect();
     if !moves.is_empty() {
         out.push(Block::Table {
@@ -440,11 +472,12 @@ pub(super) fn blocks(tx: &Texts<'_>, seen: &Seen<'_>, now: u64) -> Vec<Block> {
         }
         let row = |device: &SeenDevice| {
             vec![
-                Cell::text(seen.name(device)),
+                Cell::text(seen.called(tx, device)),
                 Cell::text(kind_word(tx, device)),
                 Cell::code(device.address.to_string()),
                 medium(tx, device),
-                Cell::text(place(tx, network, device)),
+                Cell::text(place(tx, seen, network, device)),
+                Cell::text(known(tx, device)),
             ]
         };
         let mut note = vec![tx.t("map.measured.same.limit")];
@@ -468,6 +501,7 @@ pub(super) fn blocks(tx: &Texts<'_>, seen: &Seen<'_>, now: u64) -> Vec<Block> {
                 "network.address",
                 "map.by",
                 "map.joined",
+                "map.place",
             ]),
             rows: here.into_iter().chain(gone).map(row).collect(),
         });

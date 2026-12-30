@@ -5366,10 +5366,9 @@ fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
         let said = said.as_str().expect("the words of the list");
         for words in [
             "Found on the network",
-            "Joined at the same point as",
-            "Not joined at the same point as",
             "A switch that serves one device alone",
-            "Not known: it has no cable to measure",
+            "Tabletnot known",
+            "Office printermeasured",
         ] {
             assert!(said.contains(words), "{width}: no {words} in {said}");
         }
@@ -5377,6 +5376,27 @@ fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
             "[...{list}.querySelectorAll('*')].find(one => !one.children.length && one.textContent.trim() === 'Found on the network')?.scrollIntoView({{ block: 'start' }})"
         ));
         browser.shot(&format!("map-measured-list-{width}"));
+        // Each row opens the whole of it, with the reason.
+        let sheet = "document.querySelector('#wins .on .tray[data-tray=one].open')";
+        for (device, words) in [
+            ("Tablet", "Not known: it has no cable to measure"),
+            ("Office printer", "Joined at the same point as"),
+        ] {
+            browser.eval(&format!(
+                "[...document.querySelectorAll('#wins .on .tray .rw')].filter(row => row.querySelector('b').textContent === '{device}').pop().click()"
+            ));
+            browser.wait_for(
+                "the sheet of a device",
+                &format!("{sheet} && {sheet}.textContent.includes('{words}')"),
+            );
+            browser.wait_for("the sheet at rest", AT_REST);
+            browser.shot(&format!(
+                "map-measured-{}-{width}",
+                device.to_lowercase().replace(' ', "-")
+            ));
+            browser.key("Escape", 27, 0);
+            browser.wait_for("the sheet closed", &format!("!{sheet}"));
+        }
         browser.nothing_went_wrong(&format!("the measured map at {width}"));
     }
 }

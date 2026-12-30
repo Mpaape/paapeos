@@ -242,6 +242,7 @@ fn table(screen: &Screen, wanted: &str) -> (Vec<String>, String) {
 fn the_list_says_how_sure_each_place_is_and_always_what_is_not_seen() {
     let mut detected = network();
     detected.networks[0].devices[3].present = false;
+    detected.networks[0].devices[1].place = at(1, &["beta"], &["192.0.2.1"]);
     detected.networks[0].moves = vec![
         SeenMove {
             device: "alfa".into(),
@@ -287,7 +288,15 @@ fn the_list_says_how_sure_each_place_is_and_always_what_is_not_seen() {
             gone.contains("Upstairs") && gone.contains("2026-01-01"),
             "{gone}"
         );
+        assert!(gone.ends_with(&tx.t("figure.part_silent")), "{gone}");
         assert!(note.contains(&tx.t("map.measured.same.limit")), "{note}");
+        // A row ends with a word: the sentence before it is in its sheet.
+        assert!(rows[1].ends_with(&tx.t("map.by.measured")), "{}", rows[1]);
+        assert!(rows[3].ends_with(&tx.t("map.by.unknown")), "{}", rows[3]);
+        // The router is called by what it is, here as on the drawing.
+        let router = tx.t("map.what.router");
+        assert!(rows[0].starts_with(&router), "{}", rows[0]);
+        assert!(rows[1].contains(&router), "{}", rows[1]);
         for row in &rows {
             assert!(!row.contains(['{', '}']), "{lang:?}: {row}");
         }

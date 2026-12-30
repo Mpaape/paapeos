@@ -42,8 +42,9 @@ On the drawing a whole thin line is **measured** and a dashed one is **not known
 router. A **meeting point** may be a switch or the ports of the router: from the
 outside they look the same. The router hangs on a branch of a point for the same reason.
 
-The table **Found on the network** says it in words, device by device, with the reason when a
-place is not known:
+The table **Found on the network** says it in words, device by device: **measured**, **not known**
+or **does not answer**. Open a row to read what it is joined with, or the reason when its place is
+not known:
 
 | It says | What to do |
 |---|---|

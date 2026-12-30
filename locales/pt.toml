@@ -4361,6 +4361,7 @@
 "map.likely" = "{what}, provável"
 "map.present" = "aparelhos respondem"
 "map.found" = "Encontrados na rede"
+"map.place" = "Lugar"
 "map.measured.same" = "Ligado no mesmo ponto que {names}. Medido {when}."
 "map.measured.same.limit" = "Não se vê um switch que atenda um só aparelho, nem um cabo de mais de 1 Gb/s entre switches."
 "map.measured.apart" = "Não está ligado no mesmo ponto que {names}. Medido {when}."

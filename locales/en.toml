@@ -4361,6 +4361,7 @@
 "map.likely" = "{what}, likely"
 "map.present" = "devices answer"
 "map.found" = "Found on the network"
+"map.place" = "Place"
 "map.measured.same" = "Joined at the same point as {names}. Measured {when}."
 "map.measured.same.limit" = "A switch that serves one device alone, or a cable faster than 1 Gb/s between switches, is not seen."
 "map.measured.apart" = "Not joined at the same point as {names}. Measured {when}."
