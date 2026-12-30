@@ -199,7 +199,7 @@ fn a_service_stands_on_its_machine_or_on_the_one_that_holds_its_address() {
     // What does not answer first.
     assert_eq!(runs("alfa"), ["photos", "wiki"]);
     assert_eq!(runs("beta"), ["mail"]);
-    assert_eq!(map.homeless, 1);
+    assert_eq!(map.homeless, [(Health::Up, "lost".to_string())]);
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn a_firewall_of_the_registry_is_the_router_and_its_leases_are_counted() {
         ]
     );
     assert_eq!(map.spots[3].count, Some(1));
-    assert_eq!(map.homeless, 0);
+    assert!(map.homeless.is_empty());
 }
 
 fn screen_of(map: &Topology, services: &[ServiceStatus]) -> Screen {
@@ -310,4 +310,24 @@ fn the_map_answers_with_what_does_not_and_lists_what_it_draws() {
     };
     assert_eq!(spots.len(), rows.len());
     assert!(rows.iter().all(|row| row.len() == columns.len()));
+}
+
+#[test]
+fn a_service_without_a_machine_is_in_the_answer_too() {
+    let map = topology(vec![machine("alfa", None, Health::Up)], Vec::new());
+    let services = [
+        service("dns", Some("alfa"), Health::Up),
+        service("photos", None, Health::Down),
+        // Nothing asks it: it neither answers nor is silent.
+        service("authority", None, Health::Unknown),
+    ];
+    let screen = screen_of(&map, &services);
+    let Some(Block::Hero {
+        headline, facts, ..
+    }) = screen.blocks.first()
+    else {
+        panic!("{:?}", screen.blocks)
+    };
+    assert_eq!(headline, "photos não responde");
+    assert_eq!(facts[1].value, "1 de 2");
 }
