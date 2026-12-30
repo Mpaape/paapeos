@@ -345,3 +345,5 @@
 .k-map [fill="#08070f"]{fill:rgb(var(--surf))}.k-map [stroke="#08070f"]{stroke:rgb(var(--surf))}
 .fig :is([stop-color="#ff3d63"],[stop-color="#d12f7a"],[stop-color="#7a2a90"]){stop-color:var(--moon)}
 #os[data-base="light"] .fig [fill="#ffc24b"]{fill:var(--warn)}#os[data-base="light"] .fig [stroke="#ffc24b"]{stroke:var(--warn)}
+/* light on a phone: the figure of an icon has no shadow of its own there */
+#os.mobile .ic :is(img,svg){filter:none}

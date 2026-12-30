@@ -1,6 +1,6 @@
 # 27. The visual shell draws the API, keeps only each person's preferences
 
-Date: 2026-12-17. Status: proposed. Amended by [ADR 86](0086-signing-in-without-a-token.md): the default theme is the approved one, and the pages outside the shell take the same theme. Amended by [ADR 92](0092-one-place-each.md): what the home and "All apps" hold.
+Date: 2026-12-17. Status: proposed. Amended by [ADR 86](0086-signing-in-without-a-token.md): the default theme is the approved one, and the pages outside the shell take the same theme. Amended by [ADR 92](0092-one-place-each.md): what the home and "All apps" hold. Amended 2026-12-30: [the shell in glass](#amendment-the-shell-in-glass).
 
 ## Context
 
@@ -88,3 +88,35 @@ It does not register one when the page came with a program's own credential
   palette and the contrast formula.
 - **Keeping preferences in the browser.** They would not follow a person
   to another device, and a shared computer would mix people's screens.
+
+## Amendment: the shell in glass
+
+2026-12-30. The owner found the desktop poor: small windows over the home, flat dark boxes, the same things on the home,
+in the dock and in "All apps". The new drawing was shown to them, and this is what it decides.
+
+1. **One material, computed.** The glass blurs, brings the contrast and the brightness of what is behind it to a band, and
+   carries a tint. The core holds that curve and counts it in the measure of contrast, so a thinner tint is still read. The
+   four themes on the city are one glass in four lights; the default stays the approved one.
+2. **A window takes the width there is**, between the bar and the dock, and two share it. This replaces the small window over
+   the home, and the screen with a figure that left its window ([ADR 88](0088-one-figure-a-screen.md)). A screen
+   arranges itself by the width of its window.
+3. **Each thing is in one of the home, the bar and "All apps".** The groups were the shelves of "All apps" again: the home
+   shows those a person made something of, which stay where they put them. The dock has the places of every day. The home has
+   glasses, each with one number that was read. Nothing is drawn as an example.
+4. **The lens is an extra.** It is on where an SVG filter applies to what is behind an element, and is never what makes a text readable.
+   Phones have the blur, weak devices a tint, and each person may choose the tint for a device.
+5. **What belongs to a device is kept by it.** Less motion and no blur, chosen in the control centre, are of that browser. The rest
+   is kept by the server, as before.
+
+### Consequences
+
+- `transparency` of a theme covers a wider range than before: the same number is a thinner tint, and as readable.
+- An arrangement has `undocked`, and its dock up to 16 apps. A document from before is read as it was.
+- The painted city is served in four files, 100 to 200 kB each; a browser loads the one of its theme.
+
+### Alternatives
+
+- **A theme that only changes colours over the night picture.** A light glass over a dark city is grey: the picture has to change with it.
+- **A filter over the picture in the page.** It costs a phone at each repaint, and Safari draws it otherwise. The pictures are graded once.
+- **Pieces of the dock that merge when touched.** Drawn, and left out: it needs a new outline at each frame.
+- **To store "no blur" with the person.** A person has a strong computer and a weak television.
