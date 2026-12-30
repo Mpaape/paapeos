@@ -26,6 +26,12 @@ A machine is asked nothing when it is a virtual machine, runs in a container wit
 host's network, is on Wi-Fi, is a phone, or is on its battery. The server itself
 measures too when it runs on a machine of the network, and not in a container.
 
+A machine is on the server's network when it reaches the server at an address that answers
+on that network. The nodes of a cluster that reach the server at the cluster's own
+load-balancer address do not see that address answer there. They are asked once a machine
+outside the cluster, on the same network, has been; or at once when
+[`measure_networks`](#measure-another-network) names their network.
+
 ## What you see, and when
 
 | After | The map shows |
