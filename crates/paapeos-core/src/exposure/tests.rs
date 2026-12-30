@@ -187,7 +187,7 @@ fn pages_without_sign_in_and_passwords_over_http_are_findings() {
                 addresses: vec!["192.0.2.40".into()],
                 ports: vec!["8080/TCP".into()],
             }],
-            inside: vec![],
+            cluster: vec![],
         },
         unreadable: vec![],
         openings: None,
@@ -801,32 +801,101 @@ fn an_address_of_the_cluster_alone_is_not_open_on_the_network() {
     let asks = [signed(APP, &[HERE], true)];
     let url = "http://wiki.docs.svc:3000";
     let open = answered(url, Some(false));
-    let own = OwnAddress::Inside(Some(&open));
-    let seen = sign_in_seen(APP, &asks, false, own, false);
+    let own = |probe, alone| OwnAddress::InCluster { url, probe, alone };
+    let told = |alone| {
+        let address = url.to_string();
+        Some(InCluster { address, alone })
+    };
+    let seen = sign_in_seen(APP, &asks, false, own(Some(&open), true), false);
     assert_eq!(
-        (seen.state, seen.address, seen.inside.as_deref()),
-        (SignInState::Required, None, Some(url))
+        (seen.state, seen.address, seen.inside),
+        (SignInState::Required, None, told(true))
     );
     // One that asks for a sign-in of its own is no way in, but for an
     // application that trusts the name it is sent.
     let shut = answered(url, Some(true));
-    for (trusts, inside) in [(false, None), (true, Some(url))] {
-        let own = OwnAddress::Inside(Some(&shut));
-        let seen = sign_in_seen(APP, &asks, false, own, trusts);
+    for (trusts, inside) in [(false, None), (true, told(true))] {
+        let seen = sign_in_seen(APP, &asks, false, own(Some(&shut), true), trusts);
         assert_eq!(seen.state, SignInState::Required);
-        assert_eq!(seen.inside.as_deref(), inside);
+        assert_eq!(seen.inside, inside);
     }
-    let seen = sign_in_seen(APP, &asks, false, OwnAddress::Inside(None), true);
+    let seen = sign_in_seen(APP, &asks, false, own(None, true), true);
     assert_eq!((seen.state, seen.inside), (SignInState::Required, None));
     // A route that asks for nothing is still open on the network, and a
     // source that was not read is still not known.
     let routes = [signed(APP, &[], true)];
-    let seen = sign_in_seen(APP, &routes, false, own, false);
+    let seen = sign_in_seen(APP, &routes, false, own(Some(&open), true), false);
     assert_eq!(seen.state, SignInState::Beside);
     assert_eq!(seen.address.as_deref(), Some("https://wiki.example.org"));
-    assert_eq!(seen.inside.as_deref(), Some(url));
-    let seen = sign_in_seen(APP, &asks, true, own, false);
+    assert_eq!(seen.inside, told(true));
+    let seen = sign_in_seen(APP, &asks, true, own(Some(&open), true), false);
     assert_eq!(seen.state, SignInState::Unknown);
+}
+
+/// What the cluster does not say of its own address is not known: it is never
+/// "sign-in required" on the word of the routes alone.
+#[test]
+fn an_address_of_a_cluster_that_could_not_be_judged_is_never_required() {
+    let asks = [signed(APP, &[HERE], true)];
+    let url = "http://wiki.docs.svc:3000";
+    let (open, shut) = (answered(url, Some(false)), answered(url, Some(true)));
+    let silent = PageProbe {
+        answers: false,
+        ..answered(url, None)
+    };
+    for (probe, trusts, state, told) in [
+        (Some(&open), false, SignInState::Unknown, true),
+        // It did not answer this server, or was not asked: nobody knows whom
+        // it answers.
+        (Some(&silent), false, SignInState::Unknown, false),
+        (None, false, SignInState::Unknown, false),
+        (Some(&shut), false, SignInState::Required, false),
+        (Some(&shut), true, SignInState::Unknown, true),
+    ] {
+        let alone = false;
+        let own = OwnAddress::InCluster { url, probe, alone };
+        let seen = sign_in_seen(APP, &asks, false, own, trusts);
+        assert_eq!(seen.state, state, "{probe:?} {trusts}");
+        assert_eq!(seen.address, None);
+        let address = url.to_string();
+        assert_eq!(seen.inside, told.then_some(InCluster { address, alone }));
+    }
+}
+
+/// The address is the cluster's alone, and a proxy leads to it by another
+/// host: whoever asks there is on the network.
+#[test]
+fn another_host_that_leads_to_the_address_of_a_cluster_opens_it() {
+    let url = "http://wiki.docs.svc:3000";
+    let open = answered(url, Some(false));
+    let seen = |sign_in: Option<bool>, asks: &[&str], to: &str| {
+        let mut other = signed("old.example.org", asks, true);
+        other.sign_in = sign_in;
+        if sign_in.is_none() {
+            other.sign_in_by = None;
+        }
+        other.backends = vec![to.into()];
+        let routes = [signed(APP, &[HERE], true), other];
+        let (probe, alone) = (Some(&open), true);
+        let own = OwnAddress::InCluster { url, probe, alone };
+        sign_in_seen(APP, &routes, false, own, false)
+    };
+    let here = "wiki.docs.svc:3000";
+    let beside = seen(Some(false), &[], here);
+    assert_eq!(beside.state, SignInState::Beside);
+    assert_eq!(beside.address.as_deref(), Some("https://old.example.org"));
+    assert_eq!(beside.inside, None);
+    let unsure = seen(None, &[], here);
+    assert_eq!(unsure.state, SignInState::Unknown);
+    assert!(!unsure.inside.unwrap().alone);
+    // One that asks this server, or leads to another program, opens nothing.
+    for fine in [
+        seen(Some(true), &[HERE], here),
+        seen(Some(false), &[], "wiki.docs.svc:3001"),
+    ] {
+        assert_eq!(fine.state, SignInState::Required);
+        assert!(fine.inside.unwrap().alone);
+    }
 }
 
 #[test]

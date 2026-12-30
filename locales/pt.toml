@@ -4240,6 +4240,7 @@
 "security.finding.sign_in_none" = "{address} responde sem login. {name} está configurado para exigir login em {host}."
 "security.finding.sign_in_direct" = "{address} responde direto, e {name} confia no nome de usuário que recebe."
 "security.finding.sign_in_inside" = "{address} deixa entrar sem o login deste servidor, e só de dentro do cluster."
+"security.finding.sign_in_cluster" = "{address} é um endereço de um cluster e deixa entrar sem o login deste servidor. Não se sabe se a rede chega a ele."
 "security.fix.sign_in_beside" = "Feche esse endereço para tudo que não seja o proxy."
 "security.fix.sign_in_route" = "Coloque a verificação em todas as rotas de {host}."
 "security.fix.sign_in_inside" = "Opcional: uma política de rede que aceite só o proxy."

@@ -286,13 +286,14 @@ async fn a_live_address_is_read_with_the_house_authority() {
 }
 
 mod reading {
-    use crate::exposure::cluster::{parse_published, ALLOW_LIST, PROXY_PROTOCOL};
+    use crate::exposure::cluster::{parse_published, runs_in, ALLOW_LIST, PROXY_PROTOCOL};
     use crate::exposure::issuers::{
         parse_certificates, parse_issuers, read_certificate_file, AuthoritySource, CertificateFiles,
     };
     use crate::exposure::probe::read_page;
     use paapeos_core::exposure::certs::{CertificateIssuer, Challenge, IssuerKind};
     use paapeos_core::exposure::reach::RouteKind;
+    use paapeos_core::exposure::within::Within;
     use serde_json::json;
 
     fn ingress(name: &str, class: &str, annotations: serde_json::Value) -> serde_json::Value {
@@ -383,31 +384,106 @@ mod reading {
         assert!(sends(json!(null), &services).is_empty());
     }
 
+    /// A service of the cluster at the port 3000, which leads to the port of the
+    /// pods that is called `http`.
+    fn of_cluster(name: &str, address: &str, spec: serde_json::Value) -> serde_json::Value {
+        let mut own = json!({
+            "clusterIP": address, "clusterIPs": [address], "selector": {"app": "wiki"},
+            "ports": [{"port": 3000, "targetPort": "http"}],
+        });
+        for (key, value) in spec.as_object().unwrap() {
+            own[key] = value.clone();
+        }
+        json!({"metadata": {"namespace": "media", "name": name}, "spec": own})
+    }
+
     #[test]
     fn the_addresses_of_the_cluster_alone_are_told_from_the_others() {
-        let service = |spec: serde_json::Value| {
-            json!({"metadata": {"namespace": "media", "name": "wiki"}, "spec": spec,
-            "status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.41"}]}}})
-        };
-        let published = parse_published(
+        let both = json!({"clusterIPs": ["198.51.100.7", "2001:db8::7"]});
+        let mut published = parse_published(
             &[],
             &[
-                service(
-                    json!({"clusterIP": "198.51.100.7", "clusterIPs": ["198.51.100.7", "2001:db8::7"]}),
-                ),
-                service(json!({"clusterIP": "None", "clusterIPs": ["None"]})),
-                service(json!({"clusterIP": "192.0.2.41"})),
-                service(json!({"type": "ExternalName"})),
+                of_cluster("wiki", "198.51.100.7", both),
+                of_cluster("pods", "None", json!({"selector": {"app": "pods"}})),
             ],
         );
-        assert_eq!(published.inside.len(), 2, "{:?}", published.inside);
-        for (url, inside) in [
-            ("http://198.51.100.7:3000", true),
-            ("http://[2001:db8::7]:3000/", true),
-            ("http://192.0.2.41", false),
-            ("http://198.51.100.8:3000", false),
+        published.cluster[0].ours = true;
+        for (url, within) in [
+            ("http://198.51.100.7:3000", Within::Inside),
+            ("http://[2001:db8::7]:3000/", Within::Inside),
+            ("http://wiki.media.svc:3000", Within::Inside),
+            // Each program of a service without an address, at any port.
+            ("http://pods.media.svc:8080", Within::NotKnown),
+            ("http://198.51.100.8:3000", Within::NotACluster),
         ] {
-            assert_eq!(published.only_inside(url), inside, "{url}");
+            assert_eq!(published.within(url, true), within, "{url}");
+        }
+    }
+
+    /// The name is the cluster's, and the same pods answer on the network.
+    #[test]
+    fn a_service_that_the_network_reaches_too_is_not_inside_alone() {
+        let url = "http://wiki.media.svc:3000";
+        let within = |own: serde_json::Value, others: &[serde_json::Value]| {
+            let mut services = vec![of_cluster("wiki", "198.51.100.7", own)];
+            services.extend_from_slice(others);
+            parse_published(&[], &services).within(url, false)
+        };
+        for own in [
+            json!({"type": "LoadBalancer"}),
+            json!({"type": "NodePort"}),
+            json!({"externalIPs": ["192.0.2.41"]}),
+        ] {
+            assert_eq!(within(own.clone(), &[]), Within::Network, "{own}");
+        }
+        // Where these lead is written elsewhere, perhaps on the network.
+        for own in [
+            json!({"type": "ExternalName", "externalName": "nas.home.example.org"}),
+            json!({"selector": null}),
+            json!({"selector": {}}),
+        ] {
+            assert_eq!(within(own.clone(), &[]), Within::NotKnown, "{own}");
+        }
+        // Another service gives the same pods an address on the network: at
+        // this port, at one that is told in another way, or at another one.
+        let balancer = |labels: serde_json::Value, to: serde_json::Value| {
+            let spec = json!({
+                "type": "LoadBalancer", "selector": labels,
+                "ports": [{"port": 80, "targetPort": to}],
+            });
+            [of_cluster("wiki-out", "198.51.100.9", spec)]
+        };
+        for (labels, to, wanted) in [
+            (json!({"app": "wiki"}), json!("http"), Within::Network),
+            (
+                json!({"app": "wiki", "tier": "web"}),
+                json!("http"),
+                Within::Network,
+            ),
+            (json!({"app": "wiki"}), json!(3000), Within::NotKnown),
+            (json!({"app": "wiki"}), json!("feed"), Within::Inside),
+            (json!({"app": "notes"}), json!("http"), Within::Inside),
+        ] {
+            let found = within(json!({}), &balancer(labels.clone(), to.clone()));
+            assert_eq!(found, wanted, "{labels} {to}");
+        }
+        let mut elsewhere = balancer(json!({"app": "wiki"}), json!("http"));
+        elsewhere[0]["metadata"]["namespace"] = json!("other");
+        assert_eq!(within(json!({}), &elsewhere), Within::Inside);
+    }
+
+    #[test]
+    fn a_program_knows_the_cluster_it_runs_in() {
+        let mut api = of_cluster("kubernetes", "198.51.100.1", json!({"selector": null}));
+        api["metadata"]["namespace"] = json!("default");
+        let published = parse_published(&[], &[api]);
+        for (told, ours) in [
+            (Some("198.51.100.1"), true),
+            (Some("198.51.100.2"), false),
+            (Some("not an address"), false),
+            (None, false),
+        ] {
+            assert_eq!(runs_in(&published.cluster, told), ours, "{told:?}");
         }
     }
 

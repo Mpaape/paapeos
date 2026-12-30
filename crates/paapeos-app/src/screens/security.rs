@@ -10,7 +10,7 @@ use paapeos_core::exposure::certs::{
 };
 use paapeos_core::exposure::enforce::ApplyAnswer;
 use paapeos_core::exposure::reach::{Finding, Reach, ServiceReach, Status, Unknown};
-use paapeos_core::exposure::{Certificates, Concern, View};
+use paapeos_core::exposure::{Certificates, Concern, InsideOnly, View};
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, LogLine, Screen, Stream, Target,
@@ -155,6 +155,31 @@ fn concern_row(tx: &Texts<'_>, view: &View, concern: &Concern) -> Vec<Cell> {
     }
 }
 
+/// The sentence about an address of a cluster's own that lets in without this
+/// server's sign-in: `alone` when nothing on the network reaches it.
+pub(super) fn in_cluster(tx: &Texts<'_>, address: &str, alone: bool) -> String {
+    let key = if alone {
+        "security.finding.sign_in_inside"
+    } else {
+        "security.finding.sign_in_cluster"
+    };
+    tx.t(key).replace("{address}", address)
+}
+
+/// The application of an address of a cluster's own, and what is said of it.
+fn in_cluster_row(tx: &Texts<'_>, one: &InsideOnly) -> Vec<Cell> {
+    vec![
+        Cell::Open {
+            text: one.name.clone(),
+            target: Target::Settings {
+                part: SettingsPart::SignIn,
+                item: None,
+            },
+        },
+        Cell::text(in_cluster(tx, &one.address, one.alone)),
+    ]
+}
+
 fn issued_slug(state: IssuedState) -> &'static str {
     match state {
         IssuedState::Fine => "fine",
@@ -182,7 +207,9 @@ fn status_cell(tx: &Texts<'_>, status: Status) -> Cell {
 #[must_use]
 pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
     let look = view.concerns.len() as u64;
-    let unknown = view.reach.not_known() as u64;
+    let (alone, not_judged): (Vec<&InsideOnly>, Vec<_>) =
+        view.inside.iter().partition(|one| one.alone);
+    let unknown = (view.reach.not_known() + not_judged.len()) as u64;
     let (headline, health) = if look > 0 {
         (tx.count("security.look", look), Health::Down)
     } else if unknown > 0 {
@@ -242,7 +269,7 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
                 .collect(),
         });
     }
-    if !view.inside.is_empty() {
+    if !alone.is_empty() {
         blocks.push(Block::Table {
             title: tx.t("security.inside"),
             note: Some(tx.t("security.inside_note")),
@@ -251,22 +278,12 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
                 Column::text(tx.t("security.why")),
                 Column::text(tx.t("security.correction")),
             ],
-            rows: view
-                .inside
+            rows: alone
                 .iter()
                 .map(|one| {
-                    let why = tx.t("security.finding.sign_in_inside");
-                    vec![
-                        Cell::Open {
-                            text: one.name.clone(),
-                            target: Target::Settings {
-                                part: SettingsPart::SignIn,
-                                item: None,
-                            },
-                        },
-                        Cell::text(why.replace("{address}", &one.address)),
-                        Cell::text(tx.t("security.fix.sign_in_inside")),
-                    ]
+                    let mut row = in_cluster_row(tx, one);
+                    row.push(Cell::text(tx.t("security.fix.sign_in_inside")));
+                    row
                 })
                 .collect(),
         });
@@ -277,7 +294,7 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
         .iter()
         .filter(|s| s.status() == Status::NotKnown)
         .collect();
-    if !not_known.is_empty() {
+    if !not_known.is_empty() || !not_judged.is_empty() {
         blocks.push(Block::Table {
             title: tx.t("security.not_known"),
             note: Some(tx.t("security.not_known_note")),
@@ -299,6 +316,7 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
                         ),
                     ]
                 })
+                .chain(not_judged.iter().map(|one| in_cluster_row(tx, one)))
                 .collect(),
         });
     }

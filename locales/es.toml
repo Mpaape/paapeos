@@ -4240,6 +4240,7 @@
 "security.finding.sign_in_none" = "{address} responde sin iniciar sesión. {name} está configurado para requerirlo en {host}."
 "security.finding.sign_in_direct" = "{address} responde directamente, y {name} confía en el nombre de usuario que recibe."
 "security.finding.sign_in_inside" = "{address} deja entrar sin el inicio de sesión de este servidor, y solo desde dentro del clúster."
+"security.finding.sign_in_cluster" = "{address} es una dirección de un clúster y deja entrar sin el inicio de sesión de este servidor. No se sabe si la red llega a ella."
 "security.fix.sign_in_beside" = "Cierra esa dirección a todo menos al proxy."
 "security.fix.sign_in_route" = "Pon la comprobación en todas las rutas de {host}."
 "security.fix.sign_in_inside" = "Opcional: una política de red que admita solo al proxy."

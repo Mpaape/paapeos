@@ -21,6 +21,7 @@
 pub mod certs;
 pub mod enforce;
 pub mod reach;
+pub mod within;
 
 #[cfg(test)]
 mod tests;
@@ -459,9 +460,9 @@ pub struct View {
     pub certificates: Certificates,
     /// What to look at, most serious first.
     pub concerns: Vec<Concern>,
-    /// The applications that only what runs in the same cluster reaches
-    /// without this server's sign-in (ADR 85): told apart, because nobody on
-    /// the network does.
+    /// The applications that let in without this server's sign-in at an
+    /// address of a cluster's own (ADR 85): told apart, because nobody on the
+    /// network was seen to reach it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inside: Vec<InsideOnly>,
 }
@@ -472,8 +473,11 @@ pub struct View {
 pub struct InsideOnly {
     /// The application, for people.
     pub name: String,
-    /// The address, which nothing on the network reaches.
+    /// The address.
     pub address: String,
+    /// Whether the cluster says that nothing on the network reaches it. When
+    /// it does not, it is not known, and that does not mean it is safe.
+    pub alone: bool,
 }
 
 /// What to look at in `reach` and `certificates` at `now`, most serious

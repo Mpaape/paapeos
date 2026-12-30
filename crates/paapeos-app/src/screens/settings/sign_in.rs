@@ -114,10 +114,10 @@ fn sign_in_row(tx: &Texts<'_>, entry: &SignIn, granted: Option<u64>) -> Card {
         Of::App(id) => ("forward.of.app", id),
     };
     let rule = tx.t(rule).replace("{id}", id);
-    let inside = entry.inside.as_ref().map(|address| {
-        tx.t("security.finding.sign_in_inside")
-            .replace("{address}", address)
-    });
+    let inside = entry
+        .inside
+        .as_ref()
+        .map(|own| crate::screens::security::in_cluster(tx, &own.address, own.alone));
     let users = granted.map(|count| tx.count("settings.forward.granted", count));
     let headers = entry
         .identity_headers

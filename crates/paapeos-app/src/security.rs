@@ -260,7 +260,7 @@ impl Service {
                     }
                     published.routes.extend(found.routes);
                     published.listeners.extend(found.listeners);
-                    published.inside.extend(found.inside);
+                    published.cluster.extend(found.cluster);
                 }
                 Ok(Err(error)) => unreadable.push((id, error.to_string())),
                 Err(_) => unreadable.push((id, "timed out".to_string())),
@@ -414,11 +414,14 @@ impl Service {
         let mut sign_ins = self.sign_ins().await;
         sign_ins.retain(|seen| seen.to_act_on);
         // What nobody on the network reaches is no matter for today: it is
-        // told apart, and changes nothing of the answer above it.
+        // told apart, and changes nothing of the answer above it. What could
+        // not be judged does.
         let inside = sign_ins.iter().filter_map(|seen| {
+            let own = seen.inside.clone()?;
             Some(InsideOnly {
                 name: seen.name.clone(),
-                address: seen.inside.clone()?,
+                address: own.address,
+                alone: own.alone,
             })
         });
         let inside = inside.collect();
