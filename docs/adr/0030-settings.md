@@ -213,8 +213,9 @@ server does not start, since it would not know whom it lets in.
 
 What is left out stays saved, is shown with its reason, and does not keep other
 settings from being changed. A change that would add another is refused, as
-before. Who may use a service that is left out cannot be changed until the
-service is repaired.
+before. Who may use a service that is left out, or is linked to it, cannot be
+changed until the service is repaired, and it is repaired from what was saved,
+not from the file's entry, which may name whom Settings took out.
 
 `paaped --check` checks the file with the settings saved in the server, which
 it asks of the server that runs on the same machine, with the key of

@@ -1135,7 +1135,9 @@ The server refuses to start, and `--check` fails, when:
 - `server.trusted_proxies` is empty: only the proxies named there are answered;
 - a host is this server's own, or is named twice;
 - a link, a service or the rule of an app does not exist in this file. For the
-  same reason a service named here cannot be removed in Settings.
+  same reason a service named here cannot be disabled in Settings. One that
+  named only users who were removed there, or made there, is nobody's: its
+  application is closed, unless a rule about the service says who gets in.
 
 The key that signs the passes is made once and kept in `[state]`. Without a
 `path` there, a restart ends every pass, as it ends every session.
@@ -1260,7 +1262,11 @@ person's when the file was written. The server starts, and says each one:
 - in `GET /api/v1/settings` (`named_in_file`), to an operator person.
 
 It is said until it is given or the name leaves the file. Once a service was
-changed in Settings, its whole entry comes from there, not from this file.
+changed in Settings, its whole entry comes from there, not from this file. When
+it is another account since then, or somebody else's there, what this file says
+is not given: link the user on their page. Nor is a service that
+[does not fit this file](#a-change-that-does-not-fit-the-file), until it is
+repaired. **Give all of it** gives the rest.
 
 ### Checking a new file
 

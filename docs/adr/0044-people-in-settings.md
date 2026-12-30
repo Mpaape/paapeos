@@ -233,5 +233,14 @@ files whose `writers` named somebody taken out of its `readers`.
   entry or for all of a person's. Nothing is given without it.
 - It is said for as long as the file says it, also after the person was
   unlinked in Settings: the two disagree, and the file is where that ends.
+- It is not given over what Settings decided: a service that is another
+  account there, or somebody else's, stays as it is.
+- A name is freed by a removal, by the file, or by going back to the file's
+  value. Each time it leaves the services saved in Settings too, those that are
+  disabled or do not fit the file included, and so does going back to a version
+  in which another person had it.
+- A service that named nobody else leaves with them. An application the file
+  opens by it (`[forward_auth]`, `[openid_provider]`) is then closed by an empty
+  rule, unless it has a rule, and the server starts.
 - A token or an account the file gives to such a name is not offered: that is
   a way to sign in, which is given on the person's page, with its proof.

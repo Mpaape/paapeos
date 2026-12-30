@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The server starts when `writers` or `agents` of a source of files name a user who was made or removed in Settings. It stopped with "options.writers names ..., who does not read this source".
 - Unlinking a user from a folder in Settings also takes what they may change there, instead of being refused.
+- The server starts, and a user can be removed, when `[forward_auth]` or `[openid_provider]` names a service that belonged to them alone. The application is closed, unless the service has a rule.
+
+### Security
+
+- A user who is given a name that somebody else had is not linked to the services that other person had in Settings: also when the service was disabled, when the name was freed by the file or by going back to the file's value, and after going back to an older version.
+- Changing a service of the file in Settings, its name for example, does not link it to a user made in Settings whom the file names.
 
 ## [0.21.0] - 2026-12-30
 
