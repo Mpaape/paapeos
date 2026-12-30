@@ -123,7 +123,8 @@
     // An app pinned to the dock is named by its label, which the dock
     // does not draw; the name a screen reader hears is its aria-label.
     const t = el.querySelector('.tip') || el.querySelector('.nm');
-    if (!t || phone()) return;
+    /* the button of All apps needs no name while they are shown */
+    if (!t || phone() || (el.dataset.sys === 'launcher' && os.classList.contains('launching'))) return;
     tipEl = h('span', { class: 'tip', 'aria-hidden': 'true' }, t.textContent);
     document.body.append(tipEl);
     const r = el.getBoundingClientRect(), w = tipEl.offsetWidth;
@@ -812,7 +813,7 @@
     if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
 
-  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
