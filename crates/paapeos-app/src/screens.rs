@@ -2092,8 +2092,6 @@ pub fn services(
                 Column::text(tx.t("services.adapter")),
                 Column::text(tx.t("services.feeds")),
                 Column::text(tx.t("services.runs_on")),
-                Column::text(tx.t("services.machine")),
-                Column::text(tx.t("services.address")),
                 Column::text(tx.t("services.state")),
             ]
             .into_iter()
@@ -2118,15 +2116,13 @@ pub fn services(
                         } else {
                             Cell::Tags { tags: feeds }
                         },
-                        Cell::optional(service.runs_on.as_deref()),
+                        // Where it was found, else what its operator wrote.
                         Cell::text(if status.found.machines.is_empty() {
-                            tx.t("services.not_known")
+                            let word = service.runs_on.clone();
+                            word.unwrap_or_else(|| tx.t("services.not_known"))
                         } else {
                             status.found.machines.join(", ")
                         }),
-                        service_address(status)
-                            .and_then(paapeos_core::whereabouts::short)
-                            .map_or(Cell::Empty, Cell::code),
                         tx.status_cell(status.health),
                     ];
                     if marked {
@@ -3005,7 +3001,7 @@ mod tests {
         let Some(Block::Table { columns, .. }) = screen.blocks.first() else {
             panic!("a table of services");
         };
-        assert_eq!(columns.len(), 8, "no history kept, no column");
+        assert_eq!(columns.len(), 6, "no history kept, no column");
     }
 
     #[test]
@@ -3041,21 +3037,23 @@ mod tests {
             let Some(Block::Table { rows, .. }) = screen.blocks.into_iter().next() else {
                 panic!("a table of services");
             };
-            let [name, _, _, _, _, machine, address, _] = <[Cell; 8]>::try_from(rows[0].clone())
+            let [name, _, _, _, on, _] = <[Cell; 6]>::try_from(rows[0].clone())
                 .unwrap_or_else(|row| panic!("{} cells", row.len()));
-            (name, machine, address)
+            (name, on)
         };
         let inside = Some("http://films.media.svc:80");
         let mut films = status("films", inside);
         // The name leads to no address that only a cluster reaches.
-        let unknown = (Cell::text("FILMS"), Cell::text("Not known"), Cell::Empty);
+        films.service.runs_on = None;
+        let unknown = (Cell::text("FILMS"), Cell::text("Not known"));
         assert_eq!(row(films.clone()), unknown);
+        films.service.runs_on = Some("the shelf".into());
+        assert_eq!(row(films.clone()).1, Cell::text("the shelf"));
         films.found.machines = vec!["rack-1".into(), "rack-2".into()];
         films.found.opens = Some("https://films.example.org".into());
         let found = (
             Cell::link("FILMS", Some("https://films.example.org")),
             Cell::text("rack-1, rack-2"),
-            Cell::code("films.example.org"),
         );
         assert_eq!(row(films), found);
     }

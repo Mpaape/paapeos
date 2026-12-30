@@ -398,7 +398,6 @@
 "services.feeds" = "Alimenta"
 "services.runs_on" = "Onde roda"
 "services.machine" = "Máquina"
-"services.address" = "Endereço"
 "services.not_known" = "Não se sabe"
 "services.state" = "Estado"
 "services.adapters" = "Tipos de serviço que você pode adicionar"

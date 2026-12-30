@@ -398,7 +398,6 @@
 "services.feeds" = "Feeds"
 "services.runs_on" = "Runs on"
 "services.machine" = "Machine"
-"services.address" = "Address"
 "services.not_known" = "Not known"
 "services.state" = "State"
 "services.adapters" = "Kinds of service you can add"

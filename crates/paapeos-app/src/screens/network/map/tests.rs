@@ -288,13 +288,10 @@ fn screen_of(map: &Topology, services: &[ServiceStatus]) -> Screen {
 /// both, and a link is on the map as a service is.
 #[test]
 fn a_program_stands_on_the_machines_it_was_found_on() {
-    let map = topology(
-        vec![
-            machine("alfa", None, Health::Up),
-            machine("beta", None, Health::Up),
-        ],
-        Vec::new(),
-    );
+    // The topology keeps what was written of the wiki.
+    let mut alfa = machine("alfa", None, Health::Up);
+    alfa.runs = vec!["Wiki".into(), "Backups".into()];
+    let map = topology(vec![alfa, machine("beta", None, Health::Up)], Vec::new());
     let mut wiki = service("wiki", Some("alfa"), Health::Down);
     wiki.service.url = Some("http://wiki.media.svc:3000".into());
     wiki.found.machines = vec!["beta".into()];
@@ -334,7 +331,10 @@ fn a_program_stands_on_the_machines_it_was_found_on() {
         let spot = map.spots.iter().find(|spot| spot.id == id).unwrap();
         spot.runs.iter().map(Run::told).collect()
     };
-    assert_eq!(runs("alfa"), ["Photos \u{b7} photos.example.org", "shop"]);
+    assert_eq!(
+        runs("alfa"),
+        ["Backups", "Photos \u{b7} photos.example.org", "shop"]
+    );
     assert_eq!(runs("beta"), ["wiki \u{b7} wiki.example.org", "shop"]);
     assert!(map.homeless.is_empty());
 }

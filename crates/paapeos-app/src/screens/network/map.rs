@@ -388,12 +388,17 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
             });
         }
     }
+    // What was written of a program that was found is not where it is.
+    let placed: BTreeSet<String> = runs
+        .values()
+        .flatten()
+        .map(|run| run.name.to_lowercase())
+        .collect();
     for (name, machine) in &machines {
         let known = runs.entry(name).or_default();
         for told in &machine.runs {
-            if !known.iter().any(|run| run.name.eq_ignore_ascii_case(told))
-                && !told.contains(" CPU ")
-            {
+            let new = !known.iter().any(|run| run.name.eq_ignore_ascii_case(told));
+            if new && !placed.contains(&told.to_lowercase()) && !told.contains(" CPU ") {
                 known.push(Run {
                     name: told.clone(),
                     service: None,
