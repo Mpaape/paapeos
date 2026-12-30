@@ -178,7 +178,7 @@
         var text = button.dataset.send;
         if (shares && does("share")) {
           // After the mark, which no request carries.
-          window.location.href = "/shell/client/share#" + encodeURIComponent(text);
+          window.location.href = "/shell/client/share#text=" + encodeURIComponent(text);
           kept(button);
           return;
         }

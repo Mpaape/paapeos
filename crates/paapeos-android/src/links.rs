@@ -22,6 +22,22 @@ use std::time::Duration;
 /// How long what the server declares is used before it is read again.
 pub const LIST_LASTS: Duration = Duration::from_secs(30);
 
+/// The paths of the shell's origin that this client answers itself, for a page
+/// that asks what a web view cannot do. Nothing is served there.
+///
+/// Shares what follows `#text=` through the system's own sheet: after the mark
+/// it is in no request.
+pub const SHARE: &str = "/shell/client/share";
+/// Writes the code that was copied in the field of the page.
+pub const PASTE: &str = "/shell/client/paste";
+/// Said to every page before its own scripts, so that one asks for those two
+/// only where they are answered (`gate.js`).
+pub const DOES: &str = "window.paapeosClient=['share','paste'];";
+/// The most characters that are shared for a page.
+const SHARED_MOST: usize = 4096;
+/// The page of two-step verification, where an authenticator app is asked for.
+const SECOND_FACTOR: &str = "/second-factor";
+
 /// What the server listed: its services and its web apps.
 #[derive(Debug, Clone, Default)]
 pub struct Listing {
@@ -68,6 +84,13 @@ pub enum Step {
     },
     /// Hand it to the system: its browser or its mail program.
     System(Url),
+    /// Hand this key to the authenticator app; the page is told when there is
+    /// none.
+    Authenticator(Url),
+    /// Share this text through the system's own sheet.
+    Share(String),
+    /// Write the code that was copied in the page.
+    Paste,
     /// Hand it to the application for videos, or else to the system.
     Video(Url),
     /// Play a gaming computer in the application for its stream.
@@ -150,7 +173,16 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
         View::Own { shell } => return from_own_page(address, shell),
     };
     if let Ok(url) = Url::parse(address.trim()) {
+        // The store of the system, searched, from a page of the shell alone.
+        if url.scheme() == "market" && url.host_str() == Some("search") {
+            return Step::System(url);
+        }
         if is_shell(&url, local) {
+            match url.path() {
+                SHARE => return shared(url).map_or(Step::Refuse, Step::Share),
+                PASTE => return Step::Paste,
+                _ => {}
+            }
             return match url.path().strip_prefix("/service/") {
                 Some(rest) => named(
                     rest.split('/').next().unwrap_or_default(),
@@ -183,6 +215,32 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
         }
         other => step(other, local),
     }
+}
+
+/// The text that a page asks to share, as it follows the mark of `url`.
+fn shared(mut url: Url) -> Option<String> {
+    let said = url.fragment()?.to_owned();
+    url.set_query(Some(&said));
+    let text = url.query_pairs().find(|(name, _)| name == "text")?.1;
+    (!text.trim().is_empty() && text.chars().count() <= SHARED_MOST).then(|| text.into_owned())
+}
+
+/// The six digits of the code in `copied`, when that is what was copied:
+/// nothing else of the clipboard ever reaches a page.
+#[must_use]
+pub fn code_in(copied: &str) -> Option<String> {
+    let bare: String = copied
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    (bare.len() == 6 && bare.bytes().all(|byte| byte.is_ascii_digit())).then_some(bare)
+}
+
+/// Whether the page at `address`, of the shell drawn from `local`, hands a key
+/// to an authenticator app.
+#[must_use]
+pub fn asks_for_an_authenticator(address: &Url, local: &Url) -> bool {
+    is_shell(address, local) && address.path() == SECOND_FACTOR
 }
 
 /// What to do with `address`, followed on a page of the client's own.
@@ -281,6 +339,9 @@ fn step(destination: Destination, local: &Url) -> Step {
         Destination::SignOut => Step::SignOut,
         Destination::ChangeServer => Step::ChangeServer,
         Destination::App { app, address } => Step::Service { app, address },
+        Destination::Browser(url) if url.scheme() == links::AUTHENTICATOR => {
+            Step::Authenticator(url)
+        }
         Destination::Browser(url) => Step::System(url),
         Destination::Refused => Step::Refuse,
     }
@@ -520,10 +581,68 @@ mod tests {
     fn a_key_goes_to_the_authenticator_app() {
         let key = "otpauth://totp/paapeOS:Ana%20Souza?secret=GEZDGNBVGY3TQOJQ&issuer=paapeOS";
         for listing in [None, Some(&lab())] {
-            assert_eq!(in_shell(key, listing), Step::System(url(key)));
+            assert_eq!(in_shell(key, listing), Step::Authenticator(url(key)));
         }
         let own = View::Own { shell: None };
         assert_eq!(decide(key, own, None), Step::Refuse);
+        let local = url(LOCAL);
+        for (page, asks) in [
+            (format!("{LOCAL}second-factor?next=/shell"), true),
+            (format!("{LOCAL}shell"), false),
+            (format!("{SERVER}second-factor"), false),
+        ] {
+            assert_eq!(asks_for_an_authenticator(&url(&page), &local), asks);
+        }
+    }
+
+    /// Where no such app is, the page leads to the store: a search, and
+    /// nothing else of it.
+    #[test]
+    fn the_store_opens_on_a_search_from_a_page_of_the_shell() {
+        let search = "market://search?q=authenticator&c=apps";
+        assert_eq!(in_shell(search, None), Step::System(url(search)));
+        for other in ["market://details?id=org.example", "marketing://search?q=x"] {
+            assert_eq!(in_shell(other, Some(&lab())), Step::Refuse, "{other}");
+        }
+        assert_eq!(
+            decide(search, View::Own { shell: None }, None),
+            Step::Refuse
+        );
+    }
+
+    /// The recovery codes go to the place their person chooses, and the code
+    /// that was copied comes from the clipboard, for a page of the shell.
+    #[test]
+    fn a_page_of_the_shell_shares_a_text_and_takes_the_code_that_was_copied() {
+        let share = format!("{LOCAL}shell/client/share");
+        let codes = format!("{share}#text=kfqz-mtrw%0Abhdn-xpvc");
+        let both = Step::Share("kfqz-mtrw\nbhdn-xpvc".into());
+        assert_eq!(in_shell(&codes, None), both);
+        for nothing in [
+            share.clone(),
+            format!("{share}#text="),
+            format!("{share}?text=in-a-request"),
+            format!("{share}#text={}", "x".repeat(5000)),
+        ] {
+            assert_eq!(in_shell(&nothing, None), Step::Refuse, "{nothing}");
+        }
+        let paste = format!("{LOCAL}shell/client/paste");
+        assert_eq!(in_shell(&paste, None), Step::Paste);
+        for elsewhere in [
+            format!("{SERVER}shell/client/paste"),
+            "https://example.org/shell/client/paste".into(),
+        ] {
+            assert_ne!(in_shell(&elsewhere, Some(&lab())), Step::Paste);
+        }
+        for (copied, code) in [
+            ("482913", Some("482913")),
+            (" 482 913\n", Some("482913")),
+            ("4829137", None),
+            ("a password", None),
+            ("", None),
+        ] {
+            assert_eq!(code_in(copied).as_deref(), code, "{copied}");
+        }
     }
 
     #[test]
