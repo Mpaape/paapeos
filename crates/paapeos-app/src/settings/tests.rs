@@ -6,6 +6,7 @@ use paapeos_store::MemoryStore;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+mod closed;
 mod fit;
 
 const FILE: &str = r#"

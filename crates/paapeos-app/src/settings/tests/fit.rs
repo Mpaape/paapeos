@@ -38,7 +38,7 @@ fn change(adapter: &str) -> ServiceChange {
 }
 
 /// The use cases of a server that starts on `file` with `saved`.
-fn started(file: &str, saved: Overlay) -> Settings {
+pub(super) fn started(file: &str, saved: Overlay) -> Settings {
     let table: toml::Table = toml::from_str(file).unwrap();
     let fake = Arc::new(Fake::default());
     let settled = settings::settle(&table, &saved, &|merged| fake.check(merged)).unwrap();
