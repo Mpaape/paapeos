@@ -29,6 +29,7 @@
 use crate::model::WorkloadRef;
 use crate::pool::PoolSettings;
 use crate::sections::{SectionCatalog, SectionDeclaration};
+use crate::shell::launcher::Shelf;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -131,6 +132,10 @@ pub struct Config {
     /// who may pass (ADR 85). Absent by default: nothing is answered.
     #[serde(default)]
     pub forward_auth: Option<crate::forward_auth::ForwardAuth>,
+    /// `[openid_provider]`: the applications that sign people in with paapeOS
+    /// (ADR 85). Absent by default: nothing is answered.
+    #[serde(default)]
+    pub openid_provider: Option<crate::openid::OpenIdProvider>,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
@@ -297,6 +302,10 @@ pub struct AppEntry {
     /// The group it is shown in; `apps` when not given.
     #[serde(default = "default_category")]
     pub category: String,
+    /// Where it stands in the launcher (ADR 92); among the tools when not
+    /// given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Shelf>,
 }
 
 fn default_category() -> String {
@@ -328,6 +337,10 @@ pub struct ServiceEntry {
     /// category, if its `url` is a page to open (`http://` or `https://`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// Where it stands in the launcher (ADR 92); when not given, a source of
+    /// files stands inside the files and any other service among the tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Shelf>,
     /// Path asked to learn whether the service answers. Defaults to `url` itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health_path: Option<String>,
@@ -884,6 +897,7 @@ impl Config {
                     name: service.display_name().to_string(),
                     url: url.clone(),
                     category: category.clone(),
+                    place: service.place,
                 });
             }
         }
@@ -930,6 +944,9 @@ impl Config {
         self.access.validate().map_err(ConfigError::Invalid)?;
         if let Some(forward_auth) = &self.forward_auth {
             forward_auth.validate().map_err(ConfigError::Invalid)?;
+        }
+        if let Some(openid) = &self.openid_provider {
+            openid.validate().map_err(ConfigError::Invalid)?;
         }
         self.exposure.validate().map_err(ConfigError::Invalid)?;
         self.interface

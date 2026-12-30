@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/Mpaape/paapeos"
@@ -44,6 +44,10 @@ sha2 = "0.11"
 hmac = { version = "0.13", default-features = false }
 # The codes of an authenticator app, RFC 6238 (ADR 90).
 totp-rs = { version = "6", default-features = false, features = ["otpauth"] }
+# The messages, the keys and the signatures of OpenID Connect, for the
+# applications that sign people in with paapeOS (ADR 85). Without its client
+# for HTTP. From 4.1.1 on it is on the `rsa` without RUSTSEC-2023-0071.
+openidconnect = { version = "4.1.1", default-features = false }
 # Capacity and live load of the machine the agent runs on (and the free space
 # of its scratch disk). 0.38 is the newest release whose minimum Rust is not
 # above `rust-version`.

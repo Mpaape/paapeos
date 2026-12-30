@@ -943,6 +943,20 @@ machine_labels = { trust = "builds" }
 # skip = ["/api/"]                  # let through for anybody
 # identity_headers = false          # Remote-User and the others
 
+# Applications that sign people in with paapeOS by themselves (OpenID
+# Connect, ADR 85). Needs [auth] mode = "token" or "oidc" and an https
+# [server] public_url, which is the issuer the application is given. What
+# signs in with a token of its own goes on as before.
+# "models" is the client_id. See docs/how-to/sign-in-to-apps-with-paapeos.md.
+# [openid_provider.clients.models]
+# name = "Models"
+# secret_file = "/etc/paapeos/secrets/openid-models"   # openssl rand -hex 32
+# redirect_uris = ["https://models.home.example.org/auth/oidc/paapeos/callback"]
+# link = "models"                     # or service, or app: its rule of [access]
+# second_factor = true                # ask for a code of an authenticator app
+# ask_again_hours = 12                # and again after so long; 0: every time
+# sign_out_uris = []                  # where a sign-out begun there may go back to
+
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and
 # from where is decided here only.

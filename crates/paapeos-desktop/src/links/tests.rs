@@ -9,6 +9,7 @@ fn url(text: &str) -> Url {
 fn service(id: &str, name: &str, adapter: &str, address: Option<&str>) -> ServiceStatus {
     ServiceStatus {
         service: ServiceInfo {
+            place: None,
             id: id.into(),
             name: name.into(),
             adapter: adapter.into(),
@@ -24,6 +25,7 @@ fn service(id: &str, name: &str, adapter: &str, address: Option<&str>) -> Servic
 
 fn app(name: &str, address: &str) -> App {
     App {
+        place: None,
         name: name.into(),
         url: address.into(),
         category: "Media".into(),

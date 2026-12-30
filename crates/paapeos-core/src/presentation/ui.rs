@@ -1174,6 +1174,13 @@ pub enum Target {
     /// The lab's topology: its links and devices, the textual equivalent
     /// of the diagram.
     Topology,
+    /// The network in one place (ADR 92): the map, the machines, the
+    /// addresses, the connection and the alerts, each a tab of it.
+    Network {
+        /// The tab that is read; the map when absent.
+        #[serde(default)]
+        tab: crate::shell::launcher::NetworkTab,
+    },
     /// One machine: what fills the measure that is shown (ADR 88).
     Machine {
         /// Its name, as the Infra screen says it.

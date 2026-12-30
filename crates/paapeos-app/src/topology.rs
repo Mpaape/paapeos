@@ -656,6 +656,7 @@ mod tests {
     fn application_links_only_expose_the_host_and_converge_with_dns() {
         let mut g = Graph::default();
         g.application(&App {
+            place: None,
             name: "Web".into(),
             category: "".into(),
             source: paapeos_core::model::AppSource::Declared,

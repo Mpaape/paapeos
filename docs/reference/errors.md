@@ -138,6 +138,13 @@ channel). Read the operation and the service before trying again.
 HTTP 503. The store or the audit log could not be used. When the request
 itself could not be recorded nothing was done; try again later.
 
+## Answers to applications that sign people in with paapeOS
+
+`/openid/token` and `/openid/userinfo` answer with the words of the protocol
+([their table](api.md#openid-connect-provider)): `{"error", "error_description"}`.
+Without [`[openid_provider]`](configuration.md#openid_provider) they answer `404`
+with `not_configured`.
+
 ## Answers to a reverse proxy
 
 `GET /forward-auth` ([its table](api.md#applications-behind-the-reverse-proxy))

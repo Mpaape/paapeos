@@ -1,11 +1,14 @@
 //! The icons of the shell: real logos for real apps (the dashboard-icons
 //! collection, Apache-2.0, see `assets/shell/logos/NOTICE.md`) and
-//! paapeOS's own glyphs for sections and native apps, drawn in two layers
-//! (a translucent back and a solid front) on a coloured tile.
+//! paapeOS's own drawings for sections and native apps. All of them are one
+//! family: a rounded plate of glass in the colours of the thing, with a figure
+//! of its own in layers ([`family`]), or its glyph where it has none.
 //!
 //! A section's icon is a name from this set ([`glyph`]); a name the shell
 //! does not know is drawn as a neutral shape, so an owner or an app can
 //! never put markup on a page.
+
+mod family;
 
 use maud::{html, Html};
 use paapeos_core::presentation::icons::ROW_ICONS;
@@ -20,25 +23,32 @@ pub(crate) enum Icon {
     Glyph(String),
 }
 
-/// The logos: file stem, the names that find it, and its tile.
-const LOGOS: [(&str, &[&str], &str); 17] = [
-    ("alertmanager", &["alertmanager"], "dark"),
-    ("bazarr", &["bazarr"], "white"),
-    ("forgejo", &["forgejo", "gitea"], "white"),
-    ("gatus", &["gatus"], "white"),
-    ("grafana", &["grafana"], "dark"),
-    ("hermes", &["hermes"], "white"),
-    ("kavita", &["kavita"], "green"),
-    ("longhorn", &["longhorn"], "wine"),
-    ("plex", &["plex"], "dark"),
-    ("prometheus", &["prometheus"], "white"),
-    ("prowlarr", &["prowlarr"], "white"),
-    ("qbittorrent", &["qbittorrent"], "white"),
-    ("radarr", &["radarr"], "white"),
-    ("seerr", &["seerr", "overseerr", "jellyseerr"], "navy"),
-    ("sonarr", &["sonarr"], "white"),
-    ("traefik-proxy", &["traefik", "traefikproxy"], "white"),
-    ("vaultwarden", &["vaultwarden", "bitwarden"], "white"),
+/// The logos: file stem, and the names that find it. The plate of each has its
+/// colours in `shell.css`, as `t-<stem>`.
+const LOGOS: [(&str, &[&str]); 23] = [
+    ("alertmanager", &["alertmanager"]),
+    ("bazarr", &["bazarr"]),
+    ("cert-manager", &["certmanager"]),
+    ("debian-linux", &["debian"]),
+    ("docker", &["docker"]),
+    ("flaresolverr", &["flaresolverr"]),
+    ("forgejo", &["forgejo", "gitea"]),
+    ("gatus", &["gatus"]),
+    ("github", &["github"]),
+    ("grafana", &["grafana"]),
+    ("hermes", &["hermes"]),
+    ("kavita", &["kavita"]),
+    ("kubernetes", &["kubernetes", "k8s"]),
+    ("longhorn", &["longhorn"]),
+    ("plex", &["plex"]),
+    ("prometheus", &["prometheus"]),
+    ("prowlarr", &["prowlarr"]),
+    ("qbittorrent", &["qbittorrent"]),
+    ("radarr", &["radarr"]),
+    ("seerr", &["seerr", "overseerr", "jellyseerr"]),
+    ("sonarr", &["sonarr"]),
+    ("traefik-proxy", &["traefik", "traefikproxy"]),
+    ("vaultwarden", &["vaultwarden", "bitwarden"]),
 ];
 
 /// The SVG of a logo, by file stem.
@@ -46,11 +56,17 @@ pub(crate) fn logo_file(stem: &str) -> Option<&'static str> {
     Some(match stem {
         "alertmanager" => include_str!("../../assets/shell/logos/alertmanager.svg"),
         "bazarr" => include_str!("../../assets/shell/logos/bazarr.svg"),
+        "cert-manager" => include_str!("../../assets/shell/logos/cert-manager.svg"),
+        "debian-linux" => include_str!("../../assets/shell/logos/debian-linux.svg"),
+        "docker" => include_str!("../../assets/shell/logos/docker.svg"),
+        "flaresolverr" => include_str!("../../assets/shell/logos/flaresolverr.svg"),
         "forgejo" => include_str!("../../assets/shell/logos/forgejo.svg"),
         "gatus" => include_str!("../../assets/shell/logos/gatus.svg"),
+        "github" => include_str!("../../assets/shell/logos/github.svg"),
         "grafana" => include_str!("../../assets/shell/logos/grafana.svg"),
         "hermes" => include_str!("../../assets/shell/logos/hermes.svg"),
         "kavita" => include_str!("../../assets/shell/logos/kavita.svg"),
+        "kubernetes" => include_str!("../../assets/shell/logos/kubernetes.svg"),
         "longhorn" => include_str!("../../assets/shell/logos/longhorn.svg"),
         "plex" => include_str!("../../assets/shell/logos/plex.svg"),
         "prometheus" => include_str!("../../assets/shell/logos/prometheus.svg"),
@@ -76,8 +92,8 @@ fn logo_for(names: &[&str]) -> Option<&'static str> {
     names.iter().map(|n| normal(n)).find_map(|n| {
         LOGOS
             .iter()
-            .find(|(_, aliases, _)| aliases.contains(&n.as_str()))
-            .map(|(stem, _, _)| *stem)
+            .find(|(_, aliases)| aliases.contains(&n.as_str()))
+            .map(|(stem, _)| *stem)
     })
 }
 
@@ -175,6 +191,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "project" | "roadmap" | "milestone" | "milestones" => "projects",
         "update" | "upgrade" | "upgrades" | "patch" => "updates",
         "photo" | "picture" | "pictures" | "gallery" | "camera" => "photos",
+        "cart" | "shop" | "store" | "bag" => "shopping",
+        "package" | "box" => "packages",
+        "goal" | "goals" => "target",
         other => other,
     };
     let inside = match canonical {
@@ -273,7 +292,13 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
             r#"<rect class="a" x="3" y="4.5" width="18" height="15" rx="3"/><path class="b" d="m3 17 5.2-5.6a1.2 1.2 0 0 1 1.8 0L14 16l2.2-2.2a1.2 1.2 0 0 1 1.7 0L21 17v.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle class="b" cx="16" cy="9" r="1.8"/>"#
         }
         "launcher" => {
-            r##"<circle cx="6" cy="6" r="2.15" fill="#e5503c"/><circle cx="12" cy="6" r="2.15" fill="#e08e0b"/><circle cx="18" cy="6" r="2.15" fill="#0b8079"/><circle cx="6" cy="12" r="2.15" fill="#2a6fe0"/><circle cx="12" cy="12" r="2.15" fill="#6a4de0"/><circle cx="18" cy="12" r="2.15" fill="#d83a5a"/><circle cx="6" cy="18" r="2.15" fill="#48525c"/><circle cx="12" cy="18" r="2.15" fill="#39b8b0"/><circle cx="18" cy="18" r="2.15" fill="#f2a31b"/>"##
+            r#"<circle class="b" cx="6" cy="6" r="2"/><circle class="b" cx="12" cy="6" r="2"/><circle class="b" cx="18" cy="6" r="2"/><circle class="b" cx="6" cy="12" r="2"/><circle class="b" cx="12" cy="12" r="2"/><circle class="b" cx="18" cy="12" r="2"/><circle class="b" cx="6" cy="18" r="2"/><circle class="b" cx="12" cy="18" r="2"/><circle class="b" cx="18" cy="18" r="2"/>"#
+        }
+        "shopping" => {
+            r#"<path class="a" d="M4.6 8.4h14.8l.9 9.6a2.2 2.2 0 0 1-2.2 2.4H5.9A2.2 2.2 0 0 1 3.7 18z"/><path class="k" d="M8.4 11.4v-4a3.6 3.6 0 0 1 7.2 0v4"/>"#
+        }
+        "packages" => {
+            r#"<path class="a" d="m12 3 8.4 4.2v9.6L12 21l-8.4-4.2V7.2z"/><path class="k" d="m3.6 7.2 8.4 4.2 8.4-4.2M12 11.4V21"/>"#
         }
         // What a row of an app is about (ADR 87).
         "calendar" => {
@@ -311,7 +336,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
             r#"<rect class="a" x="3" y="5" width="18" height="14" rx="3"/><path class="k" d="M12 8v7M9 12.4l3 3 3-3"/>"#
         }
         "search" => {
-            r##"<circle cx="10.6" cy="10.6" r="6.2" fill="#39b8b0" opacity=".3"/><circle cx="10.6" cy="10.6" r="6.2" fill="none" stroke="#22303a" stroke-width="2.5"/><path d="m15.3 15.3 4.7 4.7" stroke="#22303a" stroke-width="2.8" stroke-linecap="round"/>"##
+            r#"<path class="k" d="M10.6 4.6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.2 15.2l4.6 4.6"/>"#
         }
         "sign-out" => {
             r#"<rect class="a" x="11" y="3.6" width="9.4" height="16.8" rx="2.6"/><path class="k" d="M10.4 8 6.2 12l4.2 4M6.4 12h9"/>"#
@@ -369,6 +394,8 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "target" => "target",
         "tool" => "tool",
         "training" => "training",
+        "shopping" => "shopping",
+        "packages" => "packages",
         "launcher" => "launcher",
         "search" => "search",
         "sign-out" => "sign-out",
@@ -397,27 +424,50 @@ pub(crate) fn sheet() -> &'static str {
     &SHEET
 }
 
-/// An app's tile.
+/// An app's icon: a plate of glass, and on it a logo, a figure of the family
+/// or a glyph.
 pub(crate) fn tile(icon: &Icon) -> Html {
     match icon {
-        Icon::Logo(stem) => {
-            let tone = LOGOS
-                .iter()
-                .find(|(s, _, _)| s == stem)
-                .map_or("white", |(_, _, tone)| *tone);
+        Icon::Logo(stem) => html! {
+            span class={ "ic logo t-" (stem) } {
+                img src={ "/shell/logos/" (stem) ".svg" } alt="" draggable="false";
+            }
+        },
+        Icon::Glyph(name) => {
+            let (canonical, inside) = glyph(name);
+            // A name with a drawing of its own, in the colours of another
+            // ("requests"), keeps its own.
+            let own = glyph(canonical).1 == inside;
+            let figure = family::figure(canonical).filter(|_| own);
             html! {
-                span class={ "ic logo t-" (tone) } {
-                    img src={ "/shell/logos/" (stem) ".svg" } alt="" draggable="false";
+                span class={ "ic sys g-" (canonical) } {
+                    @if let Some(figure) = figure {
+                        svg class="fg" viewBox="0 0 64 64" aria-hidden="true" { (Html::from_already_escaped_const(figure)) }
+                    } @else {
+                        svg viewBox="0 0 24 24" aria-hidden="true" { (Html::from_already_escaped_const(inside)) }
+                    }
                 }
             }
         }
-        Icon::Glyph(name) => {
-            let (canonical, inside) = glyph(name);
-            html! {
-                span class={ "ic sys g-" (canonical) } {
-                    svg viewBox="0 0 24 24" aria-hidden="true" { (Html::from_already_escaped_const(inside)) }
-                }
-            }
+    }
+}
+
+/// The icon of what is called `name`: its own, or, for one that has neither a
+/// logo nor a figure of what it does, its first letter on a plate of one of
+/// eight colours. Two such things are then not the same grey square.
+pub(crate) fn tile_of(icon: &Icon, name: &str) -> Html {
+    let bare = matches!(icon, Icon::Glyph(named) if matches!(glyph(named).0, "app" | "neutral"));
+    let letter = name.chars().find(|letter| letter.is_alphanumeric());
+    let (true, Some(letter)) = (bare, letter) else {
+        return tile(icon);
+    };
+    // The same name has the same plate on every screen.
+    let plate = name.bytes().fold(0u32, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(u32::from(byte))
+    }) % 8;
+    html! {
+        span class={ "ic sys g-app mono m" (plate) } {
+            b aria-hidden="true" { (letter.to_uppercase().to_string()) }
         }
     }
 }
@@ -524,7 +574,7 @@ mod tests {
             for_installed("wallet", "Budget"),
             Icon::Glyph("wallet".into())
         );
-        for (stem, _, _) in LOGOS {
+        for (stem, _) in LOGOS {
             let svg = logo_file(stem).expect(stem);
             assert!(svg.starts_with("<svg") && !svg.to_lowercase().contains("<script"));
         }
@@ -643,11 +693,60 @@ mod tests {
     }
 
     #[test]
+    fn no_two_icons_of_the_family_have_one_figure() {
+        let style = include_str!("../../assets/shell/shell.css");
+        let mut seen = std::collections::BTreeSet::new();
+        for module in paapeos_core::model::Module::ALL {
+            let figure = family::figure(glyph(module.slug()).0);
+            assert!(figure.is_none_or(|one| seen.insert(one)), "{module:?}");
+        }
+        for name in ["finance", "files", "study", "games", "shopping", "target"] {
+            let figure = family::figure(name).expect(name);
+            assert!(seen.insert(figure), "{name}");
+            assert!(style.contains(&format!(".g-{name}{{--g1:")), "{name}");
+            assert!(tile(&Icon::Glyph(name.into()))
+                .into_string()
+                .contains(figure));
+        }
+        // Drawn apart from the media whose colours it has.
+        let requests = tile(&Icon::Glyph("requests".into())).into_string();
+        assert!(requests.contains(glyph("requests").1));
+        // A known program has a plate of its own, and none is a bare square.
+        for (stem, _) in LOGOS {
+            assert!(style.contains(&format!(".t-{stem}{{--g1:")), "{stem}");
+        }
+    }
+
+    #[test]
     fn projects_and_updates_have_glyphs_of_their_own() {
         assert_eq!(glyph("projects").0, "projects");
         assert_eq!(glyph("updates").0, "updates");
         assert_ne!(glyph("projects").1, glyph("code").1);
         assert_ne!(glyph("updates").1, glyph("infra").1);
+    }
+
+    #[test]
+    fn what_has_no_drawing_wears_its_letter_and_two_of_them_differ() {
+        let bare = Icon::Glyph("app".into());
+        let (printer, recipes) = (
+            tile_of(&bare, "Printer").into_string(),
+            tile_of(&bare, "Recipes").into_string(),
+        );
+        assert!(printer.contains(">P<") && recipes.contains(">R<"));
+        assert_ne!(printer, recipes);
+        // The same name is the same icon wherever it stands.
+        assert_eq!(printer, tile_of(&bare, "Printer").into_string());
+        // One with a logo or a figure of its own keeps it, and so does a name without a letter.
+        for (icon, name) in [
+            (Icon::Logo("plex"), "Plex"),
+            (Icon::Glyph("media".into()), "Films"),
+            (bare.clone(), "..."),
+        ] {
+            assert_eq!(
+                tile_of(&icon, name).into_string(),
+                tile(&icon).into_string()
+            );
+        }
     }
 
     #[test]

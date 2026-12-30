@@ -7,6 +7,7 @@ mod decks;
 mod gauges;
 mod links;
 mod load;
+mod map;
 mod mini;
 mod phase;
 mod playing;
@@ -36,7 +37,7 @@ pub(crate) use ring::ring;
 
 /// The kinds with a wide form, by their name in JSON: the shell asks them for
 /// [`Frame::Wide`] on a computer. A painter that draws one adds its kind.
-pub(crate) const WIDE: &[&str] = &["load"];
+pub(crate) const WIDE: &[&str] = &["load", "map"];
 
 /// The words of a drawing and of its controls, in the reader's language: what
 /// the figure does not say itself, such as the name of a state.
@@ -119,6 +120,15 @@ pub(crate) fn of(screen: &Screen, frame: Frame, words: &Words) -> Option<String>
     held(screen).map(|figure| paint(figure, frame, words))
 }
 
+/// The wide figure of `screen` for a box of `room`, in the units of the screen
+/// it is shown on. A map is laid out for it; the others are drawn as wide.
+pub(crate) fn fitted(screen: &Screen, room: (u32, u32), words: &Words) -> Option<String> {
+    held(screen).map(|figure| match figure {
+        Figure::Map { spots } => map::paint_in(spots, room, words),
+        other => paint(other, Frame::Wide, words),
+    })
+}
+
 /// The wide figure of one machine beside the others, those of the figure of
 /// `all`: the way from one to the next. Alone, when it is not among them.
 pub(crate) fn chosen(one: &Screen, all: &Screen, machine: &str, words: &Words) -> Option<String> {
@@ -152,6 +162,7 @@ pub(crate) fn paint(figure: &Figure, frame: Frame, words: &Words) -> String {
         Figure::Gauges { measures, things } => gauges::paint(measures, things, frame, words),
         Figure::Load { .. } => load::paint(figure, frame, words),
         Figure::Links { .. } => blank(frame),
+        Figure::Map { spots } => map::paint(spots, frame, words),
         Figure::Store { .. } => blank(frame),
         Figure::Day { .. } => blank(frame),
         Figure::Reach { .. } => blank(frame),
@@ -204,6 +215,7 @@ pub(crate) mod tests {
             json!({ "kind": "gauges", "measures": [], "things": [] }),
             json!({ "kind": "load", "measure": "Memory" }),
             json!({ "kind": "links", "nodes": [], "links": [] }),
+            json!({ "kind": "map", "spots": [] }),
             json!({ "kind": "store", "pools": [] }),
             json!({ "kind": "day", "now": 1, "spans": [] }),
             json!({ "kind": "reach", "things": [] }),

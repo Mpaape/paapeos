@@ -23,6 +23,12 @@ fn every_kind() -> Vec<Value> {
                         "state": "down" }],
             "links": [{ "from": "out", "to": "m", "rate": 4e6, "state": "up" }],
             "received": [1.0, null], "sent": [2.0], "disagree": ["m"] }),
+        json!({ "kind": "map", "spots": [
+            { "id": "edge", "name": "edge", "what": "router" },
+            { "id": "gama", "name": "gama", "what": "machine", "to": "edge", "by": "cable",
+              "label": "1 Gb", "address": "192.0.2.13", "count": 2, "state": "down",
+              "runs": [{ "name": "Photos", "service": "photos", "state": "down" }],
+              "target": infra }] }),
         json!({ "kind": "store",
             "pools": [{ "name": "main", "capacity": 29_000, "limit": 85.0, "before": 66.0,
                         "parts": [{ "name": "Media", "bytes": 12_400 }], "state": "up" }],
@@ -74,7 +80,7 @@ fn figure_round_trips_and_is_additive() {
         kinds.push(written["kind"].as_str().unwrap().to_string());
     }
     kinds.dedup();
-    assert_eq!(kinds.len(), 13);
+    assert_eq!(kinds.len(), 14);
     // What a newer server says is no error.
     let newer = json!({ "type": "figure", "summary": "s", "figure": { "kind": "x", "y": [1] } });
     assert!(matches!(
@@ -286,4 +292,37 @@ fn a_path_to_nowhere_a_picture_of_another_site_and_an_old_point_are_dropped() {
     assert_eq!((points.len(), points[0]), (TRACE_MAX, Some(8.0)));
     assert_eq!((plan.len(), axis, named[0].at), (TRACE_MAX, None, 1));
     assert_eq!((range, target), (Some([1.0, 5.0]), None));
+}
+
+#[test]
+fn a_map_is_a_tree_without_a_loop() {
+    let spot = |id: usize, to: Option<usize>| Spot {
+        id: id.to_string(),
+        name: "a".into(),
+        what: What::Machine,
+        to: to.map(|to| to.to_string()),
+        by: Some(Join::Cable),
+        label: None,
+        address: None,
+        count: None,
+        state: None,
+        runs: vec![
+            Run {
+                name: "b".into(),
+                service: None,
+                state: None
+            };
+            RUNS_MAX + 1
+        ],
+        target: None,
+    };
+    let mut spots = vec![spot(0, Some(1)), spot(1, Some(0)), spot(2, Some(2))];
+    spots.extend((3..90).map(|id| spot(id, Some(id - 1))));
+    let Figure::Map { spots } = (Figure::Map { spots }).clean() else {
+        panic!("a map")
+    };
+    assert_eq!(spots.len(), SPOTS_MAX);
+    let to: Vec<Option<&str>> = spots.iter().map(|spot| spot.to.as_deref()).collect();
+    assert_eq!(&to[..4], [None, Some("0"), None, Some("2")]);
+    assert!(spots.iter().all(|spot| spot.runs.len() == RUNS_MAX));
 }

@@ -1,7 +1,7 @@
 # The visual shell
 
-The visual shell is paapeOS's desktop and phone: a home screen of groups, a
-dock, windows, a launcher, search, a Services explorer, a notification
+The visual shell is paapeOS's desktop and phone: a home, a dock, windows, a
+launcher, search, a folder of the tools, a notification centre, a control
 centre and Settings. It is the fifth step of the roadmap, decided in
 [ADR 27](../adr/0027-visual-shell.md), and it is off by default:
 
@@ -15,7 +15,7 @@ second front end over the same API, like the terminal interface.
 
 ## It draws the API, and keeps only your preferences
 
-Everything the shell shows comes from the API: the groups are the sections
+Everything the shell shows comes from the API: the places are the sections
 the server announces, a window is a module's screen, a button is a screen's
 command. A section declared in the configuration, or an app installed into
 one, appears with no change to the shell. When a module is not configured
@@ -35,6 +35,13 @@ formula, whether the text of a theme can be read on everything it is drawn
 on, including the wallpaper, and offers to fix it with the least change.
 Cyberpunk and Tokyo Night share their colours with the terminal's themes of
 the same name. Cyberpunk uses the same night city illustration as the TV.
+
+Four themes are one glass on one picture, each in a light of its own:
+**Cyberpunk**, the default; **Clear**, the city by day; **Deep blue**; and
+**Graphite**, where only the icons have a colour. The control centre offers these
+four, and Settings every theme. What is lit in a figure has the colour of the moon of
+the picture.
+
 The desktop and phone share the server's theme for the signed-in profile.
 Change it in Settings under Appearance.
 
@@ -42,16 +49,34 @@ Change it in Settings under Appearance.
 
 Little information per screen, more one layer at a time:
 
-- **At rest** the screen shows the bar (the paapeOS mark for the system
-  menu, search, one health indicator, notifications, the clock), the groups
-  on pages of at most six, each with its name, and the dock. The dock holds
-  All apps, the apps you pinned and the windows that are open, never the
-  groups: each of its icons says its name in a tooltip when the mouse is
-  over it or the keyboard reaches it, and to a screen reader by its label.
-  With many windows open its icons shrink so that every one stays in sight.
-  On a desktop the wheel or the dots turn the pages. The bell is drawn only
-  for a person who has a notification centre (a person signed
-  in, with events on); nobody else's shell asks for notifications.
+- **At rest** the screen shows the bar, the wordmark, the search, up to four
+  glasses and the dock. Nothing is there twice: the groups are the shelves of the
+  launcher and stand only there, unless you made something of one; the state of the
+  system is the ring, and in the bar only where the ring is not in sight; what plays
+  is a glass on the home, and a line of the bar over a window.
+- **The glasses** carry one thing each that was read, and lead to where it is told
+  whole: what plays now, how many machines answer and what is worst among them, then
+  the first number of the apps of every day that say one, those with a figure before
+  the rest. The number is the first fact of the app's first screen, so an installed
+  app has its glass with no change to the shell. An app with nothing to say, one that
+  takes more than a second, and a number that is zero have no glass. They are read
+  again every 45 seconds (`GET /shell/figure?home=glasses`).
+- **The bar** is two pieces of glass. At the left the mark, which opens the system's
+  menu, the name of the window in front, and **Window**, with the places it may
+  stand in. At the right what plays, the state, the control centre, the bell, the day
+  and the hour. The bell is drawn only for a person who has a notification centre (a
+  person signed in, with events on); nobody else's shell asks for notifications.
+- **The control centre** comes down from the bar: the full screen, adding a device,
+  inviting a user, what plays, the four themes, less motion and no blur. The last two
+  are kept by the browser, for that device alone. It has only what does something in a
+  browser: there is no volume, no brightness and no radio in it.
+- **The dock** is a drop for all the apps, a capsule and a drop for the search. The
+  capsule holds the places of every day, in the order of their shelf and ten at most,
+  then what you put there, and after a line what is open. Take a place off it and it
+  stays off; put one among them, or drag one elsewhere, and the whole order is yours.
+  Each icon says its name in a tooltip when the mouse is over it or the keyboard
+  reaches it, and to a screen reader by its label. With many windows open its icons
+  shrink so that every one stays in sight.
 - **The ring** goes round the moon of the approved wallpaper and is the state of
   the home. It has one piece for each thing the home watches, in the order of
   its groups and apps, which changes only when you move something; past sixty
@@ -62,27 +87,40 @@ Little information per screen, more one layer at a time:
   unless the service's own app says it already. With another wallpaper there is
   no moon, and the indicator of the bar says the state. While the page is open
   the ring is asked for again (`GET /shell/figure?home=ring`), and when a state
-  changed the tiles are drawn again with it.
+  changed the home is drawn again with it.
 - **A small dial** is the icon of an app whose screen has a figure: that figure
   in 40 units, from the same readings
   (`crates/paapeos-web/src/shell/figures/mini.rs`). An app without a figure, or
   one whose screen takes more than a second, keeps its icon, and another
   program its logo.
-- **A group** shows the small dial of its first app, or of the first one in the
+- **A group** is on the home once you gave it a name, put an app in it, ordered its
+  icons, made it, or put the pages in an order of your own. Then the glasses are one
+  row, and the groups stand under them, on pages of at most six. It shows the small dial of its first app, or of the first one in the
   worst state, with the mark of that state at its corner; without a dial, the
   symbol of its subject. Clicking it opens a panel in the place of the groups,
   that grows from its tile, with its apps: at most eight, then "See all". A
   group of one app opens the app. Back, or Esc, goes from the app to its group,
   and from the group to the home.
-- **Groups are the sections** the server announces. A section holds its own
-  screen (the module, or a declared section's apps), the services of the
-  registry that feed it, the web apps of that category and the apps
-  installed into it. The overview, the apps and the services sections are
-  parts of the shell instead: the state of the system, "All apps" and the
-  Services explorer.
-- **"All apps"** is every app in alphabetical order, each with its mark. The
-  search finds one by name.
-- **Search** (the magnifier, Ctrl K or `/`) finds apps, machines, storage
+- **Groups are the sections** the server announces, what is used every day
+  first and then the system. A section holds its own screen (the module, or a
+  declared section's apps) and the apps installed into it; one that would only
+  name its one app is that app. The programs behind it are among the tools,
+  and what fails there still marks the group. The overview, the apps and the
+  services sections are parts of the shell instead: the state of the system,
+  "All apps" and the tools. The four sections of the network are one group.
+- **"All apps"** covers the whole screen, over the wallpaper blurred: what is
+  used every day, the system, and at its end the folder of the tools, each with
+  its mark. The folder opens in its own place, with the programs behind the
+  places by what they are for; **All tools** there opens the window that says
+  where each one runs. The arrows go from icon to icon, Enter opens, a letter
+  goes to its search, and Esc steps back: the search, the folder, the launcher.
+  The search shows the best result first, then apps, actions, places inside
+  other places, machines and storage pools. On a computer the bar and the dock
+  stay at hand and a click between the icons closes it; on a phone the search
+  and the way out are at the foot. What stands on which shelf is told in
+  [Where a thing stands](#where-a-thing-stands).
+- **Search** (its field on the home, the dock, Ctrl K or `/`) opens where its field
+  stands and finds apps, machines, storage
   pools, groups and actions: three of a kind, at most eight rows, the best
   already chosen. A row has its small dial or its sign, its name and where it
   is; a machine and a pool have a bar with their limit. Empty, it shows what you
@@ -99,22 +137,62 @@ Little information per screen, more one layer at a time:
   an amber hatch for what needs attention, a short grey stretch for what is
   over. What began, got worse and ended is one row, with the newest of its
   notices.
-- **Real apps keep their logos** (the dashboard-icons collection,
-  Apache-2.0); sections and paapeOS's own apps have glyphs of their own.
+- **The icons are one family**: a rounded plate of glass in the colours of the
+  thing, whatever the theme, with a figure of its own in layers.
+  **Real apps keep their logos** (the dashboard-icons collection,
+  Apache-2.0), each on a plate of its own.
   A service whose logo is not in the collection wears the glyph of what it
   does (a VPN the network's, a smart home's the house's), never a mark
   drawn from memory. An icon name the shell does not know is drawn as a
   neutral shape.
 
+### The glass
+
+One material in every theme (`glass.css`). It blurs what is behind it, lifts its
+blacks and holds its whites, so that a text is read wherever the glass stands, and
+carries a tint of the theme and a thread of light on its edge. The core computes that
+curve with the contrast of the theme ([the measure](../reference/theme-format.md#contrast)).
+It has three depths: the bar and the dock, a window, a sheet.
+
+| This device | What it has |
+|---|---|
+| A computer with a browser that applies an SVG filter to what is behind an element (Chrome, Edge) | The lens: the edges bend the picture, the middle is matt |
+| Any other browser, a phone, or less motion asked for | The blur alone |
+| Two processors or two gigabytes of memory or less, a television, a browser without `backdrop-filter`, less transparency asked for, or **No blur** in the control centre | A tint that is nearly full, with the same edge |
+
+The lens (`lens.js`) is one filter a size of glass, over eight small pictures that
+hold the curve of a pane, worked out once (`assets/shell/lens`, with its licence).
+Nothing is drawn while the page runs. A piece of glass is two elements: the outer one has
+the shadow, and its first child, `.gl`, blurs. A shadow on what blurs would move the lens.
+
+A phone blurs only the glasses of its home, its dock and its sheets. An app over the
+whole screen stands on the picture blurred beforehand, one kilobyte, so nothing is
+blurred while it scrolls.
+
+### The glass of the launcher
+
+The controls of the launcher (its search, the choice of a part, the empty
+result) are those of [GlassKit](https://github.com/JUNGHERZ/GlassKit), a
+stylesheet under the MIT License, kept whole in
+`crates/paapeos-web/assets/shell/glasskit` with its licence. `launcher.css` gives
+it the colours of the theme by the tokens it offers. Nothing blurs what is behind
+it while it is drawn: the ground is a small picture blurred beforehand, or the
+wallpaper with one filter that stays the same, so a browser without
+`backdrop-filter` shows the same and a phone has nothing to compute. Whoever asks
+for less motion gets it at once, and whoever asks for less transparency gets a
+plain ground.
+
 ## On a phone
 
 The same page, drawn for a narrow screen: the bar keeps the time, the state of
 the system (over an app always; on the home the ring says it, or without the ring
-the bar when something needs attention)
+the bar when something needs attention), the control centre
 and the bell (the system menu is not there: Settings holds what it
-offers, Sign out included, in About); the groups sit on pages of at most six, with their numbers to
-turn them; a screen up to 700 high has the same groups on pages of four, and no
-wordmark; the dock holds search, the apps you pinned and All apps. A swipe
+offers, Sign out included, in About). The first eight places of every day are on the
+home, over the dock, which therefore holds only what you put there, between search and
+All apps; with nothing of yours in it, the search takes its room. A screen under 780
+high has one row of glasses. Groups of your own stand in the place of the places, on
+pages of six, and of four on a screen up to 700 high. A swipe
 up opens All apps, a pull of the bar brings the notices from the top, a
 pull of the wallpaper opens search, and the phone's back gesture closes
 whatever is on top, one step at a time.
@@ -124,10 +202,29 @@ whatever is on top, one step at a time.
 An app of paapeOS opens in a window drawn from the API: the module's screen
 as generic blocks (ADR 19), with its buttons and forms. A button asks first,
 with the consequence written, and runs through the same route as every
-other front end; the use case checks the role and audits. A window moves by
-its title bar (or with Alt and the arrows), comes forward when clicked,
-minimizes to the dock and goes back one view at a time. On a phone the same
-app fills the screen: its name alone at the top, in 52 pixels, and at the foot,
+other front end; the use case checks the role and audits.
+
+On a computer a window opens over the whole width, between the bar and the dock, and
+grows from what was touched. It may stand in four places: the whole width, the left
+half, the right half, or loose.
+
+| To place a window | How |
+|---|---|
+| Take it by its bar | It comes off its place and goes where it is let go. At the left or the right edge a pane shows the half it would take, and at the top the whole width |
+| Its controls | Minimize, half, whole width (again: loose), close |
+| The keys | Ctrl Alt and an arrow: left, right, up for the whole width, down for loose. Alt and an arrow moves it |
+| **Window** in the bar | The same, in words |
+
+A window put on one half gives the other half to the one that was under it. While a
+half stands free, the next window that opens takes it. A window that another one covers whole, and the
+home under a covered width, are not drawn. Each screen arranges itself by the width of its
+window, not of the display: in a window of 1100 pixels or more a page says its first
+number large at the left, as the answer of a figure does, with its other numbers and its
+sentence under it, and its lists stand beside it; narrower, it is one column. A loose
+window stays where it can be taken again: by the pointer or by the keys its bar stops under
+the bar of the system and over the dock. A window comes forward when clicked, minimizes to the dock
+and goes back one view at a time. A menu is of the glass of a sheet. On a phone the same
+app fills the screen: the icon of its app and its name at the top, in 52 pixels, and at the foot,
 under the thumb, a back button of 56, which goes up one view or, at the first,
 closes the app; the back gesture does the same. A table wider than
 the phone scrolls sideways, with a shade on the edge that hides columns.
@@ -159,15 +256,84 @@ the module that shows it, an app's event to the app's section, and a notice
 that names a place to that place.
 
 An app with an interface of its own (a service of the registry with an
-address, a web app) opens that interface in a new tab. The lab topology
-opens in a window, as its tables of links and devices; its diagram is on
-the classic page.
+address, a web app) opens that interface in a new tab.
 
-The Services explorer lists the services of the registry, by function (the
-sections their data shows in) or by the machine they run on, as icons or a
-list. The sheet of one service says only what the API knows: whether it
-answers, where it runs and where its data shows. What a service needs, and
-what uses it, are not known to the registry, so the shell does not say.
+The folder of the tools lists the services of the registry and the links, by
+function (the sections their data shows in) or by the machine they run on, as
+icons or a list. The sheet of one service says only what the API knows:
+whether it answers, where it runs and where its data shows. What a service
+needs, and what uses it, are not known to the registry, so the shell does not
+say.
+
+## Where a thing stands
+
+An icon is a place of the system ([ADR 92](../adr/0092-one-place-each.md)). The
+rule is by kind:
+
+| What it is | Where it stands |
+|---|---|
+| Media, code, a section you declared, an installed app | Every day |
+| The network, storage, security, the vault, agents, models, tasks, updates, settings | System |
+| A service of the registry, a link, an address that a cluster has | Tools, in one folder |
+| A source of files | A folder inside the section `files`, which the server adds when nobody declared it |
+| Films and series, requests | Inside the media |
+| Devices, approving a device | Inside the settings |
+
+A link with the address or the name of a service is that service, and is told
+once; under one host, another path is another program. Services of one name say
+their machine or their id. The search finds everything, with the place it is in.
+
+To move one, write `place` on the [service](../reference/configuration.md#services)
+or on the [link](../reference/configuration.md#apps), or choose it in Settings >
+Services:
+
+```toml
+[[services]]
+id = "films"
+adapter = "plex"
+url = "http://192.0.2.20:32400"
+place = "everyday"   # or system, tools, hidden
+```
+
+What you arranged by hand on your home screen stays where you put it. A tool
+goes to the dock or to a group from its menu, by a right click, Shift F10 or a
+long press.
+
+## The network
+
+One window with five tabs: the map, the machines, the addresses, the
+connection and the alerts. `/infra/topology`, `/infra`, `/network`,
+`/networking` and `/monitoring` are their pages, with the same tabs. On a
+computer the tabs stand on the line of the window's title, whichever tab is
+read, and a page that scrolls does not take them along.
+
+In a wide window the map is laid out for the room it has (the shell tells the
+server the box, `&w=&h=` of [`GET /shell/figure`](../reference/api.md)): the
+whole way from the internet to the machines is in sight at once. A machine is
+a line as tall as its share of the height, down to 44 pixels, where its name,
+what runs on it and its address stand on one line; with more machines than
+that they stand in two columns, and a line to the second column passes between
+two cards of the first. Only beyond that does the map scroll. No text of it is
+under 12 pixels. A machine that only its address names stands after those that
+have a name.
+
+The map draws what paapeOS already knows: the inventory, the machines of the
+pool, those a monitoring service or a cluster reports, and on each what runs
+there. It goes from the internet to the router, to what joins the cables, to
+the machines.
+
+| On the map | Where it comes from |
+|---|---|
+| The router | A machine of the inventory with a `role` that says router, gateway or firewall, or a service with a firewall |
+| A switch, a wireless point | The `role` of a machine of the inventory |
+| A cable | `[[topology.links]]`, or a neighbour reported by LLDP |
+| Wi-Fi | A cable whose `label` says Wi-Fi or a frequency, or one that starts at a wireless point |
+| What runs on a machine | `runs_on` of a service, or the address it answers at; `runs` of the inventory |
+| Other devices | The DHCP leases of no known machine |
+
+A dashed line is a machine whose cable nobody told. The list behind the map
+ends with what is missing, and with nothing connected the screen says what to
+connect first. See [the topology in the configuration](../reference/configuration.md#topologylinks).
 
 ## Settings and the theme editor
 
@@ -191,10 +357,10 @@ reorder it or to another page; drag an app into a group, into the dock or
 out of it. Every move can also be made from the icon's menu (Shift F10, or
 a right click), so the keyboard and a screen reader reach all of it. "New
 group" adds a group of your own, its name is edited in place, "−" hides an
-app from the home screen (it stays in All apps), and Done or Esc leaves.
+app from the home screen (the search still finds it), and Done or Esc leaves.
 
 Each change is kept at once on the server, for you alone, and the server
-draws the home again; the core keeps the limits (six groups a page, four
+draws the home again; the core keeps the limits (six groups a page, sixteen
 apps in the dock). Settings > Home screen and Dock puts it back as it came.
 
 ## Who sees what
@@ -261,13 +427,14 @@ the next.
 - **The action** is sent by its button. One that has something to fill in opens a sheet
   with its fields. Under 380 wide the button says its short form: the text of
   `<key>.short` in `locales/`, or else its first word.
-- **On a computer** there is no window round it. From 1280 wide: margins of 96, the
-  title and the answer in 400 with the action under them, the figure in the middle, the
-  list open in 320 at the right. Under 1280: margins of 48, a column of 360, and
-  the list is a button that opens a panel of 420 at the right. A kind with a wide form
-  (`figures::WIDE`) takes the middle and the right, and its list is always a button.
-  While it is in front, the bar has the wordmark at the left, which opens the system's
-  menu, and the dock holds All apps alone.
+- **On a computer** it is in a window as any other, and the width of the window decides.
+  From 1240: the answer in 400 at the left with the action under it, both in the middle
+  of the height, the figure, and the list open in 340 at the right. From 980: a column of
+  340, and the list is a button that opens a panel of 420 at the right. From 640, a half
+  of a display: a column of up to 300. Narrower, as on a phone. A kind with a wide form
+  (`figures::WIDE`) is drawn in it from 1100; it takes the middle and the right, and its
+  list is always a button. The title, and the tabs of the network, are on the line of the
+  window's bar.
 - **The parts of a figure that lead somewhere** are controls that the server
   writes over the drawing, in the group `alvos`: a role, a name, and in
   `data-open` where it leads, as an icon of the home says it (`module:infra`), or
@@ -277,9 +444,9 @@ the next.
   `list` the list itself.
   The figure is one stop of Tab, the arrows go from part to part, and Enter or
   Space follows one.
-- **The wallpaper** is the theme's, dark enough to read on. A figure is the
-  night's: under a light theme its screen is dark, with the theme's colour on
-  the action.
+- **The colours** are the theme's. The painters write one palette, the night's, and
+  `glass.css` gives each of its colours the one of the theme: what is lit has the colour
+  of the moon, a word the colour of the text, what is missing a shade of both.
 - **A screen without a figure** is drawn as before, on a phone with the back
   button at the foot.
 
@@ -333,10 +500,11 @@ With **Motion** at none, on a device that asks for less motion, in a page nobody
 and in a browser without `document.startViewTransition` for what opens and goes back, every
 change is its last state at once.
 
-No rule of `shell.css` has `:has()` on `#os`: with one, a browser styles the whole page
+No style of the shell has `:has()` on `#os`: with one, a browser styles the whole page
 again at each change in a window, and a movement stops for two or three frames. The bar
-and the home ask what stands beside them (`#bar:has(~#wins>.fw.on)`), or the script sets a
-class on `#os`, as `told` while a line stands under the home.
+and the home ask what stands beside them (`#bar:has(~#wins>.mapp)`), or the script sets a
+class on `#os`, as `told` while a line stands under the home, and `covered` while windows
+stand over the whole width.
 
 What a finger does has a button too:
 
@@ -362,8 +530,8 @@ sign in with. CI walks the shell in Chrome on the same lab, at a desktop's
 and a phone's size, in light and dark (`crates/paaped/tests/shell_browser.rs`):
 the home screen and the dock's tooltip, a group, search, edit mode, every
 part of Settings, the window of every module and section All apps lists,
-the lab topology, All apps, the ring and the state, notifications, the system menu, the
-Services explorer and a service's sheet; the code that enrols a phone, a
+the tabs of the network and its map, All apps, the ring and the state, notifications, the system menu, the
+folder of the tools and a service's sheet; the code that enrols a phone, a
 form's headings, a window read again and a form left alone, a network
 action's question, a finished task's notice, and the page as the desktop
 application opens it, with a bearer credential and no cookie. It fails on a console

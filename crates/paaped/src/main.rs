@@ -2,6 +2,7 @@
 
 mod compose;
 mod local;
+mod openid;
 mod service;
 mod settings;
 
@@ -366,6 +367,12 @@ async fn serve(
             eprintln!("note: {}: {note}", cli.config.display());
         }
     }
+    let openid = config
+        .openid_provider
+        .as_ref()
+        .map(|apps| Ok::<_, String>((apps.clone(), openid::secrets(apps)?)))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
     // The Studio's workflow files are read and checked now, so a typo in a
     // pointer stops `--check` and the start, not someone's first job.
     studio_settings(&config, &services).map_err(anyhow::Error::msg)?;
@@ -455,6 +462,13 @@ async fn serve(
             anyhow::anyhow!("[auth.oidc]: the accounts people signed in with: {error}")
         })?;
         auth = auth.with_sso(sso);
+    }
+    if let (Some((apps, secrets)), Some(issuer)) = (openid, &public_base) {
+        tracing::info!(%issuer, applications = apps.clients.len(), "[openid_provider] is on");
+        let (state, audit) = (stores.state.clone(), stores.audit.clone());
+        let openid = paapeos_app::openid::OpenId::new(issuer, apps, &secrets, state, audit)
+            .map_err(anyhow::Error::msg)?;
+        auth = auth.with_openid(openid);
     }
     // What a person removed or changed while the server was down held is
     // ended now, not only refused. After single sign-on is known, so that an

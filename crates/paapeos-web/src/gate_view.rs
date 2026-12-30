@@ -10,6 +10,7 @@
 //! every page works without it.
 
 pub(crate) mod known;
+pub(crate) mod openid;
 pub(crate) mod password;
 pub(crate) mod second_factor;
 
@@ -489,10 +490,13 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
 /// application behind the reverse proxy it says which (ADR 85), also when
 /// nobody is there to approve.
 fn heading(cx: &Ctx, next: &str) -> (String, Option<Html>) {
-    match crate::controllers::forward_auth::application_of(cx.forward_auth, next) {
-        Some(app) => (
-            cx.t("auth.continue_to").replace("{app}", app.shown()),
-            Some(html! { p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } } }),
+    let behind = crate::controllers::forward_auth::application_of(cx.forward_auth, next)
+        .map(|app| (app.shown().to_string(), app.host.clone()));
+    let app = behind.or_else(|| crate::controllers::openid::application_of(cx.openid, next));
+    match app {
+        Some((app, host)) => (
+            cx.t("auth.continue_to").replace("{app}", &app),
+            Some(html! { p class="fact" { span { (cx.t("auth.address")) } b { (host) } } }),
         ),
         None => (cx.t("auth.title").to_string(), None),
     }

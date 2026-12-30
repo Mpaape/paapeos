@@ -115,6 +115,12 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/continue` | — | Gap | a browser on its way to an application behind the reverse proxy |
+| `GET` | `/openid/authorize` | — | Gap | a browser on its way to an application that signs people in with paapeOS |
+| `POST` | `/openid/authorize` | — | Gap | a browser on its way to an application that signs people in with paapeOS |
+| `GET` | `/openid/confirm` | — | Gap | a code typed in a browser on its way to an application |
+| `POST` | `/openid/confirm` | — | Gap | a code typed in a browser on its way to an application |
+| `GET` | `/openid/sign-out` | — | Gap | a browser that an application sends to sign out |
+| `POST` | `/openid/sign-out` | — | Gap | a browser that an application sends to sign out |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/login/device/state` | `paapeos login` | Gap | paapeos login shows the code and waits |
@@ -324,6 +330,11 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `PUT` | `/api/v1/pool/attempts/artifacts` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/api/v1/pool/attempts/report` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
+| `GET` | `/.well-known/openid-configuration` | — | Gap | asked by an application, never by a person |
+| `GET` | `/openid/keys` | — | Gap | asked by an application, never by a person |
+| `POST` | `/openid/token` | — | Gap | asked by an application, never by a person |
+| `GET` | `/openid/userinfo` | — | Gap | asked by an application, never by a person |
+| `POST` | `/openid/userinfo` | — | Gap | asked by an application, never by a person |
 | `GET` | `/healthz` | `paapeos ping` | TUI | help (`?`) |
 | `GET` | `/forward-auth` | — | Gap | asked by the reverse proxy, never by a person |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |

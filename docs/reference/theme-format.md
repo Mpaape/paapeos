@@ -50,7 +50,7 @@ App icons are never recoloured: a theme only changes their frame.
 
 | `kind` | Fields |
 |---|---|
-| `"built_in"` | `name`: `"horizon"`, `"city"`, `"tide"`, `"dune"`, `"mist"`, `"circuit"`, `"pane"`, `"orbit"`; each has a light and a dark variant, by `base` |
+| `"built_in"` | `name`: `"horizon"`, `"city"`, `"tide"`, `"dune"`, `"mist"`, `"circuit"`, `"pane"`, `"orbit"`, each with a light and a dark variant, by `base`; and `"city-day"`, `"city-blue"`, `"city-graphite"`, the painted city in one light on any base |
 | `"gradient"` | `colors`: 2 or 3 colours; `angle`: 0 to 360 (180) |
 
 Both take `veil`, 0 to 80 (0): a plain layer over the wallpaper, white on a
@@ -83,17 +83,22 @@ light base and black on a dark one, so names on it can be read.
 | `text_on_wallpaper` | the wallpaper under its veil, in the bands where text sits (the bar and the names) |
 
 On the wallpaper the 5th percentile of its colours counts, not the worst:
-one lit window in a drawing does not fail a theme. The blur of the glass is
-not counted. `fix` changes, in this order: the lightness of the failing
+one lit window in a drawing does not fail a theme. What the glass does to the
+colours behind it is counted, and its blur is not. `fix` changes, in this order: the lightness of the failing
 colour, keeping its hue; then less transparency or more veil, five at a
 time; and when glass and background share no readable text colour, the
 background moves towards the glass.
 
 The more transparent the glass, the closer secondary text and links come to
-the main text (`t = transparency / 100`, `x = max(0, t − 0.5) × 200`):
-panels are `1 − 0.38 t` opaque, the dock `0.72 − 0.52 t`, the blur is
-`6 + 44 t` px, secondary text mixes `x`% of `text`, and links
-`min(100, 22 + x)`%.
+the main text (`t = transparency / 100`, `x = max(0, t − 0.5) × 130`):
+the tint of a window is `1 − 0.62 t` opaque, that of a sheet 0.08 more, that
+of the bar and the dock `1 − 0.8 t`; the blur is `8 + 30 t` px, secondary
+text mixes `x`% of `text`, and links `min(100, 22 + x)`%.
+
+The glass also changes what it lets through, so that a text is read wherever
+it stands (`curve`): on a dark theme the contrast of the picture is brought to
+0.55 and its brightness to 0.70, on a light one to 0.48 and 1.35. That is part
+of the measure above.
 
 ## Pages with a navigation, and before the sign-in
 
@@ -109,15 +114,19 @@ before it is drawn there, and every text reaches 4.5:1 on every surface.
 
 | Id | Name | Colours from | Wallpaper |
 |---|---|---|---|
+| `cyberpunk` | Cyberpunk | the terminal's `cyberpunk` palette, with the amber of a figure's marks (`#ffc24b`) | City |
+| `clear` | Clear | paapeOS | City by day |
+| `deep-blue` | Deep blue | paapeOS | City in blue |
+| `graphite` | Graphite | paapeOS | City in graphite |
 | `light` | Light | paapeOS | Tide |
 | `dark` | Dark | paapeOS | Tide |
-| `cyberpunk` | Cyberpunk | the terminal's `cyberpunk` palette, with the amber of a figure's marks (`#ffc24b`) | City |
 | `synthwave` | Synthwave | Synthwave '84 (MIT) | Horizon |
 | `cyberdream` | Cyberdream | Cyberdream (MIT) | Circuit |
 | `tokyo-night` | Tokyo Night | the terminal's `tokyo-night` palette (Omarchy, MIT) | Pane |
 | `fluoromachine` | Fluoromachine | Fluoromachine (MIT) | Orbit |
 
-Only colours come from elsewhere; wallpapers, frames and the rest are
+The first four are one material on one picture, each in a light of its own: the
+control centre offers them. Only colours come from elsewhere; wallpapers, frames and the rest are
 paapeOS's own. Every built-in passes the contrast check (a test enforces
 it).
 
@@ -138,6 +147,7 @@ person:
   "arrangement": {
     "pages": [["media", "own:1"], ["monitoring"]],
     "dock": ["svc:plex", "m:monitoring"],
+    "undocked": ["s:games"],
     "groups": [{ "id": "own:1", "name": "Family" }],
     "names": { "media": "Films" },
     "places": { "svc:seerr": "own:1" },
@@ -159,7 +169,7 @@ person:
   chosen theme; `null` keeps the theme's own.
 - `arrangement` names groups (a section's id, or `own:<n>`) and apps by key:
   `m:<module>`, `s:<section>`, `svc:<service>`, `web:<name>`, `app:<app>`,
-  `sys:<name>`. At most 8 pages of 6 groups, 4 apps in the dock, 24 own
+  `sys:<name>`. At most 8 pages of 6 groups, 16 apps in the dock, 24 own
   groups, 512 entries in each list; group names have 1 to 24 characters.
   A group or app that no longer exists is kept and simply not drawn.
 

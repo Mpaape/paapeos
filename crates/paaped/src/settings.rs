@@ -102,6 +102,12 @@ impl Settings {
                 )
                 .map_err(ConfigError::Invalid)?;
         }
+        if let Some(openid) = &config.openid_provider {
+            let open = auth.mode == AuthMode::Open;
+            openid
+                .check(&config, open, server.public_url.as_deref())
+                .map_err(ConfigError::Invalid)?;
+        }
         Ok(Settings {
             config,
             server,
@@ -387,6 +393,37 @@ mod tests {
         let settings = Settings::from_toml(&format!("{start}{link}{block}"))
             .expect("the commented [forward_auth] of config.example.toml must stay valid");
         assert_eq!(settings.config.forward_auth.unwrap().apps.len(), 1);
+    }
+
+    #[test]
+    fn the_openid_provider_is_refused_at_start_without_what_it_rests_on() {
+        let start = "[server]\npublic_url = \"https://paapeos.home.example.org\"\n\
+                     [auth]\nmode = \"token\"\n[[auth.tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n\
+                     [[apps]]\nname = \"Models\"\nurl = \"https://models.home.example.org\"\n";
+        let example = include_str!("../../../config.example.toml");
+        let block: String = example
+            .lines()
+            .skip_while(|line| *line != "# [openid_provider.clients.models]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| format!("{}\n", line.trim_start_matches('#').trim_start()))
+            .collect();
+        let good = format!("{start}{block}");
+        let read = Settings::from_toml(&good)
+            .expect("the commented [openid_provider] of config.example.toml must stay valid");
+        assert_eq!(read.config.openid_provider.unwrap().clients.len(), 1);
+        for (from, to, named) in [
+            ("mode = \"token\"", "mode = \"open\"", "auth.mode"),
+            ("https://paapeos", "http://paapeos", "server.public_url"),
+            (
+                "link = \"models\"",
+                "link = \"other\"",
+                "clients.models.link",
+            ),
+        ] {
+            assert!(good.contains(from), "{from}");
+            let error = Settings::from_toml(&good.replace(from, to)).expect_err(to);
+            assert!(error.to_string().contains(named), "{to}: {error}");
+        }
     }
 
     #[test]

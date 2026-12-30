@@ -2171,6 +2171,7 @@ pub fn build(
             health_url: entry.health_url(),
             url: entry.url.clone(),
             runs_on: entry.runs_on.clone(),
+            place: entry.place,
             id: entry.id.clone(),
         });
     }

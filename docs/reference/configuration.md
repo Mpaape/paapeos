@@ -360,7 +360,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 
 A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
-A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)). A section with the id `updates` shows the updates of the lab. When `[updates]` is on and no section `updates` is declared, the server adds one; the same for `projects` when a code host lists repositories. Both are for viewers and operators, go last, and `[interface]` can hide or move them; a declared one always wins. An app cannot be placed in either while the server only adds it by itself, since it would lose its place the day `[updates]` is off or no code host lists repositories: declare the section here first, and it takes apps as any other.
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)). A section with the id `updates` shows the updates of the lab. When `[updates]` is on and no section `updates` is declared, the server adds one; the same for `projects` when a code host lists repositories. Both are for viewers and operators and go last. It adds `files` too, for members as well and after the media, when a source of files is configured ([how to](../how-to/set-up-files.md#show-it)). `[interface]` can hide or move any of the three; a declared one always wins. An app cannot be placed in one of them while the server only adds it by itself, since it would lose its place the day `[updates]` is off, no code host lists repositories or no source of files is left: declare the section here first, and it takes apps as any other.
 
 ## `[events]`
 
@@ -659,6 +659,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
+| `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, any other service among the tools. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
 | `options` | table | no | `[services.options]`: settings only that adapter understands. An unknown option is an error. |
 
@@ -749,6 +750,7 @@ Web apps that are not discovered from Ingress hosts.
 | `name` | string | yes | Its name. |
 | `url` | string | yes | Where it answers. |
 | `category` | string | no (`"apps"`) | The group it is shown in. |
+| `place` | string | no (`"tools"`) | Where the link stands in the launcher, as `place` of a [service](#services). An address found by a cluster is moved by declaring it here. |
 
 ## `[[agents]]`
 
@@ -781,7 +783,9 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 
 ## `[[topology.links]]`
 
-Open **Infrastructure → Lab topology**. The server builds the graph on
+Open **Network → Map**. It draws the machines, how each is joined and what runs
+on it ([what it reads](../explanation/visual-shell.md#the-network)). The whole graph is on the page
+`/infra/topology`, under the map. The server builds it on
 request from configured sources. Inventory and links are optional.
 The five views show physical connections, logical networks, compute,
 applications and storage. Select a device to see its immediate neighbours.
@@ -1132,6 +1136,45 @@ The server refuses to start, and `--check` fails, when:
 The key that signs the passes is made once and kept in `[state]`. Without a
 `path` there, a restart ends every pass, as it ends every session.
 
+## `[openid_provider]`
+
+Applications that sign people in with paapeOS by themselves, with OpenID Connect
+([how](../how-to/sign-in-to-apps-with-paapeos.md),
+[ADR 85](../adr/0085-forward-authentication.md#an-openid-connect-provider)).
+Without the section nothing is answered ([every answer](api.md#openid-connect-provider)).
+
+```toml
+[openid_provider.clients.models]
+name = "Models"
+secret_file = "/etc/paapeos/secrets/openid-models"
+redirect_uris = ["https://models.home.example.org/auth/oidc/paapeos/callback"]
+link = "models"
+second_factor = true
+ask_again_hours = 12
+sign_out_uris = []
+```
+
+One table `[openid_provider.clients.<id>]` for each application. The id, 1 to 64
+letters, digits, `-`, `_` and `.`, is the `client_id` it is given:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | the id | Its name on the pages of signing in, 1 to 60 characters. People who have not signed in read it. |
+| `secret_file` | path | required | The file with its secret: at least 32 characters, only letters, digits and `-` `.` `_` `~`. Read at start. |
+| `redirect_uris` | list of strings | required | Where a browser is sent back to, each a whole `https://` address (`http://` only for `localhost`, `127.0.0.1` and `[::1]`), without a wildcard, a user or a fragment. Compared letter by letter. |
+| `sign_out_uris` | list of strings | `[]` | Where a browser may go on to after a sign-out that the application began, as above. |
+| `link`, `service`, `app` | string | exactly one | Whose rule of [`[access]`](#access) decides: the slug of an `[[apps]]` entry, the id of a service, or the id of an installed app. Whoever is granted `open` or more enters. An `app` must have its rule, `[access.apps.<id>]`, written. |
+| `second_factor` | boolean | `true` | Ask for a code of an authenticator app. Who has none is told how to turn it on, and does not enter. |
+| `ask_again_hours` | integer | `12` with `second_factor`, else as long as the session | For how many hours the code, or without `second_factor` the sign-in, counts for the next entry, 0 to 720. `0` asks at every entry; one less than a minute old still counts. After a restart of the server, or a sign-out, the code is asked again. |
+
+The issuer is `server.public_url`, with no `/` at the end. The server refuses to
+start, and `--check` fails, when `auth.mode` is `"open"`, `server.public_url` is
+not an `https://` address, a secret is missing or short, or a link, a service or
+the rule of an app does not exist in this file.
+
+The keys that sign are made at the first use, kept in `[state]` and replaced every
+thirty days. Without a `path` there, a restart makes new ones.
+
 ## Settings changed here
 
 These keys can be changed from paapeOS (the settings screens, `paapeos
@@ -1149,7 +1192,7 @@ the `[state]` store, never in this file, and wins over it:
 | `access.services.<id>`, `access.apps.<id>`, `access.links.<slug>` | The whole rule. Shown only to an operator person, as `people.*` is. |
 
 Everything else stays in this file only: `[auth]` (but the people of
-`people.<name>`), `[forward_auth]`, `[state]`, `[http]`,
+`people.<name>`), `[forward_auth]`, `[openid_provider]`, `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies`, `local_networks` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,

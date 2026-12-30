@@ -104,17 +104,19 @@
     const dock = $('#dock');
     if (!dock) return;
     if (phone()) { dock.style.removeProperty('--dk'); return; }
-    const items = $$('.di', dock).filter(d => getComputedStyle(d).display !== 'none');
-    const seps = $$('.dsep', dock).filter(d => getComputedStyle(d).display !== 'none').length;
-    const room = os.clientWidth - 20 - 20 - seps * 14;
-    const want = items.length * 66 - 6;
-    dock.style.setProperty('--dk', String(Math.max(0.6, Math.min(1, room / Math.max(want, 1)))));
+    const items = $$('.caps .di', dock).filter(d => getComputedStyle(d).display !== 'none');
+    /* the two drops, the spaces and the line before what is open take the rest */
+    const room = os.clientWidth - 20 - 144 - 36;
+    const want = items.length * 57 - 9;
+    /* on a wide display they are larger */
+    dock.style.setProperty('--dk', String(Math.max(.6, Math.min(os.clientWidth >= 1800 ? 1.14 : 1, room / Math.max(want, 1)))));
   }
   new ResizeObserver(fitDock).observe(os);
-  new MutationObserver(fitDock).observe($('#dock'), { childList: true });
+  new MutationObserver(fitDock).observe($('#dock'), { childList: true, subtree: true });
   const clock = $('#clock');
   const fmt = d => d.toLocaleTimeString(DATA.lang, { hour: '2-digit', minute: '2-digit' });
-  function tick() { const d = new Date(); clock.textContent = fmt(d); clock.dateTime = d.toISOString(); }
+  const today = d => d.toLocaleDateString(DATA.lang, { weekday: 'short', day: 'numeric', month: 'short' }).replaceAll('.', '');
+  function tick() { const d = new Date(); clock.replaceChildren(h('span', {}, today(d)), h('b', {}, fmt(d))); clock.dateTime = d.toISOString(); }
   tick(); setInterval(tick, 15000);
 
   let tipEl = null;
@@ -123,7 +125,8 @@
     // An app pinned to the dock is named by its label, which the dock
     // does not draw; the name a screen reader hears is its aria-label.
     const t = el.querySelector('.tip') || el.querySelector('.nm');
-    if (!t || phone()) return;
+    /* the button of All apps needs no name while they are shown */
+    if (!t || phone() || (el.dataset.sys === 'launcher' && os.classList.contains('launching'))) return;
     tipEl = h('span', { class: 'tip', 'aria-hidden': 'true' }, t.textContent);
     document.body.append(tipEl);
     const r = el.getBoundingClientRect(), w = tipEl.offsetWidth;
@@ -164,6 +167,7 @@
     if (LY) { const { gone } = LY; reuse = reuse || LY.step; LY.el.remove(); LY = null; if (gone) gone(true); $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
     const veil = h('div', { class: 'ly' + (opts.dim ? ' dim' : '') + (opts.still ? ' still' : '') });
     const box = h('div', { class: cls, role: opts.role || 'dialog', 'aria-modal': opts.modal ? 'true' : null, 'aria-label': opts.label || null });
+    if (/(^| )v( |$)/.test(cls)) box.append(h('i', { class: 'gl' }));
     box.append(content);
     veil.append(box);
     const grab = box.querySelector('.grab');
@@ -192,7 +196,7 @@
     x.addEventListener('click', () => closeLayer());
     const all = document.createDocumentFragment();
     all.append(h('div', { class: 'grab', 'aria-hidden': 'true' }, h('i')), h('div', { class: 'lay-h' }, h('h2', {}, title), x), body);
-    const box = layer('lay ' + cls + (top ? ' from-top' : ''), all, from, { label: title, modal: true, dim: true });
+    const box = layer('lay v ' + cls + (top ? ' from-top' : ''), all, from, { label: title, modal: true, dim: true });
     box.setAttribute('tabindex', '-1');
     return box;
   }
@@ -226,13 +230,9 @@
   }
   addEventListener('resize', () => { if (LY && LY.seat) LY.seat(); });
 
-  /* ---------- All apps, in the order of the alphabet ---------- */
-  function openLauncher(from) {
-    const all = $('#launcher').content.cloneNode(true), grid = all.querySelector('.grid');
-    grid.prepend(...[...grid.querySelectorAll('.gi[data-key]')].sort((a, b) => a.dataset.name.localeCompare(b.dataset.name, DATA.lang)));
-    const box = sheet('lpw', T.all_apps, all, from);
-    (box.querySelector('.gi') || box).focus({ preventScroll: true });
-  }
+  /* ---------- All apps: the places of the system, what is used every day first (ADR 92) ---------- */
+  /* its own file, launcher.js, which is read after this one */
+  const openLauncher = from => SHELL.launcher(from);
 
   /* ---------- search: apps, machines, pools, groups and actions, by kind, the best already chosen ---------- */
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
@@ -242,14 +242,17 @@
   /* the limits a machine and a pool are measured against */
   const LIMITS = { cpu: 90, memory: 85, disk: 90, pool: 85 };
   let machines = [], pools = [];
+  /* the storage pools, read when somebody searches: whether there are any */
+  const readPools = () => !DATA.lab ? Promise.resolve(false) : api('GET', '/api/v1/storage').then(r => { pools = ready(r.ok && r.body && r.body.pools); return pools.length > 0; }).catch(() => false);
   const ready = section => (section && section.state === 'ready' && section.data) || [];
   const used = (size, free) => (size > 0 && free != null ? (1 - free / size) * 100 : null);
   function index() {
     const out = [], seen = new Set(), where = {};
     $$('template[id^="group-"]').forEach(t => t.content.querySelectorAll('.gi').forEach(a => { where[a.dataset.key] = t.content.querySelector('h2').textContent; }));
-    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
+    /* what the launcher shows, then the parts of a place and the tools */
+    $$('#launcher, #found').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
       if (seen.has(a.dataset.key)) return; seen.add(a.dataset.key);
-      const group = where[a.dataset.key];
+      const group = a.dataset.in || where[a.dataset.key];
       out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a, where: group === a.dataset.name ? null : group });
     }));
     const app = key => out.find(e => e.key === key);
@@ -260,7 +263,9 @@
       out.push({ kind: 'machine', key: 'machine:' + m.name, name: m.name, words: T.kind_machine, el: infra.el, where: infra.name, value, limit });
     }
     if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
-    $$('#pages [data-group]').forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
+    /* a group that holds the place of its name is told by it, and the others in it by their own */
+    const told = b => { const own = document.getElementById('group-' + b.dataset.group); return !!own && [...own.content.querySelectorAll('.gi')].some(a => a.dataset.name === b.querySelector('.nm').textContent); };
+    $$('#pages [data-group]').filter(b => !told(b)).forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
     DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
     return out;
   }
@@ -273,7 +278,8 @@
   function score(entry, words) {
     const name = norm(entry.name), all = name + ' ' + norm(entry.words);
     if (!words.every(w => all.includes(w))) return 0;
-    return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), 0);
+    /* its whole name comes before any that only holds it */
+    return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), name === words.join(' ') ? 10 : 0);
   }
   /* an action's line icon, kept once in the page; the mark when it has none */
   function actionIcon(name) {
@@ -282,14 +288,11 @@
     return svg ? svg.cloneNode(true) : glyph('#b-brand svg');
   }
   function openSearch(from) {
-    const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: $('.finder').childNodes[1].textContent, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
+    const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: $('.finder').dataset.ask, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
     const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
     const box = sheet('find', T.search, h('div', {}, h('label', { class: 'q' }, glyph('#b-search svg'), input), res), from);
     let entries = index();
-    if (DATA.lab) api('GET', '/api/v1/storage').then(r => {
-      pools = ready(r.ok && r.body && r.body.pools);
-      if (box.isConnected && pools.length) { entries = index(); if (input.value.trim()) draw(sel); }
-    }).catch(() => null);
+    readPools().then(some => { if (some && box.isConnected) { entries = index(); if (input.value.trim()) draw(sel); } });
     let rows = [], sel = 0;
     const select = i => {
       if (!rows.length) return;
@@ -305,7 +308,7 @@
       const icon = own ? own.cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
       const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon,
         h('span', { class: 'dn' }, h('b', {}, entry.name), entry.where ? h('small', {}, entry.where) : null), entry.value != null ? gauge(entry.value, entry.limit) : null);
-      r.addEventListener('click', () => run(entry));
+      r.addEventListener('click', () => run(entry, from));
       return r;
     };
     function draw(keep) {
@@ -317,7 +320,9 @@
         const suggested = entries.filter(e => e.kind === 'action' && !recent.includes(e)).slice(0, 3);
         groups = [[T.recent, recent], [T.suggested, suggested]];
       } else {
-        const found = entries.map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+        /* what an icon opens is no action beside it */
+        const icon = e => e.kind === 'action' && entries.some(x => x.key === 'sys:' + e.id);
+        const found = entries.filter(e => !icon(e)).map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
         groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
         let left = 8;
         groups = groups.map(([t, l]) => { const cut = l.slice(0, left); left -= cut.length; return [t, cut]; });
@@ -342,13 +347,14 @@
     });
     draw();
     input.focus({ preventScroll: true });
-    function run(entry) {
-      remember(entry.key);
-      closeLayer(false);
-      if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
-      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
-      else action(entry.id, from);
-    }
+  }
+  /* goes to what was found, from `from` */
+  function run(entry, from) {
+    remember(entry.key);
+    closeLayer(false);
+    if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
+    else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
+    else action(entry.id, from);
   }
 
   /* ---------- actions the shell runs for the person (never on the lab) ---------- */
@@ -402,21 +408,28 @@
   SHELL.calm = () => os.dataset.motion === 'none' || mqStill.matches || document.hidden;
   function syncMotion() {
     const m = getComputedStyle(document.documentElement).getPropertyValue('--motion').trim();
-    if (m) os.dataset.motion = mqStill.matches ? 'none' : m;
+    /* a browser may run this before the theme is here: what the server wrote stands until then */
+    if (!m) { addEventListener('load', syncMotion, { once: true }); return; }
+    os.dataset.motion = mqStill.matches || SHELL.still ? 'none' : m;
     os.dataset.base = getComputedStyle(document.documentElement).getPropertyValue('--base').trim();
-    /* the ring goes round the moon of one picture; without it the state stays in the bar */
-    os.toggleAttribute('data-moon', getComputedStyle(document.documentElement).getPropertyValue('--wall').includes('night-city.png'));
+    /* the ring goes round the moon of one picture, in any of its lights; without it the state stays in the bar */
+    os.toggleAttribute('data-moon', getComputedStyle(document.documentElement).getPropertyValue('--lit').trim() !== '');
+    if (SHELL.dressed) SHELL.dressed();
   }
   mqStill.addEventListener('change', syncMotion);
   mqDark.addEventListener('change', syncMotion);
+  /* light or dark: the picture by day, or the approved one */
   async function setTheme(base) {
-    if (await savePrefs(p => { p.theme = 'auto' === p.theme ? (p.auto ? p.auto[base] : base) : base; if (!['light', 'dark'].includes(p.theme)) p.theme = base; })) await reloadTheme();
+    if (await savePrefs(p => { p.theme = base === 'light' ? 'clear' : 'cyberpunk'; })) await reloadTheme();
   }
   SHELL.setTheme = setTheme;
+  SHELL.syncMotion = syncMotion;
+  /* less motion on this device alone, from the control centre */
+  try { SHELL.still = localStorage.getItem('paapeos.shell.still') === '1'; } catch (e) { }
 
   /* ---------- opening an app ---------- */
   /* the picture of an app in what was touched: what grows into the figure of its screen */
-  const tileIn = el => el && (el.querySelector('.ic') || (el.closest('.group-entry') || el).querySelector('.ic'));
+  const tileIn = el => el && (el.querySelector('.ic') || (el.closest('.group-entry') || el).querySelector('.ic, .wd-f'));
   function activate(el, from) {
     if (!el) return;
     const open = el.dataset.open || '';
@@ -448,9 +461,6 @@
   function openMenu(from) {
     const box = layer('menu glass', $('#menu').content.cloneNode(true), from, { role: 'presentation' });
     const items = $$('[role="menuitem"]', box);
-    const dark = getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark';
-    const toggle = box.querySelector('[data-act="theme-toggle"] span');
-    if (toggle && dark) toggle.textContent = DATA.actions.find(a => a.id === 'theme-light').name;
     box.addEventListener('keydown', e => {
       const i = items.indexOf(document.activeElement);
       if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
@@ -752,11 +762,10 @@
         SHELL.within = null;
         if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
       };
-      if (/^(module|app):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
+      if (/^(module|app|network):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
       return;
     }
   });
-  $('#b-search').addEventListener('click', e => openSearch(e.currentTarget));
   $('#b-brand').addEventListener('click', e => openMenu(e.currentTarget));
   for (const b of [$('#b-health'), $('#ring')]) b.addEventListener('click', () => openHealth(b));
   $('#ring').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHealth($('#ring')); } });
@@ -765,8 +774,9 @@
     trap(e);
     if (e.key === 'Escape') { if (LY) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
     const typing = /^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '') || (document.activeElement || {}).isContentEditable;
-    if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openSearch($('#b-search')); }
-    else if (e.key === '/' && !typing && !LY) { e.preventDefault(); openSearch($('#b-search')); }
+    const search = $('#dock [data-sys="search"]');
+    if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openSearch(search); }
+    else if (e.key === '/' && !typing && !LY) { e.preventDefault(); openSearch(search); }
   });
   /* ---------- phone gestures: swipe up for All apps, pull the bar down for notifications,
      pull the wallpaper down for search; the system's back closes what is on top ---------- */
@@ -815,7 +825,7 @@
     if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
 
-  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -829,7 +839,7 @@
   const { h, api, $, $$, T } = S;
   const os = $('#os');
   const W = new Map();
-  let Z = 20, cascade = 0, made = 0;
+  let Z = 20, made = 0;
 
   const safeHref = url => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))) ? url : null;
   const wordOf = health => ({ up: 'up', degraded: 'degraded', down: 'down' }[health] || 'unknown');
@@ -931,6 +941,7 @@
     }
   }
   const cellText = c => c && (c.text || c.label) || null;
+  const wides = new ResizeObserver(all => all.forEach(one => one.target.more()));
   function table(b, ctx) {
     // A phone can stack a linked item with two values and one action.
     const linked = S.phone() && ctx && ctx.key?.startsWith('app:') && b.rows?.length &&
@@ -944,7 +955,12 @@
       body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
     }
     t.append(body);
-    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
+    const box = h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
+    /* whether columns are hidden past its edge, which fades then */
+    const more = () => box.classList.toggle('more', box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+    box.addEventListener('scroll', more, { passive: true });
+    wides.observe(box); box.more = more;
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, box);
   }
   /* a card's picture: only a path on this server, and gone if it does not load */
   function cardImage(path) {
@@ -1419,12 +1435,15 @@
     no.focus();
     return false;
   }
+  /* a number as large as the answer of a figure, which it is not: no rule of that one finds it */
+  const large = fact => { const el = valueOf(fact); el.classList.replace('val', 'bv'); return el; };
   const factsOf = facts => h('dl', { class: 'facts' }, facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value))));
   function block(b, ctx, alone) {
     switch (b && b.type) {
       case 'secret': return secret(b, ctx, alone);
+      /* its first number is there twice: among the others, and large for a window that is wide (the style shows one) */
       case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
-        (b.facts || []).length ? factsOf(b.facts) : null);
+        (b.facts || []).length ? [h('div', { class: 'hv' }, large(b.facts[0]), h('p', { class: 'nt' }, b.facts[0].label)), factsOf(b.facts)] : null);
       case 'table': return table(b, ctx);
       /* never a picture without its numbers in words */
       case 'chart': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
@@ -1454,10 +1473,13 @@
     el.querySelectorAll('[data-kind=app_screen]').forEach((row, i) => { row.place = own[i]; });
   }
   const samePlace = (a, b) => !!a && !!b && a.app === b.app && a.screen === b.screen && (a.item || null) === (b.item || null);
+  /* the window of the network, and the tab of it that `open` names (ADR 92) */
+  const NET = 'sys:network';
+  const tabOf = open => /^network:/.test(open) ? open.slice(8) : open === 'place:topology' ? 'map' : /^module:/.test(open) ? S.DATA.lab && S.DATA.network[open.slice(7)] : null;
   /* the bar of the app that `frame`, the first block of its screen, tells: two places or more */
   function placeBar(frame, ctx) {
     const places = frame.places || [];
-    if (ctx && ctx.key === 'app:' + frame.app) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    if (ctx && (ctx.key === 'app:' + frame.app || (ctx.key === NET && frame.app === 'network'))) { if (ctx.name === ctx.key) ctx.name = frame.name; ctx.places = places.map(p => p.target); }
     return places.length < 2 ? null : h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
       const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
       b.addEventListener('click', () => openPlace(p.target, ctx));
@@ -1468,12 +1490,13 @@
      on the line of its heading on a computer. A detail (`over`) stands over its
      list and has none. */
   function appScreen(frame, sc, ctx, over) {
-    const places = placeBar(frame, ctx), bar = over ? null : places;
+    /* the network says its name over its tabs, which stand there on a phone too */
+    const places = placeBar(frame, ctx), bar = over ? null : places, net = !!bar && ctx.key === NET;
     const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
     const lead = blocks[0] && blocks[0].type === 'hero';
-    out.append(h('div', { class: 'ph' }, lead ? null : h('h2', { class: 'h1' }, sc.title), bar && !S.phone() ? bar : null), flow);
+    out.append(h('div', { class: 'ph' }, lead && !net ? null : h('h2', { class: 'h1' + (net ? ' vh' : '') }, sc.title), bar && (net || !S.phone()) ? bar : null), flow);
     let main = false, drawn = 0;
     for (const b of blocks) {
       if (b && b.type === 'main') { main = !act.childNodes.length; continue; }
@@ -1487,7 +1510,7 @@
     if (drawn > 1) flow.classList.add('pcols');
     if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
     if (act.childNodes.length) foot.append(act);
-    if (bar && S.phone()) foot.append(bar);
+    if (bar && !net && S.phone()) foot.append(bar);
     if (foot.childNodes.length) out.append(foot);
     return out;
   }
@@ -1497,28 +1520,38 @@
   const words = text => [h('span', { class: 'full' }, text), h('span', { class: 'brief', 'aria-hidden': 'true' }, S.DATA.short[text] || text.split(' ')[0])];
   const partsOf = box => [...box.querySelectorAll('.alvos [role]')];
   const stop = (parts, one) => parts.forEach(p => p.setAttribute('tabindex', p === one ? 0 : -1));
+  /* from how wide a window is on, a figure that has a wide form is drawn in it */
+  const ROOMY = S.ROOMY = 1100;
   /* The figure of the block `b`, drawn by the server: of the place `target`, or of `module`. `old` stands there
      until it is here; `done` is called when nothing of it moves any more. */
   function figure(b, ctx, target, module, old, done = () => { }) {
-    const wide = ctx && !S.phone() && !ctx.box && S.DATA.wide.includes(b.figure.kind);
-    const box = h('figure', { class: 'fig' + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
-    const { app, screen, item, machine, measure } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : { module });
+    const wide = ctx && !S.phone() && !ctx.box && ctx.el.clientWidth >= ROOMY && S.DATA.wide.includes(b.figure.kind);
+    const box = h('figure', { class: 'fig k-' + b.figure.kind + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
+    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : { module });
     if (item) of.set('item', item);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
-    read('GET', '/shell/figure?' + of).then(r => {
-      const svg = r.status === 200 && new DOMParser().parseFromString(r.said, 'image/svg+xml').documentElement;
-      if (svg && svg.localName === 'svg' && !svg.querySelector('parsererror')) { draw(box, svg, ctx, done); return; }
-      if (!old) box.append(h('p', { class: 'nt' }, b.summary));
-      done(); land();
-    });
+    const roomed = wide && b.figure.kind === 'map';
+    const ask = () => {
+      /* a wide map is laid out for the room its box has: all of it in sight */
+      if (roomed && box.clientWidth) { box.room = [box.clientWidth, box.clientHeight]; of.set('w', box.room[0]); of.set('h', box.room[1]); }
+      read('GET', '/shell/figure?' + of).then(r => {
+        const svg = r.status === 200 && new DOMParser().parseFromString(r.said, 'image/svg+xml').documentElement;
+        if (svg && svg.localName === 'svg' && !svg.querySelector('parsererror')) { draw(box, svg, ctx, done); return; }
+        if (!old) box.append(h('p', { class: 'nt' }, b.summary));
+        done(); land();
+      });
+    };
+    /* the room is known once the box stands in its window */
+    const stands = left => (box.isConnected && box.clientWidth) || !left ? ask() : setTimeout(stands, 30, left - 1);
+    if (roomed) setTimeout(stands, 0, 10); else ask();
     /* what `data-open` names, or the place in `data-target`, over this one and with a way back to the part */
     const press = part => {
       const { open, target: to } = part ? part.dataset : {};
       if (!open && !to) return;
       if (!to && within(open, ctx, part)) return;
       const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
-      if (!to && !/^(module|app):/.test(open)) { go(); return; }
+      if (!to && !/^(module|app|network):/.test(open)) { go(); return; }
       const at = placeOn(part);
       S.passage(box, go, { at: () => at });
     };
@@ -1841,7 +1874,7 @@
       if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
     };
     const node = h('div', { class: 'scr fr' },
-      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
+      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, says),
       said || resp, foot, trays);
     return one ? passes(node, win) : node;
@@ -1993,6 +2026,8 @@
     if (!target) return;
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
+    if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
+    if (target.kind === 'network') { tabPlace(target, ctx); return; }
     if (!ctx) return;
     if (target.kind === 'machine') {
       await place(ctx, target, replace);
@@ -2029,9 +2064,19 @@
     }
     await detail(win, target, false, replace);
   }
+  /* a tab of the network takes the place of all that is shown in its window */
+  async function tabPlace(target, ctx) {
+    if (!ctx || ctx.key !== NET) { S.go(target, document.activeElement); return; }
+    const over = ctx.views.length - 1;
+    unbox(ctx);
+    if (over > 0) { ctx.views.length = 1; if (S.phone() && S.dropStep) S.dropStep(over); }
+    markBar(ctx, target);
+    await place(ctx, target, true);
+    ctx.body.scrollTop = 0;
+  }
   /* the place of the bar that is shown, or asked for */
   function markBar(win, target) {
-    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.screen === target.screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    win.el.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.kind === target.kind && p.screen === target.screen && p.tab === target.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   }
   const wide = win => !S.phone() && !win.el.classList.contains('fw') && win.el.clientWidth >= 900;
   /* the first row of `node` that opens a detail */
@@ -2145,12 +2190,12 @@
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
     // So is the window of an app, by its own name.
-    win.title.textContent = win.key.startsWith('app:') ? win.name : v.title || win.name;
+    win.title.textContent = win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
-      // A phone writes the name in the window's bar: not twice.
-      if (S.phone() && head.classList.contains('h1') && head.textContent === win.title.textContent) head.classList.add('vh');
+      // The name is in the window's bar: not twice.
+      if (head.classList.contains('h1') && head.textContent === win.title.textContent) head.classList.add('vh');
     }
     return head;
   }
@@ -2172,8 +2217,17 @@
     win.el.classList.toggle('fw', (base || v).node.classList.contains('fr'));
     if (base && !base.node.isConnected) win.body.prepend(base.node);
     if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
+    // The tabs of the network stand on the line of the title, where a page that scrolls does not take them along.
+    if (win.key === NET && !S.phone()) {
+      const top = (base || v).node, held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
+      if (held && (bar || held.of !== top)) held.remove();
+      if (bar) { bar.of = top; win.title.after(bar); }
+    }
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
+    // A tab further on in a bar that slides is brought in sight.
+    const tab = win.key === NET && win.el.querySelector('.pbar [aria-current]');
+    if (tab) tab.parentNode.scrollLeft = tab.offsetLeft - (tab.parentNode.clientWidth - tab.offsetWidth) / 2;
     const head = dress(win, v);
     if (v.over) {
       if (head) { head.id = head.id || 'd-' + Math.random().toString(36).slice(2); win.box.box.removeAttribute('aria-label'); win.box.box.setAttribute('aria-labelledby', head.id); }
@@ -2424,12 +2478,12 @@
   function dockMark() {
     $$('#dock .di.tmp').forEach(d => d.remove());
     $$('#dock .di[data-key]').forEach(d => d.classList.toggle('open', W.has(d.dataset.key)));
-    const sep = $('#dock .dsep');
+    const caps = $('#dock .caps');
     for (const [key, win] of W) {
       if ($(`#dock .di[data-key="${CSS.escape(key)}"]`)) continue;
       const d = h('button', { class: 'di tmp open', 'data-key': key, 'aria-label': win.name }, win.tile.cloneNode(true), h('span', { class: 'tip', 'aria-hidden': 'true' }, win.name), h('i', { class: 'run' }));
       d.addEventListener('click', () => restore(win));
-      if (sep) sep.before(d); else $('#dock').append(d);
+      caps.append(d);
     }
     $$('#dock .di[data-key]').forEach(d => { if (!d.querySelector('.run')) d.append(h('i', { class: 'run' })); });
   }
@@ -2438,7 +2492,10 @@
     for (const w of W.values()) w.el.classList.toggle('on', w === win);
     win.el.style.zIndex = ++Z;
     $('#appname').textContent = win.name;
+    settled();
   }
+  /* which window is in front, or how many there are, has changed */
+  const settled = () => { if (S.settled) S.settled(); };
   function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); came(win); }
   /* out of an app that a group opened, back is that group: `up` says so. `swap`: on a phone another window
      takes its place, and its step of the history */
@@ -2448,7 +2505,7 @@
     win.el.remove();
     dockMark();
     const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
-    if (top) focusWin(top); else $('#appname').textContent = '';
+    if (top) focusWin(top); else { $('#appname').textContent = ''; settled(); }
     const group = up === true && toGroup(win);
     if (S.phone()) { const kept = swap && !S.carry; if (kept) S.carry = true; S.dropStep(steps(win) - (group ? 1 : 0) - (kept ? 1 : 0)); }
     if (win.from && win.from.isConnected) win.from.focus({ preventScroll: true });
@@ -2478,15 +2535,18 @@
   function minimize(win) {
     win.el.hidden = true;
     const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
-    if (top) focusWin(top); else $('#appname').textContent = '';
+    if (top) focusWin(top); else { $('#appname').textContent = ''; settled(); }
     const d = $(`#dock .di[data-key="${CSS.escape(win.key)}"]`);
     if (d) d.focus();
   }
+  /* a window no icon opens has the sign of its action, or the mark of the system */
+  const signed = key => h('span', { class: 'ic sys g-app' }, S.actionIcon((S.DATA.actions.find(a => a.id === key) || {}).icon));
   function tileOf(el, key) {
-    const own = el && el.querySelector && el.querySelector('.ic');
+    const own = el && el.querySelector && el.querySelector('.ic:not(.dl)');
     if (own) return own.cloneNode(true);
-    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic`)).find(Boolean);
-    return any ? any.cloneNode(true) : h('span', { class: 'ic sys g-app' });
+    /* its icon in the launcher, before the small dial it has in a group */
+    const any = [...document.querySelectorAll('template#launcher, template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic:not(.dl), [data-open="${CSS.escape(key)}"] .ic:not(.dl)`)).find(Boolean);
+    return any ? any.cloneNode(true) : signed(key);
   }
   function nameOf(el, key) {
     if (el && el.dataset && el.dataset.name) return el.dataset.name;
@@ -2497,36 +2557,29 @@
     const close = h('button', { class: 'wc', 'aria-label': T.close }, S.glyph('#b-done svg'));
     close.replaceChildren(xIcon());
     const min = h('button', { class: 'wc', 'aria-label': T.minimize }, minusIcon());
+    const half = h('button', { class: 'wc', 'aria-label': T.half, 'data-place': 'half' }, lineSvg('M4 5h16v14H4zM12 5v14'));
+    const full = h('button', { class: 'wc', 'aria-label': T.full, 'data-place': 'full' }, lineSvg('M5 5h14v14H5z'));
     const win = { key, id: ++made, name, tile, from, within: S.within, views: [] }, phone = S.phone();
     const back = backButton(win);
     const title = h('span', { class: 'tt' });
-    /* on a phone the title is alone, and the way back is under the thumb */
-    const tb = h('div', { class: 'tb' }, close, min, phone ? null : back, title);
+    /* on a phone the title stands beside the icon of its app, and the way back is under the thumb */
+    const tb = h('div', { class: 'tb' }, tile.cloneNode(true), phone ? null : back, title, phone ? null : h('div', { class: 'ctl2' }, min, half, full, close));
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
-    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') ? ' appw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
+    const el = h('section', { class: (S.phone() ? 'mapp' : 'win v') + (key.startsWith('app:') || key === NET ? ' appw' : '') + (key === NET ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, phone ? null : h('i', { class: 'gl' }), tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
     Object.assign(win, { el, body, title, back, foot: read });
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
-    back.hidden = !phone; min.hidden = close.hidden = phone;
+    back.hidden = !phone;
     el.addEventListener('pointerdown', () => { if (!el.classList.contains('on')) focusWin(win); });
     el.addEventListener('focusin', () => { if (!el.classList.contains('on')) focusWin(win); });
-    drag(win, tb);
     el.addEventListener('keydown', e => {
       const by = { PageDown: 1, PageUp: -1 }[e.key];
       if (by && !/^(input|select|textarea)$/i.test(e.target.tagName) && turn(win, by)) e.preventDefault();
     });
     $('#wins').append(el);
-    if (!S.phone()) {
-      const o = os.getBoundingClientRect();
-      // An app has room for its list and a detail beside it.
-      const w = Math.min(key.startsWith('app:') ? 960 : 820, o.width - 60);
-      el.style.width = w + 'px';
-      el.style.left = Math.max(20, (o.width - w) / 2 + (cascade % 5) * 28 - 56) + 'px';
-      const top = 70 + (cascade % 5) * 26;
-      el.style.top = top + 'px';
-      el.style.maxHeight = `calc(100% - ${top + 112}px)`;
-      cascade++;
+    if (!phone) {
+      if (S.placed) S.placed(win, tb);
     } else if (S.carry) S.carry = false;
     else if (S.pushStep) S.pushStep();
     W.set(key, win);
@@ -2540,31 +2593,6 @@
   const xIcon = () => lineSvg('M6 6l12 12M18 6 6 18');
   const minusIcon = () => lineSvg('M5 12h14');
   const backIcon = () => lineSvg('m15 5-7 7 7 7');
-  function drag(win, bar) {
-    let start = null;
-    bar.addEventListener('pointerdown', e => {
-      if (S.phone() || e.target.closest('button')) return;
-      start = { x: e.clientX, y: e.clientY, l: win.el.offsetLeft, t: win.el.offsetTop };
-      bar.setPointerCapture(e.pointerId); win.el.classList.add('drag');
-    });
-    bar.addEventListener('pointermove', e => {
-      if (!start) return;
-      const o = os.getBoundingClientRect();
-      win.el.style.left = Math.max(-win.el.offsetWidth + 120, Math.min(o.width - 120, start.l + e.clientX - start.x)) + 'px';
-      win.el.style.top = Math.max(44, Math.min(o.height - 80, start.t + e.clientY - start.y)) + 'px';
-    });
-    const end = () => { start = null; win.el.classList.remove('drag'); };
-    bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
-    win.el.addEventListener('keydown', e => {
-      if (!e.altKey || S.phone()) return;
-      const d = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key];
-      if (!d) return;
-      e.preventDefault();
-      win.el.style.left = (win.el.offsetLeft + d[0]) + 'px';
-      win.el.style.top = Math.max(44, win.el.offsetTop + d[1]) + 'px';
-    });
-  }
-
   async function loadScreen(win, path) {
     win.views = [];
     await fill(win, () => read('GET', path), true);
@@ -2599,7 +2627,7 @@
       aside.replaceChildren(content); aside.hidden = false;
       const head = aside.querySelector('.h1'); if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
     };
-    grid.querySelectorAll('.sv').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
+    grid.querySelectorAll('.sv[data-svc]').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
     show(win, T.services, root, true);
     if (pick) sheet(pick);
   }
@@ -2615,6 +2643,8 @@
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
     if (open === 'settings' && !S.settings) return false;
+    const tab = tabOf(open);
+    if (tab) { S.go({ kind: 'network', tab }, from || el); return true; }
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
     from = clear(key, from);
     trail.push(placeOf(key));
@@ -2626,6 +2656,7 @@
     else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
     else if (open === 'settings') S.settings(win);
+    else if (open.startsWith('folder:')) openPlace({ kind: 'folder', source: open.slice(7), path: '' }, win, true);
     else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);
     else if (open.startsWith('app:')) { const [app, first] = open.slice(4).split('/'); openPlace({ kind: 'app_screen', app, screen: first, item: null }, win, true); }
     return true;
@@ -2633,18 +2664,22 @@
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
-    if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tileOf(null, 'm:' + target.module), from); return; }
-    const own = target.kind === 'app_screen', key = own ? 'app:' + target.app : 'place:' + target.kind;
+    if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
+    if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
+    const net = target.kind === 'network', own = net || target.kind === 'app_screen', key = net ? NET : own ? 'app:' + target.app : 'place:' + target.kind;
     from = clear(key, from);
+    if (net) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
     let win = W.get(key);
     if (win) restore(win);
-    else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : h('span', { class: 'ic sys g-app' }), from);
+    else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : signed(key), from);
     openPlace(target, win, true);
   };
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
   setTimeout(fromHash, 0);
   addEventListener('hashchange', fromHash);
-  S.window = { show, screen, paint, closeWin, W, focusWin, makeWin, openPlace };
+  /* the window is wider or narrower than its figure was drawn for */
+  const fitted = win => { const v = topView(win); if (v && figOf(v)) { v.sig = ''; reread(win); } };
+  S.window = { show, screen, paint, closeWin, W, focusWin, makeWin, openPlace, minimize, front, fitted };
   S.dockMark = dockMark;
   /* the dock: an open app's icon brings its window back */
   $('#dock').addEventListener('click', e => {
@@ -2667,7 +2702,7 @@
       mayLeave(win, () => { if (!backIn(win)) closeWin(win, true); else if (S.phone() && S.dropStep) S.dropStep(); });
       return;
     }
-    const go = () => { if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); const group = toGroup(win); if (group) group(); } };
+    const go = () => { if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; settled(); if (win.from && win.from.isConnected) win.from.focus(); const group = toGroup(win); if (group) group(); } };
     if (moved) go(); else away(win, go);
   };
   S.escape = () => {
@@ -2710,8 +2745,8 @@
     root.querySelectorAll('[data-tr]').forEach(b => b.setAttribute('aria-pressed', String(tr != null && +b.dataset.tr === tr)));
     const fine = root.querySelector('#tr-fine');
     const shown = getComputedStyle(document.documentElement).getPropertyValue('--ga');
-    if (fine) fine.value = tr != null ? tr : Math.round((1 - parseFloat(shown || '0.81')) / 0.38 * 100);
-    root.querySelectorAll('img[data-wp]').forEach(img => { const want = `/shell/wallpapers/${img.dataset.wp}-${base()}.svg`; if (img.getAttribute('src') !== want) img.src = want; });
+    if (fine) fine.value = tr != null ? tr : Math.round((1 - parseFloat(shown || '0.5')) / 0.62 * 100);
+    root.querySelectorAll('img[data-dark]').forEach(img => { const want = img.dataset[base()]; if (want && img.getAttribute('src') !== want) img.src = want; });
     warn(root);
   }
   async function warn(root) {
@@ -2895,8 +2930,9 @@
     a.pages = [];
     for (const g of $$('#pages .group-entry')) (a.pages[+g.dataset.p] = a.pages[+g.dataset.p] || []).push(g.querySelector('[data-group]').dataset.group);
     a.pages = a.pages.filter(Boolean);
-    a.dock = $$('#dock > .di.mv[data-key]').map(d => d.dataset.key);
-    for (const k of ['groups', 'hidden']) a[k] = a[k] || [];
+    /* the places of every day stand in the dock by themselves: only what the person put there is theirs */
+    a.dock = $$('#dock .di.mv:not(.day)[data-key]').map(d => d.dataset.key);
+    for (const k of ['groups', 'hidden', 'undocked']) a[k] = a[k] || [];
     for (const k of ['names', 'places', 'order']) a[k] = a[k] || {};
     return a;
   }
@@ -2921,9 +2957,14 @@
     const held = document.activeElement, again = same(held);
     const opened = [...S.window.W.values()].map(win => [win, same(win.from)]).filter(([, from]) => from);
     for (const sel of ['#pages', '#dock', '#dials']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
-    $$('template[id^="group-"], template#launcher, template#health').forEach(t => t.remove());
-    doc.querySelectorAll('template[id^="group-"], template#launcher, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
+    /* these come and go with what they hold */
+    for (const sel of ['#glasses', '#everyday']) { const fresh = doc.querySelector(sel), old = $(sel); if (old && fresh) old.replaceWith(document.adoptNode(fresh)); else if (old) old.remove(); else if (fresh) $('.page-heading').before(document.adoptNode(fresh)); }
+    $('.page-heading').hidden = !$('#pages [data-group]');
+    os.dataset.home = doc.querySelector('#os').dataset.home;
+    $$('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => t.remove());
+    doc.querySelectorAll('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
+    if (S.dressed) S.dressed();
     if (S.drawDots) S.drawDots();
     mark();
     if (again && !held.isConnected) { const one = $(again); if (one) one.focus({ preventScroll: true }); }
@@ -2931,7 +2972,7 @@
   }
   S.redraw = redraw;
   function mark() {
-    $$('#dock .mv, #pages .mv, #layers .pop .mv').forEach((el, i) => {
+    $$('#dock .mv, #pages .mv, #everyday .mv, #layers .pop .mv').forEach((el, i) => {
       el.classList.toggle('wobble', ED);
       if (ED) el.setAttribute('aria-describedby', 'ed-help'); else el.removeAttribute('aria-describedby');
       const rm = el.querySelector('.rm');
@@ -2968,17 +3009,29 @@
   S.escape = e => { if (ED) { exit(); return; } if (prevEscape) prevEscape(e); };
 
   /* ---------- what an icon can do, also without dragging ---------- */
+  const DOCK = 16;
+  /* in the dock by the person's own hand, before `at` of them, or at the end */
+  function dock(x, key, at = -1) {
+    x.undocked = x.undocked.filter(k => k !== key);
+    x.dock = x.dock.filter(k => k !== key);
+    x.dock.splice(at < 0 ? x.dock.length : at, 0, key);
+  }
+  /* off the dock: a place of every day would come back by itself */
+  function undock(x, key) {
+    x.dock = x.dock.filter(k => k !== key);
+    if (!x.undocked.includes(key)) x.undocked.push(key);
+  }
   function groupsList() { return $$('#pages [data-group]').map(g => ({ id: g.dataset.group, name: g.querySelector('.nm').textContent })); }
   function menuFor(el) {
     const key = el.dataset.key, gid = el.dataset.group;
     const items = [];
     const add = (label, fn) => items.push([label, fn]);
     if (key) {
-      if (!ED) add(T.open, () => S.activate(el, el));
+      if (!ED) add(T.open, () => el.matches('.sv') ? el.click() : S.activate(el, el));
       const a = S.prefs().arrangement || {};
-      const docked = $$('#dock > .di.mv[data-key]').some(d => d.dataset.key === key);
-      if (docked) add(T.unpin, () => change(x => { x.dock = x.dock.filter(k => k !== key); }));
-      else add(T.pin, () => change(x => { if (x.dock.length >= 4) { S.toast(T.dock_full); return false; } x.dock.push(key); }));
+      const docked = $$('#dock .di.mv[data-key]').some(d => d.dataset.key === key);
+      if (docked) add(T.unpin, () => change(x => undock(x, key)));
+      else add(T.pin, () => change(x => { if (x.dock.length >= DOCK) { S.toast(T.dock_full); return false; } dock(x, key); }));
       const hidden = (a.hidden || []).includes(key);
       add(hidden ? T.show : T.hide, () => change(x => { x.hidden = hidden ? x.hidden.filter(k => k !== key) : [...x.hidden, key]; }));
       for (const g of groupsList()) add(`${T.move_to} ${g.name}`, () => change(x => { x.places[key] = g.id; x.hidden = x.hidden.filter(k => k !== key); }));
@@ -3036,7 +3089,7 @@
     list[0].focus();
   }
   os.addEventListener('contextmenu', e => {
-    const el = e.target.closest('[data-key].gi, [data-key].di, [data-group].hi, [data-group].rail');
+    const el = e.target.closest('[data-key].gi, [data-key].sv, [data-key].di, [data-group].hi');
     if (!el) return;
     e.preventDefault();
     openMenu(el);
@@ -3050,7 +3103,7 @@
     if (rm && el.dataset.key) {
       e.preventDefault();
       const key = el.dataset.key, inDock = !!el.closest('#dock');
-      change(x => { if (inDock) x.dock = x.dock.filter(k => k !== key); else x.hidden = [...x.hidden, key]; });
+      change(x => { if (inDock) undock(x, key); else x.hidden = [...x.hidden, key]; });
       return true;
     }
     if (rm && el.dataset.group && el.dataset.group.startsWith('own:')) { e.preventDefault(); change(x => dropGroup(x, el.dataset.group)); return true; }
@@ -3087,7 +3140,7 @@
     if (!under) return null;
     const group = under.closest('#pages [data-group], #dock [data-group]');
     if (group) return { kind: 'group', el: group, id: group.dataset.group };
-    const docked = under.closest('#dock > .di.mv[data-key]');
+    const docked = under.closest('#dock .di.mv[data-key]');
     if (docked) return { kind: 'dock', el: docked, before: docked.dataset.key };
     if (under.closest('#dock')) return { kind: 'dock', el: null, before: null };
     const page = under.closest('#pages .pg');
@@ -3104,14 +3157,16 @@
     dropped = Date.now();
     if (!t) return;
     if (d.key) {
-      if (t.kind === 'group') return change(a => { a.places[d.key] = t.id; a.hidden = a.hidden.filter(k => k !== d.key); if (d.from === 'dock') a.dock = a.dock.filter(k => k !== d.key); });
+      if (t.kind === 'group') return change(a => { a.places[d.key] = t.id; a.hidden = a.hidden.filter(k => k !== d.key); if (d.from === 'dock') undock(a, d.key); });
       if (t.kind === 'dock') return change(a => {
+        const day = k => $$('#dock .day').some(x => x.dataset.key === k);
+        /* put among the places of every day, or one of them moved: the whole order is the person's from then on */
+        if (day(t.before) || day(d.key)) a.dock = $$('#dock .di.mv[data-key]').map(x => x.dataset.key);
         const rest = a.dock.filter(k => k !== d.key);
-        if (rest.length >= 4) { S.toast(T.dock_full); return false; }
-        const i = t.before ? rest.indexOf(t.before) : -1;
-        rest.splice(i < 0 ? rest.length : i, 0, d.key); a.dock = rest;
+        if (rest.length >= DOCK) { S.toast(T.dock_full); return false; }
+        dock(a, d.key, t.before ? rest.indexOf(t.before) : -1);
       });
-      if (d.from === 'dock') return change(a => { a.dock = a.dock.filter(k => k !== d.key); });
+      if (d.from === 'dock') return change(a => undock(a, d.key));
       return;
     }
     if (d.group) {
@@ -3388,6 +3443,8 @@
     const r = await api('POST', at('offer'), {}, 10000).catch(() => null);
     if (turn !== offers) return;
     if (!r || !r.ok) { if (!still) S.toast(failed(r)); return; }
+    /* what somebody opened while the server answered is not taken from them: it comes by itself later */
+    if (still && S.layered() && !mine()) { begun = false; api('DELETE', at('offer')).catch(() => null); return; }
     const { address, qr: code } = r.body;
     const code_ = code ? qr(code, T.add_device) : null;
     const server = () => h('p', { class: 'dv-kv' }, h('span', {}, T.add_server), h('b', {}, address));
@@ -3510,6 +3567,4 @@
     /* what of `approvals` and `invitations` the bell offers to take back */
     waiting: () => (now ? { approvals: now.approvals, invitations: now.invitations } : { approvals: [], invitations: [] }),
   });
-  const add = $('#b-add');
-  if (add) add.addEventListener('click', e => S.addDevice(e.currentTarget));
 })();

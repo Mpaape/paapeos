@@ -1,6 +1,6 @@
 //! The limits of a figure (ADR 88): counts, shares, percents and names.
 
-use super::{Arriving, Figure, History, Job, Part, Pool, Reading, Span, Stored};
+use super::{Arriving, Figure, History, Job, Part, Pool, Reading, Span, Spot, Stored};
 use crate::presentation::chart::{named_points, ordered};
 use crate::presentation::format::clean_to;
 use crate::presentation::ui::own_path;
@@ -22,6 +22,10 @@ pub const HISTORY_MAX: usize = 96;
 pub const NODES_MAX: usize = 12;
 /// The most points of `received` and of `sent`: an hour of minutes.
 pub const RATES_MAX: usize = 60;
+/// The most things of `map`.
+pub const SPOTS_MAX: usize = 48;
+/// The most that is told to run on one of them.
+pub const RUNS_MAX: usize = 24;
 /// The most pools of `store`.
 pub const POOLS_MAX: usize = 4;
 /// The most devices of `store`, all machines together.
@@ -140,6 +144,27 @@ fn spans(spans: &mut Vec<Span>) {
     spans.sort_by_key(|span| span.from);
 }
 
+/// What each is joined to stands before it: a tree without a loop, and what
+/// is joined to nothing that is there hangs from nothing.
+fn spots(spots: &mut Vec<Spot>) {
+    spots.truncate(SPOTS_MAX);
+    let mut known = Vec::new();
+    for spot in spots.iter_mut() {
+        name(&mut spot.id);
+        name(&mut spot.name);
+        spot.label.iter_mut().for_each(name);
+        spot.address.iter_mut().for_each(name);
+        spot.to.iter_mut().for_each(name);
+        spot.to = spot.to.take().filter(|to| known.contains(to));
+        spot.runs.truncate(RUNS_MAX);
+        for run in &mut spot.runs {
+            name(&mut run.name);
+            run.service.iter_mut().for_each(name);
+        }
+        known.push(spot.id.clone());
+    }
+}
+
 fn picture(path: &mut Option<String>) {
     *path = path.take().filter(|path| own_path(path));
 }
@@ -234,6 +259,7 @@ impl Figure {
                     newest(rates, RATES_MAX, |rate| finite(rate).map(amount));
                 }
             }
+            Figure::Map { spots: all } => spots(all),
             Figure::Store { pools, devices } => {
                 pools.truncate(POOLS_MAX);
                 pools.iter_mut().for_each(pool);

@@ -1,6 +1,6 @@
 # 88. One figure a screen: the server reads what a screen holds and draws it
 
-Date: 2026-12-24. Status: proposed. Amends [ADR 19](0019-screens-are-the-front-end-contract.md) (one new block, four
+Date: 2026-12-24. Status: proposed; amended by [ADR 92](0092-one-place-each.md). Amends [ADR 19](0019-screens-are-the-front-end-contract.md) (one new block, four
 optional members) and [ADR 87](0087-the-screen-language-of-an-app.md) (how its pieces are drawn). Builds on
 [ADR 21](0021-public-contract-and-extension.md), [ADR 63](0063-what-is-told-without-being-looked-at.md),
 [ADR 65](0065-what-an-apps-screen-may-hold.md) and [ADR 66](0066-modules-are-neutral-apis.md).

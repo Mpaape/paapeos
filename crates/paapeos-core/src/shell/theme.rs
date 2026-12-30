@@ -116,14 +116,20 @@ impl Motion {
     }
 }
 
-/// A wallpaper drawn by paapeOS itself: no file from elsewhere, no
-/// letters, marks nor real places. Each has a light and a dark variant.
+/// A wallpaper of paapeOS itself: no file from elsewhere, no letters, marks
+/// nor real places. Those drawn by code have a light and a dark variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WallpaperName {
     /// Neon sunset over a grid.
     Horizon,
     /// A night city in the rain.
     City,
+    /// The same city by day.
+    CityDay,
+    /// The same city in blue, with a clear moon.
+    CityBlue,
+    /// The same city without a colour.
+    CityGraphite,
     /// Calm waves and a low sun.
     Tide,
     /// Dunes at dusk.
@@ -140,9 +146,12 @@ pub enum WallpaperName {
 
 impl WallpaperName {
     /// Every built-in wallpaper, in the order a person chooses from.
-    pub const ALL: [WallpaperName; 8] = [
+    pub const ALL: [WallpaperName; 11] = [
         WallpaperName::Horizon,
         WallpaperName::City,
+        WallpaperName::CityDay,
+        WallpaperName::CityBlue,
+        WallpaperName::CityGraphite,
         WallpaperName::Tide,
         WallpaperName::Dune,
         WallpaperName::Mist,
@@ -157,12 +166,29 @@ impl WallpaperName {
         match self {
             WallpaperName::Horizon => "horizon",
             WallpaperName::City => "city",
+            WallpaperName::CityDay => "city-day",
+            WallpaperName::CityBlue => "city-blue",
+            WallpaperName::CityGraphite => "city-graphite",
             WallpaperName::Tide => "tide",
             WallpaperName::Dune => "dune",
             WallpaperName::Mist => "mist",
             WallpaperName::Circuit => "circuit",
             WallpaperName::Pane => "pane",
             WallpaperName::Orbit => "orbit",
+        }
+    }
+
+    /// The file of its picture on a theme of `base`, for one that is painted;
+    /// `None` for one that is drawn by code. The city is one picture in four
+    /// lights: by night only on a dark base, and the others on any.
+    #[must_use]
+    pub fn picture(self, base: Base) -> Option<&'static str> {
+        match self {
+            WallpaperName::City if base == Base::Dark => Some("night-city.webp"),
+            WallpaperName::CityDay => Some("city-day.webp"),
+            WallpaperName::CityBlue => Some("city-blue.webp"),
+            WallpaperName::CityGraphite => Some("city-graphite.webp"),
+            _ => None,
         }
     }
 
@@ -803,16 +829,58 @@ fn from_hsl(h: f64, s: f64, l: f64) -> Rgb {
 
 // ---------------------------------------------------------------- glass
 
+/// What the glass does to the picture behind it, besides the blur, so that
+/// a text over it is read wherever it stands: its blacks are lifted and its
+/// whites held. A light theme lifts all of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Curve {
+    /// The contrast left.
+    pub contrast: f64,
+    /// The brightness, after the contrast.
+    pub brightness: f64,
+    /// The saturation, before both.
+    pub saturation: f64,
+}
+
+/// The curve of the glass on a theme of `base`.
+#[must_use]
+pub fn curve(base: Base) -> Curve {
+    match base {
+        Base::Dark => Curve {
+            contrast: 0.55,
+            brightness: 0.70,
+            saturation: 1.8,
+        },
+        Base::Light => Curve {
+            contrast: 0.48,
+            brightness: 1.35,
+            saturation: 1.5,
+        },
+    }
+}
+
+impl Curve {
+    /// `c` as it is seen through the glass, before its tint. The saturation
+    /// is not counted: it hardly moves a luminance.
+    fn seen(self, c: Mixed) -> Mixed {
+        c.map(|v| {
+            let v = ((v / 255.0 - 0.5) * self.contrast + 0.5) * self.brightness;
+            v.clamp(0.0, 1.0) * 255.0
+        })
+    }
+}
+
 /// What one number, the transparency, does to the glass.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glass {
-    /// Opacity of panels and windows, from 0.62 to 1.
+    /// Opacity of the tint of a window and of a glass of the home, from 0.38
+    /// to 1.
     pub panel: f64,
-    /// Opacity of the window in front.
+    /// Opacity of a sheet, over a window.
     pub active: f64,
-    /// Opacity of the dock.
+    /// Opacity of the bar and of the dock.
     pub dock: f64,
-    /// Blur behind the glass, in pixels.
+    /// Blur behind a window, in pixels.
     pub blur: u32,
     /// How much of `text` is mixed into the secondary text shown (%).
     pub secondary_mix: u32,
@@ -828,18 +896,22 @@ pub fn glass(transparency: u8) -> Glass {
     let t = f64::from(transparency.min(100)) / 100.0;
     // From 0 to 100, so the casts cannot lose anything.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let extra = ((t - 0.5).max(0.0) * 200.0).round() as u32;
+    let extra = ((t - 0.5).max(0.0) * 130.0).round() as u32;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let blur = (6.0 + 44.0 * t).round() as u32;
+    let blur = (8.0 + 30.0 * t).round() as u32;
     Glass {
-        panel: 1.0 - 0.38 * t,
-        active: (1.0 - 0.38 * t + 0.08).min(1.0),
-        dock: 0.72 - 0.52 * t,
+        panel: 1.0 - 0.62 * t,
+        active: (1.0 - 0.62 * t + 0.08).min(1.0),
+        dock: 1.0 - 0.8 * t,
         blur,
         secondary_mix: extra,
         link_mix: (22 + extra).min(100),
     }
 }
+
+/// The glass of the pages with a navigation and of those before the sign-in:
+/// words over words, so it is nearly full whatever the theme's transparency.
+const PAGE_GLASS: (f64, f64, u32) = (0.829, 0.909, 26);
 
 fn css_rgba(c: Rgb, alpha: f64) -> String {
     format!("rgb({} {} {}/{:.3})", c.0, c.1, c.2, alpha)
@@ -854,13 +926,69 @@ fn veil_of(t: &Theme) -> String {
     }
 }
 
+/// The file of the painted picture of a theme, when it stands on one.
+fn picture_of(t: &Theme) -> Option<&'static str> {
+    match &t.wallpaper {
+        Wallpaper::BuiltIn { name, .. } => name.picture(t.base),
+        Wallpaper::Gradient { .. } => None,
+    }
+}
+
+/// Whether `t` stands on the picture whose moon the ring of the home goes
+/// round, whatever its light.
+#[must_use]
+pub fn has_moon(t: &Theme) -> bool {
+    picture_of(t).is_some()
+}
+
+/// The light of the picture of a theme.
+struct Moon {
+    /// The colour of what is lit in a figure: that of the moon.
+    lit: u32,
+    /// The colour of its rim.
+    rim: u32,
+    /// What turns the texture of the moon, which is painted in the colour of
+    /// the night, into `lit`: filters of a stylesheet.
+    texture: &'static str,
+    /// The same picture blurred beforehand, for what stands over all of it.
+    soft: &'static str,
+}
+
+fn moon_of(name: WallpaperName) -> Moon {
+    match name {
+        WallpaperName::CityDay => Moon {
+            lit: 0x00ee_4468,
+            rim: 0x00b8_2c52,
+            texture: "none",
+            soft: "city-day-soft.webp",
+        },
+        WallpaperName::CityBlue => Moon {
+            lit: 0x007f_b2ff,
+            rim: 0x00d3_e4ff,
+            texture: "hue-rotate(248deg) saturate(0.6) brightness(1.7)",
+            soft: "city-blue-soft.webp",
+        },
+        WallpaperName::CityGraphite => Moon {
+            lit: 0x00d8_d9dd,
+            rim: 0x00f2_f2f4,
+            texture: "grayscale(1) brightness(2.05)",
+            soft: "city-graphite-soft.webp",
+        },
+        _ => Moon {
+            lit: 0x00ff_3d63,
+            rim: 0x00ff_b3c1,
+            texture: "none",
+            soft: "city-soft.webp",
+        },
+    }
+}
+
 /// The wallpaper, as an image of a stylesheet.
 fn wall_of(t: &Theme) -> String {
+    if let Some(file) = picture_of(t) {
+        return format!("url(\"/shell/wallpapers/{file}\")");
+    }
     match &t.wallpaper {
-        Wallpaper::BuiltIn {
-            name: WallpaperName::City,
-            ..
-        } if t.base == Base::Dark => "url(\"/shell/wallpapers/night-city.png\")".to_owned(),
         Wallpaper::BuiltIn { name, .. } => {
             format!(
                 "url(\"/shell/wallpapers/{}-{}.svg\")",
@@ -945,19 +1073,6 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
     out.push(("--neon", glow(false)));
     out.push(("--neon-on", glow(true)));
     out.push((
-        "--neon-ic",
-        if f == 0.0 {
-            none.clone()
-        } else {
-            format!(
-                "0 0 0 1px {},0 2px {}px -2px {}",
-                css_rgba(b, 0.28 * f),
-                px(6.0, 14.0),
-                css_rgba(a, 0.55 * f)
-            )
-        },
-    ));
-    out.push((
         "--wall-glow",
         if !dark {
             "0 0 12px rgb(255 255 255/.55)".to_string()
@@ -973,6 +1088,27 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
     ));
     out.push(("--veil", veil_of(t)));
     out.push(("--wall", wall_of(t)));
+    // The two offsets of the wordmark.
+    out.push(("--tone", a.to_string()));
+    out.push(("--tone2", b.to_string()));
+    let seen = curve(t.base);
+    out.push((
+        "--seen",
+        format!(
+            "saturate({}) contrast({}) brightness({})",
+            seen.saturation, seen.contrast, seen.brightness
+        ),
+    ));
+    if let (Wallpaper::BuiltIn { name, .. }, true) = (&t.wallpaper, has_moon(t)) {
+        let moon = moon_of(*name);
+        out.push(("--lit", hex(moon.lit).to_string()));
+        out.push(("--rim", hex(moon.rim).to_string()));
+        out.push(("--lit-texture", moon.texture.to_string()));
+        out.push((
+            "--wall-soft",
+            format!("url(\"/shell/assets/{}\")", moon.soft),
+        ));
+    }
     let by_base: [(&'static str, &str, &str); 8] = [
         ("--fill", "rgb(13 27 34/.07)", "rgb(255 255 255/.09)"),
         ("--fill2", "rgb(13 27 34/.42)", "rgb(255 255 255/.40)"),
@@ -1043,12 +1179,12 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
     };
     let c = |role| t.colors.get(role);
     let dark = t.base == Base::Dark;
-    let g = glass(t.transparency);
+    let (panel, active, blur) = PAGE_GLASS;
     let ground = c(Role::Background);
     let text = c(Role::Text);
     // The glass over the ground, lifted from it: towards the text on a dark
     // theme, towards white on a light one.
-    let pane = to_rgb(mix(mixed(c(Role::Surface)), mixed(ground), g.panel));
+    let pane = to_rgb(mix(mixed(c(Role::Surface)), mixed(ground), panel));
     let (lift, much) = if dark { (text, 0.03) } else { (WHITE, 0.7) };
     let surface = tinted(pane, lift, much, &[text]);
     let second = tinted(surface, text, 0.06, &[text]);
@@ -1099,8 +1235,8 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
         .into_iter()
         .map(|(name, colour)| (name, colour.to_string()))
         .collect();
-    out.push(("--glass", css_rgba(surface, g.active)));
-    out.push(("--glass-blur", format!("{}px", g.blur)));
+    out.push(("--glass", css_rgba(surface, active)));
+    out.push(("--glass-blur", format!("{blur}px")));
     // The same colours as three numbers, for what is drawn with less of one.
     for (name, colour) in [
         ("--bg-rgb", ground),
@@ -1163,15 +1299,7 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
             ..
         }
     ) && dark;
-    out.push((
-        "--wallpaper",
-        if city {
-            // The same picture as the shell's, compressed.
-            "url(\"/shell/wallpapers/night-city.webp\")".to_string()
-        } else {
-            wall_of(t)
-        },
-    ));
+    out.push(("--wallpaper", wall_of(t)));
     out.push(("--city", if city { "1" } else { "0" }.to_string()));
     // The page itself places the city, whose moon holds the hour and the
     // code: `initial` leaves it to it.
@@ -1269,6 +1397,24 @@ fn samples(wallpaper: &Wallpaper, base: Base) -> Samples {
                     0x04040d, 0x0d0a26, 0x2c1150, 0x5d1a5e, 0x2b1a52, 0x1c1240, 0x110c2b, 0x05040d,
                 ],
                 vec![0x04040d, 0x0d0a26, 0x05040d, 0x110c2b],
+            ),
+            (WallpaperName::CityDay, _) => (
+                vec![
+                    0x6d8dc5, 0x7493c9, 0x7e9bce, 0x92add7, 0xa3badf, 0xdce6f3, 0xf4f8f9,
+                ],
+                vec![0x7694ca, 0x7594c9, 0x89a5d3, 0xa2bee5],
+            ),
+            (WallpaperName::CityBlue, _) => (
+                vec![
+                    0x02081a, 0x030c24, 0x051234, 0x071840, 0x0f2a60, 0x799dd3, 0xbdd9ff,
+                ],
+                vec![0x030a1f, 0x040f2c, 0x060f29, 0x0b1f4a],
+            ),
+            (WallpaperName::CityGraphite, _) => (
+                vec![
+                    0x080809, 0x0c0c0e, 0x121214, 0x1a1a1c, 0x26272a, 0x85878b, 0xbdbfc5,
+                ],
+                vec![0x0a0a0b, 0x0d0d0e, 0x151517, 0x262629],
             ),
             (WallpaperName::Circuit, false) => (
                 vec![0xf2f6f8, 0xeaf1f4, 0xe2eef1, 0xf1f5f7, 0xcbd8de],
@@ -1373,11 +1519,12 @@ fn percentile5(values: impl Iterator<Item = f64>) -> f64 {
 /// Measures the five pairs of a theme against every background they are
 /// drawn on: the opaque background; the glass over an app all dark
 /// (`#14171b`) and all light (`#f1f3f4`); the glass over the wallpaper; and,
-/// for names, the wallpaper itself under its veil. The blur of the glass
-/// is not counted.
+/// for names, the wallpaper itself under its veil. What the glass does to
+/// what is behind it ([`curve`]) is counted, and its blur is not.
 #[must_use]
 pub fn measure(t: &Theme) -> Vec<Measure> {
     let g = glass(t.transparency);
+    let seen = curve(t.base);
     let veil_colour = if t.base == Base::Dark {
         [0.0; 3]
     } else {
@@ -1389,13 +1536,13 @@ pub fn measure(t: &Theme) -> Vec<Measure> {
     let surface = mixed(t.colors.get(Role::Surface));
     let fixed = [
         mixed(t.colors.get(Role::Background)),
-        mix(surface, [20.0, 23.0, 27.0], g.panel),
-        mix(surface, [241.0, 243.0, 244.0], g.panel),
+        mix(surface, seen.seen([20.0, 23.0, 27.0]), g.panel),
+        mix(surface, seen.seen([241.0, 243.0, 244.0]), g.panel),
     ];
     let on_wall: Vec<Mixed> = wall
         .all
         .iter()
-        .map(|w| mix(surface, under(*w), g.panel))
+        .map(|w| mix(surface, seen.seen(under(*w)), g.panel))
         .collect();
     let ink = mixed(t.colors.get(Role::Text));
     let shown = |role: Role| -> Mixed {
@@ -1604,12 +1751,19 @@ pub fn set_base(t: &mut Theme, base: Base) {
 
 // ---------------------------------------------------------------- built-ins
 
-/// The ids of the built-in themes, in the order a person chooses from.
-/// Read only: editing one makes a copy.
-pub const BUILT_IN_IDS: [&str; 7] = [
+/// The four themes on the approved picture, one material in four lights: what
+/// the control centre offers.
+pub const LIGHTS: [&str; 4] = ["cyberpunk", "clear", "deep-blue", "graphite"];
+
+/// The ids of the built-in themes, in the order a person chooses from: the
+/// [four lights](LIGHTS) first. Read only: editing one makes a copy.
+pub const BUILT_IN_IDS: [&str; 10] = [
+    "cyberpunk",
+    "clear",
+    "deep-blue",
+    "graphite",
     "light",
     "dark",
-    "cyberpunk",
     "synthwave",
     "cyberdream",
     "tokyo-night",
@@ -1758,8 +1912,8 @@ fn make(id: &str) -> Option<Theme> {
             // The amber the figures are drawn with (ADR 88): a mark, a hatch
             // and a bar of the page are one colour.
             t.colors.set(Role::Attention, hex(0xffc24b));
-            t.transparency = 45;
-            t.corners = 40;
+            t.transparency = 80;
+            t.corners = 100;
             t.glow = Glow {
                 strength: 70,
                 color: t.colors.get(Role::Accent),
@@ -1774,6 +1928,45 @@ fn make(id: &str) -> Option<Theme> {
             };
             fix(&t)
         }
+        "clear" => made(
+            "Clear",
+            Base::Light,
+            [
+                0xd3166c, 0xffffff, 0x0a5f87, 0x0a6f9c, 0xffffff, 0xeef2fa, 0x0a1220, 0x37456a,
+                0x0a1220, 0xf0a20a, 0x0a6f9c,
+            ],
+            80,
+            100,
+            (0, 0xd3166c, 0x0a8fc4),
+            Motion::Smooth,
+            WallpaperName::CityDay,
+        ),
+        "deep-blue" => made(
+            "Deep blue",
+            Base::Dark,
+            [
+                0x5aa4ff, 0x020c24, 0x86ecff, 0x86ecff, 0x050d26, 0x030818, 0xeef4ff, 0xc6d5f4,
+                0xf4f8ff, 0xffc24b, 0x86ecff,
+            ],
+            80,
+            100,
+            (0, 0x5aa4ff, 0x86ecff),
+            Motion::Smooth,
+            WallpaperName::CityBlue,
+        ),
+        "graphite" => made(
+            "Graphite",
+            Base::Dark,
+            [
+                0xf2f2f4, 0x101012, 0xe9e9ec, 0xffffff, 0x141417, 0x080809, 0xf4f4f5, 0xd0d1d6,
+                0xffffff, 0xffc24b, 0xffffff,
+            ],
+            80,
+            100,
+            (0, 0x8a8c93, 0xe9e9ec),
+            Motion::Smooth,
+            WallpaperName::CityGraphite,
+        ),
         "tokyo-night" => {
             let mut t = from_terminal("tokyo-night", "Tokyo Night")?;
             t.transparency = 80;
@@ -2086,7 +2279,7 @@ mod tests {
             let variables: std::collections::BTreeMap<_, _> =
                 theme.page_variables().into_iter().collect();
             let colour = |name: &str| mixed(Rgb::parse(&variables[name]).expect(name));
-            let opaque = glass(theme.transparency).active;
+            let (_, opaque, _) = PAGE_GLASS;
             for wall in samples(&theme.wallpaper, theme.base).all {
                 let panel = mix(colour("--surface"), mixed(wall), opaque);
                 // A second button is a fifth of the quieter text over it.
@@ -2137,11 +2330,49 @@ mod tests {
     #[test]
     fn the_glass_follows_one_number() {
         let opaque = glass(0);
-        assert!((opaque.panel - 1.0).abs() < 1e-9 && opaque.blur == 6 && opaque.secondary_mix == 0);
+        assert!((opaque.panel - 1.0).abs() < 1e-9 && opaque.blur == 8 && opaque.secondary_mix == 0);
         let clear = glass(100);
         assert_eq!(
             (clear.blur, clear.secondary_mix, clear.link_mix),
-            (50, 100, 100)
+            (38, 65, 87)
         );
+        // The bar lets more through than a window, and a sheet less.
+        let one = glass(80);
+        assert!(one.dock < one.panel && one.panel < one.active);
+    }
+
+    #[test]
+    fn four_themes_are_one_material_on_one_picture() {
+        let drawn = |id: &str| -> std::collections::BTreeMap<_, _> {
+            builtin(id).unwrap().variables().into_iter().collect()
+        };
+        assert_eq!(BUILT_IN_IDS[..4], LIGHTS);
+        assert_eq!(LIGHTS[0], crate::settings::DEFAULT_THEME);
+        let first = drawn(LIGHTS[0]);
+        for id in LIGHTS {
+            assert!(has_moon(&builtin(id).unwrap()), "{id}");
+            let variables = drawn(id);
+            for name in ["--ga", "--gw", "--gd", "--gb", "--r"] {
+                assert_eq!(variables[name], first[name], "{id}: {name}");
+            }
+            for name in ["--lit", "--rim", "--wall-soft", "--tone", "--tone2"] {
+                assert!(variables.contains_key(name), "{id}: {name}");
+            }
+        }
+        // By day the picture is lifted, and by night it is held.
+        assert!(drawn("clear")["--seen"].ends_with("brightness(1.35)"));
+        assert!(first["--seen"].ends_with("brightness(0.7)"));
+        assert!(!drawn("tokyo-night").contains_key("--lit"));
+    }
+
+    #[test]
+    fn the_picture_of_the_city_is_one_in_four_lights() {
+        let of = |name: WallpaperName| (name.picture(Base::Light), name.picture(Base::Dark));
+        assert_eq!(of(WallpaperName::City), (None, Some("night-city.webp")));
+        assert_eq!(
+            of(WallpaperName::CityDay),
+            (Some("city-day.webp"), Some("city-day.webp"))
+        );
+        assert_eq!(of(WallpaperName::Tide), (None, None));
     }
 }

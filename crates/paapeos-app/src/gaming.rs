@@ -822,6 +822,7 @@ mod tests {
     async fn a_rule_lets_a_person_wake_and_keeps_an_operator_from_it() {
         let (service, computer, store) = service(0);
         let tower = paapeos_core::service::ServiceInfo {
+            place: None,
             id: "tower".into(),
             name: "Tower".into(),
             adapter: "streaming".into(),

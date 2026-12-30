@@ -108,6 +108,9 @@ impl Runtime {
         if !providers.projects.is_empty() {
             sections = sections.with_implicit("projects");
         }
+        if !providers.files.is_empty() {
+            sections = sections.with_implicit("files");
+        }
         let sections = sections.laid_out(&config.interface);
         let mut service = Service::new(providers, config.declared_apps(), self.limit)
             .with_agents(config.agents.clone())
