@@ -16,16 +16,26 @@
 //! ([`paapeos_core::shell::launcher`]), and an operator moves a service or a
 //! link with `place`. What a person arranged by hand stays where they put it.
 
+mod names;
+mod network;
+mod sections;
+
 use super::icons;
+use names::{called, is_called, short_name, site, words_of, words_of_requests, words_of_titles};
+use network::{folded, gather_network, network, tab_item, tab_name};
 use paapeos_app::sign_in::{Of, SignIn};
 use paapeos_core::api::Attention;
-use paapeos_core::apps::{AppState, InstalledApp, Placement};
+use paapeos_core::apps::{AppState, InstalledApp};
 use paapeos_core::model::{App, AppSource, Audience, Health, Module, Principal, SignInMark};
-use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
-use paapeos_core::service::{ServiceInfo, ServiceStatus};
+use paapeos_core::sections::SectionCatalog;
+use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::launcher::{is_folder, of_section, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
+use sections::one_icon_each;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) use names::slug;
+pub(crate) use network::NETWORK;
 
 /// The sections that are parts of the shell rather than groups.
 const OWN_PARTS: [Module; 3] = [Module::Overview, Module::Apps, Module::Services];
@@ -117,8 +127,6 @@ impl Item {
 
 /// The key of the folder of the tools, from when it was the services.
 pub(crate) const TOOLS: &str = "sys:services";
-/// The key of the network.
-pub(crate) const NETWORK: &str = "sys:network";
 
 /// One group of the home screen.
 #[derive(Debug, Clone)]
@@ -260,70 +268,6 @@ pub(crate) struct Sources<'a> {
     pub caller: Option<&'a Principal>,
 }
 
-/// A key made of a name: lowercase letters, digits and `-`.
-pub(crate) fn slug(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('-') && !out.is_empty() {
-            out.push('-');
-        }
-    }
-    let out = out.trim_end_matches('-');
-    out.chars().take(60).collect()
-}
-
-/// What a person calls an app known only by its host: `wiki.example.org` is
-/// `wiki`. Any other name stays as it is.
-fn short_name(name: &str) -> &str {
-    let host = name.contains('.')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
-    match name.split('.').next() {
-        Some(first) if host && !first.is_empty() => first,
-        _ => name,
-    }
-}
-
-/// What else a person may call a module when they search for it: the things
-/// it holds, in the languages of the interface. Never shown.
-fn words_of(module: Module) -> Vec<String> {
-    let more = match module {
-        Module::Media => "film series music video filme pelicula torrent",
-        Module::Code => "git repository repositorio",
-        Module::Agents => "ai ia assistant assistente asistente",
-        Module::Infra => "infrastructure infraestrutura infraestructura server servidor cluster workload node cpu memory memoria",
-        Module::Pool => "pool machine maquina task tarefa tarea",
-        Module::Storage => "disk disco volume nas backup zfs",
-        Module::Networking => {
-            "connectivity conectividade conectividad speed velocidade velocidad banda bandwidth port porta puerto ping latencia latency"
-        }
-        Module::Network => "dns vpn firewall adblock dhcp",
-        Module::Security => {
-            "security seguridad seguranca https certificate certificado reach tunnel trust"
-        }
-        Module::Monitoring => "monitoring monitoramento monitoreo alert alerta metric metrica check",
-        Module::Ml => "machine learning aprendizaje ai ia model modelo llm",
-        Module::Vault => "password senha contrasena secret",
-        _ => "",
-    };
-    vec![module.slug().to_string(), more.to_string()]
-}
-
-/// What else a person may call films and series, in the languages of the
-/// interface. Never shown.
-fn words_of_titles() -> Vec<String> {
-    vec!["watch film movie series episode ver pelicula serie episodio assistir filme".into()]
-}
-
-/// What else a person may call the requests, in the languages of the
-/// interface. Never shown.
-fn words_of_requests() -> Vec<String> {
-    vec!["request ask wanted film series pedir pedido pelicula serie filme".into()]
-}
-
 /// The section a category the owner wrote means: by id, or by its name in
 /// any language of the interface, whatever the case.
 fn section_of_category(sections: &SectionCatalog, category: &str) -> Option<String> {
@@ -350,57 +294,6 @@ fn group_of_module(sections: &SectionCatalog, module: Module) -> Option<String> 
         .iter()
         .find(|s| s.module == Some(module))
         .map(|s| s.id.as_str().to_string())
-}
-
-/// The id of the group that stands for `section`: the network's for each of
-/// its parts.
-fn folded(sections: &SectionCatalog, section: &str) -> String {
-    let module = sections.get(section).and_then(|section| section.module);
-    match module.and_then(NetworkTab::of) {
-        Some(_) => Module::Network.slug().to_string(),
-        None => section.to_string(),
-    }
-}
-
-/// What a link is called, to tell that it is the same as a service.
-fn called(name: &str) -> String {
-    slug(short_name(name))
-}
-
-/// Whether a link of that name is the service itself.
-fn is_called(service: &ServiceInfo, link: &str) -> bool {
-    let link = called(link);
-    !link.is_empty() && (link == slug(&service.name) || link == slug(&service.id))
-}
-
-/// The host and the port of an address, whatever its scheme: two programs of
-/// one machine differ by the port.
-fn site(url: &str) -> Option<&str> {
-    let (_, rest) = url.split_once("://")?;
-    let site = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
-    let bare = [":80", ":443"]
-        .iter()
-        .find_map(|port| site.strip_suffix(port));
-    Some(bare.unwrap_or(site)).filter(|site| !site.is_empty())
-}
-
-/// The state of the network is that of its parts, said once: by its place.
-fn gather_network(items: &mut [Item]) {
-    let Some(at) = items.iter().position(|item| item.key == NETWORK) else {
-        return;
-    };
-    let mut parts = Vec::new();
-    for item in items.iter_mut() {
-        if matches!(item.open, Open::Module(module) if NetworkTab::of(module).is_some()) {
-            parts.extend(item.health.take());
-        }
-    }
-    let calm = if parts.contains(&Health::Up) {
-        Some(Health::Up)
-    } else {
-        parts.first().copied()
-    };
-    items[at].health = worst(parts.into_iter()).or(calm);
 }
 
 /// Whether `item` is the app of the service `id`.
@@ -444,124 +337,6 @@ fn watch(items: &mut [Item], src: &Sources<'_>) {
             items[at].health = worst(both).or(Some(read));
         }
     }
-}
-
-/// Whether the screen of `section` shows something besides the apps placed in
-/// it: then it is a place of its own, and its one app is inside it.
-fn shows_its_own(src: &Sources<'_>, section: &str) -> bool {
-    let Some(declared) = src.sections.get(section) else {
-        return false;
-    };
-    let widget = |app: &InstalledApp| {
-        app.state == AppState::Enabled
-            && app.manifest.app.section.as_str() == section
-            && app
-                .manifest
-                .widgets
-                .iter()
-                .any(|widget| widget.placement == Placement::Section)
-    };
-    declared.module.is_some()
-        || declared.shows.is_some()
-        || paapeos_app::domains::LEADS.contains(&section)
-        || section == paapeos_core::studio::SECTION
-        || src.installed.iter().any(widget)
-}
-
-/// A section and its application are one icon: of a section that would only
-/// name its one app, the app's, called as the section is; of one that shows
-/// something of its own, the section's.
-fn one_icon_each(items: &mut [Item], src: &Sources<'_>) {
-    let sections: Vec<usize> = (0..items.len())
-        .filter(|i| matches!(items[*i].open, Open::Section(_)) && items[*i].key.starts_with("s:"))
-        .collect();
-    for at in sections {
-        let Some(id) = items[at].section.clone() else {
-            continue;
-        };
-        let apps: Vec<usize> = (0..items.len())
-            .filter(|i| items[*i].key.starts_with("app:"))
-            .filter(|i| items[*i].section.as_deref() == Some(id.as_str()))
-            .collect();
-        let own = shows_its_own(src, &id);
-        match apps.as_slice() {
-            [] => {}
-            [app] if own => items[*app].stand = Stand::Within(items[at].name.clone()),
-            [app] => {
-                let name = items[at].name.clone();
-                let called = std::mem::replace(&mut items[*app].name, name);
-                items[*app].words.push(called);
-                items[at].stand = Stand::Same;
-            }
-            // Its screen only names its apps, which are here.
-            _ if !own => items[at].stand = Stand::Within(items[at].name.clone()),
-            _ => {}
-        }
-        // One without a screen of its own opens its section's.
-        for app in apps {
-            if own && matches!(items[app].open, Open::Section(_)) {
-                items[app].stand = Stand::Within(items[at].name.clone());
-            }
-        }
-    }
-}
-
-/// The name of a tab of the network.
-fn tab_name<'a>(src: &Sources<'a>, tab: NetworkTab) -> &'a str {
-    let at = NetworkTab::ALL.iter().position(|one| *one == tab);
-    at.map_or(src.network_names.0, |at| src.network_names.1[at])
-}
-
-/// A tab of the network: found by the search, and what a person who put the
-/// module of before in the dock still has there.
-fn tab_item(src: &Sources<'_>, key: String, section: &SectionDeclaration, module: Module) -> Item {
-    Item {
-        key,
-        name: String::new(),
-        icon: icons::Icon::Glyph(section.icon.as_str().to_string()),
-        section: Some(section.id.as_str().to_string()),
-        health: None,
-        open: Open::Module(module),
-        words: Vec::new(),
-        sign_in: None,
-        stand: Stand::Within(src.network_names.0.to_string()),
-    }
-}
-
-/// The network: one icon, one group, and its map among its parts.
-fn network(items: &mut Vec<Item>, groups: &mut Vec<Group>, src: &Sources<'_>) {
-    let id = Module::Network.slug();
-    let glyph = || icons::Icon::Glyph(id.to_string());
-    let name = src.network_names.0.to_string();
-    items.push(Item {
-        key: NETWORK.into(),
-        name: name.clone(),
-        icon: glyph(),
-        section: Some(id.to_string()),
-        health: None,
-        open: Open::Network(NetworkTab::Map),
-        words: vec!["network rede red".into()],
-        sign_in: None,
-        stand: Stand::On(Shelf::System),
-    });
-    items.push(Item {
-        key: "sys:topology".into(),
-        name: tab_name(src, NetworkTab::Map).to_string(),
-        icon: glyph(),
-        section: None,
-        health: None,
-        open: Open::Network(NetworkTab::Map),
-        words: vec!["topology topologia diagram diagrama network rede red vlan".into()],
-        sign_in: None,
-        stand: Stand::Within(name.clone()),
-    });
-    groups.push(Group {
-        id: id.to_string(),
-        name,
-        icon: id.to_string(),
-        items: Vec::new(),
-        behind: Vec::new(),
-    });
 }
 
 /// Builds the apps and groups, then arranges them as `arrangement` says.
