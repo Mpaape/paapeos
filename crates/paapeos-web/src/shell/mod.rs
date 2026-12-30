@@ -14,6 +14,7 @@
 //! core and kept by the server.
 
 mod dials;
+mod explorer;
 pub(crate) mod figures;
 mod folder;
 pub(crate) mod home;
@@ -554,7 +555,10 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
             FOR_GOOD,
             include_bytes!("../../assets/shell/city-soft.webp").as_slice(),
         ),
-        _ => return StatusCode::NOT_FOUND.into_response(),
+        other => match explorer::asset(other) {
+            Some((kind, body)) => (kind, "no-cache", body),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
     };
     (
         [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, kept)],

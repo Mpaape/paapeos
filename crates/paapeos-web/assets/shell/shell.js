@@ -1995,6 +1995,7 @@
   }
   async function openPlace(target, ctx, replace) {
     if (!target) return;
+    if (FILED.test(target.kind)) { S.openFiles(target, document.activeElement); return; }
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
@@ -2152,7 +2153,7 @@
     paint(win, unasked);
   }
   /* the steps of a phone's history a window holds: one a view, a list that is open, a failure over a view */
-  const steps = win => Math.max(1, win.views.length) + win.views.filter(v => trayOf(v.node)).length + (win.stepped ? 1 : 0);
+  const steps = win => Math.max(1, win.views.length) + (win.own ? win.own.steps() : 0) + win.views.filter(v => trayOf(v.node)).length + (win.stepped ? 1 : 0);
   /* whether the person is in this window, and not in another or in a layer */
   const holds = win => win.el.classList.contains('on') && (!document.activeElement || document.activeElement === document.body || win.el.contains(document.activeElement));
   const topView = win => win.views[win.views.length - 1];
@@ -2478,7 +2479,7 @@
     return carried => S.openGroup(win.within, $(`#pages [data-group="${CSS.escape(win.within)}"]`) || $('#pages'), carried);
   }
   /* one level up by a button or a key, or out of the window: the step it took goes with it */
-  const level = win => away(win, () => {
+  const level = win => (win.own && win.own.back()) || away(win, () => {
     const views = win.views.length;
     if (!backIn(win)) closeWin(win, false, true);
     else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
@@ -2633,8 +2634,25 @@
     if (S.carry && W.has(key)) { S.carry = false; S.dropStep(); }
     return from;
   }
+  /* the files have a window that draws itself: files.js, and what goes with it, read when it is first opened */
+  const FILED = /^(folder|file|file_search)$/, FILES = ['files.js', 'files-do.js', 'files-send.js', 'files-see.js'];
+  let filing = null;
+  const asset = (tag, attrs) => new Promise((yes, no) => { const el = h(tag, attrs); el.onload = yes; el.onerror = no; document.head.append(el); });
+  const readFiles = () => filing || (filing = Promise.all([asset('link', { rel: 'stylesheet', href: '/shell/assets/files.css' }), FILES.reduce((all, name) => all.then(() => asset('script', { src: '/shell/assets/' + name })), Promise.resolve())]).catch(() => { filing = null; }));
+  /* `target`: a shared folder, a folder in it or a file, as a block names it; without it, where they were left */
+  S.openFiles = async (target, from) => {
+    const key = 's:files';
+    from = clear(key, from);
+    let win = W.get(key);
+    if (win) restore(win); else { win = makeWin(key, S.DATA.files.home, tileOf(null, key), from); quietLine(win, T.loading); }
+    await readFiles();
+    if (W.get(key) !== win) return;
+    if (S.files) S.files.open(win, target);
+    else failed(win, { status: 0, lost: 'unreachable' }, 0, false, () => { closeWin(win); S.openFiles(target, from); });
+  };
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
+    if (open === 'section:files' || open.startsWith('folder:')) { S.openFiles(open.startsWith('folder:') ? { kind: 'folder', source: open.slice(7), path: '' } : null, from || el); return true; }
     if (open === 'settings' && !S.settings) return false;
     const tab = tabOf(open);
     if (tab) { S.go({ kind: 'network', tab }, from || el); return true; }
@@ -2649,7 +2667,6 @@
     else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
     else if (open === 'settings') S.settings(win);
-    else if (open.startsWith('folder:')) openPlace({ kind: 'folder', source: open.slice(7), path: '' }, win, true);
     else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);
     else if (open.startsWith('app:')) { const [app, first] = open.slice(4).split('/'); openPlace({ kind: 'app_screen', app, screen: first, item: null }, win, true); }
     return true;
@@ -2657,6 +2674,7 @@
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
+    if (FILED.test(target.kind)) { S.openFiles(target, from); return; }
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
     const net = target.kind === 'network', own = net || target.kind === 'app_screen', key = net ? NET : own ? 'app:' + target.app : 'place:' + target.kind;
@@ -2683,6 +2701,8 @@
   S.back = moved => {
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
+    // What draws its own places goes back among them first.
+    if (win.own && win.own.back(true)) return;
     // Closed before it was here, a detail gives its window the step back.
     if (coming(win)) { if (S.phone() && S.pushStep) S.pushStep(); backIn(win); return; }
     if (fold(win, true)) return;

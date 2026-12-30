@@ -32,6 +32,8 @@ pub(super) fn files_error(refusal: FilesRefusal) -> ErrorBody {
         Kind::ReadOnly => (ErrorKind::Forbidden, Some("options.writers")),
         Kind::Exists => (ErrorKind::Conflict, Some("if_exists")),
         Kind::OutOfStep => (ErrorKind::State, Some("offset")),
+        Kind::Full => (ErrorKind::Failed, Some("room")),
+        Kind::StorageReadOnly => (ErrorKind::Failed, Some("write_access")),
         _ => (ErrorKind::Failed, None),
     };
     let body = ErrorBody::new(kind, refusal.message);
