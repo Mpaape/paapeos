@@ -470,7 +470,7 @@ impl Service {
     }
 
     /// Moves what is at `path` of the caller's source into its folder
-    /// `folder`. To another source, see [`Service::file_copy`].
+    /// `folder`. To another source, it is a copy and then the trash.
     ///
     /// # Errors
     ///

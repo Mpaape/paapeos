@@ -592,7 +592,7 @@ async fn a_file_is_sent_in_raw_parts_and_ends_whole() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(refused["error"]["needs"], "options.writers", "{refused}");
+    assert_eq!(refused["needs"], "options.writers", "{refused}");
 }
 
 #[tokio::test]
@@ -610,7 +610,7 @@ async fn an_agent_writes_through_mcp_what_its_person_may() {
     ran("files_new_folder", made).await;
     let opened = json!({ "source": "family", "path": "notes/a.txt", "size": 5 });
     let opened = ran("files_upload_open", opened).await;
-    let id = opened["operation"]["result"]["id"].clone();
+    let id = opened["id"].clone();
     let part = json!({ "source": "family", "upload": id, "offset": 0, "data": "aGVsbG8=" });
     ran("files_upload_part", part).await;
     ran(
