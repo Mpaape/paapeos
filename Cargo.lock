@@ -3902,6 +3902,7 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "futures",
+ "openidconnect",
  "paapeos-agent",
  "paapeos-app",
  "paapeos-cli",
