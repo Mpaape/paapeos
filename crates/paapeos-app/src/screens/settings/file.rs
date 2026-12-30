@@ -235,6 +235,7 @@ mod tests {
                 ..ServiceEntry::default()
             },
             health: Some(Health::Up),
+            found: Default::default(),
         };
         let one = with(Role::Operator, |tx| {
             of(service(tx, &basis, &films, None, true))

@@ -1289,6 +1289,8 @@ mod tests {
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let differ = |rows: &[ServiceRow]| -> Vec<Vec<Cell>> {
             let screen = with(Role::Operator, |tx| services(tx, &basis, rows, &[]));
