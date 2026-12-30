@@ -315,6 +315,56 @@ fn measurements_that_disagree_with_each_other_say_nothing() {
     assert!(right(&layout, &memory.found().fit) > 5);
 }
 
+/// One round of `layout` in which `device` answers two of the machines later
+/// the larger the echo, as no place on a tree would make it.
+fn bent(layout: &Layout, device: &str, seed: u64) -> Round {
+    let mut round = layout.growths(seed, 1_000 + 600 * seed);
+    let (to, [one, other]) = (layout.device(device), ["alfa", "gama"]);
+    for growth in round.growths.iter_mut().filter(|growth| growth.to == to) {
+        let more = if growth.from == layout.device(one) {
+            60.0
+        } else if growth.from == layout.device(other) {
+            55.0
+        } else {
+            continue;
+        };
+        growth.us += more;
+        growth.replicas.iter_mut().for_each(|drawn| *drawn += more);
+    }
+    round
+}
+
+#[test]
+fn one_device_that_answers_as_it_likes_is_left_out_and_blanks_nothing() {
+    let base = Layout::two_switches();
+    let layout = base.clone().with("printer", "hall");
+    let (printer, edge) = (layout.device("printer"), layout.device("edge"));
+    let mut memory = Memory::default();
+    for seed in 0..4 {
+        assert!(memory.hear(bent(&layout, "printer", seed)).is_empty());
+        assert_eq!(memory.odd(), Some(printer));
+    }
+    // The others are read as if it were not there, and nothing is said of it.
+    let found = memory.found().clone();
+    assert!(!found.misfit && found.fit.holds, "{found:?}");
+    assert!(right(&base, &found.fit) >= 8);
+    assert_eq!(found.fit.verdict(printer, edge), Verdict::Unseen);
+    // Rounds that were kept with its times in them are read the same way.
+    let rounds: Vec<Round> = (0..3).map(|seed| bent(&layout, "printer", seed)).collect();
+    let kept = serde_json::json!({ "rounds": rounds });
+    let mut kept: Memory = serde_json::from_value(kept).unwrap();
+    let found = kept.found().clone();
+    assert_eq!((found.odd, found.misfit), (Some(printer), false));
+    assert!(right(&base, &found.fit) >= 8);
+    // Once it answers as the others do, three rounds place it.
+    assert!(hear(&mut memory, &layout, 4, 6).is_empty());
+    assert_eq!(memory.odd(), None);
+    let found = memory.found();
+    let said = found.fit.verdict(printer, layout.device("alfa"));
+    assert_eq!(said, Verdict::Apart);
+    assert!(right(&layout, &found.fit) >= 9);
+}
+
 /// `memory` after `rounds` more rounds of `layout`, ten minutes apart, and
 /// what they said that moved.
 fn hear(memory: &mut Memory, layout: &Layout, from: u64, rounds: u64) -> Vec<String> {

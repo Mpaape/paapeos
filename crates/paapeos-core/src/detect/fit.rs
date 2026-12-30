@@ -104,6 +104,9 @@ pub struct Fit {
     pub holds: bool,
     /// The fewest rounds a pair of this fit is of.
     pub rounds: u32,
+    /// How far the growths are from a tree, against the furthest they may be:
+    /// above one they agree with none.
+    pub strain: f64,
     /// What is said of each pair of `devices`, by their places in it.
     verdicts: Vec<Verdict>,
 }
@@ -395,7 +398,8 @@ pub fn fit(readings: &[Reading]) -> Fit {
         })
         .collect();
     let freedom = as_f64(readings.len().saturating_sub(model.basis.len()));
-    let holds = model.squared <= freedom + 3.0 * (2.0 * freedom).sqrt() + 1e-6;
+    let most = freedom + 3.0 * (2.0 * freedom).sqrt() + 1e-6;
+    let holds = model.squared <= most;
     let rounds = readings.iter().map(|one| one.rounds).min().unwrap_or(0);
     let worst = (holds && rounds >= ROUNDS_LEAST).then(|| hidden(&growths, &model, &chosen));
     let verdict = |a: usize, b: usize| {
@@ -432,6 +436,7 @@ pub fn fit(readings: &[Reading]) -> Fit {
         unsettled: growths.names(unsettled),
         holds,
         rounds,
+        strain: model.squared / most,
         devices: growths.devices,
     }
 }

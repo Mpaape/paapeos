@@ -6,6 +6,10 @@
 //! averaged with the others: once there are three new rounds they are pooled,
 //! and when they still ask for another tree they take the place of the old
 //! ones. What they say otherwise is a [`Move`], told once.
+//!
+//! One device may answer each sender in a way of its own, by a fault or on
+//! purpose. Its times then agree with no tree, and the times of the others do
+//! without it: that device alone is left out, and says nothing of the others.
 
 use super::fit::{self, Fit, Reading, Verdict, DEVICES_MAX, ROUNDS_LEAST};
 use super::points::{self, Likely};
@@ -136,6 +140,8 @@ pub struct Found {
     pub beyond: BTreeSet<MacAddr>,
     /// Whether the rounds do not agree with each other.
     pub misfit: bool,
+    /// The one device whose times agree with no tree, left out of this one.
+    pub odd: Option<MacAddr>,
 }
 
 /// What is kept of the measurements of one network.
@@ -152,6 +158,8 @@ pub struct Memory {
     said: Vec<Said>,
     /// The senders and the devices of the tree that `said` is of.
     seen: [BTreeSet<MacAddr>; 2],
+    /// The device left out of the last round.
+    odd: Option<MacAddr>,
     moves: Vec<Move>,
     #[serde(skip)]
     found: Option<Found>,
@@ -209,17 +217,57 @@ fn read(rounds: &[Round], least: u32) -> Found {
     found.beyond = order.filter(|one| !kept.contains(one)).collect();
     found.senders = senders;
     readings.retain(|one| kept.contains(&one.from) && kept.contains(&one.to));
-    found.fit = fit::fit(&readings);
+    (found.fit, found.odd) = settle(&readings);
     found
+}
+
+/// The tree of `readings`. When they agree with none, and do without one
+/// device, it is the tree of the others, and that device. One that only
+/// answers is left out before one that measures: whoever answers as it likes
+/// takes no measuring point from the others.
+fn settle(readings: &[Reading]) -> (Fit, Option<MacAddr>) {
+    let whole = fit::fit(readings);
+    if whole.holds || whole.devices.len() < 4 {
+        return (whole, None);
+    }
+    let senders: BTreeSet<MacAddr> = readings.iter().map(|one| one.from).collect();
+    let without = |device: MacAddr| {
+        let rest = readings.iter();
+        let rest = rest.filter(|one| one.from != device && one.to != device);
+        fit::fit(&rest.cloned().collect::<Vec<_>>())
+    };
+    let others = whole.devices.iter().map(|one| (*one, without(*one)));
+    let best = others
+        .filter(|(_, fit)| fit.holds && !fit.devices.is_empty())
+        .reduce(|a, b| {
+            let weighs = |one: &(MacAddr, Fit)| (senders.contains(&one.0), one.1.strain);
+            if weighs(&b) < weighs(&a) {
+                b
+            } else {
+                a
+            }
+        });
+    match best {
+        Some((device, fit)) => (fit, Some(device)),
+        None => (whole, None),
+    }
 }
 
 impl Memory {
     /// Takes in one more round and answers what moved, each move once.
-    pub fn hear(&mut self, round: Round) -> Vec<Move> {
+    pub fn hear(&mut self, mut round: Round) -> Vec<Move> {
         if round.growths.is_empty() {
             return Vec::new();
         }
-        let alone = read(std::slice::from_ref(&round), 1).fit;
+        let Found {
+            fit: alone, odd, ..
+        } = read(std::slice::from_ref(&round), 1);
+        self.odd = odd;
+        // What one device answered in a way of its own is not kept.
+        if let Some(odd) = odd {
+            let own = |one: &Growth| one.from == odd || one.to == odd;
+            round.growths.retain(|one| !own(one));
+        }
         if !alone.devices.is_empty() && !alone.holds {
             // Something disturbed it: it says nothing, and three in a row say
             // that the network is not one this method reads.
@@ -285,6 +333,13 @@ impl Memory {
     pub fn doubted(&self) -> (&BTreeSet<MacAddr>, u32) {
         let rounds = u32::try_from(self.fresh.len()).unwrap_or(u32::MAX);
         (&self.doubted, rounds)
+    }
+
+    /// The device that the last round left out, because its times agreed
+    /// with no tree and those of the others did without it.
+    #[must_use]
+    pub fn odd(&self) -> Option<MacAddr> {
+        self.odd
     }
 
     /// How many rounds are pooled.
