@@ -1,6 +1,7 @@
 //! A disk held in memory, read and written: the source these tests change.
 
 use super::*;
+use paapeos_core::files::View;
 
 /// A file, or a folder.
 #[derive(Clone)]
@@ -253,10 +254,12 @@ impl FileEditor for Disk {
             path.components().next() == Some(OWN_FOLDER) && path.depth() > 1,
             "only what paapeOS keeps is erased, not {path}"
         );
-        self.nodes
-            .lock()
-            .unwrap()
-            .retain(|key, _| key != path.as_str() && !key.starts_with(&format!("{path}/")));
+        let mut nodes = self.nodes.lock().unwrap();
+        let had = nodes.len();
+        nodes.retain(|key, _| key != path.as_str() && !key.starts_with(&format!("{path}/")));
+        if nodes.len() == had {
+            return Err(WriteError::Source(Disk::missing()));
+        }
         Ok(())
     }
 }

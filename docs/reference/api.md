@@ -822,7 +822,7 @@ A person's own folders and the folders shared with them ([ADR 36](../adr/0036-fi
 | `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
 | `PUT` | `/api/v1/files/sent` | api | act | A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited |
 | `GET` | `/api/v1/files/recent` | api | act | What the caller last did with their files through paapeOS (limit=), the newest first, only what is still there (ADR 93) |
-| `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
+| `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; sort= name, modified, size or kind, dir=desc; only= folders, pictures, videos, sound or documents; view=ui for a screen); someone else's is 404 |
 | `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
 | `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |
 | `GET` | `/api/v1/files/{source}/thumb` | api | act | A small picture of a picture of the caller's source (path=, size= for its longest side: 160, 320 or 640), made by the server; 415 for any other file (ADR 93) |
@@ -848,7 +848,7 @@ listed only to whoever may do it somewhere:
 | `files_trash` | `source`, `path` | `{id, service, entry, by, at, until}` |
 | `files_restore` | `source`, `id`, `if_exists` | `{service, entry, replaced?}` |
 | `files_erase` | `source`, `id` | `{erased}`: that one, or all the trash holds without `id` |
-| `files_upload_open` | `source`, `path`, `size`, `modified`, `if_exists` | `{id, service, path, size, received, part_max, until}` |
+| `files_upload_open` | `source`, `path`, `size`, `modified`, `if_exists` | `{id, service, path, size, received, modified?, part_max, until}` |
 | `files_upload_part` | `source`, `upload`, `offset`, `data` (base64, at most 512 KiB of bytes) | The same, further on |
 | `files_upload_finish` | `source`, `upload`, `if_exists` | `{service, entry, replaced?}` |
 | `files_upload_cancel` | `source`, `upload` | The upload is dropped |
@@ -861,7 +861,9 @@ copy before it is whole.
 To send a file: open the upload, `PUT` its bytes in order, at most `part_max` at
 a time, each at the offset `received` says, and finish it. After a connection
 that fell, `GET` the upload and go on from its `received`; it waits 7 days for
-its next part.
+its next part. Another day, go on with one that waits only when its `path`, `size`
+and `modified` are those of the file: a part of one file is never put after a part
+of another.
 
 ```sh
 curl -s -X PUT -H "Authorization: Bearer $PAAPEOS_TOKEN" --data-binary @part-2 \
@@ -874,7 +876,7 @@ offset, or another part being written), `415` `no_picture`, `502`
 `storage_read_only` (the storage refuses the account paapeOS uses), `507`
 `full`. In the envelope of an action: `forbidden` with `needs`
 `options.writers`, `conflict` with `if_exists`, `state` with `offset`, and
-`failed`.
+`failed`, with `needs` `room` or `write_access` for the last two.
 
 ### Projects
 

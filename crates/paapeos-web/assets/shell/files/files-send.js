@@ -52,19 +52,22 @@
   let asking = Promise.resolve();
   const inTurn = go => (asking = asking.then(go, go));
   async function run(job) {
-    job.state = 'sending'; job.sent = 0; draw();
-    const kept = job.batch.kept.find(u => u.path === job.path && u.size === job.file.size);
+    job.state = 'sending'; job.sent = 0; job.rate = 0; job.marks = []; draw();
+    /* the same file, and not another of its name */
+    const kept = job.batch.kept.find(u => u.path === job.path && u.size === job.file.size && u.modified && Date.parse(u.modified) === Math.floor(job.file.lastModified / 1000) * 1000);
     const up = kept || await open(job);
-    if (!up) { job.state = 'skipped'; return; }
+    if (!up) { job.state = 'skipped'; return undefined; }
     job.id = up.id;
     let at = up.received, tries = 0;
     while (at < job.file.size) {
-      if (job.state === 'stopped') return;
+      if (job.state === 'stopped') return undefined;
       try {
         const r = await put(job, job.file.slice(at, Math.min(job.file.size, at + Math.min(PART, up.part_max))), at);
         at = r.received; tries = 0;
       } catch (e) {
-        if (e.stopped || job.state === 'stopped') return;
+        if (e.stopped || job.state === 'stopped') return undefined;
+        /* the one that waited is not there any more: it goes from the beginning */
+        if (kept && e.status === 404) { job.batch.kept = job.batch.kept.filter(u => u !== kept); return run(job); }
         /* refused for good: no room, no right, no such upload */
         if (![0, 408, 409, 429, 500, 502, 503, 504].includes(e.status) || ++tries > TRIES) throw e;
         job.waits = true; draw();
@@ -82,10 +85,11 @@
       /* the name was taken while it was on its way */
       if (!e.taken) throw e;
       const { said } = await inTurn(() => F.taken(nameOf(job.path), false, can(job.to.source, 'trash')));
-      if (!said) { await F.act('files_upload_cancel', args); job.state = 'skipped'; return; }
+      if (!said) { await F.act('files_upload_cancel', args); job.state = 'skipped'; return undefined; }
       await end(said);
     }
     job.state = 'done';
+    return undefined;
   }
   let running = 0;
   function next() {
@@ -110,6 +114,7 @@
   }
   const clear = () => { for (let i = jobs.length - 1; i >= 0; i--) if (!live(jobs[i])) jobs.splice(i, 1); draw(); };
 
+  const waitingIn = async source => { const r = await ask('GET', address(source, 'uploads', {})); return (r.ok && r.body.uploads) || []; };
   /* `list`: [{file, path}], the path from the folder `to`; `folders`: those to make first */
   F.send = async (list, to, folders = []) => {
     if (!to || !can(to.source, 'upload')) return;
@@ -118,21 +123,28 @@
     if (mine.length < list.length) F.tell(t('no_folders'), 'warning');
     if (makes) for (const path of folders) { try { await F.act('files_new_folder', { source: to.source, path: joined(to.path, path) }); } catch (e) { if (!e.taken) { F.tell(e.message, 'warning'); return; } } }
     if (!mine.length) { F.refresh(); return; }
-    const waits = await ask('GET', address(to.source, 'uploads', {}));
-    const batch = { kept: (waits.ok && waits.body.uploads) || [] };
+    const batch = { kept: await waitingIn(to.source) };
     folded = false;
     for (const { file, path } of mine) jobs.push({ file, to, path: joined(to.path, path), batch, state: 'waiting', sent: 0 });
     draw(); next();
   };
+  /* the part that was cut may still be on its way to the disk: the server says so, and is asked again */
+  async function drop(job) {
+    for (let tries = 0; tries < 8; tries++) {
+      try { await F.act('files_upload_cancel', { source: job.to.source, upload: job.id }); return; }
+      catch (e) { if (!e.moved) return; }
+      await new Promise(go => setTimeout(go, 600));
+    }
+  }
   function stop(job) {
     const had = job.state;
     job.state = 'stopped'; job.told = true;
     if (job.request) job.request.abort();
     if (job.op) F.act('files_copy_stop', { operation: job.op }).catch(e => F.tell(e.message, 'warning'));
-    else if (job.id && had !== 'done') F.act('files_upload_cancel', { source: job.to.source, upload: job.id }).catch(() => null);
+    else if (job.id && had !== 'done') drop(job);
     draw(); next();
   }
-  function retry(job) { job.state = 'waiting'; job.told = false; job.batch = { ...job.batch, kept: job.id ? [{ id: job.id, path: job.path, size: job.file.size, received: 0, part_max: PART }] : [] }; draw(); next(); }
+  async function retry(job) { job.batch = { ...job.batch, kept: await waitingIn(job.to.source) }; job.state = 'waiting'; job.told = false; draw(); next(); }
 
   /* ---------- what the server does by itself: a copy, a move to another folder, erasing ---------- */
   /* it is told once it takes more than a moment */

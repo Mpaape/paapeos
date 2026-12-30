@@ -8,8 +8,8 @@ use super::{failed, path_of, timed, FilesPart};
 use crate::Service;
 use paapeos_core::files::{
     check_new_name, FileEditor, FileRight, FilesRefusal, FilesRefusalKind, IfExists, Placed,
-    RecentAct, RelPath, Upload, Uploads, PART_MAX, PIECE_MAX, UPLOADS_PER_PERSON, UPLOAD_DAYS,
-    UPLOAD_MAX,
+    RecentAct, RelPath, Upload, Uploads, WriteError, PART_MAX, PIECE_MAX, UPLOADS_PER_PERSON,
+    UPLOAD_DAYS, UPLOAD_MAX,
 };
 use paapeos_core::model::time;
 use paapeos_core::people::Asker;
@@ -49,6 +49,7 @@ impl Sent {
             path: self.path.clone(),
             size: self.size,
             received: self.received,
+            modified: self.modified.map(time::rfc3339),
             part_max: PART_MAX,
             until: time::rfc3339(self.until()),
         }
@@ -286,7 +287,7 @@ impl Service {
         if announced.if_exists == IfExists::Refuse {
             match timed(self.limit, source.library.item(&path)).await {
                 Err(ProviderError::NotFound(_)) => {}
-                Ok(_) => return Err(refused(paapeos_core::files::WriteError::Exists)),
+                Ok(_) => return Err(refused(WriteError::Exists)),
                 Err(error) => return Err(failed(&error)),
             }
         }
@@ -449,7 +450,11 @@ impl Service {
         let (source, who, editor) = self.writable(asker, service, FileRight::Upload)?;
         let _turn = Turn::take(&self.files_part, &id_of(id)?)?;
         let (id, _) = self.upload_of(&who, &source.service, id).await?;
-        editor.erase(&incoming(&id)?).await.map_err(refused)?;
+        match editor.erase(&incoming(&id)?).await {
+            // Somebody emptied the folder it was in: there is nothing left of it.
+            Ok(()) | Err(WriteError::Source(ProviderError::NotFound(_))) => {}
+            Err(error) => return Err(refused(error)),
+        }
         self.filing().forget(&id).await
     }
 }

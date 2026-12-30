@@ -193,6 +193,42 @@ whether it answers, where it runs and where its data shows. What a service
 needs, and what uses it, are not known to the registry, so the shell does not
 say.
 
+## The files
+
+The files are one icon and one window ([ADR 93](../adr/0093-writing-files.md)). At
+the left is one tree, whose first level is the shared folders, the person's own
+first; a folder is read when it is opened. In the middle is the folder, as a grid
+with small pictures or as a list whose columns sort, with the way to it above and
+the filter of folders, photos, videos and documents. At the right is what is known
+of the one that is chosen. On a phone each has the whole screen: the shared folders
+are the first one, the filter slides, and at the foot are the recent files, the
+folders, the search and the button that adds.
+
+What the person may not do in a folder is not drawn: in one they only read there is
+no button to send, and its menu opens, downloads and copies away. What they may do is
+in four places at once: the menu of the right button, the panel at the right, the bar
+that comes when several are chosen, and the keys.
+
+| Key | Does |
+|---|---|
+| Arrows, Home, End, letters | Go to another; with Shift they choose all between, with Control they only go |
+| Enter, Space | Opens; shows a file over the window |
+| Control A, C, X, V, Z | Chooses all, copies, cuts, pastes, takes back what was done last |
+| F2, Delete, Control I | The name in its place, the trash, the details |
+| Alt and an arrow, Backspace | Back, forward, up |
+| Control F | The search |
+
+What is dragged goes to a folder of the list, of the tree or of the path: within a
+shared folder it is moved, to another one it is copied, and with Control always
+copied. Files and whole folders come from the computer the same way. A name that is
+taken is asked about: keep both, replace, or skip, for one or for all. A long press
+on a phone chooses, as elsewhere on it.
+
+Two files are sent at a time. One panel says how far each is and stops it, also after
+the window was closed; when the connection falls, it goes on from where the server
+says it got to. A picture, a video, sound, a PDF and text open over the window, from
+the storage as they are, with the others of the folder one key or one finger away.
+
 ## Where a thing stands
 
 An icon is a place of the system ([ADR 92](../adr/0092-one-place-each.md)). The
@@ -203,7 +239,7 @@ rule is by kind:
 | Media, code, a section you declared, an installed app | Every day |
 | The network, storage, security, the vault, agents, models, tasks, updates, settings | System |
 | A service of the registry, a link, an address that a cluster has | Tools, in one folder |
-| A source of files | A folder inside the section `files` |
+| A source of files | A folder inside the section `files`, the first level of its tree |
 | Films and series, requests | Inside the media |
 | Devices, approving a device | Inside the settings |
 

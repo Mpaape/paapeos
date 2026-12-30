@@ -2419,7 +2419,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/files/{source}",
             Api,
-            "One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404",
+            "One page of a folder of the caller's source (path=, offset=, limit=; sort= name, modified, size or kind, dir=desc; only= folders, pictures, videos, sound or documents; view=ui for a screen); someone else's is 404",
             || get(files::folder),
         )
         .with(Access::Act)

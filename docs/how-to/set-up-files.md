@@ -132,7 +132,11 @@ paaped --config config.toml --check
 
 ## Use it
 
-- **Web and shell**: the section shows your roots (yours first, then the
+- **Shell**: one window with a tree of the shared folders, the files as a grid or a
+  list, what a file holds, and what you may do with it
+  ([the files](../explanation/visual-shell.md#the-files)). `sort`, `dir` and `only` of
+  `GET /api/v1/files/{source}` give the same order and filter to any other program.
+- **Classic pages**: the section shows your roots (yours first, then the
   shared ones); a folder lists a name, an icon and a date per entry; a file
   shows its kind, size and date, with **Open** for a type the browser may
   show and **Download** for everything.

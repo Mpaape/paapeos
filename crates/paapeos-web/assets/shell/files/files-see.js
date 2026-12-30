@@ -39,10 +39,10 @@
   let view = null;
   F.stopSeeing = () => {
     if (!view) return;
-    const { el, one, stop } = view;
+    const { el, one, stop, head } = view;
     view = null; F.seeing = null;
     if (stop) stop();
-    el.remove();
+    el.remove(); head.remove();
     F.win.el.classList.remove('seeing');
     if (shown() && F.state === 'ready') { F.at = idOf(one); F.focusItem(F.entries.find(x => idOf(x) === F.at)); }
   };
@@ -50,7 +50,7 @@
   F.see = one => {
     if (!one || !shown()) return;
     const first = !view;
-    if (view) { if (view.stop) view.stop(); view.el.remove(); }
+    if (view) { if (view.stop) view.stop(); view.el.remove(); view.head.remove(); }
     const all = siblings(), i = all.findIndex(x => idOf(x) === idOf(one));
     F.seeing = one; F.at = idOf(one);
     if (!phone()) choose([idOf(one)]);
@@ -66,21 +66,25 @@
     /* the pictures round this one: a folder may hold thousands */
     const near = all.slice(Math.max(0, i - 9), Math.max(0, i - 9) + 19);
     const strip = !flat && all.length > 1 ? h('div', { class: 'fx-strip', role: 'group', 'aria-label': t('in_folder') }, near.map(x => { const b = h('button', { type: 'button', 'aria-label': x.entry.name, 'aria-current': x === one ? 'true' : null }, mini(x)); b.addEventListener('click', () => F.see(x)); return b; })) : '';
-    const el = h('section', { class: `fx-see s-${kind}`, role: 'group', 'aria-label': t('preview_of', { name: one.entry.name }), tabindex: '-1' }, head, stage,
-      all.length > 1 && !phone() ? [arrow('l', 'caret-left', t('previous'), -1), arrow('r', 'caret-right', t('next'), 1)] : '',
-      h('footer', {}, h('div', { class: 'fx-see-f' }, h('span', {}, t('n_of', { n: i + 1, all: all.length })), info, h('span', { class: 'sp' }), tools), strip));
-    view = { el, one, stop: null };
+    const el = h('section', { class: `fx-see s-${kind}`, role: 'group', 'aria-label': t('preview_of', { name: one.entry.name }), tabindex: '-1' }, phone() ? head : '', stage,
+      all.length > 1 && !phone() ? [arrow('before', 'caret-left', t('previous'), -1), arrow('after', 'caret-right', t('next'), 1)] : '',
+      h('footer', {}, h('div', { class: 'fx-see-f' }, phone() && kind === 'pdf' ? '' : h('span', {}, t('n_of', { n: i + 1, all: all.length })), info, h('span', { class: 'sp' }), tools), strip));
+    view = { el, one, head, stop: null };
     F.win.el.classList.add('seeing');
+    /* on a computer its name and what may be done with it stand in the bar of the window */
+    if (!phone()) F.win.title.after(head);
     P.fx.append(el);
     const now = $('[aria-current]', strip || el);
     if (now) now.parentElement.scrollLeft = now.offsetLeft - now.parentElement.clientWidth / 2 + now.offsetWidth / 2;
     if (first) F.steps();
-    el.addEventListener('keydown', e => {
+    const keys = e => {
       if (e.ctrlKey || e.metaKey || e.altKey || S.layered()) return;
       const plain = !/^(input|video)$/i.test(e.target.tagName);
       const does_ = { ArrowLeft: () => plain && turn(-1), ArrowRight: () => plain && turn(1), PageUp: () => !flat && turn(-1), PageDown: () => !flat && turn(1), Delete: () => bin && bin.click(), ' ': () => { if (/^button$/i.test(e.target.tagName)) return false; if (view.space) view.space(); else out.click(); }, '+': () => view.zoom && view.zoom(1), '=': () => view.zoom && view.zoom(1), '-': () => view.zoom && view.zoom(-1), f: () => view.full && view.full() }[e.key];
       if (does_ && does_() !== false) { e.preventDefault(); e.stopPropagation(); }
-    });
+    };
+    el.addEventListener('keydown', keys);
+    if (!phone()) head.addEventListener('keydown', keys);
     /* a finger to the side goes to the next one */
     if (phone() && !flat) stage.addEventListener('touchstart', e => { if (e.touches.length === 1 && !(view && view.large)) S.finger(e, (dx, dy) => { if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) turn(dx < 0 ? 1 : -1); }); }, { passive: true });
     const tell = (...parts) => { info.textContent = parts.filter(Boolean).join(' · '); };
@@ -120,7 +124,7 @@
     stage.addEventListener('pointermove', e => { if (from) { stage.scrollLeft = from[2] - e.clientX + from[0]; stage.scrollTop = from[3] - e.clientY + from[1]; } });
     for (const end of ['pointerup', 'pointercancel']) stage.addEventListener(end, () => { from = null; });
     tools.append(small('magnifying-glass-minus', t('smaller'), () => v.zoom(-1)), told, small('magnifying-glass-plus', t('larger'), () => v.zoom(1)));
-    if (document.fullscreenEnabled) tools.append(small('corners-out', t('full'), v.full));
+    if (document.fullscreenEnabled && !phone()) tools.append(small('corners-out', t('full'), v.full));
   }
 
   /* ---------- video and sound: played as they are kept, the controls over the picture while it is touched ---------- */

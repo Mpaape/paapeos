@@ -451,6 +451,11 @@ pub struct Upload {
     pub size: u64,
     /// How many of them are kept: the offset of the next part.
     pub received: u64,
+    /// When the file last changed, as was said when it was opened: whoever
+    /// goes on with it another day compares it, so that two files of one
+    /// name are not put together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
     /// The most bytes one part has.
     pub part_max: usize,
     /// Until when it waits for its next part (RFC 3339, UTC).

@@ -223,6 +223,23 @@ async fn each_person_reads_their_own_and_the_shared_folders_only() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["listing"]["total"], 250);
     assert_eq!(page["listing"]["entries"].as_array().unwrap().len(), 50);
+    let first = |asked: &'static str| {
+        let lab = &lab;
+        async move {
+            let path = format!("/api/v1/files/ana-files?path=many&limit=1&{asked}");
+            let (status, page) = json_of(lab, &path, ANA).await;
+            assert_eq!(status, StatusCode::OK, "{asked}");
+            (
+                page["listing"]["entries"][0]["name"].clone(),
+                page["listing"]["total"].clone(),
+            )
+        }
+    };
+    assert_eq!(first("dir=desc").await, (json!("f249.txt"), json!(250)));
+    assert_eq!(first("only=documents").await.1, 250);
+    assert_eq!(first("only=videos&sort=size").await.1, 0);
+    let odd = "/api/v1/files/ana-files?path=many&sort=colour";
+    assert_eq!(get(&lab, odd, ANA).await.0, StatusCode::BAD_REQUEST);
     let (_, shared) = json_of(&lab, "/api/v1/files/search?q=BREAD", BRUNO).await;
     assert_eq!(shared["found"][0]["service"], "family");
 }

@@ -7,7 +7,7 @@
 //! adapter everything the port promises: pages, hostile names, pieces of a
 //! large file, and that nothing leads out of the root.
 
-use paapeos_core::files::{EntryKind, FileEditor, FileLibrary, RelPath, WriteError, CHUNK_MAX};
+use paapeos_core::files::{EntryKind, FileEditor, FileLibrary, Only, RelPath, View, WriteError, CHUNK_MAX};
 use paapeos_core::ports::ProviderError;
 use std::path::Path;
 
@@ -159,6 +159,20 @@ pub async fn check(library: &dyn FileLibrary, links: bool) {
         .expect("past the end")
         .entries
         .is_empty());
+
+    // The order is over the whole folder, not over a page of it.
+    let last = View {
+        descending: true,
+        ..View::page(0, 1)
+    };
+    let last = library.view(&path("many"), &last).await.expect("the last");
+    assert_eq!((last.entries[0].name.as_str(), last.total), ("f249.txt", 250));
+    let folders = View {
+        only: Some(Only::Folders),
+        ..View::page(0, 10)
+    };
+    let none = library.view(&path("many"), &folders).await.expect("none");
+    assert_eq!((none.entries.len(), none.total), (0, 0));
 
     // Hostile names: listed as they are, and read by them.
     let weird = library.list(&path("weird"), 0, 10).await.expect("weird");

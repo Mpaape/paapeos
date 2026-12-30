@@ -179,8 +179,8 @@
     const gone = one => count('gone_in', daysLeft(one.thing));
     const was = one => [(root(one.service) || {}).name, ...parentOf(one.thing.entry.path).split('/')].filter(Boolean).join(' › ');
     /* the thing has no place any more: its small picture is that of its kind */
-    const bare = one => ({ ...one, entry: { ...one.entry, media: one.entry.media === 'folder' ? 'folder' : 'other' } });
-    if (phone()) return F.group('fx-lines', list.map(one => { const el = F.line(bare(one), `${gone(one)}${one.entry.size == null ? '' : ' · ' + size(one.entry.size)}`); $('.fx-dots', el).remove(); if (urgent(one)) $('em', el).classList.add('bad'); return el; }));
+    const bare = one => ({ ...one, gone: true });
+    if (phone()) return F.group('fx-lines', list.map(one => { const el = F.line(bare(one), `${t('trash.until')} ${gone(one)}${one.entry.size == null ? '' : ' · ' + size(one.entry.size)}`); $('.fx-dots', el).remove(); if (urgent(one)) $('em', el).classList.add('bad'); return el; }));
     const head = (text, cls) => h('th', { role: 'columnheader', scope: 'col', class: cls }, text);
     return h('table', { class: 'glass-table glass-table--sticky', role: 'grid', 'aria-multiselectable': 'true', 'aria-label': t('trash') },
       h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, head('', 'glass-table__select'), head(t('by.name')), head(t('trash.when')), head(t('trash.was')), head(t('by.size'), 'glass-table__num'), head(t('trash.until')))),
@@ -283,7 +283,7 @@
     if (F.place.kind === 'trash') {
       return {
         ...(list.every(one => can(one.service, 'restore')) ? { restore: { icon: 'arrow-counter-clockwise', label: t('restore'), run: () => restore(list) } } : {}),
-        ...(list.every(one => can(one.service, 'erase')) ? { erase: { icon: 'trash', label: t('erase'), danger: true, layer: true, run: b => erase(list, b) } } : {}),
+        ...(list.every(one => can(one.service, 'erase')) ? { erase: { icon: 'trash', label: t('erase'), short: t('erase_short'), danger: true, layer: true, run: b => erase(list, b) } } : {}),
       };
     }
     const one = list.length === 1 ? list[0] : null, files = list.every(x => x.entry.kind !== 'folder'), every = (...rights) => list.every(x => can(x.service, ...rights));

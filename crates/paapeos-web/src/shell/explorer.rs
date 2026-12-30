@@ -18,6 +18,7 @@ macro_rules! file {
 /// these.
 pub(super) fn asset(name: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match name {
+        "files-parts.js" => (JS, file!("files-parts.js")),
         "files.js" => (JS, file!("files.js")),
         "files-do.js" => (JS, file!("files-do.js")),
         "files-send.js" => (JS, file!("files-send.js")),

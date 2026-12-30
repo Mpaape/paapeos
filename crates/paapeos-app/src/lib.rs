@@ -4057,11 +4057,10 @@ mod tests {
             Ok(paapeos_core::files::Entry::folder(path.clone(), None))
         }
 
-        async fn list(
+        async fn view(
             &self,
             _path: &paapeos_core::files::RelPath,
-            _offset: usize,
-            _limit: usize,
+            _view: &paapeos_core::files::View,
         ) -> ProviderResult<paapeos_core::files::Listing> {
             if self.0 {
                 Ok(paapeos_core::files::Listing {

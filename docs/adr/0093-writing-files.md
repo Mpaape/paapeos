@@ -126,8 +126,28 @@ stop anywhere.
     route of its own is the one that takes raw bytes. An action is listed
     only to whoever may do it somewhere.
 
+13. **The screens are one window of the shell**, not the generic blocks: a
+    tree whose first level is the shared folders, what is in the folder that is
+    open, and what is known of the one that is chosen. It is drawn from the
+    routes above and holds no rule of its own: what `rights` does not have is
+    not drawn, so no button is there to fail, and the order (`sort`, `dir`)
+    and the filter (`only`) are the server's, over the whole folder and not
+    over the page that was read. It gives back what it can take back: a name,
+    a move, a copy and the trash have an undo while the note of it is on the
+    screen. It is read when somebody opens the files, never with the page.
+    The classic pages go on with the blocks.
+
+14. **A PDF is drawn by [PDF.js](https://mozilla.github.io/pdf.js/)**, kept
+    beside the script and run in a worker, since a telephone and most webviews
+    have no viewer of their own, and the policy of the pages lets no plug-in
+    in. It reads the file by ranges, runs no script of the document, and its
+    decoders of scanned pages are those without WebAssembly, which the policy
+    refuses. A frame of a video is taken by the browser too: the server only
+    keeps the file.
+
 ## Consequences
 
+- The server's program is 2.4 MB larger, for the reader of PDF.
 - Nothing changes for a source nobody added `writers` to.
 - The account of an SMB share needs write access to the whole source, its
   root included, or everything here answers `storage_read_only`.
@@ -153,11 +173,16 @@ stop anywhere.
   protocol.
 - **Overwrite and keep versions.** More room and more rules than a trash; may
   come later behind the same `replace`.
+- **A viewer of PDF in Rust on the server** (`hayro`). Each page would be drawn by
+  the machine that only keeps the file, from bytes nobody vouched for, and the
+  text could be neither chosen nor read aloud.
+- **The browser's own viewer of PDF, in a frame.** None on Android nor in the
+  webview of Linux, and a frame is a hole in the policy.
 - **WebDAV instead of an API of our own.** A client protocol, not an answer
   to any of the above; it can be added in front of the same use cases.
 
 ## Left for later
 
-The order and the filter of a folder on the server, room left on a storage,
+Room left on a storage, how many things a folder holds, a video's subtitles,
 a folder as one archive, thumbnails read from the camera's own, sharing by
 path and links that expire, favourites.

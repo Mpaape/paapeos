@@ -615,6 +615,22 @@ async fn an_upload_that_is_dropped_or_left_leaves_nothing() {
         .await
         .unwrap();
     assert!(service.file_upload(&bruno, "home", &ids[0]).await.is_err());
+    // One whose bytes somebody took away on the storage can be dropped too.
+    let gone = service
+        .file_upload_open(&bruno, &announced("docs/c", 9, IfExists::Refuse))
+        .await
+        .unwrap();
+    assert!(gone.modified.is_some());
+    lab.home
+        .nodes
+        .lock()
+        .unwrap()
+        .retain(|path, _| !path.contains(&gone.id));
+    service
+        .file_upload_cancel(&bruno, "home", &gone.id)
+        .await
+        .unwrap();
+    assert!(service.file_upload(&bruno, "home", &gone.id).await.is_err());
     let now = time::now_unix();
     service.sweep_files(now + (UPLOAD_DAYS - 1) * DAY).await;
     assert!(service.file_upload(&bruno, "home", &ids[1]).await.is_ok());

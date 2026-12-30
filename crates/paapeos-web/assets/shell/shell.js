@@ -2635,7 +2635,7 @@
     return from;
   }
   /* the files have a window that draws itself: files.js, and what goes with it, read when it is first opened */
-  const FILED = /^(folder|file|file_search)$/, FILES = ['files.js', 'files-do.js', 'files-send.js', 'files-see.js'];
+  const FILED = /^(folder|file|file_search)$/, FILES = ['files-parts.js', 'files.js', 'files-do.js', 'files-send.js', 'files-see.js'];
   let filing = null;
   const asset = (tag, attrs) => new Promise((yes, no) => { const el = h(tag, attrs); el.onload = yes; el.onerror = no; document.head.append(el); });
   const readFiles = () => filing || (filing = Promise.all([asset('link', { rel: 'stylesheet', href: '/shell/assets/files.css' }), FILES.reduce((all, name) => all.then(() => asset('script', { src: '/shell/assets/' + name })), Promise.resolve())]).catch(() => { filing = null; }));
