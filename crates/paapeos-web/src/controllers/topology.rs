@@ -1,5 +1,6 @@
 //! Read-only lab map and its self-contained SVG export.
 
+use crate::figure_view::figured;
 use crate::{auth::Caller, diagram, page, percent_encode, render, views, Shared};
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -8,6 +9,7 @@ use axum::Extension;
 use maud::html;
 use paapeos_app::screens::topology;
 use paapeos_core::model::Module;
+use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::topology::Layer;
 use serde::Deserialize;
 
@@ -77,9 +79,24 @@ pub(crate) async fn show(
             .map(|n| format!("&node={}", percent_encode(n)))
             .unwrap_or_default()
     );
+    // The map first, of what is known of the machines and what runs on them;
+    // under it every relation that was read, one layer at a time.
+    let first = view.is_none() && focus.is_none();
+    let drawn = if first {
+        let place = state
+            .service
+            .network_place(NetworkTab::Map, &state.config, &tx);
+        Some(Box::pin(place).await)
+    } else {
+        None
+    };
+    // It is called as its tab is; the diagram under it, as what it draws.
+    let title = cx.i18n.known(cx.lang, "map.tab", NetworkTab::Map.slug());
     let body = html! {
-        a class="chip" href="/infra" { "← " (cx.t("nav.infra")) }
-        (views::page_head(&screen.title, Some(Module::Infra)))
+        (views::page_head(title, Some(Module::Infra)))
+        @if let Some((head, _)) = drawn.as_ref().and_then(|map| figured(&cx.words(), &map.blocks)) {
+            (head)
+        }
         nav class="map-tabs" aria-label=(cx.t("topology.layer")) {
             a class="chip" href="/infra/topology" aria-current=[view.is_none().then_some("page")] { (cx.t("topology.everything")) }
             @for (layer,count) in tabs {
@@ -122,5 +139,5 @@ pub(crate) async fn show(
         }
         @for block in &screen.blocks { (render::block(&cx, block)) }
     };
-    page(views::layout(&cx, &screen.title, body))
+    page(views::layout(&cx, title, body))
 }

@@ -18,6 +18,7 @@ use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
 use paapeos_core::settings::{
     credential_files, names_people, view, Origin, Overlay, SettingsPart, Version,
 };
+use paapeos_core::shell::launcher::Shelf;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -430,6 +431,7 @@ fn service_fields(
         value(entry.and_then(|e| e.category.as_ref())),
         Some(tx.t("settings.category_hint")),
     ));
+    fields.push(place_field(tx, entry.and_then(|e| e.place)));
     fields.push(text_field(
         "health_path",
         tx.t("settings.health_path"),
@@ -449,6 +451,26 @@ fn service_fields(
     }
     fields.push(test_or_save(tx));
     fields
+}
+
+/// Where a service stands in the launcher (ADR 92): its kind says it, unless
+/// its operator does.
+fn place_field(tx: &Texts<'_>, place: Option<Shelf>) -> Field {
+    let choice = |value: &str, key: &str| Choice::new(value, tx.t(key));
+    let mut options = vec![choice("", "settings.place.kind")];
+    options.extend(Shelf::ALL.map(|one| {
+        let slug = one.slug();
+        choice(slug, &format!("settings.place.{slug}"))
+    }));
+    Field {
+        value: place.map_or_else(String::new, |one| one.to_string()),
+        hint: Some(tx.t("settings.place_hint")),
+        ..Field::new(
+            "place",
+            tx.t("settings.place"),
+            FieldKind::Choice { options },
+        )
+    }
 }
 
 /// The form that adds a service of `adapter`.
@@ -530,6 +552,12 @@ pub fn service(
         if let Some(value) = value {
             details.push(vec![Cell::text(label), Cell::text(value)]);
         }
+    }
+    if let Some(place) = entry.place {
+        details.push(vec![
+            Cell::text(tx.t("settings.place")),
+            Cell::text(tx.t(&format!("settings.place.{place}"))),
+        ]);
     }
     for (option, value) in &entry.options {
         if !option.ends_with("_file") {

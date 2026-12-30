@@ -360,7 +360,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 
 A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
-A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)). A section with the id `updates` shows the updates of the lab. When `[updates]` is on and no section `updates` is declared, the server adds one; the same for `projects` when a code host lists repositories. Both are for viewers and operators, go last, and `[interface]` can hide or move them; a declared one always wins. An app cannot be placed in either while the server only adds it by itself, since it would lose its place the day `[updates]` is off or no code host lists repositories: declare the section here first, and it takes apps as any other.
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)). A section with the id `updates` shows the updates of the lab. When `[updates]` is on and no section `updates` is declared, the server adds one; the same for `projects` when a code host lists repositories. Both are for viewers and operators and go last. It adds `files` too, for members as well and after the media, when a source of files is configured ([how to](../how-to/set-up-files.md#show-it)). `[interface]` can hide or move any of the three; a declared one always wins. An app cannot be placed in one of them while the server only adds it by itself, since it would lose its place the day `[updates]` is off, no code host lists repositories or no source of files is left: declare the section here first, and it takes apps as any other.
 
 ## `[events]`
 
@@ -659,6 +659,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
+| `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, any other service among the tools. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
 | `options` | table | no | `[services.options]`: settings only that adapter understands. An unknown option is an error. |
 
@@ -749,6 +750,7 @@ Web apps that are not discovered from Ingress hosts.
 | `name` | string | yes | Its name. |
 | `url` | string | yes | Where it answers. |
 | `category` | string | no (`"apps"`) | The group it is shown in. |
+| `place` | string | no (`"tools"`) | Where the link stands in the launcher, as `place` of a [service](#services). An address found by a cluster is moved by declaring it here. |
 
 ## `[[agents]]`
 
@@ -781,7 +783,9 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 
 ## `[[topology.links]]`
 
-Open **Infrastructure → Lab topology**. The server builds the graph on
+Open **Network → Map**. It draws the machines, how each is joined and what runs
+on it ([what it reads](../explanation/visual-shell.md#the-network)). The whole graph is on the page
+`/infra/topology`, under the map. The server builds it on
 request from configured sources. Inventory and links are optional.
 The five views show physical connections, logical networks, compute,
 applications and storage. Select a device to see its immediate neighbours.

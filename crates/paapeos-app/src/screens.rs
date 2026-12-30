@@ -577,6 +577,26 @@ pub fn media(tx: &Texts, data: &Media, followed: &[Option<Vec<Followed>>]) -> Sc
     tx.screen(Module::Media, blocks)
 }
 
+/// The places inside the media (ADR 92) for a reader who has them: films and
+/// series, and what was asked for.
+#[must_use]
+pub fn media_places(tx: &Texts, titles: bool, requests: bool) -> Option<Block> {
+    let place = |key: &str, icon: &str, target: Target| Card {
+        title: tx.t(key),
+        icon: Some(icon.to_string()),
+        target: Some(target),
+        ..Card::default()
+    };
+    let titles = titles.then(|| place("titles.title", "media", Target::MediaHome));
+    let requests = requests.then(|| place("requests.title", "requests", Target::MediaRequests));
+    let cards: Vec<Card> = titles.into_iter().chain(requests).collect();
+    (!cards.is_empty()).then(|| Block::Cards {
+        title: String::new(),
+        style: CardStyle::Row,
+        cards,
+    })
+}
+
 /// `3725` seconds as `1h 02m`.
 fn duration(seconds: u64) -> String {
     let minutes = seconds / 60;
@@ -2163,6 +2183,7 @@ mod tests {
     fn status(id: &str, url: Option<&str>) -> ServiceStatus {
         ServiceStatus {
             service: ServiceInfo {
+                place: None,
                 id: id.to_string(),
                 name: id.to_uppercase(),
                 adapter: "films".to_string(),
@@ -2452,6 +2473,7 @@ mod tests {
     #[test]
     fn discovered_apps_show_the_first_label_of_their_host() {
         let app = |name: &str, source: AppSource| App {
+            place: None,
             name: name.to_string(),
             url: format!("https://{name}/path?x=1"),
             category: String::new(),
