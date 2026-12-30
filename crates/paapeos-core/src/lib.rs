@@ -8,6 +8,7 @@ pub mod config;
 pub mod consoles;
 pub mod contract;
 pub mod credentials;
+pub mod detect;
 pub mod events;
 pub mod exposure;
 pub mod failure;
