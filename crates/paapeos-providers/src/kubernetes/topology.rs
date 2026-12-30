@@ -1,17 +1,24 @@
 //! Relationships from resource references and exact label selectors.
 //! Never infer a deployment by trimming the last part of a pod name.
-use super::{Kubernetes, ProviderError, ProviderResult, Value};
+use super::{whereabouts, Kubernetes, ProviderError, ProviderResult, Value};
 use paapeos_core::topology::{Entity, Layer, Relation};
+use paapeos_core::whereabouts::Sight;
 use std::collections::BTreeMap;
 
-pub(super) async fn read(cluster: &Kubernetes) -> ProviderResult<Vec<Relation>> {
+/// The relations of the cluster and where its programs are, from one reading
+/// of each list.
+pub(super) async fn read(cluster: &Kubernetes) -> ProviderResult<Sight> {
     let (pods, services, routes, sets) = futures::try_join!(
         cluster.list("/api/v1/pods"),
         cluster.list("/api/v1/services"),
         cluster.list("/apis/networking.k8s.io/v1/ingresses"),
         sets(cluster),
     )?;
-    Ok(build(&pods, &services, &routes, &sets))
+    let slices = whereabouts::slices(cluster, &services).await?;
+    Ok(Sight {
+        relations: build(&pods, &services, &routes, &sets),
+        seen: whereabouts::seen(&pods, &services, &routes, &sets, &slices),
+    })
 }
 
 pub(super) async fn sets(cluster: &Kubernetes) -> ProviderResult<Vec<Value>> {
@@ -67,20 +74,55 @@ pub(super) fn owner_of<'a>(pod: &'a Value, owners: &Owners<'a>) -> Option<&'a Va
     Some(above.unwrap_or(owner))
 }
 
+/// Whether `pod` runs no more, or is on its way out: the cluster still lists
+/// it, on the machine it was on.
+pub(super) fn ended(pod: &Value) -> bool {
+    let phase = pod.pointer("/status/phase").and_then(Value::as_str);
+    matches!(phase, Some("Succeeded" | "Failed"))
+        || pod
+            .pointer("/metadata/deletionTimestamp")
+            .is_some_and(Value::is_string)
+}
+
+/// The labels by which `service` picks its pods; `None` when it picks none.
+pub(super) fn selector(service: &Value) -> Option<&serde_json::Map<String, Value>> {
+    let labels = service.pointer("/spec/selector")?.as_object()?;
+    (!labels.is_empty()).then_some(labels)
+}
+
+/// Whether `pod` has every label of `selector`.
+pub(super) fn is_picked(pod: &Value, selector: &serde_json::Map<String, Value>) -> bool {
+    selector
+        .iter()
+        .all(|(k, v)| v.is_string() && pod["metadata"]["labels"].get(k) == Some(v))
+}
+
+/// The machine a pod runs on now.
+pub(super) fn node_of(pod: &Value) -> Option<&str> {
+    let node = pod.pointer("/spec/nodeName").and_then(Value::as_str);
+    node.filter(|_| !ended(pod))
+}
+
 fn build(pods: &[Value], services: &[Value], routes: &[Value], sets: &[Value]) -> Vec<Relation> {
     let mut edges = Vec::new();
     let owners = owners(sets);
     let mut instances = BTreeMap::<_, Vec<_>>::new();
+    let mut nodes = BTreeMap::new();
     for pod in pods {
         let Some((ns, name)) = identity(pod) else {
             continue;
         };
         let instance = Entity::new("instance", ns, name);
-        instances
-            .entry(ns)
-            .or_default()
-            .push((pod, instance.clone()));
-        if let Some(node) = pod.pointer("/spec/nodeName").and_then(Value::as_str) {
+        if !ended(pod) {
+            instances
+                .entry(ns)
+                .or_default()
+                .push((pod, instance.clone()));
+        }
+        if let Some(node) = node_of(pod) {
+            if let Some(ip) = pod.pointer("/status/hostIP").and_then(Value::as_str) {
+                nodes.entry(node).or_insert(ip);
+            }
             edges.push(Relation::new(
                 Layer::Compute,
                 Entity::host(node),
@@ -117,6 +159,14 @@ fn build(pods: &[Value], services: &[Value], routes: &[Value], sets: &[Value]) -
             ));
         }
     }
+    for (node, ip) in nodes {
+        edges.push(Relation::new(
+            Layer::Logical,
+            Entity::host(node),
+            Entity::new("address", "", ip),
+            "IP",
+        ));
+    }
     for service in services {
         let Some((ns, name)) = identity(service) else {
             continue;
@@ -135,18 +185,11 @@ fn build(pods: &[Value], services: &[Value], routes: &[Value], sets: &[Value]) -
                 }
             }
         }
-        let Some(selector) = service
-            .pointer("/spec/selector")
-            .and_then(Value::as_object)
-            .filter(|s| !s.is_empty())
-        else {
+        let Some(selector) = selector(service) else {
             continue;
         };
         for (pod, instance) in instances.get(ns).into_iter().flatten() {
-            if selector
-                .iter()
-                .all(|(k, v)| v.is_string() && pod["metadata"]["labels"].get(k) == Some(v))
-            {
+            if is_picked(pod, selector) {
                 edges.push(Relation::new(
                     Layer::Applications,
                     backend.clone(),

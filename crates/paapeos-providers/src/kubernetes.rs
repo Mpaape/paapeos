@@ -34,6 +34,7 @@ use std::path::PathBuf;
 pub mod diagnostics;
 mod memory;
 mod topology;
+mod whereabouts;
 
 const IN_CLUSTER_URL: &str = "https://kubernetes.default.svc";
 const IN_CLUSTER_TOKEN: &str = "/var/run/secrets/kubernetes.io/serviceaccount/token";
@@ -53,6 +54,9 @@ pub struct KubernetesSettings {
     pub discover_ingresses: bool,
     /// Read Longhorn volumes for the storage module.
     pub longhorn: bool,
+    /// Read where a service without a selector sends, which the shipped role
+    /// does not grant.
+    pub endpoints: bool,
 }
 
 /// The Kubernetes adapter: nodes, workloads, apps from Ingress hosts, scheduled
@@ -67,6 +71,7 @@ pub struct Kubernetes {
     url: String,
     token_file: PathBuf,
     discover_ingresses: bool,
+    endpoints: bool,
 }
 
 impl Kubernetes {
@@ -97,6 +102,7 @@ impl Kubernetes {
                 .clone()
                 .unwrap_or_else(|| PathBuf::from(IN_CLUSTER_TOKEN)),
             discover_ingresses: cluster.discover_ingresses,
+            endpoints: cluster.endpoints,
         })
     }
 
@@ -173,6 +179,10 @@ pub fn continue_token(body: &Value) -> Option<String> {
 #[async_trait]
 impl ClusterProvider for Kubernetes {
     async fn relations(&self) -> ProviderResult<Vec<paapeos_core::topology::Relation>> {
+        Ok(topology::read(self).await?.relations)
+    }
+
+    async fn sight(&self) -> ProviderResult<paapeos_core::whereabouts::Sight> {
         topology::read(self).await
     }
 
