@@ -403,6 +403,25 @@ fn with_an_application() -> WithAccounts {
     server
 }
 
+/// The application for a telephone, whose person has just signed in: its first
+/// page is the offer, with the shell behind it.
+fn an_application_opens_on_the_offer(browser: &mut Browser) {
+    let there = browser.eval(&format!(
+        "(async () => {{ \
+         const ask = {{ name: 'ana', password: '{PASSWORD}', device: 'paapeOS Android' }}; \
+         const given = await fetch('/api/v1/session/password', {{ method: 'POST', credentials: 'omit', \
+           headers: {{ 'content-type': 'application/json' }}, body: JSON.stringify(ask) }}); \
+         const headers = {{ authorization: 'Bearer ' + (await given.json()).access_token }}; \
+         const opens = async path => {{ const page = await fetch(path, {{ credentials: 'omit', headers }}); \
+           const to = new URL(page.url); return to.pathname + to.search; }}; \
+         return [await opens('/shell?entered=1'), await opens('/shell')]; }})()"
+    ));
+    assert_eq!(
+        there,
+        serde_json::json!(["/second-factor?why=offer&next=/shell", "/shell"])
+    );
+}
+
 /// It began in another application, which asks for a code: whoever has none
 /// turns it on there, and the application opens at the end with no second one.
 #[test]
@@ -425,6 +444,9 @@ fn a_second_factor_turned_on_for_an_application_ends_in_it() {
             "A".repeat(43)
         ));
         browser.wait_for("the sign-in page", "location.pathname === '/login'");
+        if size.phone {
+            an_application_opens_on_the_offer(&mut browser);
+        }
         types_the_password(&mut browser);
         browser.wait_for(
             "what it asks",

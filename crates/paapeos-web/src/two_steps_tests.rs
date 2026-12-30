@@ -189,9 +189,10 @@ async fn whoever_has_no_password_creates_it_on_the_way() {
     assert_eq!(entered.location(), "/login/code?sent=1");
 }
 
-/// An application chooses no password, and says where it is done.
+/// An application whose person typed the password to sign in goes on to the
+/// key, and says which kind of app is needed where none is.
 #[tokio::test]
-async fn an_application_is_offered_it_once_its_person_signed_in() {
+async fn an_application_goes_on_to_the_key_after_its_person_signed_in() {
     let store = Arc::new(MemoryStore::default());
     let server = lab(&store).await;
     give(&server, "ana", GOOD).await;
