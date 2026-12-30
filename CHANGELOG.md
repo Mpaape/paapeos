@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A window opens over the whole width**, between the bar and the dock, and no longer as a small box over the home. A screen with a figure is in a window as any other, beside the dock.
 - **The dock has the places of every day**, then what you put there, up to 16, and what is open. **The home shows only the groups you made something of**: the others repeated All apps. What you arranged by hand stays.
 - On a phone the places of every day are on the home and the search is at the foot, under the thumb. The window of an app has its icon beside its title.
+- The small dial of an app and the lit part of a figure wear the light of the theme in every browser: in Deep blue and Graphite a current Chrome, and Firefox, drew them in the pink of the night. The letter of a plate, what plays in the bar and the note of a glass by day on a phone are read with the contrast of AA.
 - The menus of the bar and of an icon are of the same glass as the sheets. The ring round the moon fades under the bar, where a mark of it was cut by the edge of the screen or stood on a word.
 - **Add device** and **Invite user** moved from the bar to the control centre. "Dark theme" and "Light theme" in the search choose Cyberpunk and Clear.
 - The picture of the city in the shell weighs 0.2 MB, and no longer 2.3.

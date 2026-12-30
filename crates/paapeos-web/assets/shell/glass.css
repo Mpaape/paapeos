@@ -362,6 +362,14 @@
 .fig :is([fill="#1b0716"],[fill="#1b0a14"]){fill:var(--hole)}.fig :is([fill="#461424"],[fill="#7d1c47"]){fill:var(--lack)}
 /* the lit areas are one texture, painted for the night */
 .fig image{filter:var(--lit-texture,none)}
+/* A drawing that is used (the small dial of an app, the texture of what is lit) is styled where it is used: a browser
+   finds it there by the symbol it came with, and not by where that symbol is written. Both are said. */
+symbol[id$="tx"] image{filter:var(--lit-texture,none)}
+symbol[id^="dl-"] [fill="#ff3d63"]{fill:var(--moon)}symbol[id^="dl-"] [stroke="#ff3d63"]{stroke:var(--moon)}
+symbol[id^="dl-"] path[fill="#08070f"]:is([opacity],[fill-opacity]){fill:var(--dial-lack,#08070f)}
+/* the ground of a small dial is of the theme's light too, as that of the large one */
+:is(#dials,symbol[id^="dl-"]) [fill="#461424"]{fill:var(--dial-lack,color-mix(in srgb,var(--moon) 24%,rgb(var(--surf))))}
+#os[data-base="light"]{--dial-lack:color-mix(in srgb,var(--moon) 24%,#fff)}
 .fig [fill="#141a30"]{fill:color-mix(in srgb,var(--ink) 9%,rgb(var(--surf)))}#os[data-base="light"] .fig [fill="#141a30"]{fill:#fff}
 /* what is missing is dark by night and pale by day; a word on what is lit is dark in both */
 #os[data-base="light"] :is(.fig,#dials) path[fill="#08070f"]:is([opacity],[fill-opacity]){fill:var(--lack)}#os[data-base="light"] .fig text[fill="#ffc24b"]{fill:color-mix(in srgb,var(--warn) 55%,var(--ink))}#os[data-base="light"] #dials{--lack:color-mix(in srgb,var(--moon) 24%,#fff)}
