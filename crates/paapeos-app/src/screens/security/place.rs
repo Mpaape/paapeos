@@ -170,11 +170,104 @@ fn beyond<'a>(view: &'a View, concern: &Concern) -> Option<&'a ServiceReach> {
     (further && answers(service) > service.declared).then_some(service)
 }
 
-/// The sentence and the detail of the first thing to look at, and where its
-/// correction is.
+/// What is the matter with a thing, in the few words of a headline: the
+/// address and the correction are in its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Matter {
+    /// It answers without a sign-in.
+    SignIn,
+    /// It asks for a password without https.
+    Password,
+    /// It is published without a sign-in in front.
+    Front,
+    /// It is reached from further than declared.
+    Beyond,
+    /// An address answers with a certificate a browser refuses.
+    Served,
+    /// A certificate ended, or was not renewed.
+    Issued,
+}
+
+impl Matter {
+    fn of(concern: &Concern) -> Option<Matter> {
+        Some(match concern {
+            Concern::SignIn { .. } => Matter::SignIn,
+            Concern::Served { .. } => Matter::Served,
+            Concern::Issued { .. } => Matter::Issued,
+            Concern::Reach { finding, .. } => match finding {
+                Finding::OpenWithoutSignIn { .. }
+                | Finding::AdminWithoutSignIn { .. }
+                | Finding::SignInBeside { .. } => Matter::SignIn,
+                Finding::CredentialsOverHttp { .. } => Matter::Password,
+                Finding::NoSignInInFront { .. } => Matter::Front,
+                Finding::PublishedBeyond { .. } | Finding::Ended { .. } => Matter::Beyond,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+
+    /// Of one thing, after its name; `None` for what has a sentence already.
+    fn of_one(self) -> Option<&'static str> {
+        Some(match self {
+            Matter::SignIn => "security.brief.sign_in",
+            Matter::Password => "security.brief.password",
+            Matter::Front => "security.brief.front",
+            Matter::Beyond => "security.brief.beyond",
+            Matter::Served | Matter::Issued => return None,
+        })
+    }
+
+    /// Of several, after how many they are.
+    fn of_many(self) -> &'static str {
+        match self {
+            Matter::SignIn => "security.brief.sign_in_many",
+            Matter::Password => "security.brief.password_many",
+            Matter::Front => "security.brief.front_many",
+            Matter::Beyond => "security.brief.beyond_many",
+            Matter::Served => "security.brief.served_many",
+            Matter::Issued => "security.brief.issued_many",
+        }
+    }
+}
+
+/// How many things have the matter `of`: one of two findings is one.
+fn how_many(view: &View, of: Matter) -> usize {
+    let alike = view
+        .concerns
+        .iter()
+        .filter(|one| Matter::of(one) == Some(of));
+    let names = alike.filter_map(|concern| match concern {
+        Concern::Reach { service, .. } => Some(
+            view.reach
+                .service(service)
+                .map_or(service.as_str(), |one| one.service.name.as_str()),
+        ),
+        Concern::SignIn { name, .. } | Concern::Issued { name, .. } => Some(name.as_str()),
+        Concern::Served { address, .. } => Some(address.as_str()),
+        _ => None,
+    });
+    names.collect::<std::collections::BTreeSet<_>>().len()
+}
+
+/// The sentence and the detail of the first thing to look at, with how many
+/// are like it, and where its correction is.
 fn first(tx: &Texts<'_>, view: &View) -> Option<(String, String, Option<Target>)> {
     let concern = view.concerns.first()?;
     let card = look(tx, view, concern)?;
+    let matter = Matter::of(concern);
+    let count = matter.map_or(1, |matter| how_many(view, matter));
+    if let Some(matter) = matter.filter(|_| count > 1) {
+        let sentence = tx
+            .t(matter.of_many())
+            .replace("{count}", &count.to_string());
+        // The button opens the correction of the first.
+        let detail = match matter.of_one() {
+            Some(_) => tx.t("security.brief.first").replace("{name}", &card.title),
+            None => card.lines.join(" "),
+        };
+        return Some((sentence, detail, card.target));
+    }
     if let Some(service) = beyond(view, concern) {
         let sentence = tx
             .t("security.answers")
@@ -183,12 +276,24 @@ fn first(tx: &Texts<'_>, view: &View) -> Option<(String, String, Option<Target>)
         let detail = tx.t(&format!("security.meant.{}", service.declared.slug()));
         return Some((sentence, detail, card.target));
     }
-    if let Some(sentence) = said(tx, concern) {
-        return Some((sentence, card.lines.join(" "), card.target));
+    let detail = card.lines.join(" ");
+    if let Concern::Authority {
+        constraint: Constraint::Wider { .. },
+    } = concern
+    {
+        // What it goes beyond is in its row.
+        return Some((tx.t("security.brief.authority_wider"), detail, card.target));
     }
-    let why = card.subtitle.unwrap_or_default();
-    let named = format!("{}: {why}", card.title);
-    Some((named, card.lines.join(" "), card.target))
+    let sentence = said(tx, concern).unwrap_or_else(|| {
+        let why = card.subtitle.unwrap_or_default();
+        match (matter, matter.and_then(Matter::of_one)) {
+            (_, Some(key)) => tx.t(key).replace("{name}", &card.title),
+            // It has the certificate's name.
+            (Some(_), None) => why,
+            (None, None) => format!("{}: {why}", card.title),
+        }
+    });
+    Some((sentence, detail, card.target))
 }
 
 /// The addresses of a cluster's own that let in without this server's
@@ -284,6 +389,19 @@ fn answer(tx: &Texts<'_>, view: &View) -> (Answer, Vec<Block>) {
 /// thing to look at with its correction, then every service.
 #[must_use]
 pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
+    overview_read(tx, view, None)
+}
+
+/// The same from a reading made `ago` seconds ago, which is said wherever it
+/// says how things stand.
+#[must_use]
+pub fn overview_read(tx: &Texts<'_>, view: &View, ago: Option<u64>) -> Screen {
+    let ago = ago.map(|seconds| tx.read_ago(seconds));
+    let aged = |words: String| match &ago {
+        Some(ago) if words.is_empty() => ago.clone(),
+        Some(ago) => format!("{ago} {words}"),
+        None => words,
+    };
     let services = &view.reach.services;
     let figure = Figure::Reach {
         things: services.iter().map(dot).collect(),
@@ -292,7 +410,7 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
     let nothing = services.is_empty() && view.concerns.is_empty();
     let mut blocks = if nothing && not_judged(view).next().is_none() {
         let sentence = tx.t("security.headline_nothing");
-        let mut blocks = tx.hollow(figure, sentence, tx.t("security.none_note"));
+        let mut blocks = tx.hollow(figure, sentence, aged(tx.t("security.none_note")));
         blocks.extend(tx.add_service());
         blocks.push(tx.note(
             tx.t("security.services"),
@@ -301,8 +419,9 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
         ));
         blocks
     } else {
-        let (answer, buttons) = answer(tx, view);
-        let mut blocks = vec![figure.block(&in_words(tx, view)), answer.block()];
+        let (mut answer, buttons) = answer(tx, view);
+        answer.detail = aged(answer.detail);
+        let mut blocks = vec![figure.block(&aged(in_words(tx, view))), answer.block()];
         blocks.extend(buttons);
         blocks
     };

@@ -18,6 +18,13 @@ use paapeos_core::roster::Roster;
 use paapeos_core::service::Capability;
 use paapeos_core::settings::{service_key, SettingsPart, Version};
 
+/// Where what follows the table called `title` stands on `screen`.
+fn after_table(screen: &Screen, title: &str) -> usize {
+    let is = |block: &Block| matches!(block, Block::Table { title: own, .. } if own == title);
+    let at = screen.blocks.iter().position(is);
+    at.map_or(screen.blocks.len(), |at| at + 1)
+}
+
 /// The narrower of two audiences: who sees an app is in its own and in its
 /// section's.
 fn stricter(one: Audience, other: Audience) -> Audience {
@@ -376,8 +383,19 @@ impl Service {
         }
         rows.sort_by(|a, b| a.entry.display_name().cmp(b.entry.display_name()));
         let adapters = tx.adapters;
+        // What a service was found not to give is told where it is set up.
+        let refused =
+            |row: &ServiceRow| row.health.is_some() && self.pictures.refused_by(&row.entry.id);
+        let told = |row: &ServiceRow| screens::without_pictures(tx, &row.entry);
         match item {
-            None => (200, screens::services(tx, basis, &rows, adapters)),
+            None => {
+                let mut screen = screens::services(tx, basis, &rows, adapters);
+                let services = tx.t("settings.part.services");
+                let at = after_table(&screen, &services);
+                let blocks = rows.iter().filter(|row| refused(row)).map(told);
+                screen.blocks.splice(at..at, blocks.collect::<Vec<_>>());
+                (200, screen)
+            }
             Some(item) => {
                 if let Some(adapter) = item.strip_prefix("new:") {
                     return match adapters.iter().find(|a| a.name == adapter) {
@@ -407,15 +425,12 @@ impl Service {
                                 accounts,
                             );
                             // After what it is, before what changes it.
-                            let details = tx.t("settings.details");
-                            let at = screen
-                                .blocks
-                                .iter()
-                                .position(
-                                    |b| matches!(b, Block::Table { title, .. } if *title == details),
-                                )
-                                .map_or(screen.blocks.len(), |at| at + 1);
+                            let at = after_table(&screen, &tx.t("settings.details"));
                             screen.blocks.splice(at..at, access);
+                        }
+                        if refused(row) {
+                            let at = after_table(&screen, &tx.t("settings.details"));
+                            screen.blocks.insert(at, told(row));
                         }
                         (200, screen)
                     }

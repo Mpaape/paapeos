@@ -207,6 +207,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "cart" | "shop" | "store" | "bag" => "shopping",
         "package" | "box" => "packages",
         "goal" | "goals" => "target",
+        "kanban" => "board",
         other => other,
     };
     let inside = match canonical {
@@ -313,6 +314,10 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "packages" => {
             r#"<path class="a" d="m12 3 8.4 4.2v9.6L12 21l-8.4-4.2V7.2z"/><path class="k" d="m3.6 7.2 8.4 4.2 8.4-4.2M12 11.4V21"/>"#
         }
+        // A board of tasks: columns of cards, one of them on its way.
+        "board" => {
+            r#"<rect class="a" x="3" y="3.6" width="8.2" height="4.8" rx="1.6"/><rect class="b" x="3" y="9.6" width="8.2" height="4.8" rx="1.6"/><rect class="a" x="3" y="15.6" width="8.2" height="4.8" rx="1.6"/><rect class="a" x="12.8" y="3.6" width="8.2" height="6.4" rx="1.8"/><rect class="b" x="12.8" y="12.8" width="8.2" height="6.4" rx="1.8" transform="rotate(9 16.9 16)"/>"#
+        }
         // What a row of an app is about (ADR 87).
         "calendar" => {
             r#"<rect class="a" x="3.4" y="5" width="17.2" height="15.6" rx="3"/><path class="b" d="M6.4 5h11.2a3 3 0 0 1 3 3v1.8H3.4V8a3 3 0 0 1 3-3z"/><path class="k" d="M8 3.4v3M16 3.4v3M8 14.6h3.4"/>"#
@@ -397,6 +402,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "projects" => "projects",
         "updates" => "updates",
         "photos" => "photos",
+        "board" => "board",
         "calendar" => "calendar",
         "language" => "language",
         "meal" => "meal",
@@ -717,7 +723,9 @@ mod tests {
             let figure = family::figure(glyph(module.slug()).0);
             assert!(figure.is_none_or(|one| seen.insert(one)), "{module:?}");
         }
-        for name in ["finance", "files", "study", "games", "shopping", "target"] {
+        for name in [
+            "finance", "files", "study", "games", "shopping", "target", "board",
+        ] {
             let figure = family::figure(name).expect(name);
             assert!(seen.insert(figure), "{name}");
             assert!(style.contains(&format!(".g-{name}{{--g1:")), "{name}");
@@ -732,6 +740,28 @@ mod tests {
         for (stem, _) in LOGOS {
             assert!(style.contains(&format!(".t-{stem}{{--g1:")), "{stem}");
         }
+    }
+
+    /// An app that is a board of tasks is told from the place Code, whose
+    /// terminal it had to borrow, and from Projects.
+    #[test]
+    fn a_board_of_tasks_has_a_drawing_and_a_plate_of_its_own() {
+        let style = include_str!("../../assets/shell/shell.css");
+        let plate = |name: &str| {
+            let from = style
+                .split(&format!(".g-{name}{{"))
+                .nth(1)
+                .expect("a plate");
+            from.split('}').next().map(str::to_owned)
+        };
+        for other in ["code", "projects", "pool"] {
+            assert_ne!(glyph("board").1, glyph(other).1, "{other}");
+            assert_ne!(family::figure("board"), family::figure(other), "{other}");
+            assert_ne!(plate("board"), plate(other), "{other}");
+        }
+        assert_eq!(glyph("kanban"), glyph("board"));
+        let installed = for_installed("board", "Tasks of the week");
+        assert!(tile(&installed).into_string().contains("ic sys g-board"));
     }
 
     #[test]

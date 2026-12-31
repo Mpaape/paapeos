@@ -413,6 +413,40 @@ fn only_so_many_missing_pictures_are_remembered() {
     assert!(cache.none(&key(NONE_KEPT)).is_some());
 }
 
+#[test]
+fn a_source_that_serves_no_pictures_is_asked_again_soon_and_told_meanwhile() {
+    let cache = PictureCache::default();
+    let key = |source: &str, item: &str| {
+        let (source, item) = (source.to_owned(), item.to_owned());
+        (source, item, PictureKind::Poster, 320)
+    };
+    let refusal = || ProviderError::Unsupported("no pictures".into());
+    let later = |seconds: u64| {
+        for (said, _) in cache.lock().none.values_mut() {
+            *said = said
+                .checked_sub(Duration::from_secs(seconds))
+                .expect("the clock goes that far back");
+        }
+    };
+    cache.put_none(key("asks", "movie-1"), refusal());
+    let none = ProviderError::NotFound("no such picture".into());
+    cache.put_none(key("films", "2"), none);
+    assert!(cache.none(&key("asks", "movie-1")).is_some());
+    assert!(cache.refused_by("asks") && !cache.refused_by("films"));
+    // A minute on it is asked again; that a title has no picture still holds.
+    later(REFUSED_FOR.as_secs());
+    assert!(cache.none(&key("asks", "movie-1")).is_none());
+    assert!(cache.none(&key("films", "2")).is_some());
+    assert!(cache.refused_by("asks"), "nothing else was heard of it");
+    // The first picture that comes takes the refusal back.
+    let picture = Picture {
+        content_type: "image/webp".into(),
+        bytes: vec![0],
+    };
+    cache.put(key("asks", "movie-3"), picture);
+    assert!(!cache.refused_by("asks"));
+}
+
 #[tokio::test]
 async fn a_member_reads_only_a_source_in_their_view() {
     let films = server("films");
