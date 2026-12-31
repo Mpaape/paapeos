@@ -199,6 +199,121 @@ pub struct Machine {
     pub root_size_bytes: Option<u64>,
 }
 
+impl Machine {
+    /// What its metrics reading says: `Up` when it was read with measures,
+    /// `Down` when it was listed without a scrape, and `Unknown` when it
+    /// answered without any measure.
+    #[must_use]
+    pub fn reading_health(&self) -> Health {
+        if !self.up {
+            return Health::Down;
+        }
+        let finite = |value: Option<f64>| value.is_some_and(f64::is_finite);
+        let disk = self
+            .root_size_bytes
+            .is_some_and(|size| size > 0)
+            .then_some(self.root_avail_bytes)
+            .flatten()
+            .is_some();
+        if finite(self.cpu_percent) || finite(self.memory_percent) || disk {
+            Health::Up
+        } else {
+            Health::Unknown
+        }
+    }
+}
+
+/// How old the last reading of a machine may be and still count as now.
+pub const MACHINE_READING_STANDS: u64 = 15 * 60;
+
+/// What every source says about one machine, to decide its state once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineFacts {
+    /// What the metrics monitor says: `Some(Health::Up)` for a fresh reading,
+    /// `Some(Health::Down)` when it lists the machine without a reading,
+    /// `Some(Health::Unknown)` when it answered without measures, and `None`
+    /// when no monitor lists it.
+    pub monitor: Option<Health>,
+    /// What the cluster says of its node: `Some(true)` when ready,
+    /// `Some(false)` when not ready, and `None` when no cluster lists it.
+    pub node: Option<bool>,
+    /// How the agent of the pool reaches it, when it joined one.
+    pub agent: Option<crate::pool::Connectivity>,
+    /// Seconds since the last measurement was taken, when one is kept.
+    pub reading_age: Option<u64>,
+}
+
+/// The one state of a machine, wherever it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MachineState {
+    /// How the machine is doing.
+    pub health: Health,
+    /// It is up, and its measures are missing or too old.
+    pub unmeasured: bool,
+    /// Seconds since the last reading, when that is what is missing.
+    pub since: Option<u64>,
+}
+
+/// Decides the state of a machine from what every source knows of it.
+///
+/// A reading that is missing says nothing against a machine that the cluster
+/// or its agent says is up: it is then up, with its measures missing. One
+/// that no source says is up, and one that a source says is down, is down;
+/// one that only a stale agent still reports is degraded.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::{machine_state, Health, MachineFacts};
+/// use paapeos_core::pool::Connectivity;
+///
+/// let state = machine_state(MachineFacts {
+///     monitor: Some(Health::Down),
+///     node: Some(true),
+///     agent: Some(Connectivity::Online),
+///     reading_age: Some(600),
+/// });
+/// assert_eq!(state.health, Health::Up);
+/// assert!(state.unmeasured);
+/// assert_eq!(state.since, Some(600));
+/// ```
+#[must_use]
+pub fn machine_state(facts: MachineFacts) -> MachineState {
+    let monitor_fresh = facts.monitor == Some(Health::Up)
+        && facts
+            .reading_age
+            .is_none_or(|age| age <= MACHINE_READING_STANDS);
+    let up = monitor_fresh
+        || facts.node == Some(true)
+        || facts.agent == Some(crate::pool::Connectivity::Online);
+    if up {
+        return MachineState {
+            health: Health::Up,
+            unmeasured: !monitor_fresh,
+            since: if monitor_fresh {
+                None
+            } else {
+                facts.reading_age
+            },
+        };
+    }
+    if facts.agent == Some(crate::pool::Connectivity::Stale) {
+        return MachineState {
+            health: Health::Degraded,
+            unmeasured: false,
+            since: facts.reading_age,
+        };
+    }
+    let down = facts.monitor == Some(Health::Down)
+        || facts.node == Some(false)
+        || facts.agent == Some(crate::pool::Connectivity::Offline);
+    MachineState {
+        health: if down { Health::Down } else { Health::Unknown },
+        unmeasured: false,
+        since: facts.reading_age,
+    }
+}
+
 /// A mounted filesystem of a machine. The datasets of a ZFS pool are one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Filesystem {
@@ -315,6 +430,108 @@ impl Check {
         let every = self.every_seconds?;
         let age = now.saturating_sub(time::unix(self.checked_at.as_deref()?)?);
         (age > every.saturating_mul(2).saturating_add(60)).then_some(age)
+    }
+}
+
+/// What is known of a service from the registry, monitoring and its workload.
+#[derive(Debug, Clone, Copy)]
+pub struct ServiceFacts<'a> {
+    /// What the registry's own probe found; `None` when it has no probe.
+    pub reading: Option<Health>,
+    /// The health check of monitoring that is this service, when there is one.
+    pub check: Option<&'a Check>,
+    /// The workload that runs the service, when one is known.
+    pub workload: Option<&'a Workload>,
+    /// Now, in seconds since 1970, UTC.
+    pub now: u64,
+}
+
+/// The one state of a service, wherever it is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceState {
+    /// How the service is doing.
+    pub health: Health,
+    /// Whether any source checked it at all.
+    pub checked: bool,
+    /// When the source it rests on was last read, RFC 3339, when it says.
+    pub checked_at: Option<String>,
+    /// Seconds since that reading is too old to speak of now.
+    pub since: Option<u64>,
+}
+
+/// Decides the state of a service from its reading, its monitor check and its
+/// workload. A fresh check of monitoring is the same state that monitoring
+/// shows; without one the registry's reading and then the workload speak.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::{service_state, Check, Health, ServiceFacts};
+///
+/// let check = Check {
+///     group: "apps".into(),
+///     name: "bazarr".into(),
+///     healthy: true,
+///     response_ms: Some(12),
+///     checked_at: Some("2027-01-01T00:00:00Z".into()),
+///     every_seconds: Some(60),
+/// };
+/// let state = service_state(ServiceFacts {
+///     reading: Some(Health::Unknown),
+///     check: Some(&check),
+///     workload: None,
+///     now: 1_798_761_600 + 30,
+/// });
+/// assert_eq!(state.health, Health::Up);
+/// assert!(state.checked);
+/// ```
+#[must_use]
+pub fn service_state(facts: ServiceFacts<'_>) -> ServiceState {
+    if let Some(check) = facts.check {
+        let checked_at = check.checked_at.clone();
+        if let Some(since) = check.old(facts.now) {
+            return ServiceState {
+                health: Health::Unknown,
+                checked: true,
+                checked_at,
+                since: Some(since),
+            };
+        }
+        return ServiceState {
+            health: if check.healthy {
+                Health::Up
+            } else {
+                Health::Down
+            },
+            checked: true,
+            checked_at,
+            since: None,
+        };
+    }
+    if let Some(reading) = facts.reading.filter(|health| *health != Health::Unknown) {
+        return ServiceState {
+            health: reading,
+            checked: true,
+            checked_at: None,
+            since: None,
+        };
+    }
+    if let Some(workload) = facts.workload {
+        let health = workload.health();
+        if health != Health::Unknown {
+            return ServiceState {
+                health,
+                checked: true,
+                checked_at: None,
+                since: None,
+            };
+        }
+    }
+    ServiceState {
+        health: Health::Unknown,
+        checked: false,
+        checked_at: None,
+        since: None,
     }
 }
 
@@ -2150,6 +2367,115 @@ mod tests {
             ..disk
         };
         assert_eq!(failed.health(), Health::Down);
+    }
+
+    #[test]
+    fn one_machine_has_one_state_from_every_source() {
+        use crate::pool::Connectivity;
+        let facts = |monitor, node, agent, age| MachineFacts {
+            monitor,
+            node,
+            agent,
+            reading_age: age,
+        };
+        let up = Health::Up;
+        let down = Health::Down;
+        // A missing reading does not make a machine that is in the cluster down.
+        let cluster = machine_state(facts(Some(down), Some(true), None, Some(90)));
+        assert_eq!(cluster.health, up);
+        assert!(cluster.unmeasured);
+        assert_eq!(cluster.since, Some(90));
+        // The agent that still reports it says the same.
+        let agent = machine_state(facts(
+            Some(down),
+            None,
+            Some(Connectivity::Online),
+            Some(90),
+        ));
+        assert_eq!(agent.health, up);
+        assert!(agent.unmeasured);
+        // With its reading it is up and measured.
+        let measured = machine_state(facts(Some(up), Some(false), None, Some(10)));
+        assert_eq!(
+            (measured.health, measured.unmeasured, measured.since),
+            (up, false, None)
+        );
+        // An old reading no longer speaks of now.
+        let old = machine_state(facts(
+            Some(up),
+            None,
+            None,
+            Some(MACHINE_READING_STANDS + 1),
+        ));
+        assert_eq!((old.health, old.unmeasured), (Health::Unknown, false));
+        assert_eq!(old.since, Some(MACHINE_READING_STANDS + 1));
+        // Nothing says it is up and something says it is down.
+        assert_eq!(
+            machine_state(facts(Some(down), None, None, None)).health,
+            down
+        );
+        assert_eq!(
+            machine_state(facts(None, Some(false), None, None)).health,
+            down
+        );
+        assert_eq!(
+            machine_state(facts(None, None, Some(Connectivity::Offline), None)).health,
+            down
+        );
+        assert_eq!(
+            machine_state(facts(None, None, Some(Connectivity::Stale), Some(40))).health,
+            Health::Degraded
+        );
+        let unknown = machine_state(facts(None, None, None, Some(30)));
+        assert_eq!((unknown.health, unknown.since), (Health::Unknown, Some(30)));
+    }
+
+    #[test]
+    fn a_service_follows_its_check_then_its_reading_or_workload() {
+        let now = 1_798_761_600 + 30;
+        let check = |healthy, at, every| Check {
+            group: "g".into(),
+            name: "s".into(),
+            healthy,
+            response_ms: Some(8),
+            checked_at: at.map(str::to_string),
+            every_seconds: every,
+        };
+        let workload = |ready| Workload {
+            source: "cluster".into(),
+            scope: "apps".into(),
+            name: "s".into(),
+            kind: WorkloadKind::Service,
+            ready,
+            desired: 1,
+            verbs: Vec::new(),
+            rollout: None,
+        };
+        let facts = |reading, check, workload| ServiceFacts {
+            reading,
+            check,
+            workload,
+            now,
+        };
+        let fresh = check(true, Some("2027-01-01T00:00:00Z"), Some(60));
+        let state = service_state(facts(Some(Health::Down), Some(&fresh), None));
+        assert_eq!((state.health, state.checked), (Health::Up, true));
+        assert_eq!(state.checked_at.as_deref(), Some("2027-01-01T00:00:00Z"));
+        let failing = check(false, Some("2027-01-01T00:00:00Z"), Some(60));
+        assert_eq!(
+            service_state(facts(Some(Health::Up), Some(&failing), None)).health,
+            Health::Down
+        );
+        let old = check(true, Some("2026-12-31T20:00:00Z"), Some(60));
+        let stale = service_state(facts(Some(Health::Up), Some(&old), None));
+        assert_eq!((stale.health, stale.checked), (Health::Unknown, true));
+        assert!(stale.since.is_some());
+        let reading = service_state(facts(Some(Health::Up), None, Some(&workload(0))));
+        assert_eq!((reading.health, reading.checked), (Health::Up, true));
+        let down = service_state(facts(None, None, Some(&workload(0))));
+        assert_eq!((down.health, down.checked), (Health::Down, true));
+        let none = service_state(facts(None, None, None));
+        assert_eq!((none.health, none.checked), (Health::Unknown, false));
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! What needs attention and since when, counted here from the start that each
 //! source gives: the monitoring screen, and the cards of the overview.
 
-use super::{grouped, source_failures, up_or_down, Texts};
+use super::{grouped, source_failures, Texts};
 use crate::{Attention, AttentionKind, Monitoring};
-use paapeos_core::model::{time, Alert, Check, Health, LostAlert, Module, OnPurpose};
+use paapeos_core::model::{
+    service_state, time, Alert, Check, Health, LostAlert, Module, OnPurpose, ServiceFacts,
+};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
@@ -205,14 +207,20 @@ pub(super) fn on_purpose(tx: &Texts, marks: &[OnPurpose]) -> Option<Block> {
 /// How a check is: one that has not run for more than its period is not
 /// known.
 fn check_cell(tx: &Texts, check: &Check, now: u64) -> Cell {
-    match check.old(now) {
-        Some(age) => Cell::Status {
+    let state = service_state(ServiceFacts {
+        reading: None,
+        check: Some(check),
+        workload: None,
+        now,
+    });
+    match (state.health, state.since) {
+        (Health::Unknown, Some(age)) => Cell::Status {
             health: Health::Unknown,
             label: tx
                 .t("monitoring.not_known_for")
                 .replace("{time}", &tx.lasting(age)),
         },
-        None => tx.status_cell(up_or_down(check.healthy)),
+        (health, _) => tx.status_cell(health),
     }
 }
 
