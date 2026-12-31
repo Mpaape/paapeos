@@ -90,7 +90,9 @@ pub(crate) async fn contents(
     match read(&body)? {
         Manifest::Image(manifest) => {
             let mut parts = blobs(&manifest)?;
-            parts.push(root(manifest.media_type().as_ref().map(ToString::to_string))?);
+            parts.push(root(
+                manifest.media_type().as_ref().map(ToString::to_string),
+            )?);
             Ok(Contents {
                 parts,
                 platforms: Vec::new(),
@@ -102,7 +104,9 @@ pub(crate) async fn contents(
                 return Err(invalid("an image of more platforms than this build reads"));
             }
             let each = named.iter().map(|one| async {
-                let (body, _) = registry.manifest_bytes(&image, one.digest().as_ref()).await?;
+                let (body, _) = registry
+                    .manifest_bytes(&image, one.digest().as_ref())
+                    .await?;
                 match read(&body)? {
                     Manifest::Image(manifest) => {
                         let mut parts = blobs(&manifest)?;

@@ -160,7 +160,8 @@ mod tests {
         let one = Whereabouts::of(&entry(""), inside).unwrap();
         assert_eq!(one.public_host(), "registry.apps.svc:5000");
         assert_eq!(one.limits, Limits::default());
-        let options = "public_url = \"https://images.example.org\"\nlimit_gb = 2\nwarn_percent = 70";
+        let options =
+            "public_url = \"https://images.example.org\"\nlimit_gb = 2\nwarn_percent = 70";
         let one = Whereabouts::of(&entry(options), inside).unwrap();
         assert_eq!(one.public_host(), "images.example.org");
         assert_eq!(host_of(&one.asked), "registry.apps.svc:5000");

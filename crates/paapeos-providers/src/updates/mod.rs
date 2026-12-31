@@ -163,7 +163,8 @@ pub fn build(
     let timeout = Duration::from_secs(http.timeout_seconds.max(10));
     if settings.sources.registries || settings.sources.image_contents {
         let registry = Arc::new(
-            crate::oci::OciRegistry::new(&settings.registries, timeout).map_err(|e| e.to_string())?,
+            crate::oci::OciRegistry::new(&settings.registries, timeout)
+                .map_err(|e| e.to_string())?,
         );
         if settings.sources.image_contents {
             built.contents = Some(Arc::new(layers::LayerReader::new(

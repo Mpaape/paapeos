@@ -155,6 +155,10 @@ fn moment(text: &str) -> Option<String> {
     if text.starts_with("1900-") {
         return None;
     }
+    // A day alone is a day: what is no moment is not said to be one.
+    if text.len() < 19 {
+        return None;
+    }
     let zoned = text.ends_with('Z') || text.get(19..).is_some_and(|rest| rest.contains(['+', '-']));
     Some(if zoned {
         text.to_string()
@@ -266,8 +270,8 @@ impl Feed {
             }
             error => error,
         })?;
-        let read: Versions = serde_json::from_value(body)
-            .map_err(|_| invalid("not a list of versions"))?;
+        let read: Versions =
+            serde_json::from_value(body).map_err(|_| invalid("not a list of versions"))?;
         let entry = |version| Entry {
             id: name.to_string(),
             version,
@@ -277,7 +281,11 @@ impl Feed {
     }
 
     /// A page of a feed of version 2: `path` under its address.
-    async fn page(&self, path: &str, query: &[(&str, String)]) -> ProviderResult<(Vec<Entry>, bool)> {
+    async fn page(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> ProviderResult<(Vec<Entry>, bool)> {
         let base = crate::http::base(self.at.asked.as_str());
         let request = self.client.get(format!("{base}/{path}")).query(query);
         let response = send(self.signed(request).await?, WHAT).await?;
@@ -308,10 +316,7 @@ impl Feed {
     /// where the next one is.
     async fn everything(&self, skip: usize) -> ProviderResult<(Vec<Entry>, Option<usize>)> {
         if !self.is_v3() {
-            let query = [
-                ("$skip", skip.to_string()),
-                ("$top", PAGE_SIZE.to_string()),
-            ];
+            let query = [("$skip", skip.to_string()), ("$top", PAGE_SIZE.to_string())];
             let (page, more) = self.page("Packages()", &query).await?;
             let next = skip + page.len();
             let on = !page.is_empty() && (more || page.len() >= PAGE_SIZE);
@@ -340,8 +345,11 @@ impl Feed {
         let next = skip + found.data.len();
         let on = !found.data.is_empty() && next < found.total;
         let page = found.data.into_iter().flat_map(|package| {
-            let mut versions: Vec<String> =
-                package.versions.into_iter().map(|one| one.version).collect();
+            let mut versions: Vec<String> = package
+                .versions
+                .into_iter()
+                .map(|one| one.version)
+                .collect();
             if versions.is_empty() {
                 versions.push(package.version);
             }
@@ -368,7 +376,9 @@ impl Feed {
         }
         let length = response.headers().get(CONTENT_LENGTH);
         let length = length.and_then(|value| value.to_str().ok());
-        Ok(length.and_then(|value| value.parse().ok()).filter(|size| *size > 0))
+        Ok(length
+            .and_then(|value| value.parse().ok())
+            .filter(|size| *size > 0))
     }
 }
 

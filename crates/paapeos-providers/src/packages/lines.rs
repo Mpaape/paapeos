@@ -107,11 +107,7 @@ pub(crate) fn debian(
         package.map(|package| {
             Step::run(
                 StepKind::Get,
-                format!(
-                    "sudo apt install {}={}",
-                    package.name(),
-                    package.version()
-                ),
+                format!("sudo apt install {}={}", package.name(), package.version()),
             )
         }),
     ];
@@ -281,14 +277,24 @@ mod tests {
         );
         assert_eq!(steps[4], "sudo apt install tool=1.0-1");
         assert!(ways[0].steps[1].to_fill());
-        assert_eq!(debian(&at("https://h", false), base, &suite, None)[0].steps.len(), 3);
+        assert_eq!(
+            debian(&at("https://h", false), base, &suite, None)[0]
+                .steps
+                .len(),
+            3
+        );
     }
 
     #[test]
     fn windows_and_rpm_systems_have_their_own() {
         let place = at("https://git.example.org", false);
         let tool: PackageRef = "nupkg:lab/Tool@1.0.0".parse().unwrap();
-        let ways = nuget(&place, "https://h/nuget", Some("https://h/nuget/index.json"), Some(&tool));
+        let ways = nuget(
+            &place,
+            "https://h/nuget",
+            Some("https://h/nuget/index.json"),
+            Some(&tool),
+        );
         assert_eq!(
             texts(&ways[0]),
             [

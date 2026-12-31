@@ -26,7 +26,11 @@ async fn catalog(
         let next = format!("</v2/_catalog?last={}&n=2>; rel=\"next\"", page[1]);
         headers.insert("link", next.parse().unwrap());
     }
-    (headers, axum::Json(serde_json::json!({ "repositories": page }))).into_response()
+    (
+        headers,
+        axum::Json(serde_json::json!({ "repositories": page })),
+    )
+        .into_response()
 }
 
 async fn rest(State(fake): State<Fake>, Path(path): Path<String>) -> Response {
@@ -66,11 +70,11 @@ fn at(url: &str, options: &str) -> Result<RegistryPackages, String> {
 
 #[tokio::test]
 async fn it_is_read_a_page_of_names_at_a_time() {
-    let (url, fake) = start(&["lab/api", "lab/empty", "lab/site", "LAB/../x"]).await;
+    let (url, fake) = start(&["lab/api", "lab/empty", "lab/site", "lab/~x/../y"]).await;
     let registry = at(&url, "").unwrap();
     let first = registry.list(PackageKind::Image, None).await.unwrap();
-    // The list is in no order this end chose.
     let next = first.next.clone().expect("there is more");
+    assert_eq!(next, "lab/empty");
     let second = registry
         .list(PackageKind::Image, Some(&next))
         .await
@@ -79,9 +83,10 @@ async fn it_is_read_a_page_of_names_at_a_time() {
         .iter()
         .flat_map(|page| page.held.iter().map(|one| one.package.to_string()))
         .collect();
-    assert!(held.contains(&"image:nas/lab/api@1".to_string()), "{held:?}");
-    // A tag that is none is counted, and so is a name; neither is asked for.
-    assert!(first.left_out + second.left_out >= 1);
+    assert_eq!(held, ["image:nas/lab/api@1", "image:nas/lab/site@1"]);
+    // Two tags that are none and one name, which is not asked for.
+    assert_eq!((first.left_out, second.left_out), (1, 2));
+    assert_eq!(second.next, None);
     let asked = fake.asked.lock().unwrap().clone();
     assert!(asked.iter().all(|path| !path.contains("..")), "{asked:?}");
 }

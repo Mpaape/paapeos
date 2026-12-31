@@ -9,8 +9,8 @@ use crate::http::{json, secret, text, HttpSettings};
 use crate::oci::{Host, OciRegistry};
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::packages::{
-    plain, Contents, Held, Limits, Lists, Offer, PackageKind, PackageRef,
-    PackageRepository, Page, Part, PartRole, Way,
+    plain, Contents, Held, Limits, Lists, Offer, PackageKind, PackageRef, PackageRepository, Page,
+    Part, PartRole, Way,
 };
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
