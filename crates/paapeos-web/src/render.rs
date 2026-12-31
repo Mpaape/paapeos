@@ -1939,15 +1939,15 @@ mod tests {
 
     #[test]
     fn an_alert_card_carries_its_severity_and_a_failed_notice_is_announced() {
-        let html = alert(&Card {
+        let card = Card {
             title: "Disk".to_string(),
             status: Some(Status {
                 health: Health::Down,
                 label: "critical".to_string(),
             }),
             ..Card::default()
-        })
-        .into_string();
+        };
+        let html = with_cx(None, |cx| alert(cx, &card)).into_string();
         assert!(html.contains("card attention down"));
         let html = with_cx(None, |cx| {
             block(

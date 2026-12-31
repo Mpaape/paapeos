@@ -703,6 +703,8 @@ async fn a_certificate_is_told_only_to_who_has_nothing_hidden() {
         module: paapeos_core::model::Module::Security,
         source: Some("issuer".into()),
         over: false,
+        since: None,
+        about: None,
     };
     bus.publish(ended).await.unwrap();
     notifier.catch_up().await.unwrap();
