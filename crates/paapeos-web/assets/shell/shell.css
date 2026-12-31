@@ -111,7 +111,7 @@ template{display:none}
 .ic svg:not(.fg) .a{fill:#fff;opacity:.52}.ic svg:not(.fg) .b{fill:#fff}.ic svg .g{fill:var(--g2)}
 .ic svg:not(.fg) .s{fill:none;stroke:#fff;stroke-width:2;opacity:.6;stroke-linecap:round;stroke-linejoin:round}
 .ic svg .k{fill:none;stroke:#fff;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.g-agents{--g1:#ee7dff;--g2:#9226cc}.g-code{--g1:#6b7394;--g2:#23263a}.g-files{--g1:#5cb0ff;--g2:#1f5fe0}
+.g-agents{--g1:#ee7dff;--g2:#9226cc}.g-board{--g1:#d9dc6e;--g2:#7d7c14}.g-code{--g1:#6b7394;--g2:#23263a}.g-files{--g1:#5cb0ff;--g2:#1f5fe0}
 .g-finance{--g1:#49e08a;--g2:#0e9a55}.g-games{--g1:#ff6f73;--g2:#d21f4a}.g-health{--g1:#ff86a0;--g2:#d82a5a}
 .g-history{--g1:#9fe6c0;--g2:#2a9a78}.g-interface{--g1:#b0a4ff;--g2:#5a48c8}.g-language{--g1:#6fe0a8;--g2:#128a6e}
 .g-library{--g1:#ffb37a;--g2:#c8571e}.g-media{--g1:#a67bff;--g2:#5b2bd8}.g-messages{--g1:#7ef0e0;--g2:#0f9aa0}
@@ -257,6 +257,8 @@ template{display:none}
 /* when the view was read, quietly, under what it shows */
 .foot{flex:none;margin:0;padding:2px 20px 6px;text-align:right;font-size:13px;color:var(--ink2s)}
 .mapp .foot{position:absolute;top:48px;right:24px;padding:0;line-height:52px}
+/* the title ends before the time of the reading, in any language */
+.mapp:has(>.foot:not([hidden])) .tb{padding-right:136px}
 .mapp .wb{padding:8px 24px 24px}
 
 /* ---------- screens drawn from blocks ---------- */
@@ -307,7 +309,14 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
 .card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;border-radius:calc(16px*var(--r,1));background:var(--fill);text-align:left;min-height:44px;width:100%}
 button.card:hover,a.card:hover{background:var(--sel)}
-.ci{display:block;width:100%;max-height:200px;object-fit:cover;border-radius:calc(10px*var(--r,1));margin-bottom:6px;background:var(--fill2)}
+.ci{display:block;width:100%;max-height:200px;object-fit:cover;border-radius:calc(10px*var(--r,1));margin-bottom:6px;background:var(--fill)}
+/* what stands in the place of a picture that did not come: the sign of a picture, since the name of its title stands
+   beside it or under it; a cover with that name where the picture alone said it */
+.ci.lost{display:grid;place-items:center;overflow:hidden;color:var(--ink);font-size:14px;font-weight:650;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.ci.lost svg{width:26px;height:26px;fill:none;stroke:var(--ink2s);stroke-width:1.6;stroke-linejoin:round}
+.ci.lost span,:is(.c-shelf,.c-poster .card[data-kind=media_title],.c-feature) .ci.lost svg{display:none}
+:is(.c-shelf,.c-poster .card[data-kind=media_title]) .ci.lost{padding:10px}
+:is(.c-shelf,.c-poster .card[data-kind=media_title]) .ci.lost span{display:block}
 /* Posters with a picture are narrower, so that a phone shows two abreast. */
 .c-poster .ci{max-height:none;aspect-ratio:3/4}
 .c-poster:has(.ci){grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
@@ -325,7 +334,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-feature{display:block}
 .c-feature .card,.c-feature button.card:hover{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 16px;padding:0;border-radius:0;background:none}
 .c-feature .card>*{grid-column:1;position:relative}
-.c-feature .card>.ci{grid-column:1/-1;width:calc(100% + 2*var(--side));max-width:none;height:292px;max-height:none;margin:calc(-1*var(--lap)) calc(-1*var(--side)) -84px;border-radius:0;background:none;-webkit-mask-image:linear-gradient(#000 45%,transparent);mask-image:linear-gradient(#000 45%,transparent)}
+.c-feature .card>.ci{grid-column:1/-1;width:calc(100% + 2*var(--side));max-width:none;height:292px;max-height:none;margin:calc(-1*var(--lap)) calc(-1*var(--side)) -84px;border-radius:0;-webkit-mask-image:linear-gradient(#000 45%,transparent);mask-image:linear-gradient(#000 45%,transparent)}
 .c-feature .eb{color:var(--ink);font-size:15px;margin:0}
 .c-feature .ct{font-size:38px;font-weight:750;letter-spacing:-.02em;line-height:1.12;overflow-wrap:anywhere}
 .c-feature .cs{color:var(--ink);font-size:15.5px}

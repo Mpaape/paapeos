@@ -239,6 +239,22 @@ async fn a_manager_that_does_not_list_its_requests_still_serves_what_was_shown()
     assert!(group.missing.is_empty(), "603 is to be asked again");
 }
 
+#[tokio::test]
+async fn a_manager_that_serves_no_pictures_is_known_until_it_serves_one() {
+    let manager = Arc::new(Manager::default());
+    let service = service(&manager);
+    let ana = asker("ana", Role::Viewer);
+    for id in [550, 800] {
+        search(&service, &ana, id).await;
+    }
+    assert!(!service.pictures.refused_by("asks"), "nobody asked it");
+    let refused = poster(&service, &ana, "movie-800").await;
+    assert!(matches!(refused, Err(ProviderError::Unsupported(_))));
+    assert!(service.pictures.refused_by("asks"));
+    poster(&service, &ana, "movie-550").await.unwrap();
+    assert!(!service.pictures.refused_by("asks"));
+}
+
 #[test]
 fn what_was_shown_is_bounded_and_the_oldest_goes_first() {
     let wanteds = Wanteds::default();

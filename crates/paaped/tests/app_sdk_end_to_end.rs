@@ -16,7 +16,7 @@ mod example_app;
 mod support;
 
 use clap::Parser;
-use example_app::{build, cargo, free_port, root, run_bookmarks};
+use example_app::{build, cargo, root, run_bookmarks};
 use paapeos_cli::app_dev::{self, Seen};
 use paapeos_cli::args::Cli;
 use paapeos_cli::commands::execute;
@@ -31,7 +31,8 @@ use paapeos_core::presentation::ui::{Block, Cell, ChartStyle, Command as Press, 
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
+use support::port::Port;
 use support::{eventually, Lab, LabOptions, TempDir};
 
 /// The title of the screen's table and its buttons.
@@ -73,7 +74,8 @@ async fn cli_as(token: &str, lab: &Lab, home: &Path, args: &[&str]) -> Result<St
 /// Its button is the person's own, and gives way to the one that takes it
 /// back.
 async fn grant_all_asks_and_the_new_app_knows_who_asks(notes: &Path, work: &Path) {
-    let authority = format!("127.0.0.1:{}", free_port());
+    let port = Port::free();
+    let authority = port.authority();
     let url = format!("http://{authority}");
     let secret_file = work.join("notes-secret");
     let _app = example_app::run(notes, &authority, &secret_file);
@@ -418,9 +420,13 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         "bookmarks"
     );
     let binary = build(&example, &work.path().join("bookmarks"), "bookmarks");
+    cargo(
+        &work.path().join("bookmarks"),
+        &["test", "--offline", "--quiet"],
+    );
 
-    let port = free_port();
-    let authority = format!("127.0.0.1:{port}");
+    let port = Port::free();
+    let authority = port.authority();
     let url = format!("http://{authority}");
     let secret_file = work.path().join("secret");
     let _app = run_bookmarks(
@@ -489,6 +495,8 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         .any(|check| check.name == "screen bookmarks" && check.ok == Some(true)));
 
     // Used through paapeOS: the granted action, then the screen and search.
+    let today = || UNIX_EPOCH.elapsed().unwrap().as_secs() / 86_400;
+    let before = today();
     let added = lab
         .operator
         .run_app_action(
@@ -504,6 +512,7 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         .await
         .unwrap();
     assert_eq!(added.event.outcome, AuditOutcome::Succeeded, "{added:?}");
+    let after = today();
     let screen = lab
         .viewer
         .app_screen("bookmarks", "bookmarks")
@@ -516,6 +525,7 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     // Added per day: the app leaves the words to paapeOS.
     let Some(Block::Chart {
         style,
+        start,
         step,
         series,
         summary,
@@ -526,8 +536,15 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     };
     assert_eq!((*style, *step), (ChartStyle::Bars, 86_400));
     assert_eq!(series[0].points.len(), 30);
-    assert_eq!(series[0].points.last(), Some(&Some(1.0)));
-    assert!(summary.starts_with("Now 1, "), "{summary}");
+    // On the day it was added, which is the last one unless the day turned.
+    let on: Vec<u64> = (0..)
+        .zip(&series[0].points)
+        .filter(|(_, point)| **point == Some(1.0))
+        .map(|(at, _)| start / 86_400 + at)
+        .collect();
+    assert!(on == [before] || on == [after], "{on:?}: {screen:?}");
+    let now = if start / 86_400 + 29 == on[0] { 1 } else { 0 };
+    assert!(summary.starts_with(&format!("Now {now}, ")), "{summary}");
     let found = lab.viewer.search_apps("doc").await.unwrap();
     assert_eq!(found.hits.len(), 1, "{found:?}");
     assert_eq!(found.hits[0].title, "Docs");
@@ -804,7 +821,8 @@ async fn an_app_tells_one_member_what_nobody_else_can_read() {
     let list = work.path().join("bookmarks.json");
     let kept = json!([{ "title": TITLE, "url": "https://example.org/lease" }]);
     std::fs::write(&list, kept.to_string()).unwrap();
-    let app = format!("127.0.0.1:{}", free_port());
+    let port = Port::free();
+    let app = port.authority();
     let secret_file = work.path().join("secret");
     let _app = run_bookmarks(&binary, &app, &secret_file, &list);
     let authority = as_the_next_release(app).await;

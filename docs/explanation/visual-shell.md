@@ -189,7 +189,9 @@ The same page, drawn for a narrow screen: the bar keeps the time, the state of
 the system (over an app always; on the home the ring says it, or without the ring
 the bar when something needs attention), the control centre
 and the bell (the system menu is not there: Settings holds what it
-offers, Sign out included, in About). The first eight places of every day are on the
+offers, in About). Signing out is the person's: it is in the control centre and
+in Settings, at every size, and never among the applications; the search finds
+it. The first eight places of every day are on the
 home, over the dock, which therefore holds only what you put there, between search and
 All apps; with nothing of yours in it, the search takes its room. A screen under 780
 high has one row of glasses. Groups of your own stand in the place of the places, on
@@ -246,7 +248,12 @@ A window stays true. What it read from the server is read again when the
 window comes to the front and is older than 15 seconds, every 30 seconds
 while it is in front and the page is visible, and at once after a button
 that names no other place, so a light turned on shows as on where it was
-turned on. The foot of the window says when it was read; when reading again
+turned on. A place shown from an earlier reading while the server reads it
+again (Security, which takes seconds) says how long ago that was, and is
+asked for every 3 seconds until the new one is there. The home says no age:
+the small dial and the number of such a place stand there only from a
+reading of the last two minutes, and are read again behind it. The foot of
+the window says when it was read; when reading again
 fails, what is shown stays and the foot says so. It is never read again
 while a form in it has been touched, while a question is open, or when it
 holds a secret. The scroll and the focus stay where they were.

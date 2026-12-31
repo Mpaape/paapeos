@@ -283,7 +283,8 @@ async fn only_a_person_with_a_bearer_credential_is_marked_as_needing_no_token() 
         )
         .await;
         assert!(page.body.contains(MARK), "{}", page.body);
-        // In the menu and under About, for the client to answer.
+        // In the control centre or the menu, and under About, for the client
+        // to answer.
         for path in CLIENT_LINKS {
             let link = format!("href=\"{path}\"");
             assert_eq!(page.body.matches(&link).count(), 2, "{link}");
@@ -1227,14 +1228,24 @@ async fn a_person_lands_on_their_home() {
     assert_eq!(overview.status, StatusCode::OK);
     let home = call(&on, "GET", "/shell", &[("cookie", &cookie)], "").await;
     assert!(home.body.contains("href=\"/overview\"") && !home.body.contains("href=\"/\""));
-    // "All apps", which a phone has too, signs out; its bar has no menu.
-    let apps = home
-        .body
-        .split("<template id=\"launcher\">")
-        .nth(1)
-        .unwrap();
-    let apps = apps.split("</template>").next().unwrap();
-    assert!(apps.contains("action=\"/logout\"") && apps.contains("Sign out"));
+    // Signing out is the person's: in the control centre, which a phone has
+    // too, and in Settings; never among the applications, nor in the menu of
+    // the system.
+    let template = |id: &str| {
+        let start = format!("<template id=\"{id}\">");
+        let rest = home.body.split(&start).nth(1).unwrap();
+        rest.split("</template>").next().unwrap()
+    };
+    for own in ["control", "settings"] {
+        let own = template(own);
+        assert!(own.contains("action=\"/logout\"") && own.contains("Sign out"));
+    }
+    for apps in ["launcher", "menu"] {
+        assert!(!template(apps).contains("/logout"), "{apps}");
+    }
+    assert_eq!(home.body.matches("action=\"/logout\"").count(), 2);
+    // The search still finds it.
+    assert!(home.body.contains("\"id\":\"sign-out\""));
 }
 
 #[tokio::test]
@@ -1746,4 +1757,60 @@ fn no_rule_of_the_shell_asks_the_whole_page_what_it_holds() {
             assert!(!compound.contains(":has("), "{compound}");
         }
     }
+}
+
+/// Nothing answers.
+struct Silent;
+
+#[paapeos_core::async_trait]
+impl paapeos_core::ports::AppProber for Silent {
+    async fn probe(&self, _url: &str) -> paapeos_core::model::Health {
+        paapeos_core::model::Health::Down
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_service_carries_since_when_before_it_is_opened() {
+    use paapeos_core::model::Health;
+    use paapeos_core::ports::HealthHistory as _;
+
+    let config = Config::from_toml(
+        "[[services]]\nid = \"wiki\"\nname = \"Wiki\"\nadapter = \"web\"\n\
+         url = \"https://wiki.example.org\"\nhealth_path = \"/\"\n",
+    )
+    .unwrap();
+    let (mut providers, services) =
+        paapeos_providers::registry::build(&config.services, &Default::default()).unwrap();
+    providers.prober = Some(Arc::new(Silent));
+    let store = Arc::new(MemoryStore::default());
+    let now = paapeos_core::model::time::now_unix();
+    for (ago, health) in [(7300, Health::Up), (7200, Health::Down), (60, Health::Down)] {
+        let sample = [("wiki".to_string(), health)];
+        store.record(now - ago, &sample).await.unwrap();
+    }
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
+        .with_services(services)
+        .with_history(store.clone(), Some(Duration::from_secs(86_400)))
+        .with_shell(Arc::new(Shell::new(store.clone())));
+    let settings: auth::AuthSettings = toml::from_str("mode = \"open\"\n").unwrap();
+    let lab = router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings {
+            shell: true,
+            ..ServerSettings::default()
+        },
+        auth: Auth::from_settings(&settings).unwrap(),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    });
+    let page = call(&lab, "GET", "/shell", &[], "").await;
+    let since = format!("data-stopped=\"{}\"", now - 7200);
+    // Its icon, and the button of its sheet.
+    assert!(page.body.matches(&since).count() >= 2, "{}", page.body);
+    assert!(page
+        .body
+        .contains("\"stopped_when\":\"It stopped {when}.\""));
 }

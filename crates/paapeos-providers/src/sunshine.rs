@@ -601,14 +601,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_computer_that_answers_nothing_is_off() {
-        // Nothing listens on a port just freed.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .unwrap()
-            .port();
+        // Nothing listens there: a port just freed may be another test's next.
         let computer = Sunshine::new(
             Client::new(),
-            &format!("http://127.0.0.1:{port}"),
+            "http://127.0.0.1:1",
             "Tower",
             SunshineOptions::default(),
         )

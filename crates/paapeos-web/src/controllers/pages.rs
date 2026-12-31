@@ -28,6 +28,9 @@ use paapeos_core::shell::launcher::NetworkTab;
 /// a moment, while the task finishes and fills the use cases' caches.
 async fn show(state: &Shared, headers: &HeaderMap, caller: &Caller, module: Module) -> Response {
     let cx = state.ctx(headers, caller, Some(module));
+    if state.service.shows(module, caller.principal.as_ref()) {
+        crate::controllers::api::read_again(state, module);
+    }
     let task = {
         let (state, caller, lang) = (state.clone(), caller.clone(), cx.lang);
         tokio::spawn(async move {
@@ -1024,6 +1027,7 @@ pub(crate) async fn security_service(
     Path(id): Path<String>,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Security));
+    crate::controllers::api::read_again(&state, Module::Security);
     place_page(
         &state,
         &caller,

@@ -280,17 +280,8 @@ async fn a_redirect_is_never_followed() {
 
 #[tokio::test]
 async fn one_that_does_not_answer_says_so_in_words() {
-    // Nothing listens on a port just freed.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .unwrap()
-        .port();
-    let converter = GbsControl::new(
-        &format!("http://127.0.0.1:{port}"),
-        "Converter",
-        options(Some(port)),
-    )
-    .unwrap();
+    // Nothing listens there: a port just freed may be another test's next.
+    let converter = GbsControl::new("http://127.0.0.1:1", "Converter", options(Some(1))).unwrap();
     let error = converter.state().await.unwrap_err().to_string();
     assert!(error.contains("gbs-control"), "{error}");
 }
