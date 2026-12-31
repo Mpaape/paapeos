@@ -2450,6 +2450,8 @@ struct Bookmarks {
     _app: example_app::Running,
     dir: test_dir::TestDir,
     authority: String,
+    /// The day, in UTC and counted since 1970, the last one was added on.
+    last: u64,
     _port: Port,
 }
 
@@ -2482,6 +2484,7 @@ fn bookmarks() -> Bookmarks {
         _app: app,
         dir,
         authority,
+        last: today / 86_400,
         _port: port,
     }
 }
@@ -2714,10 +2717,19 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, "module:apps");
+        // Three on the fullest day, in any language, and today what was added
+        // today: one, until the day turns with the window open. The day is the
+        // one in UTC, which is written under the chart.
         browser.wait_for(
-            "the chart of the bookmarks and its words",
-            // One added today and three on the fullest day, in any language.
-            "document.querySelector('.scr .chart svg.plot.bars path.ser0')?.getAttribute('d') && /\\D 1, .+ 3\\.$/.test(document.querySelector('.scr .chart + p.note')?.textContent)",
+            "the chart of the bookmarks and its words, as they are today",
+            &format!(
+                "(chart => {{ const now = Date.now(), last = Math.floor(now / 864e5) === {} ? '1' : '0'; \
+                   return chart?.querySelector('svg.plot.bars path.ser0')?.getAttribute('d') \
+                     && /\\D (\\d+), .+ 3\\.$/.exec(chart.parentElement.querySelector('.chart + p.note')?.textContent)?.[1] === last \
+                     && chart.querySelector('.chart-times span:last-child').textContent === new Date(now).toISOString().slice(0, 10) + ' 00:00 UTC'; }})\
+                 (document.querySelector('.scr .chart'))",
+                app.last
+            ),
         );
         browser.eval("document.querySelector('.scr .chart').scrollIntoView({block: 'center'})");
         assert_eq!(
