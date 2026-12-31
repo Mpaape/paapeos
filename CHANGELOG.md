@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The system menu is short and grouped** (appearance, account, sign out): **Install paapeOS** replaces "Applications", **Program credentials** moves into Settings, and devices, approving a device and the password open in windows of the shell without leaving the page.
+- **Monitoring opens the programs that give its data**: **View in** the alert manager beside alerts, **History in** the checks beside checks, and **Graphs in** the metrics beside measures, each read from the registry's capabilities; they stay in Services and in search.
 - **Code is one place with two tabs**, Projects and Repositories, with a filter over the whole list. The projects and the code host have no icon of their own any more; their addresses stay.
 - **Devices that look the same are one row**, the idle ones are signed out together after a question, and the notice of a new access has the button "It was not me".
 - `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
@@ -24,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Security counts and lists the public addresses of routes and tunnels that lead to no registered service**, names what serves each, and puts those not declared for the internet under what to check.
 - **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
 - **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
 - **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.

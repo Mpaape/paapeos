@@ -514,7 +514,7 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     // The applications, and trusting the device, are for everybody.
     for (kind, title) in [
-        ("programs", "Applications"),
+        ("programs", "Install paapeOS"),
         ("trust", "The server's certificate"),
     ] {
         let place = Some(json!({ "kind": kind }));

@@ -2516,7 +2516,40 @@ impl Service {
                 screens::security::overview_read(tx, &view, ago)
             }
             Module::Networking => screens::networking::screen(tx, &self.networking().await),
-            Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
+            Module::Monitoring => {
+                let mut programs = self.registry().to_vec();
+                for app in self.declared_apps.iter().filter(|app| {
+                    matches!(
+                        app.category.trim().to_lowercase().as_str(),
+                        "monitoring" | "monitoreo" | "monitoramento"
+                    )
+                }) {
+                    let url = app.url.trim_end_matches('/');
+                    if let Some(known) = programs.iter_mut().find(|one| {
+                        one.url.as_deref().map(|own| own.trim_end_matches('/')) == Some(url)
+                    }) {
+                        if known.capabilities.is_empty()
+                            && !known.modules.contains(&Module::Monitoring)
+                        {
+                            known.modules.push(Module::Monitoring);
+                        }
+                    } else {
+                        programs.push(ServiceInfo {
+                            id: app.name.to_lowercase(),
+                            name: app.name.clone(),
+                            adapter: "web".into(),
+                            capabilities: Vec::new(),
+                            modules: vec![Module::Monitoring],
+                            url: Some(app.url.clone()),
+                            url_is_page: true,
+                            runs_on: None,
+                            place: app.place.clone(),
+                            health_url: None,
+                        });
+                    }
+                }
+                screens::monitoring_with(tx, &self.monitoring().await, &programs)
+            }
             Module::Ml => screens::models::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => {
                 let (vault, kept, services) =

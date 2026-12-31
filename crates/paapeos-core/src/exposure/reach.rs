@@ -772,6 +772,119 @@ pub enum Status {
     NotKnown,
 }
 
+/// A public address (a route or tunnel to the internet) that leads to no
+/// service of the registry, with what serves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenRoute {
+    /// The public host name.
+    pub host: String,
+    /// What serves it, as the route's source names it.
+    pub service: String,
+    /// The route or tunnel.
+    pub route: String,
+    /// What carries it: `proxy`, `tunnel` or `route`.
+    pub via: String,
+    /// Whether its reach was declared as internet for its service.
+    pub declared: bool,
+}
+
+fn served_by(route: &Route) -> String {
+    if let Some(service) = &route.service {
+        return service.clone();
+    }
+    let namespace = route.name.split_once('/').map(|(namespace, _)| namespace);
+    for backend in &route.backends {
+        if let Some((mut host, port)) = endpoint(backend) {
+            for suffix in [".svc.cluster.local", ".svc"] {
+                if let Some(short) = host.strip_suffix(suffix) {
+                    host = short.to_string();
+                    break;
+                }
+            }
+            if let Some(namespace) = namespace {
+                if let Some(short) = host.strip_suffix(&format!(".{namespace}")) {
+                    host = short.to_string();
+                }
+            }
+            return match port {
+                Some(port) => format!("{host}:{port}"),
+                None => host,
+            };
+        }
+    }
+    route.name.clone()
+}
+
+/// The routes or tunnels that publish an address to the internet and lead to
+/// no service of `services`.
+#[must_use]
+pub fn open_routes(
+    house: &House,
+    services: &[Subject],
+    declarations: &[Declaration],
+    observed: &Observations,
+    now: u64,
+) -> Vec<OpenRoute> {
+    let mut out: Vec<OpenRoute> = Vec::new();
+    for route in &observed.published.routes {
+        if services.iter().any(|service| {
+            leads_to(
+                service,
+                route.service.as_ref(),
+                &route.hosts,
+                &route.backends,
+            )
+        }) {
+            continue;
+        }
+        if route_reach(house, route) != Some(Reach::Internet) {
+            continue;
+        }
+        let via = match route.kind {
+            RouteKind::Tunnel => "tunnel",
+            RouteKind::Proxy => "proxy",
+            _ => "route",
+        }
+        .to_string();
+        let service = served_by(route);
+        let hosts: Vec<String> = if route.hosts.is_empty() {
+            vec![route.name.clone()]
+        } else {
+            route.hosts.iter().map(|host| super::normal(host)).collect()
+        };
+        for host in hosts {
+            if out.iter().any(|one| one.host == host) {
+                continue;
+            }
+            let short_service = service.split_once(':').map(|(name, _)| name);
+            let short_host = host.split('.').next();
+            let declared = [
+                route.service.as_deref(),
+                Some(service.as_str()),
+                short_service,
+                Some(route.name.as_str()),
+                Some(host.as_str()),
+                short_host,
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|key| latest(declarations, key))
+            .map(|declaration| declaration.effective(now))
+            .max()
+            .is_some_and(|reach| reach >= Reach::Internet);
+            out.push(OpenRoute {
+                host,
+                service: service.clone(),
+                route: route.name.clone(),
+                via: via.clone(),
+                declared,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.host.cmp(&b.host));
+    out
+}
+
 /// Every service, compared.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comparison {

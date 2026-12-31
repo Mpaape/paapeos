@@ -148,6 +148,8 @@ pub(super) fn href(open: &Open) -> (String, bool) {
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
         Open::Page(path) => ((*path).to_string(), false),
+        Open::Devices => ("/sessions".to_string(), false),
+        Open::Approve => ("/device".to_string(), false),
         Open::AppScreen { app, screen } => (format!("/apps/{app}/screens/{screen}"), false),
         Open::Network(tab) => (
             crate::routes::network_path(*tab)
@@ -205,6 +207,8 @@ pub(super) fn opens(open: &Open) -> String {
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
         Open::Page(_) => "page".to_string(),
+        Open::Devices => "devices".to_string(),
+        Open::Approve => "approve".to_string(),
         Open::AppScreen { app, screen } => format!("app:{app}/{screen}"),
         Open::Network(tab) => format!("network:{}", tab.slug()),
         Open::Folder(id) => format!("folder:{id}"),
@@ -590,9 +594,34 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("from", "notices.from"),
         ("admitted_detail", "device.admitted_detail"),
         ("admitted_detail_no_from", "device.admitted_detail_no_from"),
+        ("sessions_title", "sessions.title"),
+        ("sessions_lead", "sessions.lead"),
+        ("sessions_who", "sessions.who"),
+        ("sessions_last_used", "sessions.last_used"),
+        ("sessions_expires", "sessions.expires"),
+        ("sessions_revoke", "sessions.revoke"),
+        ("sessions_revoke_failed", "sessions.revoke_failed"),
+        ("sessions_this", "sessions.this_device"),
+        ("sessions_unknown", "sessions.unknown_device"),
+        ("sessions_none", "sessions.none"),
+        ("sessions_no_store", "sessions.no_store"),
+        ("sign_out", "shell.sign_out"),
+        ("password_create", "password.create"),
+        ("password_change", "password.change"),
+        ("password_current", "password.current"),
+        ("password_created", "password.told.created"),
+        ("password_changed", "password.told.changed"),
+        ("password_unavailable", "password.unavailable"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
+    texts.insert(
+        "password_new_rule".into(),
+        serde_json::Value::String(
+            tx.t("password.new_rule")
+                .replace("{count}", &paapeos_app::passwords::SHORTEST.to_string()),
+        ),
+    );
     let signs = crate::render::CURRENCIES.map(|code| (code, tx.t(&format!("currency.{code}"))));
     texts.insert("currency".into(), json!(BTreeMap::from(signs)));
     let ask = |q: &str, hint: &str, yes: &str| json!([tx.t(q), tx.t(hint), tx.t(yes)]);
@@ -739,6 +768,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "files": texts_under(input.i18n, input.lang, "explorer."),
         "hidden": home.hidden.iter().map(|i| home.items[*i].key.as_str()).collect::<Vec<_>>(),
         "prefs": input.prefs,
+        "password": input.password,
     });
     // Safe inside <script type="application/json">: nothing can close it.
     let data = data
@@ -846,27 +876,44 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                     template id="health" { (sentences(input)) }
                     (sheet(home))
                     template id="menu" {
-                        div role="menu" {
-                            button role="menuitem" data-act="edit" { span { (tx.t("shell.edit_home")) } (line("pen")) }
-                            button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
-                            button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
-                            a role="menuitem" href="/overview" { span { (tx.t("shell.classic")) } (line("arrow")) }
-                            a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
-                            a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
-                            @if let Some(has) = input.password {
-                                @if !input.bearer {
-                                    a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
-                                }
-                                @if has || input.two_steps.is_some() {
-                                    a role="menuitem" href="/second-factor" { span { (tx.t("second.title")) } (line("arrow")) }
+                        @let show_devices = input.person.is_some() || input.devices.is_some();
+                        @let show_approve = input.devices.is_some();
+                        @let show_password = input.password.is_some() && !input.bearer;
+                        @let show_out = input.csrf.is_some();
+                        @let client = client_links(input);
+                        @let show_client = client.iter().any(|one| one.1 != CLIENT_SIGN_OUT);
+                        div role="menu" aria-label=(tx.t("shell.menu")) {
+                            div class="mgrp" role="group" aria-labelledby="menu-appearance" {
+                                h3 class="mh" id="menu-appearance" { (tx.t("shell.menu_group.appearance")) }
+                                button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
+                                button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
+                            }
+                            @if show_devices || show_approve || show_password {
+                                div class="mgrp" role="group" aria-labelledby="menu-account" {
+                                    h3 class="mh" id="menu-account" { (tx.t("shell.menu_group.account")) }
+                                    @if show_devices {
+                                        button role="menuitem" data-act="devices" { span { (tx.t("sessions.title")) } (line("chev")) }
+                                    }
+                                    @if show_approve {
+                                        button role="menuitem" data-act="approve" { span { (tx.t("device.approve_title")) } (line("chev")) }
+                                    }
+                                    @if show_password {
+                                        @if let Some(has) = input.password {
+                                            button role="menuitem" data-act="password" { span { (tx.t(password_key(has))) } (line("chev")) }
+                                        }
+                                    }
                                 }
                             }
-                            @if input.csrf.is_some() {
-                                a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
-                            }
-                            // Signing out is the person's: it is in the control centre.
-                            @for (path, key, icon) in client_links(input).into_iter().filter(|one| one.1 != CLIENT_SIGN_OUT) {
-                                a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
+                            @if show_out || show_client {
+                                div class="mgrp" role="group" aria-labelledby="menu-exit" {
+                                    h3 class="mh" id="menu-exit" { (tx.t("shell.menu_group.exit")) }
+                                    @if show_out {
+                                        button role="menuitem" data-act="sign-out" { span { (tx.t("shell.sign_out")) } (line("out")) }
+                                    }
+                                    @for (path, key, icon) in client.into_iter().filter(|one| one.1 != CLIENT_SIGN_OUT) {
+                                        a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1296,13 +1343,23 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     section data-pane="account" hidden {
                         h2 class="h1" { (input.person.unwrap_or(&tx.t("shell.account"))) }
                         div class="acts" {
-                            a class="btn" href="/sessions" { (tx.t("sessions.title")) }
+                            @if input.person.is_some() || input.devices.is_some() {
+                                button class="btn" type="button" data-act="devices" { (tx.t("sessions.title")) }
+                            }
+                            @if input.password.is_some() && !input.bearer {
+                                button class="btn" type="button" data-act="password" { (tx.t(password_key(input.password == Some(true)))) }
+                            }
                             // Where the offer after signing in says it is
                             // found later (ADR 90).
                             @if input.two_steps.is_some() {
                                 a class="btn" href="/second-factor" { (tx.t("second.title")) }
                             }
-                            a class="btn" href="/device" { (tx.t("device.approve_title")) }
+                            @if input.devices.is_some() {
+                                button class="btn" type="button" data-act="approve" { (tx.t("device.approve_title")) }
+                            }
+                            @if input.csrf.is_some() {
+                                a class="btn" href="/credentials" { (tx.t("credentials.title")) }
+                            }
                             @if let Some(csrf) = input.csrf {
                                 form method="post" action="/logout" {
                                     input type="hidden" name="csrf" value=(csrf);

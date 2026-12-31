@@ -26,7 +26,7 @@ use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub(crate) use monitoring::say_age;
-pub use monitoring::{monitoring, read_ago};
+pub use monitoring::{monitoring, monitoring_with, read_ago};
 pub use storage::storage;
 
 pub mod agents;

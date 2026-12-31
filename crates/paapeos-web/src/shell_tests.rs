@@ -1415,18 +1415,50 @@ async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let settings = &settings[..settings.find("</template>").unwrap()];
     assert!(settings.contains("action=\"/logout\""));
     // Beside it, under the person's name: their devices and approving one,
-    // which All apps and the search have too.
+    // which All apps and the search have too, all in windows of the shell.
     let account = settings.split("data-pane=\"account\"").nth(1).unwrap();
-    for (link, name) in [("/sessions", "Devices"), ("/device", "Approve a device")] {
-        assert!(account.contains(&format!("href=\"{link}\"")), "{link}");
-        let entry = format!("data-open=\"page\" data-name=\"{name}\"");
+    for (act, name) in [("devices", "Devices"), ("approve", "Approve a device")] {
+        assert!(account.contains(&format!("data-act=\"{act}\"")), "{act}");
+        let entry = format!("data-open=\"{act}\" data-name=\"{name}\"");
         assert!(page.body.contains(&entry), "{entry}");
     }
+    assert!(account.contains("href=\"/credentials\""));
     assert!(page.body.contains("\"id\":\"sign-out\""));
     // Without a browser session there is nothing to sign out of.
     let auth = bearer(OPERATOR);
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     assert!(!page.body.contains("action=\"/logout\""));
+}
+
+#[tokio::test]
+async fn the_system_menu_is_short_grouped_and_keeps_every_place_in_the_shell() {
+    let lab = shell_lab(true, false);
+    let (_, cookie) = signs_in(&lab, VIEWER).await;
+    let page = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("cookie", &cookie), ("accept-language", "pt")],
+        "",
+    )
+    .await;
+    let menu = &page.body[page.body.find("<template id=\"menu\">").unwrap()..];
+    let menu = &menu[..menu.find("</template>").unwrap()];
+    assert!(menu.matches("role=\"menuitem\"").count() <= 6, "{menu}");
+    for group in ["Aparência", "Conta", "Sair"] {
+        assert!(menu.contains(group), "{group}: {menu}");
+    }
+    for act in ["devices", "approve"] {
+        assert!(menu.contains(&format!("data-act=\"{act}\"")), "{act}");
+    }
+    assert!(menu.contains("data-act=\"place:programs\""));
+    assert!(menu.contains("Instalar o paapeOS"));
+    for old in ["/sessions", "/device", "/password", "/credentials"] {
+        assert!(!menu.contains(&format!("href=\"{old}\"")), "{old}: {menu}");
+    }
+    let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
+    let settings = &settings[..settings.find("</template>").unwrap()];
+    assert!(settings.contains("Credenciais de programas"));
 }
 
 /// Signs in on the sign-in page with no page asked for; returns where the
