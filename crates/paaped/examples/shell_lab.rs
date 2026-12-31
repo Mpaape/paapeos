@@ -1572,7 +1572,7 @@ fn service_name(id: &str) -> &'static str {
         "news" => "News",
         "git" => "Forgejo",
         "hub" => "GitHub",
-        "cloud-images" => "Cloud images",
+        "cloud-images" => "Registry",
         "house" => "Home Assistant",
         "inbox" => "Chat",
         "games" => "Games",
