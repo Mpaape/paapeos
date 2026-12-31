@@ -436,7 +436,7 @@ impl Service {
                 let address = seen.address?;
                 Some(Concern::SignIn {
                     name: seen.name,
-                    host: seen.host,
+                    host: seen.host?,
                     asked: seen.asked,
                     by_route: seen.by_route,
                     direct: seen.direct,

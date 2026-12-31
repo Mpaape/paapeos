@@ -73,10 +73,11 @@ pub(crate) struct Looked {
 pub struct SignIn {
     /// The name of its entry.
     pub id: String,
-    /// Its name for people.
+    /// Its name for people. Without one of its own, its host for whom may
+    /// open it, and for anybody else what its link, service or app is called.
     pub name: String,
-    /// Its host.
-    pub host: String,
+    /// Its host, for whom may open the application.
+    pub host: Option<String>,
     /// How it stands.
     pub state: SignInState,
     /// The address that answers without the sign-in, for whom may open the
@@ -94,7 +95,7 @@ pub struct SignIn {
     pub inside: Option<InCluster>,
     /// Whether the application is told who asks.
     pub identity_headers: bool,
-    /// The paths it answers for by itself.
+    /// The paths it answers for by itself, for whom may open the application.
     pub skip: Vec<String>,
     /// The link, service or app whose rule of `[access]` decides.
     pub of: Of,
@@ -289,7 +290,8 @@ impl Service {
     }
 
     /// What of `looked` this caller is shown: nothing of what they do not
-    /// see, and no address of what they may not open (ADR 49).
+    /// see, and no address of what they may not open, its host and the paths
+    /// that let anybody in included (ADR 49).
     pub(crate) fn shown_sign_ins(&self, looked: &Looked) -> Vec<SignIn> {
         looked
             .entries
@@ -297,10 +299,14 @@ impl Service {
             .filter_map(|(id, entry, seen)| {
                 let of = Of::named_by(entry)?;
                 let (opens, to_act_on) = self.sees(&of)?;
+                let name = match &entry.name {
+                    None if !opens => self.known_as(&of),
+                    _ => entry.shown().to_string(),
+                };
                 Some(SignIn {
                     id: id.clone(),
-                    name: entry.shown().to_string(),
-                    host: entry.host.clone(),
+                    name,
+                    host: opens.then(|| entry.host.clone()),
                     state: seen.state,
                     address: seen.address.clone().filter(|_| opens),
                     by_route: seen.by_route,
@@ -308,12 +314,29 @@ impl Service {
                     direct: seen.direct,
                     inside: seen.inside.clone().filter(|_| opens),
                     identity_headers: entry.identity_headers,
-                    skip: entry.skip.clone(),
+                    skip: entry.skip.iter().filter(|_| opens).cloned().collect(),
                     of,
                     to_act_on,
                 })
             })
             .collect()
+    }
+
+    /// What this caller, who sees it, knows it by where it is listed.
+    fn known_as(&self, of: &Of) -> String {
+        let (id, name) = match of {
+            Of::Link(slug) => {
+                let mut named = self.view.iter().flat_map(|view| &view.named);
+                let link = named.find(|app| link_slug(&app.name) == *slug);
+                (slug, link.map(|app| &app.name))
+            }
+            Of::Service(id) => {
+                let service = self.services.iter().find(|service| service.id == *id);
+                (id, service.map(|service| &service.name))
+            }
+            Of::App(id) => (id, None),
+        };
+        name.unwrap_or(id).clone()
     }
 
     /// `None` when the caller does not see it; else whether they may open

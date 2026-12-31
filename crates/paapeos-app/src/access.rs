@@ -472,6 +472,17 @@ impl Service {
             .filter(|service| !visible.allows(&service.id, None, Level::Open))
             .filter_map(|service| service.url.clone())
             .collect();
+        // The host a reverse proxy serves it at leads there as well (ADR 85).
+        let closed = root.sign_in.apps.values().filter(|entry| {
+            let opens = match entry.resource() {
+                Some(Resource::Link(slug)) => visible.link(slug) >= Level::Open,
+                Some(Resource::Service(id)) => visible.allows(id, None, Level::Open),
+                Some(Resource::App(id, _)) => visible.site_of(id) >= Level::Open,
+                _ => false,
+            };
+            !opens
+        });
+        withheld.extend(closed.map(|entry| format!("https://{}", entry.host)));
         let (mut open, mut named) = (Vec::new(), Vec::new());
         let mut plain = Vec::new();
         let site = |link: &AppEntry| link.place.and_then(|_| root.app_at(&link.url));
