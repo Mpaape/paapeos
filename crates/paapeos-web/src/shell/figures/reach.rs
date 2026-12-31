@@ -2,7 +2,8 @@
 //! zone it answers in, the closest in the middle. What answers from further
 //! than was declared has a beam from the zone declared outwards, its mark and
 //! its name. What needs somebody for another reason has its mark where it
-//! stands, among the others: its name is in the list.
+//! stands, among the others: its name is in the list, and so is one that would
+//! cover another name of the drawing.
 
 use super::mark::{hatch, mark, State};
 use super::svg::{
@@ -20,6 +21,29 @@ const NAMED: usize = 4;
 const EVERY: usize = 5;
 /// How far from a mark of the middle the edge of a dot stays.
 const APART: f64 = 7.5;
+/// How far under the edge of a zone its name is written.
+const ZONE_NAME: f64 = 16.0;
+
+/// The room a name takes: left, top, right and bottom.
+#[derive(Debug, Clone, Copy)]
+struct Room(f64, f64, f64, f64);
+
+impl Room {
+    /// Of letters of `size` that stand on `y`, `long` from `x` on.
+    fn new(x: f64, y: f64, long: f64, size: f64) -> Room {
+        Room(x, y - size * 0.8, x + long, y + size * 0.25)
+    }
+
+    fn covers(&self, other: &Room) -> bool {
+        self.0 < other.2 && other.0 < self.2 && self.1 < other.3 && other.1 < self.3
+    }
+}
+
+/// The room of the name of a zone, whose middle is `x`.
+fn zone_room(x: f64, y: f64, name: &str) -> Room {
+    let long = name.chars().count() as f64 * 7.6;
+    Room::new(x - long / 2.0, y, long, 12.0)
+}
 
 /// The zones of a drawing, from the inside: the server itself only when
 /// something answers no further.
@@ -95,6 +119,11 @@ pub(super) fn paint(things: &[Reached], frame: Frame, words: &Words) -> String {
     // Where a mark stands in the middle, which has no angles to keep free.
     let mut marks: Vec<(f64, f64)> = Vec::new();
     let mut named = 0;
+    // The names of the zones are always there: the others keep off them.
+    let mut written: Vec<Room> = zones
+        .iter()
+        .map(|(extent, r)| zone_room(cx, cy - r + ZONE_NAME, words.t(said(*extent))))
+        .collect();
     for (nth, thing) in things.iter().filter(|thing| wrong(thing)).enumerate() {
         let at = zone(thing.reach).unwrap_or(last);
         let angle = towards(nth, count);
@@ -121,8 +150,11 @@ pub(super) fn paint(things: &[Reached], frame: Frame, words: &Words) -> String {
         );
         // A name has room at the end of a beam, and none among the dots.
         if from.is_some() && named < NAMED {
-            names += &name(thing, sign, frame);
-            named += 1;
+            if let Some((svg, room)) = name(thing, sign, frame, &written) {
+                names += &svg;
+                written.push(room);
+                named += 1;
+            }
         }
         controls += &control(thing, (x, y), nth == 0, words);
     }
@@ -142,14 +174,20 @@ pub(super) fn paint(things: &[Reached], frame: Frame, words: &Words) -> String {
             colour: SOFT,
             ..Type::default()
         };
-        names += &text(cx, cy - r + 16.0, words.t(said(*extent)), how);
+        names += &text(cx, cy - r + ZONE_NAME, words.t(said(*extent)), how);
     }
     document(frame, &(out + &beams + &top + &names), &controls)
 }
 
 /// The name of one that needs somebody, under its mark or over it, towards
-/// the middle and within the box.
-fn name(thing: &Reached, (x, y): (f64, f64), frame: Frame) -> String {
+/// the middle and within the box, and the room it takes; `None` when it would
+/// cover one of those `written`.
+fn name(
+    thing: &Reached,
+    (x, y): (f64, f64),
+    frame: Frame,
+    written: &[Room],
+) -> Option<(String, Room)> {
     let (wide, high) = frame.size();
     let (wide, high) = (f64::from(wide), f64::from(high));
     let short = super::gauges::cut(&thing.name, 18);
@@ -167,7 +205,12 @@ fn name(thing: &Reached, (x, y): (f64, f64), frame: Frame) -> String {
         name: true,
         ..Type::default()
     };
-    text(x, (y + 27.0).min(high - 6.0), &short, how)
+    let start = if right { x - long } else { x };
+    [(y + 27.0).min(high - 6.0), (y - 16.0).max(14.0)]
+        .into_iter()
+        .map(|y| (y, Room::new(start, y, long, how.size)))
+        .find(|(_, room)| !written.iter().any(|other| room.covers(other)))
+        .map(|(y, room)| (text(x, y, &short, how), room))
 }
 
 /// The things of one zone that are in order, and those nobody could measure,
@@ -442,6 +485,55 @@ mod tests {
         let mut all = day();
         all.push(thing("banco", Extent::Server));
         assert!(drawing(&drawn(&all)).contains(">este servidor<"));
+    }
+
+    /// The names of a drawing, each with the room it takes.
+    fn rooms(drawing: &str) -> Vec<(String, Room)> {
+        let one = |name: &str| {
+            let value = |key: &str| name.split(key).nth(1).unwrap().split('"').next().unwrap();
+            let number = |key: &str| value(key).parse::<f64>().unwrap();
+            let (x, y, size) = (number(" x=\""), number(" y=\""), number("font-size=\""));
+            let words = name.split('>').nth(1).unwrap().split('<').next().unwrap();
+            let letter = if size > 12.5 { 8.8 } else { 7.6 };
+            let long = words.chars().count() as f64 * letter;
+            let from = match value("text-anchor=\"") {
+                "start" => x,
+                "end" => x - long,
+                _ => x - long / 2.0,
+            };
+            (words.to_string(), Room::new(from, y, long, size))
+        };
+        drawing.split("<text").skip(1).map(one).collect()
+    }
+
+    #[test]
+    fn no_name_covers_another() {
+        for frame in [Frame::Phone, Frame::Wide] {
+            for count in 1..=12 {
+                for reach in [Extent::Vpn, Extent::Outside] {
+                    let mut all: Vec<_> = day().into_iter().filter(|one| !wrong(one)).collect();
+                    all.extend((0..count).map(|at| {
+                        let name = format!("servico-comprido-{at:02}");
+                        beyond(&name, Extent::Network, reach)
+                    }));
+                    let svg = paint(&all, frame, &words());
+                    let names = rooms(&drawing(&svg));
+                    for (at, (name, room)) in names.iter().enumerate() {
+                        for (other, taken) in &names[..at] {
+                            assert!(
+                                !room.covers(taken),
+                                "{frame:?} {count} {reach:?}: {name} {room:?} / {other} {taken:?}"
+                            );
+                        }
+                    }
+                    // Of those there is room for some, and every one has its
+                    // button.
+                    assert!(names.len() > 3, "{frame:?} {count}: {names:?}");
+                    let buttons = svg.matches(r#"role="button""#).count();
+                    assert_eq!(buttons, count, "{frame:?}");
+                }
+            }
+        }
     }
 
     #[test]
