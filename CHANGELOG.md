@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A picture that does not come is a cover with the name of its title**, of the same shape and size, where the browser's sign of a broken picture stood: in the drawing of Media, on the covers and on the pages of titles, also when a picture fails after its page was drawn. While a picture is on its way its place is filled.
 - When a request manager serves no pictures, **Settings > Services** says so and names the option that turns them on (Enable Image Caching, in Seerr). The refusal is remembered for one minute, no longer for ten.
 - A declaration or a reach applied while Security was being read could be followed by the reading from before it.
-- **The Escape key, and every other step, no longer waits for an animation.** The passage from one screen to the next begins with a picture of the page that the browser takes, and when it took none the key was lost for good. The page now changes at the latest 0.7 s later, without the passage. Escape is also heard while the next screen is still being read: it gives that screen up and shows the one before it.
+- **The Escape key could be lost once.** With a single device, "Add a device" comes by itself on the home of a computer; when a window was opened while the server prepared it, it came over that window without the focus and took its next Escape. It no longer covers a window, and what comes by itself leaves the keys to the window that has the focus.
+- **No step waits for an animation.** The passage from one screen to the next begins with a picture of the page that the browser takes, and when it took none the key was lost for good. The page now changes without the passage when the picture is not taken within a few frames, or within two seconds where no frame is drawn. Escape is also heard while the next screen is still being read: it gives that screen up and shows the one before it.
 
 ## [0.25.0] - 2026-12-30
 

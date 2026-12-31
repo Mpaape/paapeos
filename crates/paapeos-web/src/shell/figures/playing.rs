@@ -461,7 +461,8 @@ mod tests {
             let bare = paint(&still(None), frame, &words());
             let own = paint(&still(Some("/api/v1/media/picture/1")), frame, &words());
             let name = "Mar\u{e9} Baixa</text>";
-            let (under, over) = (own.find(name).unwrap(), own.find("<image").unwrap());
+            let picture = own.find("<image class=\"pic\"").unwrap();
+            let (under, over) = (own.find(name).unwrap(), picture);
             assert!(bare.contains(name) && under < over, "{own}");
             assert!(own.contains(&format!("fill=\"{DARK}\"")));
             // So has each that arrives with a cover.

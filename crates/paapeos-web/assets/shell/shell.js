@@ -783,7 +783,9 @@
   if ($('#b-bell')) $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
   document.addEventListener('keydown', e => {
     trap(e);
-    if (e.key === 'Escape') { if (LY) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
+    /* a layer that came by itself took no focus: it leaves the key to the window that has it */
+    const own = LY && !(LY.still && $('#wins').contains(document.activeElement));
+    if (e.key === 'Escape') { if (own) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
     const typing = /^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '') || (document.activeElement || {}).isContentEditable;
     const search = $('#dock [data-sys="search"]');
     if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openSearch(search); }
@@ -1768,14 +1770,14 @@
   }
 
   /* ---------- the passage (ADR 88): what was touched grows into the figure it opens, and back ---------- */
-  const WAIT = 300, LATE = 700, EDGE = 22;
+  const WAIT = 300, FRAMES = 12, LATE = 2000, EDGE = 22;
   const figOf = v => { const box = v && v.node.isConnected && v.node.querySelector(':scope>.fig'); return box && box.querySelector('svg') ? box : null; };
   let passing = null, land = () => { };
   /* `go` changes the page, and may ask the server first: what is shown stays WAIT at most, and a screen that is not
      here by then, or has no figure, opens as any window. `old` is what was touched, `fresh` finds what it becomes,
      `at` the place in the figure, in percent, from which its part grows or into which it goes `back`.
-     The browser takes a picture of the page before it calls what changes it, and may take none: what a person did
-     waits LATE for it at most, and is then done without a passage. */
+     The browser takes a picture of the page before it calls what changes it, with the next frame, and may never take
+     it: what a person did is done without a passage once FRAMES went by, or LATE without so many. */
   S.passage = (old, go, { fresh, at, back, fade } = {}) => {
     if (!document.startViewTransition || S.calm()) { go(); return; }
     const root = document.documentElement, me = passing = {}, now = () => figOf(topView(front() || { views: [] }));
@@ -1786,7 +1788,6 @@
     const v = document.startViewTransition(async () => {
       if (gone) return;
       gone = true;
-      clearTimeout(late);
       const was = now(), opened = () => { const box = now(); return box === was ? null : box; };
       const here = new Promise(done => { land = done; setTimeout(done, WAIT); });
       go();
@@ -1801,7 +1802,9 @@
     });
     v.ready.catch(() => { });
     v.finished.finally(over);
-    const late = setTimeout(() => { gone = true; over(); go(); v.skipTransition(); }, LATE);
+    const late = () => { if (!gone) { gone = true; over(); go(); v.skipTransition(); } };
+    const count = left => requestAnimationFrame(() => { if (!gone) { if (left) count(left - 1); else late(); } });
+    count(FRAMES); setTimeout(late, LATE);
   };
   /* where a part is in its figure: as its painter wrote it, else its middle */
   function placeOn(part) {
@@ -3664,7 +3667,7 @@
     if (turn !== offers) return;
     if (!r || !r.ok) { if (!still) S.toast(failed(r)); return; }
     /* what somebody opened while the server answered is not taken from them: it comes by itself later */
-    if (still && S.layered() && !mine()) { begun = false; api('DELETE', at('offer')).catch(() => null); return; }
+    if (still && ((S.layered() && !mine()) || $('.win'))) { begun = false; api('DELETE', at('offer')).catch(() => null); return; }
     const { address, qr: code } = r.body;
     const code_ = code ? qr(code, T.add_device) : null;
     const server = () => h('p', { class: 'dv-kv' }, h('span', {}, T.add_server), h('b', {}, address));

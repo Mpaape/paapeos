@@ -16,9 +16,9 @@ fn stands_there(browser: &mut Browser, title: &str) {
 const PART: &str = "document.querySelectorAll('.fr .alvos [role]')[1].focus()";
 
 /// A browser that takes no picture of the page never calls what the passage
-/// was given. Opening, the next thing and the way back happen all the same,
-/// once each, also when the browser calls it after all, as it does for a
-/// passage that is skipped.
+/// was given, whether it goes on drawing frames or stands still. Opening, the
+/// next thing and the way back happen all the same, once each, also when the
+/// browser calls it after all, as it does for a passage that is skipped.
 #[test]
 fn a_passage_the_browser_never_draws_loses_nothing() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -31,8 +31,11 @@ fn a_passage_the_browser_never_draws_loses_nothing() {
     browser.emulate(1440, 900, false, true);
     sign_in(browser, &lab.url, &lab.token);
     arrange_by_hand(browser, &lab.url);
-    for called_when_skipped in [false, true] {
+    for (draws, called_when_skipped) in [(true, false), (true, true), (false, true)] {
         open_moving_figure(browser, &lab.url, false);
+        if !draws {
+            browser.eval("window.requestAnimationFrame = () => 0");
+        }
         browser.eval(&format!(
             "document.startViewTransition = change => {{ const never = new Promise(() => {{ }}); \
              return {{ ready: never, finished: never, updateCallbackDone: never, \
@@ -46,7 +49,7 @@ fn a_passage_the_browser_never_draws_loses_nothing() {
         browser.key("Escape", 27, 0);
         stands_there(browser, "Máquinas");
         // One key is one level: nothing comes of it a second time.
-        browser.eval("new Promise(done => setTimeout(done, 1500))");
+        browser.eval("new Promise(done => setTimeout(done, 2500))");
         stands_there(browser, "Máquinas");
         assert_eq!(
             browser.eval("document.querySelector('.vt')"),
@@ -56,6 +59,56 @@ fn a_passage_the_browser_never_draws_loses_nothing() {
         browser.wait_for("the home", "!document.querySelector('#wins>*')");
     }
     browser.nothing_went_wrong("a passage that is never drawn");
+}
+
+/// What the home shows by itself, the address of a server with one device,
+/// waits for an answer of the server. A window opened meanwhile is not
+/// covered by it, and no key meant for the window ends in it.
+#[test]
+fn what_comes_by_itself_covers_no_window_and_takes_no_key_of_it() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    arrange_by_hand(browser, &lab.url);
+    // The answer that brings the panel is held until it is let go.
+    let held = browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({ "source":
+            "(() => { const ask = window.fetch; window.offers = []; window.fetch = (path, how) => \
+             path === '/api/v1/device/offer' && how.method === 'POST' && offers \
+             ? new Promise(done => offers.push(() => done(ask(path, how)))) : ask(path, how); })()" }),
+    );
+    browser.eval("localStorage.removeItem('paapeos.shell.single')");
+    open_moving_figure(browser, &lab.url, false);
+    browser.wait_for("the panel being asked for", "offers.length");
+    browser.eval("offers.splice(0).forEach(go => go()); offers = null; new Promise(done => setTimeout(done, 1500))");
+    let panel = "document.querySelector('#layers .dv-add')";
+    assert_eq!(browser.eval(&format!("!{panel}")), true, "over a window");
+    browser.eval(PART);
+    browser.enter();
+    shows(browser, "beta");
+    browser.key("Escape", 27, 0);
+    shows(browser, "Máquinas");
+    // The request of another device comes over a window: it takes no focus,
+    // and so none of its keys.
+    browser.eval("paapeosShell.layer('dv', document.createElement('p'), null, { still: true })");
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    assert_eq!(browser.eval("paapeosShell.layered()"), true, "it is there");
+    // With no window it has the key.
+    browser.key("Escape", 27, 0);
+    browser.wait_for("nothing over the home", "!paapeosShell.layered()");
+    browser.call(
+        "Page.removeScriptToEvaluateOnNewDocument",
+        serde_json::json!({ "identifier": held["identifier"] }),
+    );
+    browser.nothing_went_wrong("what comes by itself");
 }
 
 /// While the next screen is read, what held the focus is gone from the page
