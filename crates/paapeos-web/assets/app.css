@@ -252,6 +252,8 @@ a.poster:hover, a.poster:focus-visible { transform: translateY(-3px); box-shadow
 .nil { color: var(--faint); }
 
 /* ---- Tables: cards on narrow screens ---------------------------------- */
+/* the several ways out of a device: one under the other, none past the edge of its table */
+@media (min-width: 720px) { td.act.ways > * { display: block; width: max-content; margin: 0 0 6px auto; } td.act.ways > :last-child { margin-bottom: 0; } }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
 table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
 th, td { padding: 12px var(--sp-4); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--line); }

@@ -844,7 +844,7 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList, two_steps: Opt
                                         }
                                         td data-label=(cx.t("sessions.last_used")) { (lately(cx, &group.last_used_at)) }
                                         td data-label=(cx.t("sessions.expires")) { (shortly(cx, &group.expires_at)) }
-                                        td class="act" {
+                                        td class="act ways" {
                                             @if let Some(csrf) = cx.csrf() {
                                                 @if let Some(current) = group.sessions.iter().find(|session| session.current) {
                                                     form method="post" action="/logout" class="inline" {
