@@ -289,8 +289,11 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
         let rail = &rail[..rail.find("</nav>").expect("the end of the rail")];
         assert!(rail.contains("class=\"rail-foot\""));
         assert!(rail.contains("action=\"/logout\""));
-        assert!(rail.contains("class=\"ic sys g-"));
-        assert!(!rail.contains("class=\"icon\""));
+        // The places have the icons of the shell. The account under them has
+        // the small signs of its buttons.
+        let places = &rail[..rail.find("class=\"rail-foot\"").unwrap()];
+        assert!(places.contains("class=\"ic sys g-"));
+        assert!(!places.contains("class=\"icon\""));
         rail.split("<details class=\"nav-group\"")
             .skip(1)
             .map(|chunk| {

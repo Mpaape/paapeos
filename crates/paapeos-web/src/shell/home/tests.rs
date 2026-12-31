@@ -354,12 +354,13 @@ fn the_network_is_one_place_and_its_parts_are_found() {
         ("Rede", &Open::Network(NetworkTab::Map))
     );
     // Each of the four from before is a tab: in the search, beside its place.
+    // It is still found by its old name, which is a word of the search now.
     for (key, name, word) in [
         ("sys:topology", "Mapa", "topologia"),
         ("m:infra", "Máquinas", "infraestrutura"),
         ("m:network", "Endereços", "dns"),
-        ("m:networking", "Conexão", "Conectividade"),
-        ("m:monitoring", "Alertas", "Monitoramento"),
+        ("m:networking", "Conexão", "conectividade"),
+        ("m:monitoring", "Alertas", "monitoramento"),
     ] {
         let tab = item(&built, key).unwrap();
         assert_eq!(tab.name, name);
