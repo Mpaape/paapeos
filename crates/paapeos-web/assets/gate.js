@@ -289,13 +289,26 @@
       var box = form.querySelector("[data-digits]");
       var said = document.querySelector("[data-said]");
       if (box && said && page.querySelector("[data-digits].bad")) {
-        said.replaceWith(document.importNode(page.querySelector("[data-said]"), true));
+        var says = document.importNode(page.querySelector("[data-said]"), true);
+        said.replaceWith(says);
         box.classList.add("bad");
         var field = box.querySelector("input");
         field.value = "";
         field.setAttribute("aria-invalid", "true");
         field.dispatchEvent(new Event("input", { bubbles: true }));
         field.focus();
+        // Under the QR code the field is so far down that the keyboard has
+        // what is wrong, or the field, scrolled away: it is said over the
+        // field then, and both are brought into sight.
+        var away = function (part) {
+          var at = part.getBoundingClientRect();
+          return at.top < 0 || at.bottom > window.innerHeight;
+        };
+        if (away(says) || away(box)) {
+          form.prepend(says);
+          box.scrollIntoView({ block: "nearest" });
+          says.scrollIntoView({ block: "nearest" });
+        }
         return;
       }
       document.title = page.title;

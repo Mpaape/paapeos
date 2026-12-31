@@ -91,7 +91,7 @@
         const said = await r.text().catch(e => { if (signal && signal.aborted) throw e; return ''; });
         /* the desktop and the phone say so when their server gave no answer: here that is a lost connection, not a 502 */
         const lost = r.headers.get('x-paapeos-server');
-        if (lost) throw Object.assign(new Error(said), { name: lost === 'slow' ? 'TimeoutError' : 'NetworkError' });
+        if (lost) throw Object.assign(new Error(said), { name: lost === 'slow' ? 'TimeoutError' : 'NetworkError', client: true });
         let json = null;
         try { json = JSON.parse(said); } catch (e) { }
         return { status: r.status, ok: r.ok, body: json, said, age: Number(r.headers.get('age')) || 0 };
@@ -750,11 +750,13 @@
   /* ---------- staying current: health and notifications; "no data since HH:MM" when the server is silent ---------- */
   let lastOk = Date.now(), quiet = false;
   async function poll() {
+    let apart = false;
+    const none = e => { apart = apart || !!e.client; return null; };
     const [n, o] = await Promise.all([
-      DATA.centre ? api('GET', '/api/v1/notifications?unread=true&limit=1').catch(() => null) : null,
+      DATA.centre ? api('GET', '/api/v1/notifications?unread=true&limit=1').catch(none) : null,
       // A member does not read the lab's health: whether the server
       // answers is all their shell asks.
-      api('GET', DATA.lab ? '/api/v1/overview' : '/api/v1/whoami').catch(() => null),
+      api('GET', DATA.lab ? '/api/v1/overview' : '/api/v1/whoami').catch(none),
     ]);
     /* the server answers, and no longer knows this device: what is on the screen is old, and stays so until somebody signs in */
     const ended = [n, o].some(r => r && r.status === 401);
@@ -764,8 +766,9 @@
       const off = $('#offline');
       if (ended) off.replaceChildren(T.signed_out + ' ', h('a', { href: '/login?next=/shell&why=ended' }, T.sign_in));
       else {
-        /* the device has a network and the server, or what stands before it, gave no answer of its own */
-        const restarting = navigator.onLine && (!o || (o.status >= 502 && o.status <= 504));
+        /* the device has a network and the server, or what stands before it, gave no answer of its own. An application that
+           did not reach it cannot tell why: away from home, or without a network, nothing restarts. */
+        const restarting = !apart && navigator.onLine && (!o || (o.status >= 502 && o.status <= 504));
         off.textContent = (restarting ? T.restarting + ' ' : '') + T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
       }
       off.hidden = false;
@@ -985,6 +988,10 @@
   });
   // Kept whole by the browser while another page was open: no move is under way.
   addEventListener('pageshow', e => { if (e.persisted) { moving = false; at = stepOf(history.state); } });
+  // Come back to from another page, this load stands on a step of an earlier one, and nothing of that one is open: it
+  // goes to the first, or each step under it would be a way back that does nothing.
+  const left = (history.state && history.state.load !== load && history.state.shell) || 0;
+  if (left) { moving = true; history.go(-left); }
 
   Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
@@ -1242,14 +1249,29 @@
     return el;
   }
   const isRow = c => !!(c.icon || c.mark || c.value);
-  function row(c) {
+  /* A row whose round mark is the button of its command: only to do and done marks carry it. */
+  const isMarkAction = c => (c.mark === 'todo' || c.mark === 'done')
+    && !!c.command && !!c.command.command && c.command.command.action !== 'unknown';
+  function markCommandButton(mark, asked, ctx, subject) {
+    const b = h('button', { class: 'sg mkbtn', type: 'button', 'aria-label': asked.label },
+      svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]));
+    return bindCommand(b, asked.command, asked.label, ctx, subject);
+  }
+  function row(c, ctx, open) {
     const mark = Object.hasOwn(MARKS, c.mark || '') ? c.mark : null;
+    const asButton = !!mark && isMarkAction(c);
+    const sign = asButton ? markCommandButton(mark, c.command, ctx, c.title)
+      : mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark])
+      : c.icon ? rowIcon(c.icon) : null;
+    const title = open ? h('button', { class: 'ct row-open', type: 'button' }, c.title)
+      : h('strong', { class: 'ct' }, c.title);
+    if (open) title.addEventListener('click', open);
     const [first, ...more] = c.meters || [];
     const far = first && typeof first.percent === 'number' && isFinite(first.percent) ? Math.round(first.percent) + '%' : '–';
     return [
-      mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]) : c.icon ? rowIcon(c.icon) : null,
-      mark ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
-      h('strong', { class: 'ct' }, c.title),
+      sign,
+      mark && !asButton ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
+      title,
       c.value ? h('span', { class: 'cv' }, c.value) : null,
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
@@ -1293,8 +1315,52 @@
     return el;
   }
   setInterval(() => document.querySelectorAll('time[data-since]').forEach(tellSince), 30000);
+  /* A card's commands: the first is a small button, the others stand in a menu of the shell. */
+  function cardCommands(c, ctx, host, marked) {
+    const all = [marked ? null : c.command, ...(c.more || [])].filter(one => one && one.command);
+    if (!all.length) return null;
+    const first = command(all[0].command, all[0].label, ctx, c.title);
+    if (all.length === 1) return first;
+    const more = h('button', { class: 'btn sm moreb', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': T.more_options, title: T.more_options },
+      lineSvg('M5 12h.01M12 12h.01M19 12h.01'));
+    more.addEventListener('click', () => openCommandsMenu(all.slice(1), more, ctx, c.title, host));
+    return h('div', { class: 'cacts' }, first, more);
+  }
+  function openCommandsMenu(all, opener, ctx, subject, host) {
+    const items = all.map(one => {
+      const cmd = one.command, label = one.label;
+      if (!cmd || cmd.action === 'unknown') return h('button', { role: 'menuitem', type: 'button', disabled: true }, label);
+      const b = h('button', { role: 'menuitem', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+      const what = b.what = JSON.stringify(cmd);
+      b.addEventListener('click', e => {
+        if (strayed(ctx, b, what, e)) return;
+        S.closeLayer(false);
+        if (ctx) ctx.held = opener;
+        const from = opener || host;
+        if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, from); return; }
+        question(ask(cmd, label, subject), host, from, () => run(cmd, {}, ctx, from), ctx);
+      });
+      return b;
+    });
+    const box = S.layer('menu glass cm', h('div', { role: 'menu' }, items), opener, { role: 'presentation' });
+    const r = opener.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(innerWidth - 260, r.left)) + 'px';
+    box.style.top = Math.max(50, Math.min(innerHeight - box.offsetHeight - 10, r.bottom + 6)) + 'px';
+    const list = $$('[role="menuitem"]', box).filter(one => !one.disabled);
+    box.addEventListener('keydown', e => {
+      const i = list.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    });
+    if (list.length) list[0].focus();
+  }
   function card(c, ctx, drawn) {
-    const kids = drawn ? row(c) : [
+    const markAction = drawn && isMarkAction(c);
+    const href = safeHref(c.url);
+    const open = markAction && (c.target ? () => openPlace(c.target, ctx)
+      : c.module ? el => S.open('module:' + c.module, el, el)
+      : href ? () => window.open(href, '_blank', 'noopener,noreferrer') : null);
+    const kids = drawn ? row(c, ctx, open) : [
       cardPicture(c),
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       h('strong', { class: 'ct' }, c.title),
@@ -1306,13 +1372,15 @@
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
-    if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    if (markAction) el = h('div', { class: 'card' }, kids);
+    else if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
-    else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
+    else if (href) el = h('a', { class: 'card', href, target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
     el = covered(c, el);
-    const acts = [c.command, ...(c.more || [])].filter(one => one && one.command).map(one => command(one.command, one.label, ctx, c.title));
-    if (acts.length) el = h('div', { class: 'cw' }, el, acts.length > 1 ? h('div', { class: 'cacts' }, acts) : acts[0]);
+    const wrap = h('div', { class: 'cw' }, el);
+    const acts = cardCommands(c, ctx, wrap, markAction);
+    if (acts) { wrap.append(acts); el = wrap; }
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
   }
@@ -1324,13 +1392,15 @@
   const plainRow = c => c && !['empty', 'unknown'].includes(c.type);
   function drawnRow(r, win) {
     const bad = r.status && r.status.health !== 'up' && r.status;
-    const sign = bad ? svgOf('hg', '0 0 24 24') : r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]);
+    const byMark = !bad && r.markAction && r.done ? markCommandButton(r.done, r.markAction, win, r.name) : null;
+    const sign = bad ? svgOf('hg', '0 0 24 24') : byMark || (r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]));
     if (bad) sign.append(...S.signOf(wordOf(bad.health)));
     /* one that says more under its name has its mark before it */
-    const kids = [h('span', { class: 'rl' }, r.under || r.tight ? [sign, h('b', {}, r.name)] : [h('b', {}, r.name), sign], (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), r.under && h('span', { class: 'ru' }, r.under), ...r.drawn()];
-    const el = h(r.open || r.rest.length ? 'button' : 'div', { class: 'rw' + (r.under || r.tight ? ' ud' : '') + (r.under && bad ? ' w-' + wordOf(bad.health) : ''), 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
-    if (r.rest.length) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
-    if (r.open || r.rest.length) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
+    const kids = [h('span', { class: 'rl' }, r.under || r.tight ? [sign, h('b', {}, r.name)] : [h('b', {}, r.name), sign], !byMark && (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), r.under && h('span', { class: 'ru' }, r.under), ...r.drawn()];
+    const opens = !byMark && (r.open || r.rest.length);
+    const el = h(opens ? 'button' : 'div', { class: 'rw' + (r.under || r.tight ? ' ud' : '') + (r.under && bad ? ' w-' + wordOf(bad.health) : ''), 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
+    if (r.rest.length && !byMark) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
+    if (opens) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
     return el;
   }
   function tableRows(b, win) {
@@ -1357,19 +1427,20 @@
   }
   function cardRows(b, win) {
     return b.cards.map(c => {
-      const act = c.command && c.command.command, href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
+      const act = c.command && c.command.command, markAction = isMarkAction(c) ? c.command : null;
+      const href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
       const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
       const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act;
       /* a row that opens its thing at a touch keeps its second way beside it; any other holds it inside */
       const beside = link && alone;
       const under = [c.subtitle, c.footer].filter(Boolean).join(' · ') || null;
       const row = drawnRow({
-        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes,
+        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes, markAction,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
         rest: [c.since && (() => h('p', { class: 'nt' }, sinceOf(c))), covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
           !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
           link && !beside && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
-          act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
+          act && !markAction && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
           ...(c.more || []).filter(one => one.command).map(one => () => h('div', { class: 'ract' }, command(one.command, one.label, win)))].filter(Boolean),
       }, win);
       return beside ? h('div', { class: 'cw' }, row, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label)) : row;
@@ -1533,6 +1604,9 @@
     const folded = b.folds && seen.some(field => !far(field)) && seen.filter(far).length > 1;
     const rest = folded ? h('details', { class: 'mopt' }, h('summary', {}, h('span', {}, T.more_options), lineSvg('m9 5 7 7-7 7'))) : null;
     let host = f;
+    /* a field asked for only with some value of another, a choice of this form: [what it says, its node] */
+    const conds = [];
+    const cond = (field, node) => { const w = field.when; if (w && seen.some(x => x.name === w.field && x.kind.type === 'choice')) conds.push([w, node]); return node; };
     for (const field of b.fields || []) {
       const k = field.kind || {}, into = rest && far(field) && k.type !== 'hidden' ? rest : f;
       if (into !== host) { host = into; set = null; }
@@ -1543,10 +1617,14 @@
         const chosen = String(field.value || '').split(',');
         const all = h('input', { type: 'hidden', name: field.name, value: field.value });
         const boxes = (k.options || []).map(o => { const box = h('input', { type: 'checkbox', value: o.value }); box.checked = chosen.includes(o.value); return [box, h('label', {}, box, h('span', {}, o.label))]; });
-        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, boxes.map(([, label]) => label),
+        /* few and short: buttons in one row, each pressed or not */
+        const labels = boxes.map(([, label]) => label), press = boxes.length && few(k.options) ? h('div', { class: 'press' }, labels) : null;
+        /* as wide as the longest word, so that none is broken */
+        if (press) press.style.setProperty('--pw', Math.max(...k.options.map(o => o.label.length)) + 2 + 'ch');
+        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, press || labels,
           field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err' }, field.error) : null);
         many.addEventListener('change', () => { all.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(','); });
-        set = null; host.append(many); continue;
+        set = null; host.append(cond(field, many)); continue;
       }
       let input, box = null;
       const options = k.options || [];
@@ -1574,9 +1652,23 @@
       if (!field.group) set = null;
       else if (!set || field.group !== grouped) { set = h('fieldset', {}, h('legend', {}, field.group)); host.append(set); }
       grouped = field.group;
-      (set || host).append(h('div', { class: 'fl' }, group ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id, id: id + '-l' }, field.label), box || input,
-        field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
+      (set || host).append(cond(field, h('div', { class: 'fl' }, group ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id, id: id + '-l' }, field.label), box || input,
+        field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null)));
     }
+    /* what is not asked for is not shown, not required and not sent: its controls are off, and on again as they were.
+       The focus stays where it is: only the field that changed is touched by the person. */
+    const settle = () => {
+      const now = new FormData(f);
+      for (const [w, node] of conds) {
+        const on = (w.is || []).includes(String(now.get(w.field) || ''));
+        node.hidden = !on;
+        for (const el of node.querySelectorAll('input,select,textarea,button')) {
+          if (!on && !el.disabled) { el.disabled = true; el.dataset.unasked = '1'; }
+          else if (on && el.dataset.unasked) { el.disabled = false; delete el.dataset.unasked; }
+        }
+      }
+    };
+    if (conds.length) { settle(); f.addEventListener('change', settle); }
     if (rest) f.append(rest);
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
     submit.what = JSON.stringify(b.command);
@@ -1591,12 +1683,12 @@
     f.addEventListener('submit', e => {
       e.preventDefault();
       /* the button is always at hand, the fields may not be: the first one left empty is shown */
-      const empty = foot && [...f.elements].find(x => x.required && !x.value.trim());
+      const empty = foot && [...f.elements].find(x => x.required && !x.disabled && !x.value.trim());
       if (empty) { empty.scrollIntoView({ block: 'center' }); empty.focus({ preventScroll: true }); return; }
       const read = () => {
         const fields = {};
         new FormData(f).forEach((v, k) => { fields[k] = String(v); });
-        for (const el of f.elements) if (el.exact) fields[el.name] = plain(el.value);
+        for (const el of f.elements) if (el.exact && !el.disabled) fields[el.name] = plain(el.value);
         return fields;
       };
       /* Enter in a field sends too: the focus leaves what was typed in */
@@ -2264,7 +2356,15 @@
     const alone = (sc.blocks || []).length === 1 && first.type === 'secret';
     if ((sc.blocks || []).some(b => b && b.type === 'secret')) out.dataset.secret = '1';
     if (!alone && (!first || first.type !== 'hero')) out.append(h('h2', { class: 'h1' }, sc.title));
-    for (const b of sc.blocks || []) { const el = block(b, ctx, alone); if (el) out.append(el); }
+    /* a block called as the screen is does not say the name again */
+    const titled = out.querySelector(':scope>.h1') ? String(sc.title || '').split(' · ').pop() : null;
+    for (const b of sc.blocks || []) {
+      const el = block(b, ctx, alone);
+      if (!el) continue;
+      const said = titled && el.querySelector(':scope>.bh');
+      if (said && said.textContent === titled) said.remove();
+      out.append(el);
+    }
     // A place with nothing in it says so quietly: that is no failure.
     if (!(sc.blocks || []).length && S.failures()) out.append(h('p', { class: 'note' }, S.failures().empty));
     return out;
@@ -2316,18 +2416,21 @@
     const row = was && named(was) && nth('tbody tr', tr => named(tr) === named(was), was);
     return row ? { row, button: row.querySelectorAll('button')[[...was.querySelectorAll('button')].indexOf(b)] } : null;
   }
-  function command(cmd, label, ctx, subject) {
-    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
-    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+  function bindCommand(b, cmd, label, ctx, subject) {
     const what = b.what = JSON.stringify(cmd);
     b.addEventListener('click', e => {
       if (strayed(ctx, b, what, e)) return;
       if (ctx) ctx.held = b;
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      question(ask(cmd, label, subject), b.closest('td,th,.cw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
+      question(ask(cmd, label, subject), b.closest('td,th,.cw,.card,.rw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
     });
     return b;
+  }
+  function command(cmd, label, ctx, subject) {
+    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
+    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+    return bindCommand(b, cmd, label, ctx, subject);
   }
   /* the question `a` at the end of `host`, in the window `win`; its answer
      yes does `go`, and either gives the focus back to `from` */
@@ -2503,7 +2606,13 @@
     markRow(win, null);
   }
   /* where the window draws now, and the view under what stands over it */
-  const area = win => win.box ? win.box.body : win.body;
+  const host = win => win.stage || win.body;
+  const area = win => win.box ? win.box.body : host(win);
+  /* puts the view in the stage; a window with a stage lets go of what it kept there first */
+  function put(win, ...nodes) {
+    if (!win.box && win.park) win.park();
+    area(win).replaceChildren(...nodes);
+  }
   const under = win => win.views.filter(v => !v.over).pop();
   const rowTo = (win, target) => [...win.body.querySelectorAll('[data-kind=app_screen]')].find(row => samePlace(row.place, target));
   function markRow(win, target) {
@@ -2566,8 +2675,8 @@
   function dress(win, v) {
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
-    // So is the window of an app, by its own name.
-    win.title.textContent = win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
+    // So is the window of an app, by its own name; Settings keeps its name.
+    win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -2593,7 +2702,7 @@
     // One with a figure has no window round it.
     win.el.classList.toggle('fw', (base || v).node.classList.contains('fr'));
     if (base && !base.node.isConnected) win.body.prepend(base.node);
-    if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
+    if (v.over || host(win).firstChild !== v.node || host(win).childNodes.length > 1) put(win, v.node);
     tabsUp(win, (base || v).node);
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
@@ -2607,6 +2716,7 @@
     }
     foot(win);
     if (!v.node.querySelector(':scope>.fig')) land();
+    if (win.cfg) win.cfg.dataset.view = S.phone() && win.views.length <= 1 ? 'list' : 'page';
     // On a phone the app fills the screen: back is always there, and at
     // the first view it closes the app.
     win.back.hidden = !S.phone() && (win.views.length < 2 || v.over);
@@ -2717,13 +2827,13 @@
      being read. In a sheet or a panel, the words alone. */
   function quietLine(win, text) {
     const line = h('p', { class: 'note', role: 'status' }, text);
-    if (win.box) { area(win).replaceChildren(line); return; }
+    if (win.box) { put(win, line); return; }
     win.el.classList.remove('fw');
     if (!win.title.textContent && win.name !== win.key) win.title.textContent = win.name;
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 390 390'); svg.setAttribute('class', 'waits'); svg.setAttribute('aria-hidden', 'true');
     for (const [cls, d] of [['hole', 'M55 195a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z'], ['goes', 'M195 55A140 140 0 0 1 335 195'], ['dot', 'M335 195h.01']]) { const p = document.createElementNS(ns, 'path'); p.setAttribute('class', cls); p.setAttribute('d', d); svg.append(p); }
-    area(win).replaceChildren(svg, line);
+    put(win, svg, line);
   }
   /* what is read, in the words of the place when it has some */
   const reading = win => { const [, own] = /^(?:m|s|place):(.+)/.exec(win.key) || [], { tab } = win.going || {}, id = tab === 'machines' ? 'infra' : own; return (win.views.length < 1 && S.DATA.reading[id]) || T.loading; };
@@ -2765,7 +2875,7 @@
     if (!win.box) win.el.classList.remove('fw');
     win.back.hidden = !S.phone() && !under;
     if (!r.status) S.poll();
-    if (!f) { if (!r.status) S.readFailures(); area(win).replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
+    if (!f) { if (!r.status) S.readFailures(); put(win, h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
     const words = S.failures().do;
     const at = new Date().toISOString();
     const does = {
@@ -2795,7 +2905,7 @@
       keys[(at + by + keys.length) % keys.length].focus();
     });
     foot(win);
-    area(win).replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
+    put(win, h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
       h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
     if (held && !win.quiet) keys[0].focus({ preventScroll: true });
   }
@@ -3211,17 +3321,38 @@
   S.settings = win => {
     const node = $('#settings').content.cloneNode(true);
     const root = node.querySelector('.cfg');
-    const panes = [...root.querySelectorAll('[data-pane]')];
+    const pane = root.querySelector('.pane');
+    const rest = h('div', { class: 'cfg-rest', hidden: true });
+    root.append(rest);
+    const panes = new Map();
+    [...pane.querySelectorAll(':scope>[data-pane]')].forEach(p => {
+      p.hidden = false;
+      panes.set(p.dataset.pane, p);
+      rest.append(p);
+    });
+    win.body.replaceChildren(root);
+    win.stage = pane;
+    win.cfg = root;
+    win.park = () => { for (const p of panes.values()) if (p.parentNode === pane) rest.append(p); };
+    const current = button => root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b === button)));
     const showPane = name => {
-      panes.forEach(p => { p.hidden = p.dataset.pane !== name; });
-      root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b.dataset.cat === name || (name === 'themes' && b.dataset.cat === 'appearance'))));
-      const head = root.querySelector(`[data-pane="${name}"] .h1`);
-      if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
+      const view = panes.get(name);
+      if (!view) return;
+      const button = name === 'themes' ? root.querySelector('.sb[data-cat="appearance"]') : root.querySelector(`.sb[data-cat="${CSS.escape(name)}"]`);
+      if (button) current(button);
+      if (!S.phone()) win.views.length = 0;
+      S.window.show(win, T.settings, view, !S.phone());
+      if (name === 'appearance') sync(root);
     };
     root.querySelectorAll('.sb[data-cat]').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
     // The server's settings: each part is a place it draws, in this window.
-    root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => S.window.openPlace({ kind: 'settings', part: b.dataset.place }, win)));
-    const app = root.querySelector('[data-pane="appearance"]');
+    root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => {
+      current(b);
+      const target = { kind: 'settings', part: b.dataset.place };
+      if (S.phone()) S.window.openPlace(target, win);
+      else { win.views.length = 0; S.window.openPlace(target, win, true); }
+    }));
+    const app = panes.get('appearance');
     app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
     app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => {
       const choice = b.dataset.accent;
@@ -3246,14 +3377,15 @@
       const doc = r.body.theme;
       if (await save(p => { const id = nextId(p); p.themes = [...(p.themes || []), { id, doc }]; p.theme = id; p.accent = null; p.wallpaper = null; p.transparency = null; })) location.reload();
     });
-    root.querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
-    const organize = root.querySelector('[data-act="organize"]');
+    panes.get('home').querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
+    const organize = panes.get('home').querySelector('[data-act="organize"]');
     if (organize) organize.addEventListener('click', () => { if (S.organize) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.organize(); } });
-    root.querySelector('[data-act="restore"]').addEventListener('click', async () => {
+    panes.get('home').querySelector('[data-act="restore"]').addEventListener('click', async () => {
       if (await S.savePrefs(p => { p.arrangement = {}; })) { S.toast(T.restored); setTimeout(() => location.reload(), 600); }
     });
     editor(root);
-    S.window.show(win, T.settings, root, true);
+    if (S.phone()) S.window.show(win, T.settings, h('div', { class: 'cfg-list' }), true);
+    else S.window.show(win, T.settings, panes.get('appearance'), true);
     sync(root);
   };
 

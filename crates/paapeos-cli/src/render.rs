@@ -363,6 +363,39 @@ fn levels(points: &[Option<f64>]) -> String {
         .collect()
 }
 
+/// What a command does in the terminal interface: a call, at once or after
+/// a yes, or a workload restart.
+fn command_action(label: &str, command: &Command) -> Option<LineAction> {
+    match command {
+        Command::Call { confirm, .. } => {
+            serde_json::to_value(command)
+                .ok()
+                .map(|json| LineAction::Call {
+                    label: clean(label),
+                    command: json,
+                    confirm: confirm.as_deref().map(clean),
+                })
+        }
+        _ => command
+            .restart_target()
+            .map(|(kind, workload)| LineAction::Restart { kind, workload }),
+    }
+}
+
+/// A button of a card or a table cell as a line, with what pressing it does.
+fn command_line(label: &str, command: &Command) -> Line {
+    let action = command_action(label, command);
+    let mark = if matches!(action, Some(LineAction::Call { .. })) {
+        "▶"
+    } else {
+        "↻"
+    };
+    Line {
+        spans: vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
+        action,
+    }
+}
+
 /// One table cell as spans, and the action it carries.
 fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
     let one = |text: String, role| (vec![Span::new(text, role)], None);
@@ -390,29 +423,8 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
-            let action = match command {
-                Command::Call { confirm, .. } => {
-                    serde_json::to_value(command)
-                        .ok()
-                        .map(|json| LineAction::Call {
-                            label: clean(label),
-                            command: json,
-                            confirm: confirm.as_deref().map(clean),
-                        })
-                }
-                _ => command
-                    .restart_target()
-                    .map(|(kind, workload)| LineAction::Restart { kind, workload }),
-            };
-            let mark = if matches!(action, Some(LineAction::Call { .. })) {
-                "▶"
-            } else {
-                "↻"
-            };
-            (
-                vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
-                action,
-            )
+            let line = command_line(label, command);
+            (line.spans, line.action)
         }
         _ => one("–".to_string(), Role::Muted),
     }
@@ -561,10 +573,20 @@ fn rows(cards: &[Card], columns: usize, texts: Option<&Texts>, out: &mut Vec<Lin
                 .spans
                 .push(Span::new(format!("{}{said}", " ".repeat(gap)), Role::Plain));
         }
-        title.action = card_action(card);
+        title.action = row_command(card).or_else(|| card_action(card));
         out.push(title);
         card_details(card, out);
     }
+}
+
+/// A row whose round mark is its button: a to-do or done mark with a command
+/// answers Enter with that command, asking first when it asks.
+fn row_command(card: &Card) -> Option<LineAction> {
+    if !matches!(card.mark, Some(Mark::Todo | Mark::Done)) {
+        return None;
+    }
+    let asked = card.command.as_ref()?;
+    command_action(&asked.label, &asked.command)
 }
 
 /// The shape of a day of a board.
@@ -728,6 +750,13 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
             format!("  ↗ {}: {}", clean(&action.label), clean(&action.url))
         };
         out.push(Line::of(line, Role::Accent));
+    }
+    for asked in card.command.iter().chain(&card.more) {
+        let mut line = command_line(&asked.label, &asked.command);
+        if let Some(first) = line.spans.first_mut() {
+            first.text.insert_str(0, "  ");
+        }
+        out.push(line);
     }
 }
 
@@ -1068,6 +1097,30 @@ fn action_command(action: &str, fixed: &Map<String, Value>, fields: &[Field]) ->
     line
 }
 
+/// When each of `fields` that is not always asked for is, on a line each in
+/// the words of `texts`: the names are those the command takes. Nothing
+/// without the words.
+fn conditions(fields: &[Field], texts: Option<&Texts>) -> Vec<Line> {
+    let Some(texts) = texts else {
+        return Vec::new();
+    };
+    let bare = |name: &str| clean(name.strip_prefix(FIELD_PREFIX).unwrap_or(name));
+    let said = |field: &Field| {
+        let when = field.when.as_ref()?;
+        let values: Vec<String> = when.is.iter().map(|one| clean(one)).collect();
+        let said = texts.fill(
+            "form.only_when",
+            &[
+                ("field", &bare(&field.name)),
+                ("other", &bare(&when.field)),
+                ("values", &values.join(", ")),
+            ],
+        );
+        Some(Line::of(said, Role::Muted))
+    };
+    fields.iter().filter_map(said).collect()
+}
+
 /// Whose screen it is and the places of its app (ADR 87), on a line each:
 /// the one shown is in brackets, so that no colour is needed to tell it.
 fn places(name: &str, places: &[PlaceLink], out: &mut Vec<Line>) {
@@ -1181,6 +1234,9 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                 if let Some(button) = button.take() {
                     out.push(Line::blank());
                     out.push(button);
+                    if let Some(Block::Form { fields, .. }) = form.and_then(|at| blocks.get(at)) {
+                        out.extend(conditions(fields, texts));
+                    }
                 }
             }
             Block::Hero {
@@ -1331,6 +1387,7 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                     ],
                     action: None,
                 });
+                out.extend(conditions(fields, texts));
             }
             Block::Secret {
                 title, note, text, ..
@@ -1548,6 +1605,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_field_asked_for_with_a_value_of_another_says_so() {
+        use paapeos_core::presentation::ui::FieldWhen;
+        let texts = Texts::new(paapeos_core::presentation::i18n::Lang::En);
+        let mut days = Field::new("p.days", "Days", FieldKind::Text);
+        days.when = Some(FieldWhen {
+            field: "p.repeat".into(),
+            is: vec!["weekly".into(), "monthly".into()],
+        });
+        let form = sends(vec![
+            Field::new("p.repeat", "Repeat", FieldKind::Text),
+            days,
+        ]);
+        let said =
+            |blocks: &[Block]| Paint { color: false }.lines(&drawn(blocks, 80, Some(&texts)));
+        assert_eq!(
+            said(std::slice::from_ref(&form)),
+            "New\nAdd: paapeos actions run app.bookmarks.add repeat=… days=…\n\
+             days: only when repeat is weekly, monthly.\n"
+        );
+        // Under the main button of a screen of the app too.
+        assert!(said(&place(form))
+            .contains("repeat=… days=…\ndays: only when repeat is weekly, monthly.\n\n• Docs\n"));
+        // Without the words nothing is said of it.
+        assert!(!Paint { color: false }
+            .lines(&blocks(&place(sends(Vec::new()))))
+            .contains("only when"));
+    }
+
+    #[test]
     fn a_row_says_its_mark_and_ends_with_its_value() {
         let texts = Texts::new(paapeos_core::presentation::i18n::Lang::Pt);
         let row = |title: &str, mark, value: Option<&str>| Card {
@@ -1575,6 +1661,61 @@ pub(crate) mod tests {
              ◉ Ativo  Dormir\n\
              ◌ Aguardando  Consulta  sexta\n"
         );
+    }
+
+    #[test]
+    fn a_todo_or_done_row_runs_its_command_and_asks_when_it_asks() {
+        let card = |title: &str, mark: Mark, command: Command| Card {
+            title: title.into(),
+            mark: Some(mark),
+            command: Some(paapeos_core::presentation::ui::CardCommand {
+                label: "Done".into(),
+                command,
+            }),
+            ..Card::default()
+        };
+        let list = Block::Cards {
+            title: String::new(),
+            style: CardStyle::Row,
+            cards: vec![
+                card(
+                    "Walk",
+                    Mark::Todo,
+                    Command::call("app.goals.tick", serde_json::json!({})),
+                ),
+                card(
+                    "Read",
+                    Mark::Done,
+                    Command::call("app.goals.undo", serde_json::json!({}))
+                        .confirmed("Undo the reading?"),
+                ),
+                card(
+                    "Sleep",
+                    Mark::Active,
+                    Command::call("app.goals.finish", serde_json::json!({})),
+                ),
+            ],
+        };
+        let lines = drawn(std::slice::from_ref(&list), 80, None);
+        let action = |text: &str| {
+            lines
+                .iter()
+                .find(|line| line.plain().contains(text))
+                .and_then(|line| line.action.clone())
+        };
+        let Some(LineAction::Call { label, confirm, .. }) = action("Walk") else {
+            panic!("a call on the todo row: {lines:?}")
+        };
+        assert_eq!((label.as_str(), confirm), ("Done", None));
+        let Some(LineAction::Call { label, confirm, .. }) = action("Read") else {
+            panic!("a call on the done row: {lines:?}")
+        };
+        assert_eq!(
+            (label.as_str(), confirm.as_deref()),
+            ("Done", Some("Undo the reading?"))
+        );
+        // An active mark carries no command as its circle.
+        assert!(action("Sleep").is_none(), "{lines:?}");
     }
 
     #[test]
@@ -1891,6 +2032,56 @@ Vault
         assert!(lines
             .iter()
             .any(|line| line.action == Some(LineAction::Open(Module::Storage))));
+    }
+
+    #[test]
+    fn a_card_lists_every_command_with_what_pressing_it_does() {
+        use paapeos_core::presentation::ui::CardCommand;
+        let asked = |label: &str, hours: Option<u64>| CardCommand {
+            label: label.into(),
+            command: Command::call(
+                "attention_stop",
+                hours.map_or_else(
+                    || serde_json::json!({ "id": "alert-1" }),
+                    |hours| serde_json::json!({ "id": "alert-1", "hours": hours }),
+                ),
+            )
+            .confirmed("Stop?"),
+        };
+        let block = Block::Cards {
+            title: "Alerts".into(),
+            style: CardStyle::Alert,
+            cards: vec![Card {
+                title: "Disk".into(),
+                command: Some(asked("Stopped on purpose", None)),
+                more: vec![
+                    asked("Stopped for 1 hour", Some(1)),
+                    asked("Stopped for 1 day", Some(24)),
+                ],
+                ..Card::default()
+            }],
+        };
+        let lines = blocks_in(&[block], 80);
+        for label in [
+            "  ▶ Stopped on purpose",
+            "  ▶ Stopped for 1 hour",
+            "  ▶ Stopped for 1 day",
+        ] {
+            let line = lines
+                .iter()
+                .find(|line| line.plain() == label)
+                .unwrap_or_else(|| panic!("{label}: {lines:?}"));
+            let Some(LineAction::Call {
+                label: said,
+                confirm,
+                ..
+            }) = &line.action
+            else {
+                panic!("{label}: {:?}", line.action);
+            };
+            assert_eq!(confirm.as_deref(), Some("Stop?"));
+            assert!(!said.is_empty());
+        }
     }
 
     #[test]

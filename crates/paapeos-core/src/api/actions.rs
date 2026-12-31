@@ -155,8 +155,12 @@ impl ActionParam {
                 schema
             }
             // Text and never a number, which would not be exact; or the name
-            // an app gave a file.
-            ParamKind::Decimal | ParamKind::Amount | ParamKind::Photo | ParamKind::File => {
+            // an app gave a file; or the chosen ones of several, with commas.
+            ParamKind::Decimal
+            | ParamKind::Amount
+            | ParamKind::Photo
+            | ParamKind::File
+            | ParamKind::Many => {
                 let mut schema = Map::new();
                 schema.insert("type".into(), "string".into());
                 schema

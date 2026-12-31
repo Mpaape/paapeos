@@ -244,11 +244,7 @@ fn screen(
     blocks: Vec<Block>,
 ) -> Screen {
     let title = match part {
-        Some(part) => format!(
-            "{} · {}",
-            tx.t("settings.title"),
-            tx.t(&format!("settings.part.{}", part.slug()))
-        ),
+        Some(part) => tx.t(&format!("settings.part.{}", part.slug())),
         None => tx.t("settings.title"),
     };
     Screen {
@@ -277,7 +273,7 @@ pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
         .collect();
     blocks.extend(file::left_out(tx, basis));
     blocks.push(Block::Table {
-        title: tx.t("settings.title"),
+        title: String::new(),
         note: Some(tx.t("settings.about")),
         columns: vec![Column::text(String::new()), Column::text(String::new())],
         rows,
@@ -293,7 +289,7 @@ pub fn refused(tx: &Texts<'_>, key: &str) -> Screen {
         Module::Overview,
         None,
         vec![Block::Notice {
-            title: tx.t("settings.title"),
+            title: String::new(),
             tone: Tone::Failed,
             text: tx.t(key),
             detail: None,
@@ -385,10 +381,10 @@ pub fn services(
         })
         .collect::<Vec<_>>();
     if table.is_empty() {
-        blocks.push(tx.empty(tx.t("settings.part.services")));
+        blocks.push(tx.empty(String::new()));
     } else {
         blocks.push(Block::Table {
-            title: tx.t("settings.part.services"),
+            title: String::new(),
             note: None,
             columns: vec![
                 Column::text(tx.t("settings.name")),
@@ -1519,11 +1515,7 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
     let may = may_change(tx, basis);
     let roster = reads_roster(tx);
     if versions.is_empty() {
-        blocks.push(tx.note(
-            tx.t("settings.part.history"),
-            Tone::Empty,
-            "settings.history_none",
-        ));
+        blocks.push(tx.note(String::new(), Tone::Empty, "settings.history_none"));
     } else {
         let mut columns = vec![
             Column::number(tx.t("settings.version")),
@@ -1536,7 +1528,7 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
         }
         let empty = Overlay::default();
         blocks.push(Block::Table {
-            title: tx.t("settings.part.history"),
+            title: String::new(),
             note: Some(format!(
                 "{} {}",
                 tx.t("settings.version_now"),
@@ -1628,6 +1620,38 @@ mod tests {
             caller: Some(&caller),
             asker: &paapeos_core::people::NOBODY,
         })
+    }
+
+    #[test]
+    fn a_part_names_its_section_once() {
+        let i18n = I18n::load().unwrap();
+        let caller = Principal {
+            name: "someone".into(),
+            role: Role::Operator,
+        };
+        for (lang, app, part) in [
+            (Lang::En, "Settings", "People"),
+            (Lang::Pt, "Ajustes", "Pessoas"),
+        ] {
+            let tx = Texts {
+                i18n: &i18n,
+                lang,
+                site: "Lab",
+                adapters: &[],
+                caller: Some(&caller),
+                asker: &paapeos_core::people::NOBODY,
+            };
+            let index = screen(&tx, Module::Overview, None, Vec::new());
+            assert_eq!(index.title, app);
+            let people = screen(
+                &tx,
+                Module::Overview,
+                Some(SettingsPart::People),
+                Vec::new(),
+            );
+            assert_eq!(people.title, part);
+            assert!(!people.title.contains(" · "));
+        }
     }
 
     fn plex() -> AdapterInfo {

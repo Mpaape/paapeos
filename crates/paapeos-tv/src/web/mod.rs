@@ -14,6 +14,7 @@ mod home;
 mod house;
 mod js;
 mod media;
+mod menu;
 mod net;
 mod pictures;
 mod probe;
@@ -470,6 +471,28 @@ impl App {
             places[here].0.here = true;
         }
         places
+    }
+
+    /// The menu arrived after the screen was drawn: the bar changes in place,
+    /// without asking the server for the place again or moving focus off it.
+    fn refresh_bar(&mut self) {
+        if self.bands.is_empty() || self.waiting || self.drawn != self.shown {
+            return;
+        }
+        let before = self.bands.clone();
+        let drawn = std::mem::take(&mut self.bands);
+        let bands = self.framed(drawn);
+        let lengths = draw::lengths(&bands);
+        let in_bar = self.focus.position().filter(|_| self.focus.in_bar());
+        let same = in_bar.and_then(|at| draw::same_place(&before, &bands, at.column));
+        self.offered = self.places().into_iter().map(|(_, place)| place).collect();
+        self.bands = bands;
+        let mut focus = self.focus.resized(&lengths);
+        if let Some(column) = same.filter(|_| focus.in_bar()) {
+            focus.go(Position { row: 0, column });
+        }
+        self.focus = focus;
+        self.render();
     }
 
     /// Which entry of the bar the person is in: the library of the title on
@@ -1435,6 +1458,15 @@ fn signed_in(server: &str, credential: String) {
             Back::Leave => false,
         }
     });
+    let refresh = with(|app| {
+        app.settings
+            .server
+            .clone()
+            .map(|server| (server, app.settings.credential.clone()))
+    });
+    if let Some((server, credential)) = refresh.flatten() {
+        menu::refresh(server, credential);
+    }
     if returned == Some(true) {
         show();
     }
@@ -1918,6 +1950,11 @@ fn start() {
     ask_for_the_players_keys();
     spawn_local(tell_the_time());
     spawn_local(sent::listen());
+    if !settings_at_start.start_at_diagnosis {
+        if let Some(server) = settings_at_start.server.clone() {
+            menu::refresh(server, settings_at_start.credential.clone());
+        }
+    }
     show();
     // The checks are the diagnosis page's: nobody else waits for them.
     if !settings_at_start.start_at_diagnosis {

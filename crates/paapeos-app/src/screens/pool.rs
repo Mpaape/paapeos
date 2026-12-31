@@ -1074,6 +1074,7 @@ impl FormBuilder<'_, '_> {
             hint: hint.then(|| tx.t(&hint_key)),
             error: field_error(tx, self.state, name),
             group: self.group.clone(),
+            when: None,
         });
     }
 

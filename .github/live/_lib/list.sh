@@ -2,11 +2,12 @@
 # The scripts of .github/live a run of live.yml takes, as the line
 # `matrix=<JSON>` of $GITHUB_OUTPUT.
 #
-#   list.sh all
+#   list.sh all              but those that say `when: by hand`
 #   list.sh only "<target>[/<product>] ..."
 #   list.sh changed < paths     those whose script or test file is in the paths,
 #                               without macOS: no pull request waits for one,
-#                               it runs on the schedule and by name
+#                               it runs on the schedule and by name, and without
+#                               those that say `when: by hand`
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
@@ -50,6 +51,8 @@ for file in .github/live/*/*.sh; do
     [ -f "$source" ] || die "$file: there is no $source"
   fi
 
+  # One that takes long is run by its name alone.
+  if [ "$mode" != only ] && [ "$(header when)" = "by hand" ]; then continue; fi
   case "$mode" in
     only) named "$script" || named "$target" || continue ;;
     changed)

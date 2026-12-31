@@ -126,8 +126,9 @@ the vault. Nothing could be taken out of the menu, only off the home, and the or
    each in its list, and leaves out those turned off; `paapeos sections` lists the menu. Nothing in the order depends
    on what answers, on what is stopped or on the order a registry lists its services in: a place does not move between
    two openings.
-7. **A television shows what is done on a television.** Its bar is the part of the menu that is watched and played,
-   and it reads no arrangement yet: see the consequences.
+7. **A television shows what is done on a television.** Its bar is the part of the menu that is watched and played:
+   it reads `GET /api/v1/menu` at its start and shows its own places that are on, in the order the person gave them.
+   A server from before the menu keeps the bar as it was.
 
 What a person had arranged before is as it was: the dock, the groups of their own on the home, what they took off the
 home. A document without `menu` arranged nothing of it, and is kept without it.
@@ -136,9 +137,8 @@ Consequences of this amendment:
 
 - The launcher has no entries that lead to each shelf, and no shelf: `Shelf` is what an operator's `place` says.
 - `Arrangement` has `menu`; the API has `GET /api/v1/menu`; the client has `menu()`.
-- The television's bar is fixed in its own program. For a module turned off to leave it too, and for its order to be
-  the person's, it has to read `GET /api/v1/menu` at its start and keep, of its own places, those that the
-  answer has on, in that order. That is not done here.
+- The television's bar is read from `GET /api/v1/menu` at its start: its own places that the answer has on, in the
+  order of the answer, with this television at the end. A server from before the menu keeps the fixed bar.
 
 A member, who is not shown the lab, has no folder of the tools: the services that a rule grants them are what they use,
 and stand among the things of every day.

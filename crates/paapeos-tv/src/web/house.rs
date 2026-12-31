@@ -2,8 +2,8 @@
 //! it in the page's own storage. What the place holds is [`crate::house`].
 use super::requests::{field, first, put_field};
 use super::{
-    follow, games, js, net, requests, show as show_again, tr, with, Account, App, History, Leads,
-    Place, Position, Shape,
+    follow, games, js, menu, net, requests, show as show_again, tr, with, Account, App, History,
+    Leads, Place, Position, Shape,
 };
 use crate::house::{self as rules, Kind, Refusal};
 use crate::nav::Whoami;
@@ -126,6 +126,16 @@ pub(super) fn connect() {
             }
         });
         if moved == Some(true) {
+            if let Some((server, credential)) = with(|app| {
+                app.settings
+                    .server
+                    .clone()
+                    .map(|server| (server, app.settings.credential.clone()))
+            })
+            .flatten()
+            {
+                menu::refresh(server, credential);
+            }
             show_again();
         }
     });

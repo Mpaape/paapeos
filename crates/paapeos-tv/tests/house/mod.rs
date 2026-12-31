@@ -38,6 +38,24 @@ pub fn answer(path: &str) -> Option<String> {
     Some(answer.to_string())
 }
 
+/// The person's menu of the house: Games before the media, both on.
+pub fn menu() -> String {
+    json!({"groups": [{"id": "media", "name": "Media", "places": [
+        {"key": "s:games", "name": "Games", "on": true, "stands_for": ["games"]},
+        {"key": "m:media", "name": "Media", "on": true, "stands_for": ["media"]},
+    ]}]})
+    .to_string()
+}
+
+/// The same menu with the media module turned off.
+pub fn menu_without_media() -> String {
+    json!({"groups": [{"id": "media", "name": "Media", "places": [
+        {"key": "s:games", "name": "Games", "on": true, "stands_for": ["games"]},
+        {"key": "m:media", "name": "Media", "on": false, "stands_for": ["media"]},
+    ]}]})
+    .to_string()
+}
+
 /// The home of the house with a film that was begun presented large.
 pub fn home_with_a_film() -> String {
     home(&films()[0]).to_string()

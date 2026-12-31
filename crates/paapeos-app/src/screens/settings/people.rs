@@ -185,10 +185,10 @@ pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
         })
         .collect();
     if rows.is_empty() {
-        blocks.push(tx.empty(tx.t("settings.people")));
+        blocks.push(tx.empty(String::new()));
     } else {
         blocks.push(Block::Table {
-            title: tx.t("settings.people"),
+            title: String::new(),
             note: Some(tx.t("settings.people_note")),
             columns: vec![
                 Column::text(tx.t("settings.name")),

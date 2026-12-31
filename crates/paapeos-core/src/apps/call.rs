@@ -5,7 +5,7 @@
 
 use super::exact::{self, Decimal};
 use super::{ActionDeclaration, LocalId, Manifest, Param, ParamKind};
-use crate::presentation::ui::{Choice, Command, Field, FieldKind, Picture};
+use crate::presentation::ui::{Choice, Command, Field, FieldKind, FieldWhen, Picture};
 use crate::sections::is_hidden_format;
 use serde_json::{Map, Value};
 use std::fmt;
@@ -192,6 +192,54 @@ impl Param {
             .then_some(ExactProblem::Step)
     }
 
+    /// What `text` chooses of a `many`: the choices it names, in the declared
+    /// order with a comma between them. `None` when it names none, one that
+    /// is not declared or one twice, and for any other type.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::apps::Param;
+    ///
+    /// let days: Param = serde_json::from_value(serde_json::json!({
+    ///     "name": "days", "type": "many", "choices": ["mon", "wed", "fri"]
+    /// }))?;
+    /// assert_eq!(days.chosen("fri,mon").as_deref(), Some("mon,fri"));
+    /// assert_eq!(days.chosen("mon,mon"), None);
+    /// assert_eq!(days.chosen("sun"), None);
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    #[must_use]
+    pub fn chosen(&self, text: &str) -> Option<String> {
+        if self.kind != ParamKind::Many {
+            return None;
+        }
+        let named: Vec<&str> = text.split(',').collect();
+        let declared = |name: &&str| self.choices.iter().any(|c| c.as_str() == *name);
+        let twice = (1..named.len()).any(|at| named[..at].contains(&named[at]));
+        if twice || !named.iter().all(declared) {
+            return None;
+        }
+        let kept: Vec<&str> = self.choices.iter().map(LocalId::as_str).collect();
+        let kept: Vec<&str> = kept.into_iter().filter(|c| named.contains(c)).collect();
+        Some(kept.join(","))
+    }
+
+    /// Whether it is asked for with `given` as the values of the parameters
+    /// declared before it: always without a `when`, and with one while the
+    /// parameter it names has one of its values. With [`Given::Fixed`] a
+    /// value that is not there yet may still come.
+    #[must_use]
+    pub fn asked_with(&self, given: &Map<String, Value>, which: Given) -> bool {
+        let Some(when) = &self.when else {
+            return true;
+        };
+        match given.get(when.param.as_str()) {
+            Some(value) => when.holds(value),
+            None => which == Given::Fixed,
+        }
+    }
+
     /// Whether `value` is of its type and within its bounds. What an app
     /// names itself, a file it was sent or a choice it offered, is checked
     /// for its form only: the app knows whose it is.
@@ -219,6 +267,9 @@ impl Param {
             ParamKind::Choice => value
                 .as_str()
                 .is_some_and(|text| self.choices.iter().any(|c| c.as_str() == text)),
+            ParamKind::Many => value
+                .as_str()
+                .is_some_and(|text| self.chosen(text).is_some()),
             // An installed manifest never has one: validation refuses it.
             ParamKind::Object | ParamKind::Unknown => false,
         }
@@ -226,10 +277,17 @@ impl Param {
 
     /// The empty field that asks for it, called as the parameter is, labelled
     /// in the language `lang`; `yes` and `no` are the words of a boolean.
-    /// `None` when no field can ask for it.
+    /// It says when it is shown, as the parameter does. `None` when no field
+    /// can ask for it.
     #[must_use]
     pub fn field(&self, lang: &str, [yes, no]: [&str; 2]) -> Option<Field> {
         let bound = |bound: Option<i64>| bound.map(u64::try_from).transpose();
+        let options = || -> Vec<Choice> {
+            let choices = self.choices.iter();
+            choices
+                .map(|choice| Choice::new(choice.as_str(), choice.as_str()))
+                .collect()
+        };
         let kind = match self.kind {
             ParamKind::String => FieldKind::Text,
             ParamKind::Integer => match (bound(self.minimum), bound(self.maximum)) {
@@ -240,13 +298,8 @@ impl Param {
             ParamKind::Boolean => FieldKind::Choice {
                 options: vec![Choice::new("true", yes), Choice::new("false", no)],
             },
-            ParamKind::Choice => FieldKind::Choice {
-                options: self
-                    .choices
-                    .iter()
-                    .map(|choice| Choice::new(choice.as_str(), choice.as_str()))
-                    .collect(),
-            },
+            ParamKind::Choice => FieldKind::Choice { options: options() },
+            ParamKind::Many => FieldKind::Many { options: options() },
             ParamKind::Date => FieldKind::Date {
                 min: self.from.clone(),
                 max: self.to.clone(),
@@ -277,6 +330,10 @@ impl Param {
             .pick(self.label.as_deref().unwrap_or(name), lang);
         let mut field = Field::new(name, label, kind);
         field.required = self.required;
+        field.when = self.when.as_ref().map(|when| FieldWhen {
+            field: when.param.to_string(),
+            is: when.is.iter().map(ToString::to_string).collect(),
+        });
         Some(field)
     }
 }
@@ -306,7 +363,10 @@ impl Picture {
 impl ActionDeclaration {
     /// `given`, checked against the declaration: no name it does not
     /// declare, each value of its type and within its bounds and, for
-    /// [`Given::All`], every required one. A `null` is one not given.
+    /// [`Given::All`], every required one. A `null` is one not given. A
+    /// parameter that is [not asked for](Param::asked_with) is dropped, whatever
+    /// was given, and is not required; what a `many` chooses comes out in the
+    /// declared order.
     ///
     /// # Errors
     ///
@@ -325,7 +385,11 @@ impl ActionDeclaration {
         let mut checked = Map::new();
         for param in &self.params {
             let name = param.name.as_str();
-            let Some(value) = given.remove(name).filter(|value| !value.is_null()) else {
+            let value = given.remove(name).filter(|value| !value.is_null());
+            if !param.asked_with(&checked, which) {
+                continue;
+            }
+            let Some(value) = value else {
                 if param.required && which == Given::All {
                     return Err(ParamProblem::Missing(name.to_string()));
                 }
@@ -334,7 +398,8 @@ impl ActionDeclaration {
             if !param.accepts(&value) {
                 return Err(ParamProblem::NotValid(name.to_string()));
             }
-            checked.insert(name.to_string(), value);
+            let ordered = value.as_str().and_then(|text| param.chosen(text));
+            checked.insert(name.to_string(), ordered.map_or(value, Value::from));
         }
         Ok(checked)
     }
@@ -518,6 +583,95 @@ mod tests {
         let price = param("type = \"amount\"\ncurrency = \"EUR\"");
         assert!(price.accepts(&json!("12")) && price.accepts(&json!("-12.34")));
         assert!(!price.accepts(&json!("12.345")) && !price.accepts(&json!(12)));
+    }
+
+    #[test]
+    fn several_of_a_few_are_one_text_in_the_declared_order() {
+        let days = param("type = \"many\"\nchoices = [\"mon\", \"wed\", \"fri\"]");
+        for good in ["mon", "fri,mon", "mon,wed,fri"] {
+            assert!(days.accepts(&json!(good)), "{good}");
+        }
+        assert_eq!(days.chosen("fri,mon").as_deref(), Some("mon,fri"));
+        for bad in [
+            json!(""),
+            json!("sun"),
+            json!("mon,mon"),
+            json!("mon, wed"),
+            json!("mon,"),
+            json!(["mon"]),
+            json!(1),
+        ] {
+            assert!(!days.accepts(&bad), "{bad}");
+        }
+        // One of a few is not several.
+        let one = param("type = \"choice\"\nchoices = [\"mon\", \"wed\"]");
+        assert_eq!(one.chosen("mon"), None);
+        assert!(!one.accepts(&json!("mon,wed")));
+        let FieldKind::Many { options } = days.field("en", ["Yes", "No"]).unwrap().kind else {
+            panic!("a field of several")
+        };
+        let values: Vec<&str> = options.iter().map(|one| one.value.as_str()).collect();
+        assert_eq!(values, ["mon", "wed", "fri"]);
+    }
+
+    #[test]
+    fn what_is_not_asked_for_is_dropped_and_is_not_required() {
+        let text = format!(
+            "{}\n[[actions]]\nid = \"plan\"\nlabel = \"Plan\"\nrole = \"member\"\nconfirm = \"Sure?\"\naudit = {{ verb = \"plan\" }}\n\n[[actions.params]]\nname = \"repeat\"\ntype = \"choice\"\nchoices = [\"never\", \"weekly\"]\n\n[[actions.params]]\nname = \"days\"\ntype = \"many\"\nchoices = [\"mon\", \"wed\", \"fri\"]\nwhen = {{ param = \"repeat\", is = [\"weekly\"] }}\n",
+            include_str!("manifest/fixtures/http.toml")
+        );
+        let manifest = Manifest::from_toml(&text).unwrap();
+        let plan = manifest.action("plan").unwrap();
+        let check = |given: Value, which| {
+            plan.check_params(given.as_object().cloned().unwrap_or_default(), which)
+                .map(Value::Object)
+        };
+        // While it is asked for it is required, checked and put in order.
+        assert_eq!(
+            check(json!({ "repeat": "weekly" }), Given::All),
+            Err(ParamProblem::Missing("days".into()))
+        );
+        assert_eq!(
+            check(json!({ "repeat": "weekly", "days": "sun" }), Given::All),
+            Err(ParamProblem::NotValid("days".into()))
+        );
+        assert_eq!(
+            check(json!({ "repeat": "weekly", "days": "fri,mon" }), Given::All),
+            Ok(json!({ "repeat": "weekly", "days": "mon,fri" }))
+        );
+        // While it is not, whatever was sent is dropped.
+        for days in [
+            json!(null),
+            json!("mon"),
+            json!("anything at all"),
+            json!(7),
+        ] {
+            assert_eq!(
+                check(json!({ "repeat": "never", "days": days }), Given::All),
+                Ok(json!({ "repeat": "never" })),
+                "{days}"
+            );
+        }
+        // What a form still asks for may come: until then a fixed value stays.
+        assert_eq!(
+            check(json!({ "days": "mon" }), Given::Fixed),
+            Ok(json!({ "days": "mon" }))
+        );
+        assert_eq!(
+            check(json!({ "repeat": "never", "days": "mon" }), Given::Fixed),
+            Ok(json!({ "repeat": "never" }))
+        );
+        // The field says the same as the parameter.
+        let field = plan.params[1].field("en", ["Yes", "No"]).unwrap();
+        let when = FieldWhen {
+            field: "repeat".into(),
+            is: vec!["weekly".into()],
+        };
+        assert_eq!((field.when, field.required), (Some(when), true));
+        assert_eq!(
+            plan.params[0].field("en", ["Yes", "No"]).unwrap().when,
+            None
+        );
     }
 
     #[test]

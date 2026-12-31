@@ -137,10 +137,21 @@ pub(crate) async fn section_screen(
         Ok(screen) => screen,
         Err((refusal, screen)) => return Some((status_of(refusal), screen)),
     };
-    screen.blocks.extend(lead);
+    screen.blocks.extend(lead.clone());
     if let Some(apps) = state.service.installed_apps().filter(|apps| apps.enabled()) {
         match apps.section_blocks(section, &texts).await {
-            Ok(blocks) => screen.blocks.extend(blocks),
+            Ok(blocks) => {
+                // An app that keeps this data by itself: nobody is told to
+                // configure a service for it.
+                let given = |shows| {
+                    let mut services = state.service.registry().iter();
+                    services.any(|service| service.capabilities.contains(&shows))
+                };
+                if !blocks.is_empty() && !section.shows.is_some_and(given) {
+                    screen.blocks.clone_from(&lead);
+                }
+                screen.blocks.extend(blocks);
+            }
             Err(error) => screen.blocks.push(failed(Some(error.to_string()))),
         }
     }

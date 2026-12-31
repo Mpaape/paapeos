@@ -24,7 +24,7 @@ pub fn sign_in(
     let mut blocks = Vec::new();
     if entries.is_empty() {
         blocks.push(Block::Notice {
-            title: tx.t("settings.forward.title"),
+            title: String::new(),
             tone: Tone::NotConfigured,
             text: tx.t("settings.forward.empty"),
             detail: None,
@@ -92,7 +92,7 @@ fn standing(tx: &Texts<'_>, entries: &[SignIn]) -> Block {
         .unwrap_or((SignInState::Unknown, entries.len()));
     let headline = format!("settings.forward.count.{}", worst.slug());
     Block::Hero {
-        eyebrow: tx.t("settings.forward.title"),
+        eyebrow: tx.t("settings.part.sign_in"),
         headline: tx.count(&headline, u64::try_from(count).unwrap_or(u64::MAX)),
         health: sign_in_health(worst),
         facts: counted

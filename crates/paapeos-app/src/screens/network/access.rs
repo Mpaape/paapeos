@@ -352,6 +352,7 @@ pub fn place(tx: &Texts, view: &AccessView, may_act: bool, remote_access: bool) 
                 hint: Some(tx.t("network.device_name_hint")),
                 error: None,
                 group: None,
+                when: None,
             }],
             submit: tx.t("network.enrol_submit"),
             error: None,

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-31
+
+An app's row is completed by tapping its circle, and its forms ask only what
+applies. The television follows the person's menu, an alert has one button, the
+menu of the settings stays, and the Android application is walked through on a
+telephone before a release.
+
+### Added
+
+- **A form of an app asks only for what applies, and takes several of a few choices** ([reference](docs/reference/app-manifest.md#actions), [ADR 65](docs/adr/0065-what-an-apps-screen-may-hold.md#forms)): a parameter may say `when` it is asked for, by the choice made in another one, and its field is shown only then; the type `many` takes several of its `choices`, which the app receives as one text such as `"mon,wed,fri"`. Such an app declares `paapeos = ">=0.28.0"`; the server announces `app_field_when` and `app_field_many`.
+
+### Changed
+
+- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
+- **Breaking (Rust API):** `Field` has the member `when`, and `ParamKind` the variant `Many`. The JSON only gains them.
+- **The television's bar follows the person's menu**: its places are in the order they gave them, a module turned off is gone, and a server from before the menu keeps the bar as it was.
+- **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
+- **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
+
+### Fixed
+
+- A private section whose data no service gives opens the application in it, and no longer tells a person to write a configuration.
+- The main button of an application stands on the glass of its window, without a dark box behind it.
+- **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so from 0.24.0 to 0.27.0.
+- **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
+- **The application on a telephone or a computer no longer says that paapeOS is restarting when it cannot reach it**, as without a network or away from home: it says since when there is no data.
+- **A wrong code while two-step verification is turned on is told where it is seen**: with the QR code on the page of a telephone, the sentence was scrolled away above the keyboard and only the red places were left.
+- The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
+- The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
+- **An alert card shows its severity once**, in its coloured state and not also above the title.
+
 ## [0.27.0] - 2026-12-31
 
 The menu is six groups by what one does, arranged by each person, the same on
@@ -1501,7 +1532,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/Mpaape/paapeos/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/Mpaape/paapeos/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/Mpaape/paapeos/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Mpaape/paapeos/compare/v0.24.0...v0.25.0
