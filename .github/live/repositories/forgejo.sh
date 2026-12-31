@@ -9,7 +9,7 @@ password=$(live_secret admin-password)
 docker run -d --name forgejo -p "$host:3000" \
   -e FORGEJO__security__INSTALL_LOCK=true \
   -e FORGEJO__server__ROOT_URL="$url/" \
-  "$(live_image codeberg.org/forgejo/forgejo 16.0.2@sha256:2fdfe28b5c68f82f49580e227b84e2afb43af0250e0631a54a386ef3b1d9b759 16)"
+  "$(live_image codeberg.org/forgejo/forgejo 15.0.5@sha256:eda2e378442d2f18cfa563994f8ad66e71f04ac9c3bb4259cc57bdd641890f5c 15)"
 live_wait "$url/api/healthz"
 admin() { docker exec -u git forgejo forgejo admin user "$@"; }
 admin create --admin --username ana --email ana@example.org --password "$password" --must-change-password=false
