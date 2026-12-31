@@ -970,8 +970,12 @@ pub struct Meter {
 pub struct Action {
     /// The button's text.
     pub label: String,
-    /// Where it leads.
+    /// Where it leads, as the page without script links it.
     pub url: String,
+    /// A place inside paapeOS, which each front end turns into its own kind
+    /// of link; `url` stays for the page without script.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
 }
 
 /// A button of a card that asks the server to carry out an action, as a
@@ -1268,6 +1272,19 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         measure: Option<String>,
     },
+    /// One workload in detail (ADR 24): why it is, or is not, running.
+    Workload {
+        /// The service that reports it.
+        source: String,
+        /// Its scope in that source, a namespace on Kubernetes.
+        scope: String,
+        /// Its name.
+        name: String,
+        /// How many of the last log lines an operator asks for, when not the
+        /// detail alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        logs: Option<usize>,
+    },
     /// What was asked of the request managers, followed to where each request
     /// is now (ADR 64).
     MediaRequests,
@@ -1303,7 +1320,7 @@ impl Target {
     pub fn audience(&self) -> crate::model::Audience {
         match self {
             Target::Module { module } => module.audience(),
-            Target::Machine { .. } => Module::Infra.audience(),
+            Target::Machine { .. } | Target::Workload { .. } => Module::Infra.audience(),
             // A person's own things: the use case shows each only theirs.
             Target::Conversation { .. }
             | Target::StudyDeck { .. }
@@ -1719,6 +1736,7 @@ mod tests {
                         action: Some(Action {
                             label: "Open".to_string(),
                             url: "https://homelab.example/x".to_string(),
+                            target: None,
                         }),
                         command: Some(CardCommand {
                             label: "Cancel".to_string(),

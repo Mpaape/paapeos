@@ -516,7 +516,8 @@ fn without_an_address_for_people_there_is_no_link() {
         card.action,
         Some(Action {
             label: "Open in Films".into(),
-            url: "https://films.example.org/web".into()
+            url: "https://films.example.org/web".into(),
+            target: None,
         })
     );
 }

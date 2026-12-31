@@ -269,6 +269,7 @@ fn row(tx: &Texts, one: &Seen) -> Card {
     let action = url.as_ref().map(|url| Action {
         label: tx.t("code.open_in").replace("{host}", host),
         url: url.clone(),
+        target: None,
     });
     Card {
         title: repository.full_name.clone(),

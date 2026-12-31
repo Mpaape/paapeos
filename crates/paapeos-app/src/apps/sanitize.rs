@@ -391,6 +391,7 @@ fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize, buttons: &mut usi
             web(&action.url).map(|url| Action {
                 label: clean_to(&action.label, 120),
                 url,
+                target: None,
             })
         }),
         // For a front end that reads no `picture`: a private one it is not

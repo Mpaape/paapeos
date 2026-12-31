@@ -10,9 +10,9 @@ use crate::workloads::WorkloadError;
 use paapeos_core::model::{Health, Module, WorkloadRef};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Fact, LogLine, Screen, Stream, Tone,
+    Block, Card, CardStyle, Cell, Column, Fact, LogLine, Screen, Stream, Target, Tone,
 };
-use paapeos_core::workload::{Diagnosis, Instance, WorkloadLogs};
+use paapeos_core::workload::{Diagnosis, Instance, LogLimits, WorkloadLogs};
 
 /// What the reader may see of the logs.
 pub enum Logs<'a> {
@@ -108,7 +108,7 @@ pub fn workload(
             blocks.push(events_block(tx, diagnosis));
         }
     }
-    blocks.extend(logs_blocks(tx, logs));
+    blocks.extend(logs_blocks(tx, workload, logs));
     Screen {
         module: Module::Infra,
         title: tx.t("workload.title"),
@@ -232,7 +232,7 @@ fn events_block(tx: &Texts, diagnosis: &Diagnosis) -> Block {
     }
 }
 
-fn logs_blocks(tx: &Texts, logs: Logs<'_>) -> Vec<Block> {
+fn logs_blocks(tx: &Texts, workload: &WorkloadRef, logs: Logs<'_>) -> Vec<Block> {
     let title = tx.t("workload.logs");
     match logs {
         Logs::NotForYou => vec![Block::Notice {
@@ -249,6 +249,12 @@ fn logs_blocks(tx: &Texts, logs: Logs<'_>) -> Vec<Block> {
                 title: tx.t("workload.logs_show"),
                 lines: vec![tx.t("workload.logs_audited")],
                 url: Some(url),
+                target: Some(Target::Workload {
+                    source: workload.source.clone(),
+                    scope: workload.scope.clone(),
+                    name: workload.name.clone(),
+                    logs: Some(LogLimits::DEFAULT_LINES),
+                }),
                 ..Card::default()
             }],
         }],

@@ -311,6 +311,23 @@ pub fn target_path(target: &Target) -> Option<String> {
                 .collect::<Vec<_>>();
             with_query(&path, &asked)
         }),
+        Target::Workload {
+            source,
+            scope,
+            name,
+            logs,
+        } => {
+            let workload =
+                paapeos_core::model::WorkloadRef::new(source.clone(), scope.clone(), name.clone());
+            workload.is_valid().then(|| {
+                let path = workload.page_path();
+                let asked = logs
+                    .filter(|logs| *logs > 0)
+                    .map(|logs| format!("logs={logs}"))
+                    .collect::<Vec<_>>();
+                with_query(&path, &asked)
+            })
+        }
         Target::Project { project } => project
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
