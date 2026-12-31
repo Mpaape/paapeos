@@ -1054,9 +1054,51 @@ fn is_short(options: &[Choice]) -> bool {
             .all(|option| option.label.chars().count() <= 24)
 }
 
+/// The most fields of a form that are shown only with some value of another:
+/// the stylesheet has a rule for each.
+const WHEN_MARKS: usize = 8;
+
+/// The mark of `item` among the `fields` of its form, when it is shown only
+/// while another of them, a choice, holds some value ([`Field::when`]). The
+/// stylesheet hides what has a mark while no chosen option names it, without
+/// a script; a browser that cannot shows every field, and the server drops
+/// what was not asked for.
+fn when_mark(fields: &[Field], item: &Field) -> Option<String> {
+    let when = item.when.as_ref()?;
+    let other = fields.iter().find(|other| other.name == when.field)?;
+    if !matches!(other.kind, FieldKind::Choice { .. }) {
+        return None;
+    }
+    let nth = fields
+        .iter()
+        .filter(|field| field.when.is_some())
+        .position(|field| field.name == item.name)?;
+    (nth < WHEN_MARKS).then(|| format!("w{nth}"))
+}
+
+/// The marks of the fields that the option `value` of `item` shows.
+fn shows(fields: &[Field], item: &Field, value: &str) -> Option<String> {
+    let marks: Vec<String> = fields
+        .iter()
+        .filter(|field| {
+            let when = field.when.as_ref();
+            when.is_some_and(|when| when.field == item.name && when.holds(value))
+        })
+        .filter_map(|field| when_mark(fields, field))
+        .collect();
+    (!marks.is_empty()).then(|| marks.join(" "))
+}
+
 /// A choice as buttons, one of them pressed at a time: real radio inputs, so
-/// that the keyboard and a page without a script have them too.
-fn picks(item: &Field, options: &[Choice], focused: bool, described: Option<&str>) -> Html {
+/// that the keyboard and a page without a script have them too. `fields` are
+/// those of its form.
+fn picks(
+    fields: &[Field],
+    item: &Field,
+    options: &[Choice],
+    focused: bool,
+    described: Option<&str>,
+) -> Html {
     let none = Choice::new("", "–");
     let skips = !item.required && !options.iter().any(|option| option.value.is_empty());
     let options: Vec<&Choice> = skips.then_some(&none).into_iter().chain(options).collect();
@@ -1069,7 +1111,8 @@ fn picks(item: &Field, options: &[Choice], focused: bool, described: Option<&str
                         checked[on == Some(at)] required[item.required]
                         autofocus[focused && at == on.unwrap_or(0)]
                         aria-invalid=[item.error.is_some().then_some("true")]
-                        aria-describedby=[described];
+                        aria-describedby=[described]
+                        data-shows=[shows(fields, item, &option.value)];
                     span { (option.label) }
                 }
             }
@@ -1093,8 +1136,8 @@ fn accepted(kinds: &[FileKind]) -> String {
 
 /// One field of a form: its label, its control, its hint and its error,
 /// tied together for screen readers. The page opens with the focus on it
-/// when `focused`, without a script.
-fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
+/// when `focused`, without a script. `fields` are those of its form.
+fn field(cx: &Ctx, fields: &[Field], item: &Field, focused: bool) -> Html {
     let id = format!("field-{}", item.name);
     let hint_id = format!("{id}-hint");
     let error_id = format!("{id}-error");
@@ -1112,7 +1155,7 @@ fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
             return html! {
                 fieldset class=(if item.error.is_some() { "field pick invalid" } else { "field pick" }) {
                     legend { (item.label) }
-                    (picks(item, options, focused, described.as_deref()))
+                    (picks(fields, item, options, focused, described.as_deref()))
                     @if let Some(hint) = &item.hint { p id=(hint_id) class="hint" { (hint) } }
                     @if let Some(error) = &item.error {
                         p id=(error_id) class="field-error" { (icon("alert")) span { (error) } }
@@ -1189,7 +1232,8 @@ fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
                     option value="" selected { "–" }
                 }
                 @for option in options {
-                    option value=(option.value) selected[option.value == item.value] { (option.label) }
+                    option value=(option.value) selected[option.value == item.value]
+                        data-shows=[shows(fields, item, &option.value)] { (option.label) }
                 }
             }
         },
@@ -1479,10 +1523,10 @@ fn field_groups(cx: &Ctx, fields: &[Field]) -> Html {
             } @else if let Some(legend) = group {
                 fieldset {
                     legend { (legend) }
-                    @for item in items { (field_or_hidden(cx, item, wrong == Some(item.name.as_str()))) }
+                    @for item in items { (field_or_hidden(cx, fields, item, wrong == Some(item.name.as_str()))) }
                 }
             } @else {
-                @for item in items { (field_or_hidden(cx, item, wrong == Some(item.name.as_str()))) }
+                @for item in items { (field_or_hidden(cx, fields, item, wrong == Some(item.name.as_str()))) }
             }
         }
     }
@@ -1532,11 +1576,19 @@ fn search_form(
     }
 }
 
-fn field_or_hidden(cx: &Ctx, item: &Field, focused: bool) -> Html {
+fn field_or_hidden(cx: &Ctx, fields: &[Field], item: &Field, focused: bool) -> Html {
     if item.kind == FieldKind::Hidden {
         html! { input type="hidden" name=(item.name) value=(item.value); }
+    } else if let Some(mark) = when_mark(fields, item) {
+        // Whether it must be filled in is the server's to say: a control that
+        // is not shown could not be, and the browser would not send the form.
+        let asked = Field {
+            required: false,
+            ..item.clone()
+        };
+        html! { div class={ "when " (mark) } { (field(cx, fields, &asked, focused)) } }
     } else {
-        field(cx, item, focused)
+        field(cx, fields, item, focused)
     }
 }
 
@@ -2383,6 +2435,75 @@ mod tests {
     }
 
     #[test]
+    fn a_field_shown_with_a_value_of_another_has_what_the_stylesheet_hides_it_by() {
+        use paapeos_core::presentation::ui::FieldWhen;
+        let options = |values: &[&str]| -> Vec<Choice> {
+            values.iter().map(|one| Choice::new(*one, *one)).collect()
+        };
+        let form = |fields: Vec<Field>| {
+            let form = Block::Form {
+                title: String::new(),
+                note: None,
+                command: Command::call("app.a.b", serde_json::json!({})),
+                fields,
+                submit: "Send".into(),
+                error: None,
+            };
+            with_cx(Some("token"), |cx| block(cx, &form)).into_string()
+        };
+        let repeat = |values: &[&str]| {
+            let kind = FieldKind::Choice {
+                options: options(values),
+            };
+            let mut repeat = Field::new("p.repeat", "Repeat", kind);
+            repeat.required = true;
+            repeat
+        };
+        let weekly = FieldWhen {
+            field: "p.repeat".into(),
+            is: vec!["weekly".into()],
+        };
+        let kind = FieldKind::Many {
+            options: options(&["mon", "wed"]),
+        };
+        let mut days = Field::new("p.days", "Days", kind);
+        days.when = Some(weekly.clone());
+        let mut until = Field::new("p.until", "Until", FieldKind::Text);
+        until.required = true;
+        until.when = Some(weekly);
+
+        // The option that shows them names their marks, and no other does.
+        let fields = vec![repeat(&["never", "weekly"]), days.clone(), until.clone()];
+        let html = form(fields);
+        assert!(
+            html.contains("value=\"weekly\" required data-shows=\"w0 w1\">"),
+            "{html}"
+        );
+        assert!(html.contains("value=\"never\" required>"), "{html}");
+        assert!(html.contains("<div class=\"when w0\"><fieldset class=\"many\">"));
+        assert!(html.contains("<div class=\"when w1\"><div class=\"field\">"));
+        // What is not shown cannot be filled in: the server asks for it.
+        assert!(!html.contains("spellcheck=\"false\" required"), "{html}");
+        // The same in a list.
+        let long: Vec<String> = (0..8).map(|n| format!("n{n}")).collect();
+        let mut values: Vec<&str> = long.iter().map(String::as_str).collect();
+        values.push("weekly");
+        let html = form(vec![repeat(&values), days.clone(), until]);
+        assert!(
+            html.contains("<option value=\"weekly\" data-shows=\"w0 w1\">weekly</option>"),
+            "{html}"
+        );
+        assert!(html.contains("<option value=\"n0\">n0</option>"), "{html}");
+        // Without the field it depends on there is nothing to hide it by.
+        assert!(!form(vec![days]).contains("class=\"when"));
+        // The stylesheet has a rule for each mark.
+        let style = include_str!("../assets/app.css");
+        for nth in 0..WHEN_MARKS {
+            assert!(style.contains(&format!("[data-shows~=\"w{nth}\"]:checked)) .w{nth}")));
+        }
+    }
+
+    #[test]
     fn a_day_and_a_number_have_their_inputs_and_a_file_its_form() {
         let mut day = Field::new(
             "p.day",
@@ -2418,7 +2539,9 @@ mod tests {
         for (typed, shown) in [("70.5", "70,5"), ("1.234,5", "1.234,5"), ("7,", "7,")] {
             let mut one = weight(None);
             one.value = typed.into();
-            let html = with_cx_in(Lang::Pt, None, |cx| field(cx, &one, false));
+            let html = with_cx_in(Lang::Pt, None, |cx| {
+                field(cx, std::slice::from_ref(&one), &one, false)
+            });
             let html = html.into_string();
             assert!(html.contains(&format!("value=\"{shown}\"")), "{html}");
         }

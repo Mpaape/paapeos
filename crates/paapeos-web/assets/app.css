@@ -360,6 +360,13 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 .form fieldset.many { grid-template-columns: 1fr; gap: var(--sp-2); }
 .many label { display: flex; align-items: center; gap: var(--sp-3); min-height: 44px; }
 .many input { flex: none; width: 20px; height: 20px; margin: 0; }
+/* A field asked for only with some value of another: hidden while no chosen
+   option names its mark. A browser without :has() drops the rule and shows
+   every field; the server drops what was not asked for. */
+.form:not(:has([data-shows~="w0"]:checked)) .w0, .form:not(:has([data-shows~="w1"]:checked)) .w1,
+.form:not(:has([data-shows~="w2"]:checked)) .w2, .form:not(:has([data-shows~="w3"]:checked)) .w3,
+.form:not(:has([data-shows~="w4"]:checked)) .w4, .form:not(:has([data-shows~="w5"]:checked)) .w5,
+.form:not(:has([data-shows~="w6"]:checked)) .w6, .form:not(:has([data-shows~="w7"]:checked)) .w7 { display: none; }
 .card-act { margin-top: auto; }
 .card-act .confirm-pop { position: static; width: auto; margin-top: var(--sp-2); }
 .form legend { padding: 0 var(--sp-2) 0 0; font-weight: 800; color: var(--ink); }
