@@ -1767,6 +1767,7 @@ mod tests {
                     workloads: Section::Ready(all),
                     jobs: Section::NotConfigured,
                     sources: Vec::new(),
+                    read: None,
                 },
                 &machines::Kept::default(),
                 &|_| false,
