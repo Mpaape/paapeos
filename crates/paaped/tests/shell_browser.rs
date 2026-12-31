@@ -909,8 +909,28 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "[...document.querySelectorAll('#dock .di')].filter(d => !(d.getAttribute('aria-label') || '').trim()).length",
     );
     assert_eq!(unnamed, 0, "{size}: a dock icon has no name");
+    let named_visibly = browser.eval(
+        "[...document.querySelectorAll('#dock .di')].filter(d => getComputedStyle(d).display !== 'none').every(d => { \
+           const label = (d.getAttribute('aria-label') || '').trim(); \
+           return [...d.querySelectorAll('.nm,.tip')].some(n => { const s = getComputedStyle(n), r = n.getBoundingClientRect(), text = n.textContent.trim(); \
+             return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0 && text !== '' && label.includes(text); }); })",
+    );
+    if phone {
+        assert_eq!(
+            named_visibly, true,
+            "{size}: a dock icon has no visible name"
+        );
+    }
     let rail = browser.eval("document.querySelectorAll('#dock [data-group]').length");
     assert_eq!(rail, 0, "{size}: the dock repeats the groups");
+    let small_bar = browser.eval(
+        "[...document.querySelectorAll('#bar .bb, #b-bell')].filter(b => b.offsetParent !== null && getComputedStyle(b).visibility !== 'hidden') \
+           .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+    );
+    assert_eq!(
+        small_bar, 0,
+        "{size}: a control of the bar is smaller than 44 px"
+    );
     if !phone {
         browser.hover("All apps in the dock", "#dock [data-sys='launcher']");
         browser.wait_for(
@@ -918,6 +938,13 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             "(document.querySelector('body > .tip') || {}).textContent === document.querySelector('#dock [data-sys=\"launcher\"]').getAttribute('aria-label')",
         );
         shot(browser, "1-dock-tooltip");
+        if browser.eval("!!document.querySelector('#dock .di[data-key]')") == true {
+            browser.hover("a dock icon", "#dock .di[data-key]");
+            browser.wait_for(
+                "the tooltip of a dock icon",
+                "(() => { const d = document.querySelector('#dock .di[data-key]'), t = (document.querySelector('body > .tip') || {}).textContent || ''; return t !== '' && d.getAttribute('aria-label').includes(t); })()",
+            );
+        }
         browser.hover("the wallpaper", "#bar");
     }
 
@@ -953,6 +980,14 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "[...document.querySelectorAll('#wins .wc')].some(b => !b.hidden && b.offsetParent !== null)",
     );
     assert_eq!(back, true, "{size}: the window has no way out");
+    let small_win = browser.eval(
+        "[...document.querySelectorAll('#wins .wc, #wins .bk, #wins .cab .bk')].filter(b => b.offsetParent !== null && getComputedStyle(b).visibility !== 'hidden') \
+           .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+    );
+    assert_eq!(
+        small_win, 0,
+        "{size}: a control of the window is smaller than 44 px"
+    );
     shot(browser, "3-window");
     browser.nothing_went_wrong(&format!("{size}: a module's window"));
 
@@ -1257,6 +1292,14 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             1,
             "{size}: {module} opened a window of its own"
         );
+        let small_tab = browser.eval(
+            "[...document.querySelectorAll('#wins .netw .pbar button')].filter(b => b.offsetParent !== null) \
+               .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+        );
+        assert_eq!(
+            small_tab, 0,
+            "{size}: a tab of the network is smaller than 44 px"
+        );
     }
     browser.click("the map", "#wins .netw .pbar button:first-child");
     browser.wait_for(
@@ -1323,6 +1366,21 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
+    let clipped = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .gi .nm')].filter(n => { const s = getComputedStyle(n); \
+           return s.textOverflow === 'ellipsis' || n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1; }).length",
+    );
+    assert_eq!(clipped, 0, "{size}: a name is cut in the menu");
+    let long_names = browser.eval(
+        "(() => { const ns = [...document.querySelectorAll('#layers .lpw .gi .nm')]; if (ns.length < 2) return false; \
+           const was = ns.map(n => n.textContent); ns[0].textContent = 'Sonarr (animes)'; ns[1].textContent = 'Armazenamento'; \
+           const ok = ns.slice(0, 2).every(n => n.scrollWidth <= n.clientWidth + 1 && !getComputedStyle(n).textOverflow.includes('ellipsis') && !getComputedStyle(n).overflow.includes('hidden')); \
+           was.forEach((t, i) => { ns[i].textContent = t; }); return ok; })()",
+    );
+    assert_eq!(
+        long_names, true,
+        "{size}: a long name does not fit in the menu"
+    );
     shot(browser, "11-all-apps");
     let shelves = browser.eval(
         "Object.fromEntries([...document.querySelectorAll('#layers .lpw .shelf')].map(s => [s.dataset.area, [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key)]))",
@@ -4820,6 +4878,18 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.enter();
     one_machine(browser, "gama", 8);
     browser.shot("390-machine");
+    let small_tapes = browser.eval(
+        "[...document.querySelectorAll('.fr .tps button')].filter(b => b.offsetParent !== null) \
+           .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+    );
+    assert_eq!(small_tapes, 0, "a tape of a machine is smaller than 44 px");
+    assert_eq!(
+        browser.eval(
+            "[...document.querySelectorAll('.fr .fig svg text')].some(t => t.textContent.includes('\u{2026}'))"
+        ),
+        false,
+        "a name of a machine is cut"
+    );
     assert_eq!(
         browser.eval(answer),
         serde_json::json!([
@@ -4981,6 +5051,15 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.enter();
     one_machine(browser, "gama", 13);
     browser.shot("1440-machine");
+    assert_eq!(
+        browser.eval(
+            "(() => { const bs = [...document.querySelectorAll('.fr .tps button')].filter(b => b.offsetParent !== null); \
+               return [bs.length > 0, bs.every(b => { const r = b.getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; }), \
+                 [...document.querySelectorAll('.fr .fig svg text')].every(t => !t.textContent.includes('\u{2026}'))]; })()"
+        ),
+        serde_json::json!([true, true, true]),
+        "the tapes and names of a machine on a computer"
+    );
     assert_eq!(
         browser.eval("[document.querySelector('.fr .fig>svg').getAttribute('viewBox'), document.querySelector('.fr .alvos [tabindex=\"0\"]').dataset.open, document.querySelector('.fr .lst').offsetParent !== null]"),
         serde_json::json!(["0 0 824 680", "machine:gama", true])
@@ -5602,6 +5681,66 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         1
     );
     browser.shot(&step("files-1-places").replace(": ", "-"));
+    if !phone {
+        // On a computer one click opens a folder or a file; Ctrl, Shift and
+        // the box on hover select.
+        browser.click("my files", ".fx-scroll [data-id='my-files:']");
+        browser.wait_for(
+            "my files open",
+            "window.paapeosShell.files?.place.source === 'my-files' && window.paapeosShell.files.place.path === '' && window.paapeosShell.files.state === 'ready'",
+        );
+        browser.click(
+            "the documents folder",
+            ".fx-scroll [data-id='my-files:documents']",
+        );
+        browser.wait_for(
+            "documents open",
+            "window.paapeosShell.files?.place.source === 'my-files' && window.paapeosShell.files.place.path === 'documents' && window.paapeosShell.files.state === 'ready'",
+        );
+        let shopping = ".fx-scroll [data-id='my-files:documents/shopping.txt']";
+        let shopping_box = format!("{shopping} .fx-ck");
+        browser.hover("a file", shopping);
+        browser.wait_for(
+            "the box of a file",
+            &format!(
+                "parseFloat(getComputedStyle(document.querySelector({shopping_box:?})).opacity) > 0"
+            ),
+        );
+        browser.eval(&format!("document.querySelector({shopping_box:?}).click()"));
+        browser.wait_for(
+            "the file selected by its box",
+            "window.paapeosShell.files.sel.has('my-files:documents/shopping.txt') && !document.querySelector('.fx-see')",
+        );
+        browser.eval(&format!("document.querySelector({shopping_box:?}).click()"));
+        browser.wait_for(
+            "the selection cleared",
+            "window.paapeosShell.files.sel.size === 0 && !document.querySelector('.fx-see')",
+        );
+        browser.eval(&format!(
+            "document.querySelector({shopping:?}).dispatchEvent(new MouseEvent('click', {{ bubbles: true, ctrlKey: true }}))"
+        ));
+        browser.wait_for(
+            "the file selected with Ctrl",
+            "window.paapeosShell.files.sel.has('my-files:documents/shopping.txt') && !document.querySelector('.fx-see')",
+        );
+        browser.eval(
+            "document.querySelector('.fx-scroll [data-id=\"my-files:documents/notes.md\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))",
+        );
+        browser.wait_for(
+            "the range selected with Shift",
+            "window.paapeosShell.files.sel.size === 2 && !document.querySelector('.fx-see')",
+        );
+        browser.click("the file", shopping);
+        browser.wait_for(
+            "the file opened with one click",
+            "document.querySelector('.fx-see .fx-text') && document.querySelectorAll('.fx-see .fx-text li').length === 3",
+        );
+        browser.key("Escape", 27, 0);
+        browser.wait_for(
+            "back in the folder",
+            "!document.querySelector('.fx-see') && document.querySelector('.fx-scroll [data-id]')",
+        );
+    }
 
     // Where they are only read, no button writes.
     open(browser, "shelf", "");
@@ -5614,6 +5753,14 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     open(browser, "my-files", "documents");
     browser.wait_for("its files", &item("notes.md"));
     assert_ne!(browser.eval(writes), serde_json::json!([]), "{size}");
+    let small_targets = browser.eval(
+        "[...document.querySelectorAll('.fxw .fx-place, .fxw .glass-tree__row, .fxw .fx-scroll [data-id]')] \
+           .filter(e => e.offsetParent !== null).filter(e => e.getBoundingClientRect().height < 43.5).length",
+    );
+    assert_eq!(
+        small_targets, 0,
+        "{size}: a place or a name is smaller than 44 px"
+    );
     let unnamed = browser.eval(
         "[...document.querySelectorAll('.fxw button, .fxw input, .fxw [role=option], .fxw [role=treeitem]')].filter(one => (one.getAttribute('aria-label') || one.textContent).trim() === '').map(one => one.outerHTML.slice(0, 90))",
     );

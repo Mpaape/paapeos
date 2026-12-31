@@ -26,9 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
 - **Workloads and their logs open in a shell window** as places of paapeOS, with the way back at the same scroll, instead of a new tab.
 - **Certificates in the search and in the services lead to Settings, Certificates**, where certificate sources show whether their issuers are ready instead of standing in the tools as an icon.
+- **On a computer one click opens a file or a folder in Files**, and the box that appears on hover or Ctrl and Shift with a click selects; the places and names have a target of 44 pixels.
+- **The dock names each icon on a telephone and All apps shows long names whole**, with no ellipsis; the icons of a computer name themselves at once on hover.
+- **Window controls, Back, the bell, the tabs of the network and of a machine's measures and "Start reviewing" have a target of at least 44 by 44 pixels**, and on a telephone the text of a button takes the touch.
 
 ### Fixed
 
+- **A long name in Tasks, on a machine's figure and in Media wraps in two lines instead of being cut with an ellipsis**.
 - **Security counts and lists the public addresses of routes and tunnels that lead to no registered service**, names what serves each, and puts those not declared for the internet under what to check.
 - **The network tabs, Media and Projects explain in Portuguese which service stopped**, since when and what stops appearing, once for each service or cause, with **Try again** and the technical text behind **Details**; with the NAS off, Media shows one notice for the NAS and lists the services it affects.
 - **The connection tab shows one row for each machine**, with its main network interface and the total received and sent; internal interfaces are behind **Show internal**, an interface with traffic is not shown as down, and the block is called by its subject.

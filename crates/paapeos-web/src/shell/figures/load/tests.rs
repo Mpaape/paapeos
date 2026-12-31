@@ -251,6 +251,19 @@ fn an_icon_has_no_word_and_no_clip() {
 }
 
 #[test]
+fn a_long_part_name_wraps_whole_in_two_lines() {
+    let svg = drawn(&memory(parts(&[("servidor-de-arquivos", 8.0)])));
+    let picture = drawing(&svg);
+    assert!(!picture.contains('\u{2026}'), "{picture}");
+    let shown: String = picture
+        .split("</text>")
+        .filter_map(|part| part.rsplit('>').next())
+        .filter(|part| !part.is_empty())
+        .collect();
+    assert!(shown.contains("servidor-de-arquivos"), "{picture}");
+}
+
+#[test]
 fn what_had_no_hollow_of_its_own_is_called_the_others() {
     let mut all = parts(&SERVICES[..2]);
     all.push(Part {

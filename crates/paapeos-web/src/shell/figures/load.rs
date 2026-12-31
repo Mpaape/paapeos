@@ -1,8 +1,9 @@
 //! One measure of one thing (ADR 88): a scale round the whole, and in it what
 //! fills it, a part each, or how it went over time.
 
-use super::gauges::{controls as things_controls, cut, turbine, Turn};
+use super::gauges::{controls as things_controls, turbine, Turn};
 use super::mark::{hatch_line, mark, State};
+use super::pieces::wrap_words;
 use super::svg::{
     arc, area, circle, dark, document, esc, f2, halo, line, lit, polar, ray, text, Ids, Type, INK,
     NIGHT, NOW, RIM, SOFT, WARN,
@@ -261,30 +262,50 @@ fn filled(parts: &[Part], place: Place, words: &Words) -> String {
         } else {
             line(&circle(x, y, own), RIM, 1.2, r#"stroke-opacity=".75""#)
         };
-        let name = if part.name.is_empty() {
-            words.t("figure.others").to_string()
+        let lines = if part.name.is_empty() {
+            vec![words.t("figure.others").to_string()]
         } else {
-            cut(&part.name, 11)
+            wrap_words(&part.name, 11)
         };
-        let long = name.chars().count().max(1) as f64 * 0.56;
-        let size = place.size.min(own * 0.36).min(own * 1.72 / long);
+        let widest = lines
+            .iter()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(1);
+        let long = widest.max(1) as f64 * 0.56;
+        let two = part.value.as_ref().filter(|_| own > 30.0);
+        let rows = lines.len() as f64 + if two.is_some() { 0.85 } else { 0.0 };
+        let size = place
+            .size
+            .min(own * 0.36)
+            .min(own * 1.72 / long)
+            .min(own * 1.55 / rows);
         if size < READ {
             continue;
         }
-        let two = part.value.as_ref().filter(|_| own > 30.0);
         let how = Type {
             size,
             name: true,
             ..Type::default()
         };
-        out += &text(x, y + if two.is_some() { -1.0 } else { 4.0 }, &name, how);
+        let start = if two.is_some() {
+            y - ((lines.len() as f64 - 1.0) * 0.55 + 0.15) * size
+        } else {
+            y + ((1.0 - lines.len() as f64) * 0.55 + 0.3) * size
+        };
+        for (at, line) in lines.iter().enumerate() {
+            let baseline = start + at as f64 * size * 1.08;
+            out += &text(x, baseline, line, how);
+        }
         if let Some(value) = two {
             let how = Type {
                 size: (size * 0.8).max(11.0),
                 colour: if warned { WARN } else { SOFT },
                 ..Type::default()
             };
-            out += &text(x, y + size * 1.05, value, how);
+            let baseline =
+                start + (lines.len().saturating_sub(1)) as f64 * size * 1.08 + size * 1.05;
+            out += &text(x, baseline, value, how);
         }
     }
     out
