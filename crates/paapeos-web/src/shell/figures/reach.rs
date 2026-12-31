@@ -517,7 +517,7 @@ mod tests {
                         beyond(&name, Extent::Network, reach)
                     }));
                     let svg = paint(&all, frame, &words());
-                    let names = rooms(&drawing(&svg));
+                    let names = rooms(drawing(&svg));
                     for (at, (name, room)) in names.iter().enumerate() {
                         for (other, taken) in &names[..at] {
                             assert!(
