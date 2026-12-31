@@ -7,6 +7,7 @@
 //! both from the same answers, so no service is asked twice. [`measured`]
 //! takes from them the numbers that are kept over time (ADR 88).
 
+use crate::alerts::{Known, Told};
 use crate::screens::history::Thing;
 use crate::sign_in::{Of, SignIn};
 use crate::workloads::Unhealthy;
@@ -15,8 +16,8 @@ use paapeos_core::exposure::certs::{Issued, IssuedState, ENDS_SOON};
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::exposure::Certificates;
 use paapeos_core::model::{
-    time, Agent, Alert, App, AppSource, Check, Disk, DnsOutcome, Health, Jobs, Machine, Module,
-    Pool,
+    time, Agent, Alert, App, AppSource, Check, Disk, DnsOutcome, Health, Jobs, LostAlert, Machine,
+    Module, Pool,
 };
 use paapeos_core::ports::{Measure, MeasureKey};
 use paapeos_core::section::SourceOutcome;
@@ -58,6 +59,9 @@ pub(crate) struct Found {
     /// The machine it is in, when the same source lists one by that name:
     /// while that one is away, silence about the condition says nothing.
     pub machine: Option<String>,
+    /// The thing that stopped, the same whichever source says it, when it is
+    /// a thing and that is what is said of it.
+    pub about: Option<String>,
 }
 
 /// The overview, and what telling its changes needs.
@@ -67,6 +71,9 @@ pub(crate) struct Looked {
     pub found: std::sync::Arc<Vec<Found>>,
     pub parts: std::sync::Arc<Vec<Part>>,
     pub measured: std::sync::Arc<Vec<(MeasureKey, f32)>>,
+    /// The alerts and the checks of the same reading: what is over leaves
+    /// the overview and the monitoring together.
+    pub monitoring: paapeos_core::api::Monitoring,
 }
 
 /// The share of `size` that `free` leaves in use, from 0 to 100.
@@ -166,6 +173,8 @@ fn part_id(part: &str, source: &str) -> String {
 /// The items of the overview's list and the conditions behind them.
 pub(crate) struct List<'a> {
     services: &'a [ServiceInfo],
+    /// What the sources speak of, to tell what each item is about.
+    known: Known<'a>,
     pub items: Vec<Attention>,
     pub found: Vec<Found>,
     pub parts: Vec<Part>,
@@ -193,11 +202,40 @@ impl<'a> List<'a> {
     pub fn new(services: &'a [ServiceInfo]) -> List<'a> {
         List {
             services,
+            known: Known {
+                services,
+                ..Known::default()
+            },
             items: Vec::new(),
             found: Vec::new(),
             parts: Vec::new(),
             failing: BTreeMap::new(),
         }
+    }
+
+    /// The same list, that knows what the sources speak of.
+    pub fn knowing(mut self, known: Known<'a>) -> List<'a> {
+        self.known = known;
+        self
+    }
+
+    /// The id of what `item` says stopped, the same whichever source says
+    /// it; `None` for what is no thing that stops.
+    fn about(&self, item: &Attention, service: Option<&String>) -> Option<String> {
+        if let Some(id) = service {
+            return Some(format!("service:{id}"));
+        }
+        let title = item.title.as_str();
+        let thing = match item.kind {
+            AttentionKind::Machine => Known::machine(title),
+            AttentionKind::Check => self.known.check(&item.detail, title),
+            AttentionKind::App => self.known.app(title, Some(&item.detail)),
+            AttentionKind::Agent => self.known.app(title, None),
+            AttentionKind::Storage => Known::stored(title),
+            AttentionKind::Job | AttentionKind::Workload => Known::work(title),
+            _ => return None,
+        };
+        Some(thing.id)
     }
 
     fn part(&mut self, id: String, at: Instant, answered: bool) {
@@ -216,13 +254,17 @@ impl<'a> List<'a> {
         }
     }
 
-    fn add(&mut self, item: Attention, origin: Origin<'_>) {
+    fn add(&mut self, mut item: Attention, origin: Origin<'_>) {
+        let key = key(item.kind, &item.title, &origin.part, origin.apart);
+        let about = self.about(&item, origin.outage_of.as_ref());
+        item.id = about.clone().unwrap_or_else(|| key.clone());
         self.found.push(Found {
-            key: key(item.kind, &item.title, &origin.part, origin.apart),
+            key,
             part: origin.part,
             item: Some(item.clone()),
             outage_of: origin.outage_of,
             machine: None,
+            about,
         });
         self.items.push(item);
     }
@@ -236,6 +278,7 @@ impl<'a> List<'a> {
             item: None,
             outage_of: None,
             machine: None,
+            about: None,
         });
     }
 
@@ -331,6 +374,7 @@ impl<'a> List<'a> {
                 module: module_of(&outcome.part),
                 suggestion: None,
                 source: Some(outcome.source.clone()),
+                id: format!("service:{}", outcome.source),
                 ..Attention::default()
             });
         }
@@ -365,6 +409,7 @@ impl<'a> List<'a> {
                 module,
                 suggestion: None,
                 source: Some(source.to_string()),
+                id: format!("service:{source}"),
                 ..Attention::default()
             });
             self.found.push(Found {
@@ -373,42 +418,38 @@ impl<'a> List<'a> {
                 item,
                 outage_of: Some(source.to_string()),
                 machine: None,
+                about: None,
             });
         }
     }
 
-    pub fn alerts(&mut self, asked: &Asked<Vec<Alert>>, at: Instant) {
+    /// The alerts that fire, as they are told ([`crate::alerts::tell`]).
+    pub fn alerts(&mut self, asked: &Asked<Vec<Told>>, at: Instant) {
         self.parts_of("alerts", asked, at);
         for (source, alerts) in asked {
-            for alert in alerts.ready().into_iter().flatten() {
-                // One name fires for many things: its labels say which.
-                let labels: Vec<String> = alert
-                    .labels
-                    .iter()
-                    .map(|(name, value)| format!("{name}={value}"))
-                    .collect();
-                self.add(
-                    Attention {
-                        kind: AttentionKind::Alert,
-                        severity: match alert.severity.as_str() {
-                            "critical" | "error" => Health::Down,
-                            _ => Health::Degraded,
-                        },
-                        title: alert.name.clone(),
-                        detail: alert.summary.clone(),
-                        module: Module::Monitoring,
-                        suggestion: None,
-                        source: Some(source.clone()),
-                        ..Attention::default()
-                    },
-                    Origin {
-                        part: part_id("alerts", source),
-                        apart: &labels.join("\0"),
-                        outage_of: None,
-                    },
-                );
+            for told in alerts.ready().into_iter().flatten() {
+                let item = alert_item(&told.alert, source);
+                self.found.push(Found {
+                    key: alert_key(&told.alert, source),
+                    part: part_id("alerts", source),
+                    item: Some(item.clone()),
+                    outage_of: None,
+                    machine: None,
+                    about: told.stopped.clone(),
+                });
+                self.items.push(item);
             }
         }
+    }
+
+    /// The alerts whose source does not answer: shown as not known since it
+    /// last did, and told to nobody again.
+    pub fn lost(&mut self, lost: &[LostAlert]) {
+        self.items.extend(lost.iter().map(|one| Attention {
+            severity: Health::Unknown,
+            known_until: Some(one.known_until.clone()),
+            ..alert_item(&one.alert, &one.source)
+        }));
     }
 
     pub fn machines(&mut self, asked: &Asked<Vec<Machine>>, at: Instant) {
@@ -436,10 +477,36 @@ impl<'a> List<'a> {
         }
     }
 
-    pub fn checks(&mut self, asked: &Asked<Vec<Check>>, at: Instant) {
+    /// The checks that fail at `now`. One that has not run for more than its
+    /// period says nothing of now: it is not known since it last did.
+    pub fn checks(&mut self, asked: &Asked<Vec<Check>>, now: u64, at: Instant) {
         self.parts_of("checks", asked, at);
         for (source, checks) in asked {
-            for check in checks.ready().into_iter().flatten().filter(|c| !c.healthy) {
+            for check in checks.ready().into_iter().flatten() {
+                if check.old(now).is_some() {
+                    let origin = Origin {
+                        part: part_id("checks", source),
+                        apart: &check.group,
+                        outage_of: None,
+                    };
+                    self.cannot_tell(AttentionKind::Check, &check.name, origin);
+                    if !check.healthy {
+                        self.items.push(Attention {
+                            kind: AttentionKind::Check,
+                            title: check.name.clone(),
+                            detail: check.group.clone(),
+                            module: Module::Monitoring,
+                            source: Some(source.clone()),
+                            id: self.known.check(&check.group, &check.name).id,
+                            known_until: check.checked_at.clone(),
+                            ..Attention::default()
+                        });
+                    }
+                    continue;
+                }
+                if check.healthy {
+                    continue;
+                }
                 self.add(
                     Attention {
                         kind: AttentionKind::Check,
@@ -709,12 +776,38 @@ impl<'a> List<'a> {
     }
 
     /// Disks that are not healthy, of the `machines` the same sources list.
-    pub fn disks(&mut self, asked: &Asked<Vec<Disk>>, machines: &Asked<Vec<Machine>>, at: Instant) {
+    /// One whose report is old at `now` says nothing of now.
+    pub fn disks(
+        &mut self,
+        asked: &Asked<Vec<Disk>>,
+        machines: &Asked<Vec<Machine>>,
+        now: u64,
+        at: Instant,
+    ) {
         for (source, disks) in asked {
             let storage = self.storage_of("disks", source, disks, machines, at);
             for disk in disks.ready().into_iter().flatten() {
                 let model = disk.model.clone().unwrap_or_default();
-                self.stored(&storage, &disk.machine, &disk.device, disk.health(), model);
+                let (health, known_until) = match (disk.health(), disk.old(now)) {
+                    (Health::Down | Health::Degraded, Some(_)) => {
+                        (Health::Unknown, disk.read_at.clone())
+                    }
+                    (health, _) => (health, None),
+                };
+                self.stored(&storage, &disk.machine, &disk.device, health, model.clone());
+                if let Some(known_until) = known_until {
+                    let title = format!("{} · {}", disk.machine, disk.device);
+                    self.items.push(Attention {
+                        kind: AttentionKind::Storage,
+                        id: Known::stored(&title).id,
+                        title,
+                        detail: model,
+                        module: Module::Storage,
+                        source: Some(source.clone()),
+                        known_until: Some(known_until),
+                        ..Attention::default()
+                    });
+                }
             }
         }
     }
@@ -917,6 +1010,42 @@ impl<'a> List<'a> {
                 );
             }
         }
+    }
+}
+
+/// The name of the condition `alert` of `source` is: one name fires for many
+/// things, and its labels say which.
+pub(crate) fn alert_key(alert: &Alert, source: &str) -> String {
+    let labels: Vec<String> = alert
+        .labels
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    let part = part_id("alerts", source);
+    key(AttentionKind::Alert, &alert.name, &part, &labels.join("\0"))
+}
+
+/// An alert as an item: called by what stopped, and by its own name when
+/// nobody knows what that is.
+fn alert_item(alert: &Alert, source: &str) -> Attention {
+    let named = alert
+        .about
+        .as_ref()
+        .is_some_and(|about| *about != alert.name);
+    Attention {
+        kind: AttentionKind::Alert,
+        severity: match alert.severity.as_str() {
+            "critical" | "error" => Health::Down,
+            _ => Health::Degraded,
+        },
+        title: alert.about.clone().unwrap_or_else(|| alert.name.clone()),
+        detail: alert.summary.clone(),
+        module: Module::Monitoring,
+        source: Some(source.to_string()),
+        id: alert.id.clone(),
+        since: Some(alert.since.clone()).filter(|since| time::unix(since).is_some()),
+        told_by: named.then(|| alert.name.clone()).into_iter().collect(),
+        ..Attention::default()
     }
 }
 
