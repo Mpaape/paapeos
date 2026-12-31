@@ -1636,6 +1636,7 @@
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
     else if (href) el = h('a', { class: 'card', href, target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
+    if (c.eyebrow === T.cause) el.classList.add('cause');
     el = covered(c, el);
     const wrap = h('div', { class: 'cw' }, el);
     const acts = cardCommands(c, ctx, wrap, markAction);
@@ -2055,7 +2056,15 @@
       /* its first number is there twice: among the others, and large for a window that is wide (the style shows one) */
       case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
         (b.facts || []).length ? [h('div', { class: 'hv' }, large(b.facts[0]), h('p', { class: 'nt' }, b.facts[0].label)), factsOf(b.facts)] : null);
-      case 'table': return table(b, ctx);
+      case 'table': {
+        const drawn = table(b, ctx);
+        if (b.title === T.show_internal) {
+          const head = drawn.querySelector(':scope > .bh');
+          if (head) head.remove();
+          return h('details', { class: 'blk fold' }, h('summary', {}, b.title), drawn);
+        }
+        return drawn;
+      }
       /* never a picture without its numbers in words */
       case 'chart': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
         b.summary ? [plot(b), h('p', { class: 'note' }, b.summary)] : null);
@@ -2067,7 +2076,9 @@
       case 'notice': {
         const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
         if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }
-        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copier) : null);
+        const codeBox = b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copier) : null;
+        const technical = codeBox && b.tone === 'failed' ? h('details', { class: 'fold' }, h('summary', {}, T.details), codeBox) : codeBox;
+        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, technical);
       }
       case 'form': return form(b, ctx);
       /* in a detail, where the figure is one of its blocks */

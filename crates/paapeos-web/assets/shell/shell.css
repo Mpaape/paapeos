@@ -367,6 +367,11 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .chart-key span{color:var(--ink)}
 .chart-times{display:flex;justify-content:space-between;gap:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+/* A cause with its affected services spans the row. */
+.cards .card.cause{grid-column:1/-1}
+details.fold>summary{cursor:pointer;font-weight:650;min-height:44px;display:flex;align-items:center;gap:8px}
+details.fold>summary::before{content:"+";width:1em;color:var(--ink2s);font-family:ui-monospace,monospace}
+details.fold[open]>summary::before{content:"\2212"}
 .card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;border-radius:calc(16px*var(--r,1));background:var(--fill);text-align:left;min-height:44px;width:100%}
 /* An application that stopped is told by its shape as well as its state. */
 .c-panel .card:has(.p-down){border-radius:0;clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,0 100%)}

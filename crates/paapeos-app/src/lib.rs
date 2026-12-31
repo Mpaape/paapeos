@@ -44,6 +44,7 @@ pub mod device_login;
 pub mod device_notices;
 pub mod domains;
 pub mod events;
+mod explain;
 pub mod files;
 pub mod forward_auth;
 pub mod games;
@@ -1818,6 +1819,23 @@ impl Service {
             parts,
             ..
         } = list;
+        // One service has one name, whichever its check, alert or app called
+        // it; the other names stay listed as its symptoms.
+        for item in &mut attention {
+            let Some(id) = item.id.strip_prefix("service:") else {
+                continue;
+            };
+            let Some(service) = self.services.iter().find(|service| service.id == id) else {
+                continue;
+            };
+            if service.name.is_empty() || service.name == item.title {
+                continue;
+            }
+            let old = std::mem::replace(&mut item.title, service.name.clone());
+            if !old.is_empty() && !item.symptoms.contains(&old) {
+                item.symptoms.push(old);
+            }
+        }
         let whole = sources.iter().all(|one| one.section.failure().is_none());
         self.marks_seen(&attention, whole, now).await;
         // What was stopped on purpose is shown apart and told to nobody; what
@@ -1833,6 +1851,40 @@ impl Service {
             }
         }
         told_once::attention(&mut attention);
+        let mut homes: Vec<(String, String)> = Vec::new();
+        let clues = self.last_whereabouts();
+        let machines = joined_machines.ready().map_or(&[][..], Vec::as_slice);
+        for service in &self.services {
+            let machine = service
+                .runs_on
+                .as_deref()
+                .filter(|word| {
+                    machines.iter().any(|machine| {
+                        machine.name.eq_ignore_ascii_case(word)
+                            || machine.instance.eq_ignore_ascii_case(word)
+                    })
+                })
+                .map(str::to_string)
+                .or_else(|| {
+                    let door = self.door_of_service(&service.id);
+                    clues.service(service, door).machines.into_iter().next()
+                })
+                .or_else(|| service.runs_on.clone());
+            if let Some(machine) = machine {
+                homes.push((format!("service:{}", service.id), machine.clone()));
+                homes.push((service.id.clone(), machine.clone()));
+                homes.push((service.name.clone(), machine));
+            }
+        }
+        for app in apps.ready().into_iter().flatten() {
+            let door = self.door_of_link(app);
+            if let Some(machine) = clues.at(Some(&app.url), door).machines.into_iter().next() {
+                homes.push((format!("service:{}", app.name), machine.clone()));
+                homes.push((format!("app:{}", app.name), machine.clone()));
+                homes.push((app.name.clone(), machine));
+            }
+        }
+        let attention = paapeos_core::attention::group(attention, &homes);
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
@@ -1992,6 +2044,7 @@ impl Service {
     pub async fn networking(&self) -> Networking {
         let cache = &self.caches.networking;
         let (read, networking) = cache.read(|| self.load_networking()).await;
+        let networking = self.explained(networking).await;
         Networking { read, ..networking }
     }
 
@@ -2089,6 +2142,7 @@ impl Service {
     pub async fn network(&self) -> Network {
         let cache = &self.caches.network;
         let (read, network) = cache.read(|| self.load_network()).await;
+        let network = self.explained(network).await;
         Network { read, ..network }
     }
 
@@ -2249,7 +2303,15 @@ impl Service {
     pub async fn infra(&self) -> Infra {
         let cache = &self.caches.infra;
         let (read, infra) = cache.read(|| self.load_infra()).await;
+        let infra = self.explained(infra).await;
         Infra { read, ..infra }
+    }
+
+    /// The infra module as read, before the history and the registry explain
+    /// what failed, so that explaining does not read it again.
+    pub(crate) async fn uncaused_infra(&self) -> Infra {
+        let cache = &self.caches.infra;
+        cache.read(|| self.load_infra()).await.1
     }
 
     async fn load_infra(&self) -> Infra {
@@ -2284,7 +2346,15 @@ impl Service {
     pub async fn storage(&self) -> Storage {
         let cache = &self.caches.storage;
         let (read, storage) = cache.read(|| self.load_storage()).await;
+        let storage = self.explained(storage).await;
         Storage { read, ..storage }
+    }
+
+    /// The storage module as read, before the history and the registry explain
+    /// what failed, so that explaining does not read it again.
+    pub(crate) async fn uncaused_storage(&self) -> Storage {
+        let cache = &self.caches.storage;
+        cache.read(|| self.load_storage()).await.1
     }
 
     async fn load_storage(&self) -> Storage {
@@ -2329,10 +2399,12 @@ impl Service {
     pub async fn monitoring(&self) -> Monitoring {
         let cache = &self.caches.overview;
         let (read, looked) = cache.read(|| self.load_overview()).await;
-        Monitoring {
-            read,
+        let monitoring = Monitoring {
+            read: None,
             ..looked.monitoring
-        }
+        };
+        let monitoring = self.explained(monitoring).await;
+        Monitoring { read, ..monitoring }
     }
 
     /// The disks of each source with since when their pending sectors are
@@ -2355,6 +2427,7 @@ impl Service {
     pub async fn machine_learning(&self) -> MachineLearning {
         let cache = &self.caches.machine_learning;
         let (read, models) = cache.read(|| self.load_machine_learning()).await;
+        let models = self.explained(models).await;
         MachineLearning { read, ..models }
     }
 
@@ -2508,7 +2581,10 @@ impl Service {
                     alone,
                 ));
                 blocks.append(&mut screen.blocks);
-                screen.blocks = blocks;
+                let again = paapeos_core::presentation::ui::Target::Network {
+                    tab: paapeos_core::shell::launcher::NetworkTab::Addresses,
+                };
+                screen.blocks = tx.settle_failures(blocks, "network.off_what", again);
                 screen
             }
             Module::Security => {
@@ -2746,6 +2822,7 @@ impl Service {
     /// The code module, reused for a few seconds so that every reader shares one load.
     pub async fn code(&self) -> Code {
         let (read, code) = self.caches.code.read(|| self.load_code()).await;
+        let code = self.explained(code).await;
         Code { read, ..code }
     }
 
@@ -2764,6 +2841,7 @@ impl Service {
     /// The media module, reused for a few seconds so that every reader shares one load.
     pub async fn media(&self) -> Media {
         let (read, media) = self.caches.media.read(|| self.load_media()).await;
+        let media = self.explained(media).await;
         Media { read, ..media }
     }
 
@@ -4144,7 +4222,9 @@ mod tests {
                 sample_now(&service).await;
             }
             let shown = service.overview().await.attention;
-            assert_eq!(shown.len(), 2, "the list still shows both: {shown:?}");
+            assert_eq!(shown.len(), 1, "one card for the service: {shown:?}");
+            assert_eq!(shown[0].title, "metrics");
+            assert!(shown[0].symptoms.contains(&"machines".to_string()));
             published(&store).await
         };
         assert_eq!(

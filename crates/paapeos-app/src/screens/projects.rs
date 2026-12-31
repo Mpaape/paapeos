@@ -255,6 +255,15 @@ fn lane(tx: &Texts, entry: &ProjectEntry) -> Lane {
 /// project is, what waits, and one line per project.
 #[must_use]
 pub fn projects_blocks(tx: &Texts, view: &ProjectsView) -> Vec<Block> {
+    let blocks = projects_blocks_plain(tx, view);
+    let again = Target::Code {
+        tab: paapeos_core::shell::launcher::CodeTab::Projects,
+        q: None,
+    };
+    tx.settle_failures(blocks, "projects.off_what", again)
+}
+
+fn projects_blocks_plain(tx: &Texts, view: &ProjectsView) -> Vec<Block> {
     let bare = Figure::Board {
         steps: Vec::new(),
         things: Vec::new(),
@@ -623,7 +632,14 @@ fn releases_block(tx: &Texts, project: &Project) -> Option<Block> {
 pub fn project_blocks(tx: &Texts, entry: &ProjectEntry) -> Vec<Block> {
     let project = match &entry.project {
         Section::Ready(project) => project,
-        Section::Failed(failure) => return vec![tx.failed(entry.repository.clone(), failure)],
+        Section::Failed(failure) => {
+            let mut blocks = vec![tx.failed_source(&entry.repository, failure)];
+            let again = Target::Project {
+                project: entry.id.clone(),
+            };
+            blocks = tx.settle_failures(blocks, "projects.off_what", again);
+            return blocks;
+        }
         Section::NotConfigured => {
             return vec![tx.not_configured(entry.repository.clone(), PROJECTS_HINT.to_string())]
         }

@@ -10,7 +10,8 @@ use paapeos_core::model::{
 };
 use paapeos_core::presentation::figure::{Figure, Part};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::{Block, Card, Fact, Mark, Meter, Screen};
+use paapeos_core::presentation::ui::{Block, Card, Fact, Mark, Meter, Screen, Target};
+use paapeos_core::section::Failure;
 use paapeos_core::service::Capability;
 use paapeos_core::Section;
 
@@ -67,7 +68,10 @@ fn sizes(tx: &Texts, here: Option<u64>, all: Option<u64>) -> Option<String> {
 
 /// The models screen: the models of every model server and hub.
 pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
-    tx.screen(Module::Ml, blocks(tx, &data.sources))
+    let blocks = blocks(tx, &data.sources);
+    let again = Target::Module { module: Module::Ml };
+    let blocks = tx.settle_failures(blocks, "ml.off_what", again);
+    tx.screen(Module::Ml, blocks)
 }
 
 fn blocks(tx: &Texts, sources: &[ModelSource]) -> Vec<Block> {
@@ -79,15 +83,29 @@ fn blocks(tx: &Texts, sources: &[ModelSource]) -> Vec<Block> {
         .find(holds)
         .or_else(|| sources.iter().find(read));
     let Some(main) = main else {
-        let failed = sources.iter().find_map(|source| source.models.failure());
-        let Some(failure) = failed else {
+        let failures: Vec<(&ModelSource, &Failure)> = sources
+            .iter()
+            .filter_map(|source| {
+                source
+                    .models
+                    .failure()
+                    .or_else(|| source.transfers.failure())
+                    .map(|failure| (source, failure))
+            })
+            .collect();
+        let Some((_, failure)) = failures.first() else {
             let (none, note) = (tx.t("ml.no_source"), tx.t("ml.no_source_note"));
             let mut blocks = tx.nothing(bare(), none, note, true);
             blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Models)));
             return blocks;
         };
         // Its queue does not answer either: that is the same failure.
-        return tx.silent(bare(), (tx.t("ml.off"), None), failure, Some(Module::Ml));
+        let mut blocks = tx.silent(bare(), (tx.t("ml.off"), None), failure, Some(Module::Ml));
+        for (source, failure) in failures.iter().skip(1) {
+            blocks.push(tx.failed_source(&source.name, failure));
+        }
+        let again = Target::Module { module: Module::Ml };
+        return tx.settle_failures(blocks, "ml.off_what", again);
     };
     let models = main.models.ready().map_or(&[][..], Vec::as_slice);
     let queue = main.transfers.ready();
@@ -110,8 +128,7 @@ fn blocks(tx: &Texts, sources: &[ModelSource]) -> Vec<Block> {
                 blocks.extend(listed(tx, Some(&other.name), models));
             }
             Section::Failed(failure) => {
-                let row = tx.silent_row(&other.name, failure);
-                blocks.extend(rows(String::new(), vec![row]));
+                blocks.push(tx.failed_source(&other.name, failure));
             }
             Section::NotConfigured => {}
         }
@@ -228,12 +245,11 @@ fn answer(tx: &Texts, models: &[Model], queue: Option<&ModelTransfers>) -> Block
 
 /// What a source is fetching: nothing without a queue, or with an empty one;
 /// that it does not answer when only the queue failed.
-fn arriving(tx: &Texts, source: &ModelSource) -> Option<Block> {
+fn arriving(tx: &Texts, source: &ModelSource) -> Vec<Block> {
     let queue = match &source.transfers {
-        Section::NotConfigured => return None,
+        Section::NotConfigured => return Vec::new(),
         Section::Failed(failure) => {
-            let row = tx.silent_row(&tx.t("ml.queue"), failure);
-            return rows(String::new(), vec![row]);
+            return vec![tx.failed_source(&source.name, failure)];
         }
         Section::Ready(queue) => queue,
     };
@@ -262,7 +278,7 @@ fn arriving(tx: &Texts, source: &ModelSource) -> Option<Block> {
     } else {
         tx.t("ml.transfers")
     };
-    rows(title, cards)
+    rows(title, cards).into_iter().collect()
 }
 
 fn transfer(tx: &Texts, item: &ModelTransfer) -> Card {

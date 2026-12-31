@@ -38,12 +38,12 @@ fn sentence(tx: &Texts, opening: &Opening) -> String {
         .replace("{zone}", &opening.zone)
 }
 
-fn count<T>(section: &Section<Vec<T>>) -> Cell {
+fn count<T>(tx: &Texts, section: &Section<Vec<T>>) -> Cell {
     match section {
         Section::Ready(items) => Cell::text(items.len().to_string()),
         Section::NotConfigured => Cell::Empty,
         Section::Failed(error) => Cell::Warning {
-            text: error.message.clone(),
+            text: tx.why(error),
         },
     }
 }
@@ -111,7 +111,7 @@ pub fn blocks(tx: &Texts, views: &[FirewallView], now: u64, alone: bool) -> Vec<
                     },
                     Section::NotConfigured => Cell::Empty,
                     Section::Failed(error) => Cell::Warning {
-                        text: error.message.clone(),
+                        text: tx.why(error),
                     },
                 };
                 vec![
@@ -121,8 +121,8 @@ pub fn blocks(tx: &Texts, views: &[FirewallView], now: u64, alone: bool) -> Vec<
                             source: view.id.clone(),
                         },
                     },
-                    count(&view.exposure),
-                    count(&view.forwards),
+                    count(tx, &view.exposure),
+                    count(tx, &view.forwards),
                     certificates,
                 ]
             })
@@ -396,6 +396,10 @@ pub fn place(tx: &Texts, view: &FirewallView, now: u64) -> Screen {
             )
         }),
     );
+    let again = Target::NetworkFirewall {
+        source: view.id.clone(),
+    };
+    let blocks = tx.settle_failures(blocks, "network.off_what", again);
     Screen {
         module: Module::Network,
         title: view.name.clone(),

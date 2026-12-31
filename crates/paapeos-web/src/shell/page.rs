@@ -438,6 +438,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("kind_pool", "shell.kind.pool"),
         ("stopped", "shell.stopped"),
         ("needs", "shell.attention"),
+        ("cause", "attention.cause"),
+        ("show_internal", "networking.show_internal"),
         ("solved", "figure.solved"),
         ("no_centre", "shell.no_centre"),
         ("close", "shell.close"),

@@ -59,6 +59,14 @@ pub struct Failure {
     pub kind: FailureKind,
     /// The provider's error, as a sentence for people.
     pub message: String,
+    /// Since when the source has not answered, RFC 3339, when the history
+    /// kept says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// The machine or store whose failure explains this one, when it is not
+    /// itself the cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
 }
 
 impl Failure {
@@ -68,7 +76,33 @@ impl Failure {
         Failure {
             kind,
             message: message.into(),
+            since: None,
+            cause: None,
         }
+    }
+
+    /// The failure with `since`, RFC 3339, when it began.
+    #[must_use]
+    pub fn since(mut self, since: impl Into<String>) -> Failure {
+        self.since = Some(since.into());
+        self
+    }
+
+    /// The failure with `cause`, the machine or store that explains it.
+    #[must_use]
+    pub fn caused_by(mut self, cause: impl Into<String>) -> Failure {
+        self.cause = Some(cause.into());
+        self
+    }
+
+    /// The source named before the colon of the message, such as
+    /// `prometheus` in `prometheus: connection failed`.
+    #[must_use]
+    pub fn source(&self) -> Option<&str> {
+        let (source, _) = self.message.split_once(": ")?;
+        let source = source.trim();
+        (!source.is_empty() && source.len() <= 40 && !source.contains(['/', '\\']))
+            .then_some(source)
     }
 }
 

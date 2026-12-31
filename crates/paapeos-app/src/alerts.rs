@@ -125,14 +125,59 @@ fn host(instance: &str) -> &str {
     }
 }
 
+/// The words of `text`, in lower case: what names one service in a check, an
+/// app or a host, however it is written.
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            word.extend(c.to_lowercase());
+        } else if !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
 impl Known<'_> {
-    fn service(&self, name: &str) -> Option<Thing> {
+    pub(crate) fn service(&self, name: &str) -> Option<Thing> {
+        let name = name.trim();
         let is = |own: &str| own.eq_ignore_ascii_case(name);
-        let found = self
+        let exact = self
             .services
             .iter()
             .find(|one| is(&one.id) || is(&one.name));
-        found.map(Self::of_service)
+        if let Some(found) = exact {
+            return Some(Self::of_service(found));
+        }
+        let wanted = words(name);
+        if wanted.is_empty() {
+            return None;
+        }
+        let mut best: Option<(&ServiceInfo, (usize, usize))> = None;
+        for service in self.services {
+            for form in [service.id.as_str(), service.name.as_str()] {
+                let own = words(form);
+                if own.is_empty() || own.len() > wanted.len() {
+                    continue;
+                }
+                if !own.iter().all(|word| wanted.contains(word)) {
+                    continue;
+                }
+                let score = (
+                    own.len(),
+                    form.chars().filter(|c| c.is_alphanumeric()).count(),
+                );
+                if best.is_none_or(|(_, seen)| score > seen) {
+                    best = Some((service, score));
+                }
+            }
+        }
+        best.map(|(service, _)| Self::of_service(service))
     }
 
     fn of_service(service: &ServiceInfo) -> Thing {

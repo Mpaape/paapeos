@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The system menu is short and grouped** (appearance, account, sign out): **Install paapeOS** replaces "Applications", **Program credentials** moves into Settings, and devices, approving a device and the password open in windows of the shell without leaving the page.
 - **Monitoring opens the programs that give its data**: **View in** the alert manager beside alerts, **History in** the checks beside checks, and **Graphs in** the metrics beside measures, each read from the registry's capabilities; they stay in Services and in search.
+- **The overview groups what needs attention** by service and by cause: one card for each service with its symptoms inside, a card for a machine or store that is down with the services it affects, and the number at the top counts problems, not symptoms; the grid of apps is no longer repeated there.
 - **Code is one place with two tabs**, Projects and Repositories, with a filter over the whole list. The projects and the code host have no icon of their own any more; their addresses stay.
 - **Devices that look the same are one row**, the idle ones are signed out together after a question, and the notice of a new access has the button "It was not me".
 - `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
@@ -27,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Security counts and lists the public addresses of routes and tunnels that lead to no registered service**, names what serves each, and puts those not declared for the internet under what to check.
+- **The network tabs, Media and Projects explain in Portuguese which service stopped**, since when and what stops appearing, once for each service or cause, with **Try again** and the technical text behind **Details**; with the NAS off, Media shows one notice for the NAS and lists the services it affects.
+- **The connection tab shows one row for each machine**, with its main network interface and the total received and sent; internal interfaces are behind **Show internal**, an interface with traffic is not shown as down, and the block is called by its subject.
 - **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
 - **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
 - **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.

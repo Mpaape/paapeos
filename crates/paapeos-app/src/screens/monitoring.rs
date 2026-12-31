@@ -9,7 +9,7 @@ use paapeos_core::model::{
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardCommand, CardStyle, Cell, Column, Command, Screen, Since, Status, Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Column, Command, Screen, Since, Status, Target, Tone,
 };
 use paapeos_core::service::{Capability, ServiceInfo};
 use paapeos_core::Section;
@@ -57,6 +57,19 @@ fn told_by(tx: &Texts, names: &[String]) -> Option<String> {
     })
 }
 
+/// Who or what a cause card affects, in a line.
+fn affects(tx: &Texts, names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        tx.t("attention.affects")
+            .replace("{names}", &names.join(", "))
+    })
+}
+
+/// The symptom lines of one card, under its title.
+fn symptoms(item: &Attention) -> Vec<String> {
+    item.symptoms.clone()
+}
+
 /// What is said of an item whose source no longer answers.
 fn not_known(tx: &Texts) -> Status {
     Status {
@@ -77,7 +90,11 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
         Some(_) => not_known(tx),
         None => tx.status(item.severity),
     };
-    let eyebrow = Some(tx.t(item.kind.text_key()));
+    let eyebrow = Some(if item.affects.is_empty() {
+        tx.t(item.kind.text_key())
+    } else {
+        tx.t("attention.cause")
+    });
     let (command, more) = stopping(tx, &item.id, &item.title);
     if let Some(suggestion) = &item.suggestion {
         return Card {
@@ -86,10 +103,12 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
             lines: [
                 Some(tx.t(suggestion.reason.text_key())),
                 Some(tx.t(suggestion.action.text_key())),
-                told_by(tx, &item.told_by),
             ]
             .into_iter()
             .flatten()
+            .chain(symptoms(item))
+            .chain(affects(tx, &item.affects))
+            .chain(told_by(tx, &item.told_by))
             .collect(),
             status: Some(status),
             url: Some(suggestion.workload.page_path()),
@@ -109,6 +128,8 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
         },
         lines: detail
             .into_iter()
+            .chain(symptoms(item))
+            .chain(affects(tx, &item.affects))
             .chain(told_by(tx, &item.told_by))
             .collect(),
         status: Some(status),
@@ -388,6 +409,10 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
         blocks.push(link);
     }
     blocks.extend(source_failures(tx, &data.sources));
+    let again = Target::Network {
+        tab: paapeos_core::shell::launcher::NetworkTab::Alerts,
+    };
+    let blocks = tx.settle_failures(blocks, "monitoring.off_what", again);
     tx.screen(Module::Monitoring, blocks)
 }
 

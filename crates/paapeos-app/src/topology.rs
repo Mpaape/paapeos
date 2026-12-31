@@ -196,7 +196,7 @@ impl Service {
             Section::Failed(error) => graph.failure("dns", "dns", error),
             Section::NotConfigured => {}
         }
-        graph.finish()
+        self.explained(graph.finish()).await
     }
 }
 

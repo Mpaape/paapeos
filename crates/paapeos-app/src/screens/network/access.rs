@@ -69,8 +69,10 @@ fn probe_cell(tx: &Texts, probe: &Section<Probe>) -> Cell {
                 .map_or_else(|| tx.t("network.unknown"), |first| issue(tx, first)),
         },
         Section::NotConfigured => Cell::Empty,
-        Section::Failed(error) => Cell::Warning {
-            text: error.message.clone(),
+        Section::Failed(_) => Cell::Warning {
+            text: tx
+                .t("place.off")
+                .replace("{name}", &tx.t("network.from_outside")),
         },
     }
 }
@@ -117,8 +119,8 @@ pub fn table(tx: &Texts, views: &[AccessView]) -> Block {
                         peers.iter().filter(|p| p.online == Some(true)).count(),
                         peers.len()
                     )),
-                    Section::Failed(error) => Cell::Warning {
-                        text: error.message.clone(),
+                    Section::Failed(_) => Cell::Warning {
+                        text: tx.t("place.off").replace("{name}", &view.name),
                     },
                     Section::NotConfigured => Cell::Empty,
                 };
@@ -366,6 +368,10 @@ pub fn place(tx: &Texts, view: &AccessView, may_act: bool, remote_access: bool) 
             code: Some("[network]\nremote_access = true".into()),
         });
     }
+    let again = Target::NetworkAccess {
+        source: view.id.clone(),
+    };
+    let blocks = tx.settle_failures(blocks, "network.off_what", again);
     Screen {
         module: Module::Network,
         title: view.name.clone(),

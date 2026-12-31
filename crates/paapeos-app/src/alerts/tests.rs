@@ -5,7 +5,9 @@ use crate::{Providers, Service};
 use async_trait::async_trait;
 use paapeos_core::api::AttentionKind;
 use paapeos_core::model::{Health, Module, Principal, Role};
-use paapeos_core::ports::{AlertProvider, CheckProvider, ProviderError, ProviderResult, Sourced};
+use paapeos_core::ports::{
+    AlertProvider, AppProber, CheckProvider, ProviderError, ProviderResult, Sourced,
+};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_store::MemoryStore;
 use std::sync::Arc;
@@ -195,6 +197,63 @@ impl CheckProvider for Checks {
     async fn checks(&self) -> ProviderResult<Vec<Check>> {
         Ok(self.0.clone())
     }
+}
+
+#[test]
+fn check_app_and_alert_aliases_name_the_same_service() {
+    let services = [info("hermes", "Hermes")];
+    let known = Known {
+        services: &services,
+        ..Known::default()
+    };
+    for name in [
+        "Hermes (API)",
+        "Hermes (web)",
+        "api.hermes",
+        "hermes-app",
+        "hermes",
+    ] {
+        assert_eq!(known.app(name, None).id, "service:hermes", "{name}");
+        assert_eq!(known.check("apps", name).id, "service:hermes", "{name}");
+    }
+}
+
+struct Down;
+
+#[async_trait]
+impl AppProber for Down {
+    async fn probe(&self, _url: &str) -> Health {
+        Health::Down
+    }
+}
+
+#[tokio::test]
+async fn a_service_with_a_failing_check_and_an_app_that_does_not_answer_is_one_card() {
+    let providers = Providers {
+        checks: vec![Sourced::new(
+            "checks",
+            Arc::new(Checks(vec![check("Plex", false)])),
+        )],
+        prober: Some(Arc::new(Down)),
+        ..Providers::default()
+    };
+    let declared = vec![paapeos_core::config::AppEntry {
+        place: None,
+        name: "Plex".into(),
+        url: "https://plex.example.org".into(),
+        category: "media".into(),
+    }];
+    let service = Service::new(providers, declared, Duration::from_millis(500))
+        .with_services(vec![info("plex", "Plex")]);
+    let overview = service.overview().await;
+    let plex: Vec<_> = overview
+        .attention
+        .iter()
+        .filter(|item| item.title.eq_ignore_ascii_case("Plex"))
+        .collect();
+    assert_eq!(plex.len(), 1, "{:?}", overview.attention);
+    assert_eq!(plex[0].severity, Health::Down);
+    assert_eq!(overview.attention.len(), 1);
 }
 
 #[tokio::test]
