@@ -692,6 +692,31 @@ fn a_pull_request_makes_the_television_s_packages_as_a_release_does() {
     assert!(!LIVE.contains("secrets."));
 }
 
+/// The Android client was handed to its owner before anybody had seen it run.
+/// Nothing is signed or published before `ci.yml` passed (above), and there the
+/// package that a release makes is walked on a telephone, whatever changed.
+#[test]
+fn no_release_goes_out_before_its_android_client_was_opened_on_a_telephone() {
+    const CI: &str = include_str!("../../../.github/workflows/ci.yml");
+    const WALK: &str = include_str!("../../../.github/live/android/phone.sh");
+    let checks = jobs(CI);
+    let of = |id: &str| {
+        let found = checks.iter().find(|(found, _)| found == id);
+        code(&found.unwrap_or_else(|| panic!("ci.yml has no job {id}")).1)
+    };
+    let telephone = of("telephone");
+    assert!(telephone.contains("bash .github/live/android/phone.sh"));
+    assert!(telephone.contains("name: paapeos-android-release-throwaway-key"));
+    assert!(!telephone.contains("continue-on-error"));
+    assert!(of("android-release").contains("name: paapeos-android-release-throwaway-key"));
+    // Only a pull request, or a branch without one, goes by what it changed.
+    assert!(of("changes").contains("telephone=$programs"));
+    assert!(code(&job("checks")).contains("uses: ./.github/workflows/ci.yml"));
+    // The package of a release, and not one that can be debugged.
+    assert!(WALK.contains("packaging/android/build.sh"));
+    assert!(!WALK.contains("assembleDebug") && !WALK.contains("secrets."));
+}
+
 #[test]
 fn every_step_of_publishing_knows_what_it_publishes() {
     // What names the files of one kind of release runs for that kind alone.
