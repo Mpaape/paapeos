@@ -4531,12 +4531,12 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     browser.enter();
     browser.wait_for(
         "the place in the same window",
-        "document.querySelectorAll('#wins>*').length === 1 && !document.querySelector('.fw') && document.querySelector('#wins table')",
+        "document.querySelectorAll('#wins>*').length === 1 && document.querySelector('#wins .fr .cab .h')?.textContent === 'Mapa' && document.querySelector('#wins .fr .resp').textContent.includes('máquinas respondem') && document.activeElement.matches('.fr .cab .h')",
     );
     browser.key("Escape", 27, 0);
     browser.wait_for(
         "the figure again, and the focus on its part",
-        "document.activeElement.getAttribute('aria-label') === 'fotos'",
+        "document.activeElement.getAttribute('aria-label') === 'fotos' && document.querySelector('#wins .fr .cab .h').textContent === 'Monitoramento'",
     );
 
     // One stop of Tab; the arrows go from part to part, and Enter follows one.
