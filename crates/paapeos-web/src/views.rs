@@ -20,7 +20,7 @@ use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::Block;
 use paapeos_core::sections::SectionCatalog;
-use paapeos_core::session::{group_sessions, SessionKind, SessionList};
+use paapeos_core::session::{group_sessions, left_behind, SessionKind, SessionList};
 use paapeos_core::shell::launcher::{area_of_section, Area, CodeTab, NetworkTab};
 use paapeos_core::shell::menu::{arrange, Entry, Part};
 use paapeos_core::shell::prefs::Menu as Kept;
@@ -876,13 +876,18 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList, two_steps: Opt
             },
             Section::Ready(sessions) => {
                 @let groups = group_sessions(sessions);
-                @let idle = sessions.iter().filter(|session| !session.current).count();
+                @let now = time::now_unix();
+                @let idle = sessions
+                    .iter()
+                    .filter(|session| !session.current)
+                    .filter(|session| time::unix(&session.last_used_at).is_some_and(|at| left_behind(at, now)))
+                    .count();
                 @if idle > 0 {
                     @if let Some(csrf) = cx.csrf() {
                         details class="confirm" {
                             summary class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke_idle")) } }
                             div class="confirm-pop" {
-                                p class="confirm-title" { (cx.t("sessions.revoke_idle_ask").replace("{count}", &idle.to_string())) }
+                                p class="confirm-title" { (cx.i18n.count(cx.lang, "sessions.revoke_idle_ask", idle as u64)) }
                                 p class="hint" { (cx.t("sessions.revoke_idle_hint")) }
                                 form method="post" action="/sessions/revoke" {
                                     input type="hidden" name="csrf" value=(csrf);
