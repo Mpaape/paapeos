@@ -1,6 +1,6 @@
 //! Repositories of packages and images (ADR 91), read only: [`forgejo`] keeps
 //! the four kinds, [`registry`] is any registry of the OCI distribution API,
-//! and [`feed`] is any NuGet feed, which is what Chocolatey installs from.
+//! and [`feed`] is any `NuGet` feed, which is what Chocolatey installs from.
 //!
 //! None of them takes, copies or deletes anything here yet, and each says so
 //! in its [`Offer`]s.

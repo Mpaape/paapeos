@@ -1,7 +1,7 @@
-//! A NuGet feed, which is what Chocolatey installs from (ADR 91), anywhere.
+//! A `NuGet` feed, which is what Chocolatey installs from (ADR 91), anywhere.
 //!
 //! [Version 3](https://learn.microsoft.com/en-us/nuget/api/overview) is JSON
-//! under a service index, an address that ends in `.json`. Version 2 is OData
+//! under a service index, an address that ends in `.json`. Version 2 is `OData`
 //! in XML, and the only one the public Chocolatey feed speaks. The first says
 //! no size: the address of the file does.
 
@@ -33,7 +33,7 @@ const ANSWER_MAX: usize = 8 * 1024 * 1024;
 const INDEX_KEPT: Duration = Duration::from_secs(600);
 const WHAT: &str = "package feed";
 
-/// A NuGet feed.
+/// A `NuGet` feed.
 pub struct Feed {
     client: Client,
     at: Whereabouts,

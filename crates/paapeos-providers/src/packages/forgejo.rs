@@ -1,5 +1,5 @@
 //! The packages of one owner on a Forgejo or Gitea server (ADR 91): images,
-//! Debian and RPM packages, and those of NuGet.
+//! Debian and RPM packages, and those of `NuGet`.
 //!
 //! Its own API lists them and says the size of every file. What an image is
 //! made of is asked of its registry, which is at the root of the same host.
