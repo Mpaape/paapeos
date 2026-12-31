@@ -4378,6 +4378,7 @@ dependencies = [
  "bytes",
  "cap-std",
  "cms",
+ "data-encoding",
  "flate2",
  "futures",
  "hickory-proto",
