@@ -118,13 +118,10 @@ fn purpose(input: &PageInput<'_>, item: &Item) -> Purpose {
 /// show.
 fn tools(home: &Home) -> Option<(&Item, Vec<&Item>)> {
     let folder = home.items.iter().find(|item| item.key == TOOLS)?;
-    let all: Vec<&Item> = home.items.iter().filter(|item| item.is_tool()).collect();
+    // The programs a person goes to stand in the menu, beside what they serve.
+    let inside = home.items.iter().filter(|item| home.in_folder(item));
+    let all: Vec<&Item> = inside.collect();
     (!all.is_empty()).then_some((folder, all))
-}
-
-/// How many tools there are.
-pub(super) fn count(home: &Home) -> usize {
-    tools(home).map_or(0, |(_, all)| all.len())
 }
 
 /// The icon of the folder: four of what is inside, those that need somebody

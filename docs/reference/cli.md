@@ -489,7 +489,7 @@ Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). 
 
 ### `paapeos sections [<id>] [--data]`
 
-Every section of the navigation the caller may see, built-in and declared (`[[sections]]`), with its names, icon and order. With an id, the section's screen: what it shows first when it shows a personal capability (finance...), then the apps placed in it and the widgets they put there; a section the caller does not see is not found, as for one that does not exist. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/screen`. `--data` prints what a personal section shows as JSON (`/api/v1/sections/{id}/data`), amounts as exact decimal text. See [personal sections](../how-to/set-up-personal-sections.md).
+Every section of the navigation the caller may see, built-in and declared (`[[sections]]`), with its names, icon and order; then the caller's menu ([ADR 92](../adr/0092-one-place-each.md)): each place with its group, in the order they gave them, and whether it is on (`/api/v1/menu`; a server from before it says nothing of it). With an id, the section's screen: what it shows first when it shows a personal capability (finance...), then the apps placed in it and the widgets they put there; a section the caller does not see is not found, as for one that does not exist. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/screen`. `--data` prints what a personal section shows as JSON (`/api/v1/sections/{id}/data`), amounts as exact decimal text. See [personal sections](../how-to/set-up-personal-sections.md).
 
 ### `paapeos events [--after N] [--limit N] [--follow]`
 

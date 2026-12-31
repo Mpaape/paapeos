@@ -239,23 +239,45 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 
 /// One app as a link: its small dial or its icon, and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
-    link(tx, home, item, class, &icon(home, item))
+    link(tx, home, item, class, &icon(home, item), None)
 }
 
 /// One place of the launcher as a link: always its icon, and its name.
 pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
-    link(tx, home, item, class, &tile_of(&item.icon, &item.name))
+    link(
+        tx,
+        home,
+        item,
+        class,
+        &tile_of(&item.icon, &item.name),
+        None,
+    )
 }
 
-fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
+/// One place of the menu that is a program a person goes to: its icon, its
+/// name, and under it what it does for them.
+pub(super) fn place_that(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, does: &str) -> Html {
+    let icon = tile_of(&item.icon, &item.name);
+    link(tx, home, item, class, &icon, Some(does))
+}
+
+fn link(
+    tx: &Tx<'_>,
+    home: &Home,
+    item: &Item,
+    class: &str,
+    icon: &Html,
+    does: Option<&str>,
+) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
     // What opens in a tab of its own and is stopped says so first: the value
     // is since when, or empty.
     let stopped = (outside && mark == Some(Health::Down)).then(|| since(home, &item.key));
     let label = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         item.name,
+        does.map(|does| format!(", {does}")).unwrap_or_default(),
         state_label(tx, mark),
         if outside {
             format!(", {}", tx.t("shell.opens_outside"))
@@ -269,6 +291,7 @@ fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (icon) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
+            @if let Some(does) = does { span class="does" aria-hidden="true" { (does) } }
         }
     }
 }
@@ -285,7 +308,7 @@ fn since(home: &Home, key: &str) -> String {
 fn within<'a>(home: &'a Home, item: &'a Item) -> Option<&'a str> {
     match &item.stand {
         Stand::Within(place) => Some(place),
-        _ if item.is_tool() => {
+        _ if home.in_folder(item) => {
             let folder = home.items.iter().find(|one| one.key == TOOLS);
             folder.map(|folder| folder.name.as_str())
         }
@@ -465,6 +488,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("full", "shell.window.full"),
         ("unreadable", "shell.unreadable"),
         ("restored", "shell.restored"),
+        ("organize_restored", "shell.organize.restored"),
+        ("organize_moved", "shell.organize.moved"),
+        ("organize_on", "shell.organize.on"),
+        ("organize_off", "shell.organize.off"),
         ("edit_themes", "shell.edit_themes"),
         ("text", "shell.pair.text"),
         ("text_secondary", "shell.pair.text_secondary"),
@@ -649,6 +676,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         json!({ "id": "services", "icon": "grid", "name": tx.t("shell.tools"), "words": "services tools programs ferramentas herramientas" }),
         json!({ "id": "classic", "icon": "arrow", "name": tx.t("shell.classic"), "words": "classic" }),
     ];
+    if input.kept {
+        actions.push(json!({ "id": "organize", "icon": "sliders", "name": tx.t("shell.organize.title"), "words": "organize arrange order menu modules groups organizar ordenar menú módulos grupos" }));
+    }
     if let Some(devices) = &input.devices {
         actions.push(json!({ "id": "add-device", "icon": "add-person", "name": tx.t("shell.add_device"), "words": "add device phone computer qr code" }));
         if devices.operator {
@@ -1305,6 +1335,8 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         h2 class="h1" { (tx.t("shell.home_dock")) }
                         div class="acts" {
                             button class="btn" data-act="edit" { (tx.t("shell.edit_home")) }
+                            // The menu is arranged in the menu: this leads there.
+                            @if input.kept { button class="btn" data-act="organize" { (tx.t("shell.organize.title")) } }
                             button class="btn" data-act="restore" { (tx.t("shell.restore")) }
                         }
                     }

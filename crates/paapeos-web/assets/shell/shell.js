@@ -475,6 +475,7 @@
     if (id === 'add-device' && SHELL.addDevice) return SHELL.addDevice(from);
     if (id === 'invite-user' && SHELL.inviteUser) return SHELL.inviteUser(from);
     if (id === 'edit' && SHELL.edit) return SHELL.edit(from);
+    if (id === 'organize' && SHELL.organize) return SHELL.organize(from);
     if (id === 'settings' && SHELL.open && SHELL.open('settings', null, from)) return;
     if (id === 'services' && SHELL.open && SHELL.open('services', null, from)) return;
     if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
@@ -3246,6 +3247,8 @@
       if (await save(p => { const id = nextId(p); p.themes = [...(p.themes || []), { id, doc }]; p.theme = id; p.accent = null; p.wallpaper = null; p.transparency = null; })) location.reload();
     });
     root.querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
+    const organize = root.querySelector('[data-act="organize"]');
+    if (organize) organize.addEventListener('click', () => { if (S.organize) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.organize(); } });
     root.querySelector('[data-act="restore"]').addEventListener('click', async () => {
       if (await S.savePrefs(p => { p.arrangement = {}; })) { S.toast(T.restored); setTimeout(() => location.reload(), 600); }
     });
@@ -3417,8 +3420,8 @@
     for (const sel of ['#glasses', '#everyday']) { const fresh = doc.querySelector(sel), old = $(sel); if (old && fresh) old.replaceWith(document.adoptNode(fresh)); else if (old) old.remove(); else if (fresh) $('.page-heading').before(document.adoptNode(fresh)); }
     $('.page-heading').hidden = !$('#pages [data-group]');
     os.dataset.home = doc.querySelector('#os').dataset.home;
-    $$('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => t.remove());
-    doc.querySelectorAll('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
+    $$('template[id^="group-"], template#launcher, template#organize, template#found, template#same, template#health').forEach(t => t.remove());
+    doc.querySelectorAll('template[id^="group-"], template#launcher, template#organize, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
     if (S.dressed) S.dressed();
     if (S.drawDots) S.drawDots();

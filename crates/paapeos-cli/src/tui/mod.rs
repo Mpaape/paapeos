@@ -355,6 +355,11 @@ async fn event_loop(
                     let lang = app.texts.lang();
                     tokio::spawn(async move {
                         let _ = sender.send(Msg::Sections(sections(&client, lang).await));
+                        // Then the person's menu, which orders the tabs; a
+                        // server from before it leaves them as they are.
+                        if let Ok(menu) = client.menu().await {
+                            let _ = sender.send(Msg::Menu(menu));
+                        }
                     });
                 }
                 Effect::Who => {

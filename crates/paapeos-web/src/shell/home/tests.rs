@@ -269,7 +269,24 @@ fn item<'a>(home: &'a Home, key: &str) -> Option<&'a Item> {
 
 /// The names of what stands on `shelf`, in order.
 fn shelf(home: &Home, shelf: Shelf) -> Vec<&str> {
-    let places = crate::shell::launcher::places(home, shelf);
+    let mut places: Vec<&Item> = if shelf == Shelf::Everyday {
+        // In the order the dock and a phone's home have them too.
+        home.every_day().iter().map(|i| &home.items[*i]).collect()
+    } else {
+        let on = home.items.iter().filter(|i| i.stand == Stand::On(shelf));
+        on.collect()
+    };
+    if shelf == Shelf::System {
+        places.sort_by_key(|item| {
+            let module = match item.open {
+                Open::Module(module) => Some(module),
+                Open::Network(_) => Some(Module::Network),
+                _ => None,
+            };
+            let rank = paapeos_core::shell::launcher::rank(module);
+            (item.open == Open::Settings, rank)
+        });
+    }
     places.into_iter().map(|one| one.name.as_str()).collect()
 }
 
@@ -1017,9 +1034,11 @@ fn the_app_of_a_section_stands_where_the_section_does() {
         &[installed("money", true)],
         &Arrangement::default(),
     );
+    // In the order of the menu: a link that says no more of itself is a
+    // person's own, beside the finances and before the work.
     assert_eq!(
         shelf(&built, Shelf::Everyday),
-        ["Mídia", "Finanças", "Código", "Bank"]
+        ["Mídia", "Finanças", "Bank", "Código"]
     );
 }
 
@@ -1409,4 +1428,226 @@ fn the_link_of_an_app_that_is_off_stays() {
         .contains(&"Money".to_string()));
     app.state = AppState::Disabled;
     assert!(item(&of(&app), "web:money").is_some());
+}
+
+/// The menu in words: each group by its slug, with the keys of its places
+/// that are on.
+fn menu_of(home: &Home) -> Vec<String> {
+    let line = |part: &menu::Part| {
+        let keys: Vec<&str> = part.shown().map(|slot| slot.item.key.as_str()).collect();
+        format!("{}: {}", part.area, keys.join(" "))
+    };
+    home.menu.iter().map(line).collect()
+}
+
+/// A program of the registry that does `does`, at an address of its own.
+fn program(id: &str, does: &[Capability], url: Option<&str>) -> ServiceStatus {
+    let mut one = service(id, "http", Module::Media, url);
+    one.service.capabilities = does.to_vec();
+    one
+}
+
+#[test]
+fn the_menu_has_each_place_once_in_few_groups_by_what_a_person_does() {
+    let built = home(&[], &[], &Arrangement::default());
+    assert_eq!(
+        menu_of(&built),
+        [
+            "media: m:media",
+            "files: m:storage",
+            "personal: s:finance",
+            "work: m:code m:agents m:ml m:pool",
+            "network: sys:network m:security m:vault",
+            "system: sys:settings",
+        ]
+    );
+    // Each place of the launcher is there, and once.
+    let slots = built.menu.iter().flat_map(|part| part.slots.iter());
+    let mut keys: Vec<&str> = slots.map(|slot| slot.item.key.as_str()).collect();
+    let places = built.items.iter().filter(|item| item.is_place());
+    for place in places {
+        assert!(keys.contains(&place.key.as_str()), "{}", place.key);
+    }
+    let all = keys.len();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), all);
+    // The dock and the home of a phone have the places of every day in the
+    // order of the menu.
+    let today: Vec<&str> = built.today().map(|item| item.key.as_str()).collect();
+    assert_eq!(today, ["m:media", "s:finance", "m:code"]);
+}
+
+/// What plays the libraries and what obtains what is missing stand beside
+/// the media, and not in the folder; what serves them is a tool. Neither
+/// the order the registry answers in nor what is stopped moves anything.
+#[test]
+fn the_programs_a_person_goes_to_stand_beside_the_media() {
+    let mut services = vec![
+        program(
+            "radarr",
+            &[Capability::Downloads, Capability::Wanted],
+            Some("https://films.example.org"),
+        ),
+        program(
+            "plex",
+            &[Capability::Media],
+            Some("https://watch.example.org"),
+        ),
+        program(
+            "fetch",
+            &[Capability::Downloads],
+            Some("https://fetch.example.org"),
+        ),
+        program(
+            "sonarr",
+            &[Capability::Wanted],
+            Some("https://series.example.org"),
+        ),
+        // One that no browser opens is not gone to.
+        program("library", &[Capability::Media], None),
+    ];
+    let built = home(&services, &[], &Arrangement::default());
+    let menu = menu_of(&built);
+    assert_eq!(menu[0], "media: m:media svc:plex svc:radarr svc:sonarr");
+    assert_eq!(menu[menu.len() - 1], "system: sys:services sys:settings");
+    let does = |key: &str| built.gone_to.get(key).copied();
+    assert_eq!(does("svc:plex"), Some(Does::Watch));
+    assert_eq!(does("svc:sonarr"), Some(Does::Obtain));
+    assert_eq!(does("svc:fetch"), None);
+    let in_folder = |key: &str| built.in_folder(item(&built, key).unwrap());
+    assert!(in_folder("svc:fetch") && in_folder("svc:library"));
+    assert!(!in_folder("svc:plex") && !in_folder("svc:radarr"));
+    // They are of nobody's dock by themselves.
+    assert_eq!(
+        keys_at(&built, &built.everyday),
+        ["m:media", "s:finance", "m:code"]
+    );
+    services.reverse();
+    services[1].health = Health::Down;
+    let again = home(&services, &[], &Arrangement::default());
+    assert_eq!(menu_of(&again), menu);
+}
+
+#[test]
+fn a_person_orders_the_menu_and_moves_a_place_to_another_group() {
+    let order: Vec<String> = vec!["m:pool".into(), "m:gone".into(), "m:code".into()];
+    let places = [("m:vault", "personal"), ("m:storage", "nowhere")];
+    let kept = paapeos_core::shell::prefs::Menu {
+        groups: vec!["work".into(), "of-a-newer-server".into()],
+        places: places
+            .map(|(key, group)| (key.to_string(), group.to_string()))
+            .into(),
+        order: [("work".to_string(), order)].into(),
+        off: Vec::new(),
+    };
+    let mut arrangement = Arrangement {
+        menu: kept,
+        ..Arrangement::default()
+    };
+    let built = home(&[], &[], &arrangement);
+    assert_eq!(
+        menu_of(&built),
+        [
+            "work: m:pool m:code m:agents m:ml",
+            "media: m:media",
+            "files: m:storage",
+            "personal: s:finance m:vault",
+            "network: sys:network m:security",
+            "system: sys:settings",
+        ]
+    );
+    // One order everywhere: the dock follows the menu.
+    assert_eq!(
+        keys_at(&built, &built.everyday),
+        ["m:code", "m:media", "s:finance"]
+    );
+    // What they did with the home before is as it was.
+    arrangement.dock = vec!["m:vault".into()];
+    arrangement.hidden = vec!["m:code".into()];
+    let built = home(&[], &[], &arrangement);
+    assert_eq!(keys_at(&built, &built.dock), ["m:vault"]);
+    assert_eq!(keys_at(&built, &built.everyday), ["m:media", "s:finance"]);
+    assert_eq!(menu_of(&built)[0], "work: m:pool m:code m:agents m:ml");
+}
+
+/// A module turned off is out of the menu, of the search and of the home,
+/// with its parts, and comes back whole when it is turned on.
+#[test]
+fn a_module_turned_off_is_out_of_everything_until_it_is_on_again() {
+    let tools = [
+        service(
+            "grafana",
+            "grafana",
+            Module::Monitoring,
+            Some("https://graphs.example.org"),
+        ),
+        program(
+            "plex",
+            &[Capability::Media],
+            Some("https://watch.example.org"),
+        ),
+    ];
+    let mut arrangement = Arrangement {
+        dock: vec!["m:ml".into(), "m:vault".into()],
+        ..Arrangement::default()
+    };
+    let on = home(&tools, &[], &arrangement);
+    arrangement.menu.off = vec![
+        "m:ml".into(),
+        "m:media".into(),
+        NETWORK.into(),
+        "sys:settings".into(),
+    ];
+    let built = home(&tools, &[], &arrangement);
+    let menu = menu_of(&built);
+    assert!(
+        menu.contains(&"work: m:code m:agents m:pool".to_string()),
+        "{menu:?}"
+    );
+    assert!(menu.contains(&"media: svc:plex".to_string()), "{menu:?}");
+    assert!(
+        menu.contains(&"network: m:security m:vault".to_string()),
+        "{menu:?}"
+    );
+    // Nothing turns the settings off.
+    assert!(
+        menu.contains(&"system: sys:services sys:settings".to_string()),
+        "{menu:?}"
+    );
+    // Out of what the search reads, of the dock and of the home; and the
+    // parts of the network went with it.
+    for key in [
+        "m:ml",
+        "m:media",
+        NETWORK,
+        "sys:topology",
+        "m:infra",
+        "m:monitoring",
+    ] {
+        assert!(item(&on, key).is_some(), "{key} was there");
+        assert!(item(&built, key).is_none(), "{key} is still there");
+    }
+    assert_eq!(keys_at(&built, &built.dock), ["m:vault"]);
+    assert_eq!(keys_at(&built, &built.everyday), ["s:finance", "m:code"]);
+    assert!(built.today().all(|item| item.key != "m:media"));
+    // Where the menu is arranged it is still listed, as off, in its place.
+    let slots = built.menu.iter().flat_map(|part| part.slots.iter());
+    let off: Vec<&str> = slots
+        .filter(|slot| !slot.on)
+        .map(|slot| slot.item.key.as_str())
+        .collect();
+    assert_eq!(off, ["m:media", "m:ml", NETWORK]);
+    // The folder off takes the tools, and not the program a person goes to.
+    arrangement.menu.off = vec![TOOLS.into()];
+    let built = home(&tools, &[], &arrangement);
+    assert!(item(&built, "svc:grafana").is_none() && item(&built, TOOLS).is_none());
+    assert!(item(&built, "svc:plex").is_some());
+    assert!(menu_of(&built).contains(&"system: sys:settings".to_string()));
+    // On again, everything is where it was.
+    arrangement.menu.off.clear();
+    let back = home(&tools, &[], &arrangement);
+    assert_eq!(menu_of(&back), menu_of(&on));
+    assert_eq!(back.items.len(), on.items.len());
+    assert_eq!(keys_at(&back, &back.dock), ["m:ml", "m:vault"]);
 }

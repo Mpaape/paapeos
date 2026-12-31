@@ -969,3 +969,83 @@ fn the_places_of_an_app_open_by_number_and_a_row_opens_its_detail() {
     app.update(key(KeyCode::Esc));
     assert_eq!(app.view(), View::Place(Place::Files));
 }
+
+/// The tabs are in the order of the person's menu, the list says the group of
+/// each, and a module they turned off is in no list and is passed by.
+#[test]
+fn the_tabs_follow_the_persons_menu_and_leave_out_what_is_off() {
+    use paapeos_core::shell::menu::{MenuGroup, MenuPlace};
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Module(Module::Overview),
+    );
+    app.update(Msg::Sections(Ok(vec![("money".into(), "Money".into())])));
+    let all = app.ordered().len();
+    let place = |key: &str, on: bool, stands_for: &[&str]| MenuPlace {
+        key: key.into(),
+        name: key.into(),
+        on,
+        does: None,
+        stands_for: stands_for.iter().map(|slug| (*slug).to_string()).collect(),
+    };
+    let group = |id: &str, name: &str, places: Vec<MenuPlace>| MenuGroup {
+        id: id.into(),
+        name: name.into(),
+        places,
+    };
+    let network = ["infra", "network", "networking", "monitoring"];
+    let menu = |network_on: bool| MenuView {
+        groups: vec![
+            group(
+                "personal",
+                "Personal",
+                vec![place("s:money", true, &["money"])],
+            ),
+            group(
+                "media",
+                "Media",
+                // A program has no tab here, and one of a newer server none.
+                vec![
+                    place("m:media", true, &["media"]),
+                    place("svc:plex", true, &[]),
+                    place("s:newer", true, &["of-a-newer-server"]),
+                ],
+            ),
+            group(
+                "network",
+                "Network and security",
+                vec![place("sys:network", network_on, &network)],
+            ),
+        ],
+    };
+    app.update(Msg::Menu(menu(false)));
+    let slugs = |app: &App| -> Vec<&'static str> {
+        let order = app.ordered().iter();
+        order.map(|at| app.tabs[*at].slug()).collect()
+    };
+    let now = slugs(&app);
+    // The overview, where the terminal begins, then the menu, then the rest.
+    assert_eq!(&now[..3], ["overview", "sections", "media"]);
+    assert!(network.iter().all(|off| !now.contains(off)), "{now:?}");
+    assert_eq!(now.len(), all - network.len());
+    let money = app.ordered()[1];
+    assert_eq!(app.group_of(money), Some("Personal"));
+    assert_eq!(app.group_of(app.ordered()[0]), None);
+    // The next tab is the next of the menu, and what is off is passed by.
+    app.update(key(KeyCode::Char(']')));
+    assert_eq!(app.tab(), Tab::Section(0));
+    app.update(key(KeyCode::Char(']')));
+    assert_eq!(app.tab(), Tab::Module(Module::Media));
+    for _ in 0..all {
+        app.update(key(KeyCode::Char(']')));
+        assert!(!network.contains(&app.tab().slug()), "{:?}", app.tab());
+    }
+    // Turned on again, its tabs are back, in its group.
+    app.update(Msg::Menu(menu(true)));
+    let back = slugs(&app);
+    assert_eq!(back.len(), all);
+    assert_eq!(&back[3..7], network);
+    let infra = app.ordered()[3];
+    assert_eq!(app.group_of(infra), Some("Network and security"));
+}

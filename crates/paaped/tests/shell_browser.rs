@@ -1128,36 +1128,50 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     browser.nothing_went_wrong(&format!("{size}: the network"));
 
-    // All apps: what is used every day, the system, and one way to the tools.
-    // No program of the registry stands there, and the search finds each.
+    // All apps: few groups by what a person does, each place once, and one way
+    // to the tools. Of the programs of the registry only those a person goes
+    // to stand there, beside the media, and the search finds every other.
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
     shot(browser, "11-all-apps");
     let shelves = browser.eval(
-        "[...document.querySelectorAll('#layers .lpw .shelf')].map(s => [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key))",
+        "Object.fromEntries([...document.querySelectorAll('#layers .lpw .shelf')].map(s => [s.dataset.area, [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key)]))",
     );
-    let shelves: Vec<Vec<String>> = serde_json::from_value(shelves).expect("the shelves");
-    assert_eq!(shelves.len(), 2, "{size}: {shelves:?}");
-    for (shelf, key) in [
-        (0, "m:media"),
-        (0, "s:files"),
-        (1, "sys:network"),
-        (1, "sys:settings"),
+    let shelves: std::collections::BTreeMap<String, Vec<String>> =
+        serde_json::from_value(shelves).expect("the groups");
+    assert!((3..=6).contains(&shelves.len()), "{size}: {shelves:?}");
+    for (group, key) in [
+        ("media", "m:media"),
+        ("files", "s:files"),
+        ("network", "sys:network"),
+        ("system", "sys:services"),
+        ("system", "sys:settings"),
     ] {
         assert!(
-            shelves[shelf].iter().any(|one| one == key),
-            "{size}: {key} is not on its shelf: {shelves:?}"
+            shelves
+                .get(group)
+                .is_some_and(|keys| keys.iter().any(|one| one == key)),
+            "{size}: {key} is not in its group: {shelves:?}"
         );
     }
-    assert!(
-        !shelves
-            .concat()
-            .iter()
-            .any(|key| key.starts_with("svc:") || key.starts_with("web:")),
+    let all: Vec<&String> = shelves.values().flatten().collect();
+    let once: std::collections::BTreeSet<&String> = all.iter().copied().collect();
+    assert_eq!(all.len(), once.len(), "{size}: a place twice: {shelves:?}");
+    // A program stands there only by what it does for a person, and says it.
+    let programs = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .shelf .gi:is([data-key^=\"svc:\"], [data-key^=\"web:\"])')].filter(a => !(a.closest('[data-area=media]') && a.querySelector('.does')?.textContent.trim())).map(a => a.dataset.key).join()",
+    );
+    assert_eq!(
+        programs, "",
         "{size}: a program among the places: {shelves:?}"
     );
+    // And none is in the folder as well.
+    let twice = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .folder .gi[data-key]')].map(a => a.dataset.key).filter(key => document.querySelector(`#layers .lpw .shelf .gi[data-key=\"${key}\"]`)).join()",
+    );
+    assert_eq!(twice, "", "{size}: in the menu and in the folder");
     browser.click("the tools", "#layers .lpw .tools");
     browser.wait_for(
         "the folder of the tools",
@@ -4978,6 +4992,8 @@ fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         step("the focus goes back to its button")
     );
 
+    walk_arranging(browser, size);
+
     // Where less motion is asked for, it is there at once.
     browser.call(
         "Emulation.setEmulatedMedia",
@@ -4999,6 +5015,118 @@ fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         phone,
         true,
     );
+}
+
+/// The menu is arranged in the menu itself: a module turned off is out of it,
+/// of the search and of the home, and on again it is back; a place goes down
+/// in its group and to another group, by buttons a finger reaches; and
+/// restoring gives the order of the system again.
+fn walk_arranging(browser: &mut Browser, size: &str) {
+    let step = |name: &str| format!("{size}: {name}");
+    let menu = "[...document.querySelectorAll('.lpw .shelf')].map(s => s.dataset.area + ': ' + [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key).join(' ')).join('; ')";
+    let kept = "document.querySelector('#launcher').content";
+    let code = "[data-key=\"m:code\"]";
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for(
+        "the way to arrange",
+        "document.querySelector('.lpw .lp-org')",
+    );
+    let before = browser.eval(menu);
+    browser.click("Organize", ".lpw .lp-org");
+    browser.wait_for(
+        "where the menu is arranged",
+        "document.querySelector('.lpw.organizing .org-row .org-sw[role=switch]') && document.activeElement.matches('.org-done')",
+    );
+    // Every group of the menu is there with every place, each control has a
+    // name, and the settings have no switch.
+    let named = browser.eval(
+        "[...document.querySelectorAll('.lpw .org button, .lpw .org select')].every(one => (one.getAttribute('aria-label') || one.textContent).trim() !== '')",
+    );
+    assert_eq!(named, true, "{}", step("a control has no name"));
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.lpw .org-row[data-key=\"sys:settings\"]').length, document.querySelectorAll('.lpw .org-row[data-key=\"sys:settings\"] [role=switch]').length]"),
+        serde_json::json!([1, 0]),
+        "{}",
+        step("the settings")
+    );
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-4-organize").replace(": ", "-"));
+
+    // Off: out of the menu, of what the search reads and of the home.
+    browser.click(
+        "the switch of the code",
+        &format!(".lpw .org-row{code} .org-sw"),
+    );
+    browser.wait_for(
+        "the code turned off",
+        &format!("document.querySelector('.lpw .org-row{code}[data-off] .org-sw[aria-checked=false]') && !{kept}.querySelector('.gi{code}')"),
+    );
+    assert_eq!(
+        browser.eval(&format!(
+            "[!!document.querySelector('#dock {code}, #everyday {code}, #glasses {code}'), window.paapeosShell.index().some(e => e.key === 'm:code'), document.activeElement.matches('.org-row{code} .org-sw')]"
+        )),
+        serde_json::json!([false, false, true]),
+        "{}",
+        step("what is off")
+    );
+    browser.shot(&step("launcher-5-off").replace(": ", "-"));
+
+    // The first place of a group goes down one, and the code to another group.
+    let work = ".lpw .org-part[data-area=\"work\"] .org-row";
+    let first = browser.eval(&format!("document.querySelector('{work}').dataset.key"));
+    browser.click(
+        "down",
+        ".lpw .org-part[data-area='work'] .org-row [data-step='1']",
+    );
+    browser.wait_for(
+        "the place one lower",
+        &format!("document.querySelectorAll('{work}')[1]?.dataset.key === {first} && {kept}.querySelector('.shelf')"),
+    );
+    browser.eval(&format!(
+        "(list => {{ list.value = 'personal'; list.dispatchEvent(new Event('change', {{ bubbles: true }})); }})(document.querySelector('.lpw .org-row{code} select'))"
+    ));
+    browser.wait_for(
+        "the code in another group",
+        &format!("document.querySelector('.lpw .org-part[data-area=\"personal\"] .org-row{code}')"),
+    );
+    // On again, it is back, in the group it was moved to.
+    browser.click(
+        "the switch of the code",
+        &format!(".lpw .org-row{code} .org-sw"),
+    );
+    browser.wait_for(
+        "the code turned on",
+        &format!("document.querySelector('.lpw .org-row{code}:not([data-off]) .org-sw[aria-checked=true]') && {kept}.querySelector('[data-area=\"personal\"] .gi{code}')"),
+    );
+    browser.click("Done", ".lpw .org-done");
+    browser.wait_for(
+        "the menu as it was arranged",
+        &format!("!document.querySelector('.lpw.organizing') && document.querySelector('.lpw .shelf[data-area=\"personal\"] .gi{code}')"),
+    );
+    assert_ne!(browser.eval(menu), before, "{}", step("nothing changed"));
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-6-arranged").replace(": ", "-"));
+
+    // Esc leads from the arranging back to the menu, and restoring to the
+    // order of the system.
+    browser.click("Organize", ".lpw .lp-org");
+    browser.wait_for(
+        "where the menu is arranged",
+        "document.querySelector('.lpw.organizing .org-reset')",
+    );
+    browser.click("Restore", ".lpw .org-reset");
+    browser.wait_for(
+        "the order of the system",
+        &format!("!{kept}.querySelector('[data-area=\"personal\"] .gi{code}') && document.activeElement.matches('.org-reset')"),
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the menu again",
+        &format!("!document.querySelector('.lpw.organizing') && {menu} === {before}"),
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    browser.nothing_went_wrong(&step("arranging the menu"));
 }
 
 #[test]
@@ -5418,11 +5546,11 @@ fn walk_desk(browser: &mut Browser, base: &str) {
         ),
         serde_json::json!([0, false, false, false, false])
     );
-    // The dock has the places of every day, in the order of their shelf.
+    // The dock has the places of every day, in the order of the menu.
     let same = browser.eval(
-        "(dock => dock.length > 5 && dock.length <= 10 && dock.every((key, i) => key === [...document.querySelector('#launcher').content.querySelectorAll('[data-shelf=everyday] .gi')][i].dataset.key))([...document.querySelectorAll('#dock .di.day')].map(d => d.dataset.key))",
+        "(dock => { const menu = [...document.querySelector('#launcher').content.querySelectorAll('.shelf .gi[data-key]')].map(a => a.dataset.key), at = dock.map(key => menu.indexOf(key)); return dock.length > 5 && dock.length <= 10 && at.every((n, i) => n >= 0 && (i === 0 || at[i - 1] < n)); })([...document.querySelectorAll('#dock .di.day')].map(d => d.dataset.key))",
     );
-    assert_eq!(same, true, "the dock and the shelf of every day");
+    assert_eq!(same, true, "the dock and the menu");
     browser.shot("desk-1-home");
 
     // A window is over the whole width, and the home steps back.
@@ -6600,7 +6728,7 @@ fn each_application_says_how_its_sign_in_stands() {
                 // its operator put it, and its link is no second icon.
                 let site = browser.eval(
                     "[...document.querySelector('#launcher').content.querySelectorAll( \
-                       '[data-shelf=\"everyday\"] [href^=\"https://bookmarks.homelab.example\"]')] \
+                       '.shelf:not([data-area=\"system\"]) [href^=\"https://bookmarks.homelab.example\"]')] \
                      .map(a => [a.dataset.key, a.getAttribute('href'), a.target, a.rel].join(' ')).join()",
                 );
                 assert_eq!(
