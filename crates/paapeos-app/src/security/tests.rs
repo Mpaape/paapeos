@@ -1250,6 +1250,76 @@ async fn an_old_reading_is_shown_at_once_with_its_age_and_read_again_behind_it()
     assert!(shown().await.0 >= SLOW);
 }
 
+/// The home says no age of what it shows. It is given a reading of the last
+/// two minutes, read again behind it, and never an older one.
+#[tokio::test]
+async fn where_no_age_is_said_an_old_reading_is_not_shown() {
+    use paapeos_core::model::Module;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+
+    let pages = Arc::new(Pages {
+        sign_in: true,
+        ..Pages::default()
+    });
+    let route = route(Some(true), Some(true));
+    let service = Arc::new(lab(false, route, pages.clone(), false).service);
+    let i18n = I18n::load().unwrap();
+    let tx = crate::screens::Texts {
+        i18n: &i18n,
+        lang: Lang::En,
+        site: "lab",
+        adapters: &[],
+        caller: None,
+        asker: &paapeos_core::people::NOBODY,
+    };
+    let glance = || async {
+        let screen = service.screen_at_a_glance(Module::Security, &tx).await;
+        screen.map(|screen| serde_json::to_string(&screen).unwrap())
+    };
+    // Makes the last reading so many seconds old.
+    let aged = |seconds: u64| {
+        let (_, view) = service.security.cache.peek_at(None).unwrap();
+        let then = Instant::now()
+            .checked_sub(Duration::from_secs(seconds))
+            .expect("the clock goes that far back");
+        service.security.cache.store(then, view);
+    };
+    let read_again = || async {
+        let started = Instant::now();
+        while service.read_security_again().is_some() {
+            assert!(started.elapsed() < Duration::from_secs(20), "never read");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let asked = || pages.asked.load(Ordering::SeqCst);
+
+    // Nothing was read yet: it is read, and shown.
+    assert!(glance().await.is_some());
+    assert_eq!(asked(), 1);
+    assert!(glance().await.is_some());
+    assert_eq!(asked(), 1, "a fresh one is not read again");
+
+    // A minute old: what the home showed until now, read again behind it.
+    aged(60);
+    assert!(glance().await.is_some());
+    read_again().await;
+    assert_eq!(asked(), 2);
+
+    // Older than two minutes: nothing, until it was read again.
+    aged(200);
+    assert_eq!(glance().await, None);
+    read_again().await;
+    assert_eq!(asked(), 3);
+    assert!(glance().await.is_some());
+
+    // Another place has no reading that grows old: it is always shown.
+    aged(200);
+    assert!(service
+        .screen_at_a_glance(Module::Overview, &tx)
+        .await
+        .is_some());
+}
+
 /// Signs by putting a mark before the profile, or cannot.
 struct Marks(bool);
 

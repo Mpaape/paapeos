@@ -30,6 +30,9 @@ pub const DECLARATIONS_KEY: &str = "exposure/declarations";
 const DECLARATIONS_KEPT: usize = 1_000;
 /// How long the view is reused.
 const VIEW_TTL: Duration = Duration::from_secs(30);
+/// How old a reading may be where nothing says its age: the home is drawn
+/// again every 45 seconds, and shows what was read for the time before.
+const GLANCE: Duration = Duration::from_secs(120);
 /// How many times each check is tried after a change, a second apart.
 const CHECK_TRIES: usize = 3;
 
@@ -493,6 +496,23 @@ impl Service {
         // One reads at a time: the others find what it read.
         tokio::spawn(async move { service.security().await });
         Some(ago)
+    }
+
+    /// The first screen of `module` for a place that says no age of what it
+    /// shows, as the small dials of the home: nothing when the last reading
+    /// of Security is older than two minutes. One that is no longer fresh is
+    /// read again in a task of its own, for the next time.
+    pub async fn screen_at_a_glance(
+        self: &Arc<Self>,
+        module: paapeos_core::model::Module,
+        tx: &crate::screens::Texts<'_>,
+    ) -> Option<paapeos_core::presentation::ui::Screen> {
+        let secure = module == paapeos_core::model::Module::Security;
+        let ago = secure.then(|| self.read_security_again()).flatten();
+        if ago.is_some_and(|ago| ago >= GLANCE.as_secs()) {
+            return None;
+        }
+        Some(self.screen(module, tx).await)
     }
 
     /// One service's reach in detail, or `None` for a service that is not
