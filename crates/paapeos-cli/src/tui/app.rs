@@ -13,6 +13,7 @@ use paapeos_core::api::pool::MachineView;
 use paapeos_core::model::{AuditOutcome, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::ui::{Block, Screen, Target};
+use paapeos_core::shell::menu::MenuView;
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -504,6 +505,9 @@ pub enum Msg {
     /// The sections the server lets us see, in the order of the home's
     /// groups, as id and name.
     Sections(Result<Vec<(String, String)>, String>),
+    /// The person's menu (ADR 92): the order of the tabs, the group of each,
+    /// and those that are turned off.
+    Menu(MenuView),
     /// A section's screen arrived, or failed.
     SectionScreen(u8, Result<Screen, ClientError>),
     /// A call ended: done, or the sentence the server answered with.
@@ -562,6 +566,12 @@ pub struct App {
     pub tabs: Vec<Tab>,
     /// The same in the order of the home's groups, as indices of `tabs`.
     order: Vec<usize>,
+    /// That order as the sections alone give it, before the person's menu.
+    by_sections: Vec<usize>,
+    /// The person's menu, once the server said it.
+    menu: Option<MenuView>,
+    /// The group of the menu each tab stands in, by index of `tabs`.
+    groups: HashMap<usize, String>,
     /// The names the server gives them, where it gives one.
     names: HashMap<usize, String>,
     /// The open tab, as an index of `tabs`.
@@ -646,6 +656,9 @@ impl App {
             texts,
             server,
             order: (0..tabs.len()).collect(),
+            by_sections: (0..tabs.len()).collect(),
+            menu: None,
+            groups: HashMap::new(),
             names: HashMap::new(),
             tabs,
             selected,
@@ -1037,13 +1050,73 @@ impl App {
     }
 
     fn step_tab(&mut self, forward: bool) -> Vec<Effect> {
-        let count = self.tabs.len();
-        let next = if forward {
-            (self.selected + 1) % count
-        } else {
-            (self.selected + count - 1) % count
+        // In the order of the person's menu once the server said it, and
+        // past what they turned off.
+        let ring: Vec<usize> = match self.menu {
+            Some(_) => self.order.clone(),
+            None => (0..self.tabs.len()).collect(),
         };
-        self.select(next)
+        let count = ring.len();
+        let next = match ring.iter().position(|tab| *tab == self.selected) {
+            Some(at) if forward => (at + 1) % count,
+            Some(at) => (at + count - 1) % count,
+            None => 0,
+        };
+        match ring.get(next) {
+            Some(tab) => self.select(*tab),
+            None => Vec::new(),
+        }
+    }
+
+    /// The group of the person's menu the tab `index` stands in, once the
+    /// server said it.
+    #[must_use]
+    pub fn group_of(&self, index: usize) -> Option<&str> {
+        self.groups.get(&index).map(String::as_str)
+    }
+
+    /// Puts the tabs in the order of the person's menu (ADR 92): the
+    /// overview, where the terminal begins, then each place that is on, by
+    /// its group, then what the menu does not name. A tab of what they turned
+    /// off is in no list.
+    fn arrange(&mut self) {
+        let Some(menu) = self.menu.clone() else {
+            return;
+        };
+        let tab_of = |app: &App, slug: &str| -> Option<usize> {
+            let own = Tab::from_slug(slug).or_else(|| {
+                let at = app.sections.iter().position(|(id, _)| id == slug)?;
+                u8::try_from(at).ok().map(Tab::Section)
+            })?;
+            app.tabs.iter().position(|tab| *tab == own)
+        };
+        let off: Vec<usize> = menu
+            .off()
+            .into_iter()
+            .filter_map(|slug| tab_of(self, slug))
+            .collect();
+        let overview = Tab::Module(Module::Overview);
+        let mut order: Vec<usize> = Vec::new();
+        order.extend(self.tabs.iter().position(|tab| *tab == overview));
+        let mut groups = HashMap::new();
+        for (group, place) in menu.shown() {
+            for slug in &place.stands_for {
+                let Some(at) = tab_of(self, slug) else {
+                    continue;
+                };
+                if !order.contains(&at) {
+                    order.push(at);
+                    groups.insert(at, clean(&group.name));
+                }
+            }
+        }
+        let rest = self.by_sections.iter().copied();
+        let rest: Vec<usize> = rest
+            .filter(|at| !order.contains(at) && !off.contains(at))
+            .collect();
+        order.extend(rest);
+        self.order = order;
+        self.groups = groups;
     }
 
     fn move_cursor(&mut self, delta: isize) {
@@ -1167,7 +1240,9 @@ impl App {
                     .filter(|index| !order.contains(index))
                     .collect();
                 order.extend(rest);
+                self.by_sections.clone_from(&order);
                 self.order = order;
+                self.arrange();
                 if self.on_overview() && self.page().is_some() {
                     self.glances(false)
                 } else {
@@ -1177,6 +1252,11 @@ impl App {
             // An older server, or one that cannot be asked now: the tabs of
             // the modules are still there.
             Msg::Sections(Err(_)) => Vec::new(),
+            Msg::Menu(menu) => {
+                self.menu = Some(menu);
+                self.arrange();
+                Vec::new()
+            }
             Msg::SectionScreen(index, result) => {
                 let result = result.map(|screen| Loaded::of(&screen, None));
                 self.loaded(View::Section(index), result);

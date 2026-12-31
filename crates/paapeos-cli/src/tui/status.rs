@@ -46,12 +46,17 @@ pub async fn read(client: &Client, texts: &Texts) -> Result<(App, Screen), CliEr
     let mut app = App::new(texts.clone(), client.base().to_string(), first);
     app.motion = false;
     app.zone = jiff::tz::TimeZone::system();
-    let (screen, sections) = tokio::join!(
+    let (screen, sections, menu) = tokio::join!(
         client.screen(Module::Overview),
-        super::sections(client, texts.lang())
+        super::sections(client, texts.lang()),
+        client.menu()
     );
     let screen = screen?;
     app.update(Msg::Sections(sections));
+    // The person's menu orders what is told; a server from before it does not.
+    if let Ok(menu) = menu {
+        app.update(Msg::Menu(menu));
+    }
     let turns = Turns::default();
     let mut tasks = JoinSet::new();
     for effect in app.update(Msg::Screen(Module::Overview, Ok(screen.clone()))) {

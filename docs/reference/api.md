@@ -698,6 +698,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/menu` | api | read | The caller's menu: the places they are shown, in groups by what a person does, as they arranged them (ADR 92) |
 | `GET` | `/api/v1/shell/prefs` | api | read | The caller's own shell preferences: theme, own themes, arrangement (ADR 27) |
 | `PUT` | `/api/v1/shell/prefs` | api | act | Replace the caller's shell preferences, read strictly by the core |
 | `GET` | `/api/v1/shell/themes` | api | read | The built-in shell themes, accents and wallpapers |
@@ -710,6 +711,8 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
 | `GET` | `/shell/assets/{file}` | system | public | The shell's scripts, stylesheets, the picture behind its launcher and the map of its lens |
 | `GET` | `/shell/logos/{file}` | system | public | A logo of the dashboard-icons collection (Apache-2.0), for the shell |
+
+`GET /api/v1/menu` answers the caller's menu ([ADR 92](../adr/0092-one-place-each.md)), which every front end draws: `{"groups": [{"id", "name", "places": [{"key", "name", "on", "does"?, "stands_for"}]}]}`. `id` is `media`, `files`, `personal`, `work`, `network` or `system`; the names are in the reader's language; the groups and the places are in the person's order. `on` is false for a module they turned off: it is listed so that it can be turned on, and shown nowhere else. `does` is `watch` or `obtain` for a program that stands beside the media. `stands_for` names the modules and the sections a place is, by slug (each part of the network for the network, none for a program), so that a front end with a screen for one of them puts it in that place. It is served whether or not the shell is on.
 
 `PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
