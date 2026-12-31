@@ -359,7 +359,9 @@ pub(crate) fn updates_blocks_by(
     let items = &scan.items;
     let (pending, held): (Vec<&ItemStatus>, Vec<&ItemStatus>) = items
         .iter()
-        .filter(|s| s.candidate.is_some() && s.decision.when != When::UpToDate)
+        .filter(|s| {
+            s.candidate.is_some() && !s.candidate_is_same() && s.decision.when != When::UpToDate
+        })
         .partition(|s| s.fit == Fit::Fits);
     let urgent = pending.iter().filter(|one| one.decision.urgent).count();
     let running = overview.running.as_ref().filter(|run| !run.state.ended());

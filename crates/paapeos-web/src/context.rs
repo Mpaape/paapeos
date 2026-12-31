@@ -6,10 +6,11 @@ use crate::routes::{self, Kind};
 use paapeos_app::pool::Pool;
 use paapeos_app::Snapshot;
 use paapeos_core::config::HostEntry;
+use paapeos_core::cron;
 use paapeos_core::media_requests::{Followed, Following, Progress, Reason};
 use paapeos_core::model::{DnsOutcome, Health, SpeedTestResult};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::is_hidden_format;
 use paapeos_core::Section;
 
@@ -51,6 +52,15 @@ fn byte_rate(value: Option<u64>) -> String {
         || "unknown".to_string(),
         |v| format!("{}/s", format::bytes(LANG, v)),
     )
+}
+
+fn schedule_words(text: &str) -> String {
+    static TEXTS: std::sync::OnceLock<Option<I18n>> = std::sync::OnceLock::new();
+    let parsed = cron::parse(text);
+    match TEXTS.get_or_init(|| I18n::load().ok()) {
+        Some(texts) => parsed.words(texts, LANG),
+        None => text.to_string(),
+    }
 }
 
 fn speedtest_result(result: &SpeedTestResult) -> String {
@@ -316,7 +326,7 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following
                 "- {}/{} ({}): {}, last success {}",
                 job.namespace,
                 job.name,
-                job.schedule,
+                schedule_words(&job.schedule),
                 if job.suspended {
                     "suspended"
                 } else {
@@ -1028,5 +1038,11 @@ mod tests {
         live.line("x".repeat(LINE_MAX + 1));
         assert_eq!(live.0.chars().count(), LINE_MAX + 2);
         assert!(live.0.ends_with("…\n"));
+    }
+
+    #[test]
+    fn a_schedule_is_put_in_words_and_unknown_ones_stay_raw() {
+        assert_eq!(schedule_words("23 4 * * *"), "Every day at 04:23");
+        assert_eq!(schedule_words("0 3 * * 1-5"), "0 3 * * 1-5");
     }
 }

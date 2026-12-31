@@ -197,7 +197,10 @@ impl Updates {
     /// The subject and the text of the notice of an app's or a program's
     /// newer version.
     fn notice(&self, status: &ItemStatus) -> Option<(String, String)> {
-        let candidate = status.candidate.as_ref()?;
+        let candidate = status
+            .candidate
+            .as_ref()
+            .filter(|_| !status.candidate_is_same())?;
         let (what, version) = match &status.installed.installed {
             Installed::App { version, .. } => ("new_app", version),
             Installed::Program { version, .. } => ("new_program", version),
@@ -319,7 +322,11 @@ impl Updates {
             .map(|scan| {
                 scan.items
                     .iter()
-                    .filter(|s| s.candidate.is_some() && s.decision.when == When::Manual)
+                    .filter(|s| {
+                        s.candidate.is_some()
+                            && !s.candidate_is_same()
+                            && s.decision.when == When::Manual
+                    })
                     .map(|s| {
                         format!(
                             "- {}: {} ({})",

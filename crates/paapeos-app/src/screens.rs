@@ -7,6 +7,7 @@
 
 use crate::sign_in::{Of, SignIn};
 use crate::{Attention, AttentionKind, Infra, Monitoring, Network, Overview};
+use paapeos_core::cron;
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::model::{
     App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer, Machine, Module,
@@ -835,7 +836,7 @@ fn jobs_blocks(tx: &Texts, data: &Section<Jobs>) -> Vec<Block> {
                     vec![
                         Cell::text(job.name.as_str()),
                         Cell::text(job.namespace.as_str()),
-                        Cell::code(job.schedule.as_str()),
+                        Cell::text(cron::parse(&job.schedule).words(tx.i18n, tx.lang)),
                         when(job.last_schedule.as_ref()),
                         when(job.last_success.as_ref()),
                         state,
@@ -1635,6 +1636,8 @@ mod tests {
         assert!(titles.contains(&"Tarefas com falha"), "{titles:?}");
         let json = serde_json::to_string(&screen).unwrap();
         assert!(json.contains("Suspensa"));
+        assert!(json.contains("Todo dia às 03:00"), "{json}");
+        assert!(!json.contains("0 3 * * *"), "{json}");
     }
 
     #[test]
