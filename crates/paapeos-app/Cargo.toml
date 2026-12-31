@@ -23,6 +23,10 @@ serde.workspace = true
 serde_json.workspace = true
 data-encoding = { version = "2", default-features = false, features = ["alloc"] }
 sha2.workspace = true
+# The moments of a message, on the clock of the server.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+# The durations that a source wrote in the text of an alert.
+regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 # The settings overlay is merged over the file's TOML (ADR 30).
 toml.workspace = true
 tokio.workspace = true

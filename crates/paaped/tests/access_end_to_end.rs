@@ -709,6 +709,32 @@ async fn a_television_plays_what_its_person_is_granted_until_it_is_taken_away() 
     house.unedited();
 }
 
+/// `body` with the moment of each reading, which is another at each answer,
+/// told alike. That it is a moment is checked; everything else stays as it is.
+fn read_whenever(mut body: String) -> String {
+    const MOMENT: usize = "2027-01-01T00:00:00Z".len();
+    for field in [
+        r#""checked_at":""#,
+        r#""checked_at": ""#,
+        r#""read":{"at":""#,
+    ] {
+        // In an answer for an agent the same is text inside text, laid out
+        // with a space after each name.
+        for field in [field.to_string(), field.replace('"', "\\\"")] {
+            let mut from = 0;
+            while let Some(at) = body[from..].find(&field) {
+                let start = from + at + field.len();
+                let moment = &body[start..start + MOMENT];
+                let unix = paapeos_core::model::time::unix(moment);
+                assert!(unix.is_some(), "no moment: {moment}");
+                body.replace_range(start..start + MOMENT, "whenever");
+                from = start;
+            }
+        }
+    }
+    body
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_rules_a_viewer_is_answered_the_same_after_an_unrelated_change() {
     let (upstream, _) = fake_products().await;
@@ -749,10 +775,11 @@ async fn without_rules_a_viewer_is_answered_the_same_after_an_unrelated_change()
         ] {
             let (status, body) = get_as(&lab, path, VIEWER_TOKEN).await;
             assert_eq!(status, 200, "{path}: {body}");
-            answers.push((path, body));
+            answers.push((path, read_whenever(body)));
         }
         let tool = json!({ "name": "services", "arguments": {} });
-        answers.push(("mcp", mcp(&lab, VIEWER_TOKEN, "tools/call", tool).await.1));
+        let told = mcp(&lab, VIEWER_TOKEN, "tools/call", tool).await.1;
+        answers.push(("mcp", read_whenever(told)));
         answers
     };
     let before = answers().await;

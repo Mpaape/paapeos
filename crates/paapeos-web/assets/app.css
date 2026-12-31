@@ -195,6 +195,9 @@ a.attention:hover { background: var(--surface-2); text-decoration: none; }
 .attention-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .attention-kind { font-size: var(--fs-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); }
 .attention strong { font-size: var(--fs-lg); overflow-wrap: anywhere; }
+.with-acts { display: flex; flex-direction: column; gap: var(--sp-2); }
+.with-acts .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.card-since { color: var(--soft); font-size: var(--fs-sm); }
 .attention-detail { color: var(--soft); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 
 /* Posters: one colour per name, from 24 hues. */

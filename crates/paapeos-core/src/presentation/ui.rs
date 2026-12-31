@@ -828,6 +828,14 @@ pub struct Card {
     /// that does not know it draws the card alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<CardCommand>,
+    /// Other buttons beside it, after `command`. A front end that does not
+    /// know them draws that one alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<CardCommand>,
+    /// Since when it is so. A front end writes it in the reader's time zone
+    /// and counts how long it lasts itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Since>,
     /// A picture of what the card is about: a path on this server, such as a
     /// cover paapeOS serves, never another site's address. A front end draws
     /// [`Card::own_image`], and a card without one as it always did.
@@ -847,6 +855,19 @@ pub struct Card {
     /// A picture an app shows (ADR 87).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+}
+
+/// Since when something is so, on a [`Card`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Since {
+    /// When it began, RFC 3339; a moment to come for what lasts until then.
+    pub at: String,
+    /// The sentence, with `{time}` for how far that is from now and `{at}`
+    /// for the moment: "For {time}, since {at}".
+    pub pattern: String,
+    /// The sentence as it was when the screen was written, for a front end
+    /// that counts nothing: "For 6 h, since 2027-01-01 00:00 UTC".
+    pub text: String,
 }
 
 /// The state of something a person does, on a [`Card`]. Its name is the
@@ -1648,6 +1669,7 @@ mod tests {
                             alt: "The cover".to_string(),
                             ..Picture::default()
                         }),
+                        ..Card::default()
                     }],
                 },
                 Block::Notice {

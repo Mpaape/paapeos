@@ -2,14 +2,17 @@
 //! rules of `[[comms.events]]`.
 
 use super::{Comms, CommsError};
-use crate::events::{app_may_notify, Bus, Readers, PAGE_MAX};
+use crate::events::{app_may_notify, spoken, Bus, Readers, PAGE_MAX};
+use crate::screens::machines::lasting;
 use paapeos_core::comms::{
     EventRule, Message, MessageKind, Priority, Recipient, SUBJECT_MAX, TEXT_MAX,
 };
 use paapeos_core::events::{Event, EventKind};
-use paapeos_core::model::Health;
+use paapeos_core::model::{time, Health};
 use paapeos_core::ports::{AppStore, ProviderError, ProviderResult, StateStore};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,9 +82,10 @@ pub(crate) fn fill(template: &str, values: &[(&str, &str)]) -> String {
 #[must_use]
 pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, String)> {
     let t = |key: &str| i18n.t(lang, key).to_string();
+    let at = moment(lang, &event.at);
     let say = |of: &str, values: &[(&str, &str)]| {
         let mut values = values.to_vec();
-        values.push(("at", &event.at));
+        values.push(("at", &at));
         let write = |part| fill(i18n.t(lang, &format!("event.{of}.{part}")), &values);
         (write("subject"), write("text"))
     };
@@ -165,6 +169,7 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
             detail,
             module,
             over,
+            since,
             ..
         } => {
             let title = clean(title, 150);
@@ -172,7 +177,7 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
                 detail if detail.is_empty() => title.clone(),
                 detail => format!("{title}: {detail}"),
             };
-            say(
+            let (subject, mut text) = say(
                 if *over { "attention_over" } else { "attention" },
                 &[
                     ("what", &t(what.text_key())),
@@ -180,7 +185,23 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
                     ("about", &about),
                     ("module", &t(module.text_key())),
                 ],
-            )
+            );
+            // Never how long it lasts so far: the message is read later.
+            let began = since.as_deref().and_then(time::unix);
+            if let Some((since, began)) = since.as_deref().zip(began) {
+                let ended = time::unix(&event.at).unwrap_or(began);
+                let lasted = lasting(i18n, lang, ended.saturating_sub(began));
+                let since = moment(lang, since);
+                let key = if *over {
+                    "event.attention.lasted"
+                } else {
+                    "event.attention.began"
+                };
+                let values = [("since", since.as_str()), ("time", lasted.as_str())];
+                text.push('\n');
+                text.push_str(&fill(i18n.t(lang, key), &values));
+            }
+            (subject, text)
         }
         EventKind::AppEvent {
             app,
@@ -250,6 +271,20 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
     ))
 }
 
+/// The moment `at`, RFC 3339, on the clock of the server, with how far that
+/// is from UTC: a message is written before anybody reads it, and no reader's
+/// time zone is known. A text that is no moment stays as it is.
+pub(crate) fn moment(lang: Lang, at: &str) -> String {
+    let Ok(moment) = at.parse::<jiff::Timestamp>() else {
+        return at.to_string();
+    };
+    let here = moment.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let day = here.strftime("%Y-%m-%d").to_string();
+    let day = format::day(lang, &day).unwrap_or(day);
+    let hour = here.strftime("%H:%M (UTC%:z)").to_string();
+    format!("{day}, {}", hour.replace("+00:00", ""))
+}
+
 /// How loud `rule` tells `event` (ADR 63): what is down as loud as the rule
 /// says, what is only degraded one step below, and what came back quietly,
 /// whatever the rule says. Every other event is told as the rule says.
@@ -264,6 +299,29 @@ fn loudness(event: &EventKind, rule: &EventRule) -> (MessageKind, Priority) {
         Health::Down => (rule.kind, rule.priority),
         Health::Degraded => (rule.kind, rule.priority.quieter()),
         Health::Up | Health::Unknown => (MessageKind::Notice, Priority::Low),
+    }
+}
+
+/// How loud `rule` told what `event` ends, when it ends something: the word
+/// that it passed goes where that was sent, however quiet it is.
+fn begun(event: &EventKind, rule: &EventRule) -> Option<(MessageKind, Priority)> {
+    let was = match event {
+        EventKind::HealthChanged {
+            from,
+            to: Health::Up,
+            ..
+        } => *from,
+        EventKind::AttentionChanged {
+            over: true,
+            severity,
+            ..
+        } => *severity,
+        _ => return None,
+    };
+    match was {
+        Health::Down => Some((rule.kind, rule.priority)),
+        Health::Degraded => Some((rule.kind, rule.priority.quieter())),
+        Health::Up | Health::Unknown => None,
     }
 }
 
@@ -348,6 +406,8 @@ impl EventRelay {
             _ => "events".to_string(),
         };
         let mut published = 0;
+        let mut news: HashMap<String, bool> = HashMap::new();
+        let at = time::unix(&event.at).unwrap_or(0);
         for (index, rule) in rules {
             let (kind, priority) = loudness(&event.kind, rule);
             for recipient in rule.recipients() {
@@ -361,6 +421,20 @@ impl EventRelay {
                 if told || !self.readers.tells(&reader, &event.kind).await? {
                     continue;
                 }
+                // Once for each recipient, however many rules name them.
+                let who = format!("relay/{recipient}");
+                let is_news = match news.get(&who) {
+                    Some(is_news) => *is_news,
+                    None => {
+                        let state = self.state.as_ref();
+                        let is_news = spoken::is_news(state, &who, &event.kind, at).await?;
+                        news.insert(who, is_news);
+                        is_news
+                    }
+                };
+                if !is_news {
+                    continue;
+                }
                 let message = Message {
                     kind,
                     priority,
@@ -371,7 +445,8 @@ impl EventRelay {
                     dedup_key: Some(format!("event:{}:{index}", event.seq)),
                     place: None,
                 };
-                match self.comms.publish(&source, message).await {
+                let begun = begun(&event.kind, rule);
+                match self.comms.publish_after(&source, message, begun).await {
                     Ok(_) => published += 1,
                     Err(CommsError::Refused(_)) => {}
                     Err(CommsError::Unavailable(message)) => {

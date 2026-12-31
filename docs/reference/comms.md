@@ -173,6 +173,12 @@ loudest it gets ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md)):
 | degraded, or began and is degraded | the rule's | one step below the rule's |
 | up, unknown, or over | `notice` | `low` |
 
+What is up again, or over, goes through its own routes and through those that
+took the message that it stopped: whoever was told of an alert is told that it
+passed. A recipient is told once of one failure, also when a service, its check
+and an alert tell it, and that it is over when all of them are. The moments in
+these messages are on the server's clock, with how far it is from UTC.
+
 With rules of [`[access]`](configuration.md#access), a user is sent only what
 they are granted to know of, and an address nothing about what has a rule
 ([which events](../how-to/follow-events-and-notifications.md#what-the-rules-of-access-leave-out)).

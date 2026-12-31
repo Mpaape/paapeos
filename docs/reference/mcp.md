@@ -180,6 +180,8 @@ to members.
 | `app_enable` | Enable an app | `POST /api/v1/apps/installed/{id}/enable`: `id`. |
 | `app_disable` | Disable an app | `POST /api/v1/apps/installed/{id}/disable`: `id`. |
 | `reports_solve` | Mark a report solved | `POST /api/v1/reports/{key}/solved`: `key`, such as `W-SVC-502@media`. Operators; audited. |
+| `attention_stop` | Say that something was stopped on purpose | `POST /api/v1/actions/attention_stop`: `id` (of an item of the overview's `attention`, of an alert, or `service:<id>`), `hours` (left out, until it is back). It does not alarm meanwhile. Operators; audited (ADR 63). |
+| `attention_resume` | Alarm again | `POST /api/v1/actions/attention_resume`: `id`, as `on_purpose` of the overview lists it. Operators; audited (ADR 63). |
 | `notifications_read` | Mark notifications read | `POST /api/v1/notifications/read`: `id`, or every one. Any person; only the caller's own. |
 | `notifications_choose` | Choose what to be told of | `PUT /api/v1/notifications/subscriptions`, topic by topic: `media`, `attention`, `health`, `tasks`, `apps`, `actions`, each `yes` or `no`; one left out stays as it is, and so do the topics of apps. Any person, only their own, and only topics whose events they may read. |
 | `notifications_choose_app` | Choose what an app may tell you | `app`, and `news` and `mine`, each `yes` or `no`: what the installed app tells everybody who may see it, and [what it tells the caller alone](app-manifest.md#a-notice-for-one-user). One left out stays as it is. Any person, only their own, and only what the app offers them. |

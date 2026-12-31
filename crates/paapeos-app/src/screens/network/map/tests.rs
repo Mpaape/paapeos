@@ -63,6 +63,8 @@ fn service(id: &str, runs_on: Option<&str>, health: Health) -> ServiceStatus {
         },
         health,
         found: Default::default(),
+        checked_at: None,
+        on_purpose: false,
     }
 }
 
@@ -319,6 +321,7 @@ fn a_program_stands_on_the_machines_it_was_found_on() {
             machines: on.iter().map(|one| one.to_string()).collect(),
             ..Default::default()
         },
+        checked_at: None,
     };
     let services = [wiki, shop];
     let links = [

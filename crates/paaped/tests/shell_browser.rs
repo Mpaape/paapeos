@@ -4743,6 +4743,134 @@ fn the_machines_are_drawn_against_their_limits() {
     }
 }
 
+/// A disk with sectors that wait to be read again, on a pool without errors,
+/// is a line of its row and not the headline.
+fn walk_aged_storage(browser: &mut Browser, size: &str) {
+    open_window(browser, "module:storage");
+    browser.wait_for(
+        "the storage",
+        "document.querySelector('#wins .fr .resp .s')?.textContent.startsWith('tank')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.shot(&format!("{size}-aged-storage"));
+    browser.click("the list of the storage", "#wins .fr .pe .lst");
+    browser.wait_for(
+        "the sectors in words",
+        "[...document.querySelectorAll('#wins .fr .rw')].some(row => row.textContent.includes('16 setores que não conseguiu ler aguardam nova leitura'))",
+    );
+    browser.shot(&format!("{size}-aged-storage-list"));
+}
+
+/// The drawing of Security with three programs to look at in its middle, where
+/// no name covers another.
+fn walk_names_of_security(browser: &mut Browser, size: &str) {
+    open_window(browser, "module:security");
+    browser.wait_for(
+        "the drawing of Security",
+        "document.querySelectorAll('#wins .fr .desenho text').length >= 3 && document.querySelectorAll('#wins .fr .alvos [role=button]').length === 3",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.shot(&format!("{size}-aged-security"));
+    let covered = browser.eval(
+        "(() => { const names = [...document.querySelectorAll('#wins .fr .desenho text')].map(t => [t.textContent, t.getBoundingClientRect()]); \
+         return names.flatMap(([a, p], at) => names.slice(at + 1).filter(([, q]) => \
+             p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => a + ' / ' + b)) })()",
+    );
+    assert_eq!(covered, serde_json::json!([]), "{size}");
+}
+
+/// The two things that were told as of now and were not: an alert of six
+/// hours whose text still says three minutes, and a disk of a healthy pool.
+#[test]
+fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let mut browser = Browser::start(&chromium);
+    let lab = Lab::on_a_day("aged");
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.speak("pt");
+    // The reader is three hours from UTC, and the server is not.
+    browser.call(
+        "Emulation.setTimezoneOverride",
+        serde_json::json!({ "timezoneId": "America/Sao_Paulo" }),
+    );
+    for (size, width, height, phone) in [("1440", 1440, 900, false), ("393", 393, 851, true)] {
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        browser.shot(&format!("{size}-aged-home"));
+        browser.click("the state of the system", "#b-health");
+        browser.wait_for(
+            "the alert since when it began",
+            "[...document.querySelectorAll('.hb .hl')].some(row => row.textContent.includes('wiki') && row.querySelector('time').textContent)",
+        );
+        let told = browser.eval("document.querySelector('.hb').textContent");
+        assert!(!told.as_str().unwrap().contains("3 min"), "{told}");
+        browser.shot(&format!("{size}-aged-state"));
+
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        open_window(&mut browser, "module:monitoring");
+        browser.wait_for(
+            "the alerts with since when",
+            "document.querySelectorAll('#wins .card time[data-since]').length >= 2",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{size}-aged-alerts"));
+        let said = browser.eval(
+            "(() => { const card = [...document.querySelectorAll('#wins .card')].find(c => c.textContent.includes('wiki')), t = card.querySelector('time'); \
+             return [card.textContent.includes('3 min'), t.textContent.includes('6 h'), \
+                     t.textContent.includes(new Date(t.dateTime).toLocaleTimeString('pt', { hour: '2-digit', minute: '2-digit' })), \
+                     document.querySelectorAll('#wins .card time').length] })()",
+        );
+        assert_eq!(said, serde_json::json!([false, true, true, 2]), "{size}");
+        // The check that stopped running a day ago is neither well nor ill.
+        browser.wait_for(
+            "the check nobody ran",
+            "[...document.querySelectorAll('#wins tr')].some(row => row.textContent.includes('copies') && row.textContent.includes('Não se sabe há'))",
+        );
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        walk_aged_storage(&mut browser, size);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        walk_names_of_security(&mut browser, size);
+    }
+
+    // Said on the alert itself, and taken back.
+    browser.emulate(1440, 900, false, true);
+    browser.open(&format!("{}/shell", lab.url));
+    home(&mut browser);
+    open_window(&mut browser, "module:monitoring");
+    browser.click(
+        "the button on the alert",
+        "#wins .cw .btn[aria-label='Parado de propósito wiki']",
+    );
+    browser.click("yes", "#wins .confirm .acc");
+    browser.wait_for(
+        "the alert among what was stopped",
+        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
+    );
+    let bars = browser.eval("document.querySelectorAll('#wins .pbar').length");
+    assert_eq!(bars, 1, "read again, the window has its tabs once");
+    browser.shot("1440-aged-on-purpose");
+    let state = ask(&mut browser, "GET", "/api/v1/overview", "undefined");
+    let left = state["attention"].as_array().unwrap().iter();
+    assert!(!left.clone().any(|item| item["title"] == "wiki"), "{state}");
+    browser.click(
+        "alarm again",
+        "#wins .btn[aria-label='Voltar a alertar wiki']",
+    );
+    browser.wait_for(
+        "the alert again",
+        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\")",
+    );
+    browser.nothing_went_wrong("the aged day");
+    browser.leave();
+}
+
 /// The launcher at one size: over the whole window, by the keyboard alone and
 /// with less motion.
 fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {

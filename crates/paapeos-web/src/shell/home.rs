@@ -660,7 +660,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             name: info.name.clone(),
             icon: icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities),
             section,
-            health: Some(status.health),
+            // Stopped on purpose, it is no alarm.
+            health: (!status.on_purpose || status.health == Health::Up).then_some(status.health),
             open,
             // What its links are called finds it as well.
             words: [info.adapter.clone(), info.id.clone()]

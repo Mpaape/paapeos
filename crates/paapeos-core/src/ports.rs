@@ -37,6 +37,7 @@
 //!             healthy: true,
 //!             response_ms: Some(12),
 //!             checked_at: None,
+//!             every_seconds: None,
 //!         }])
 //!     }
 //! }

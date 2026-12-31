@@ -207,6 +207,7 @@ impl MachineProvider for Truenas {
                     pending_sectors: None,
                     power_on_hours: None,
                     device,
+                    ..Disk::default()
                 })
             })
             .collect();
@@ -269,6 +270,7 @@ fn parse_alerts(answer: &Value) -> ProviderResult<Vec<Alert>> {
                 summary,
                 since: since(item.get("datetime")),
                 labels,
+                ..Alert::default()
             })
         })
         .collect();

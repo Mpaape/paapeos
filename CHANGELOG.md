@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **Stopped for 1 hour** or **Stopped for 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
+- **Every reading says when it was taken** ([reference](docs/reference/api.md#when-something-was-read)): `read` in each module of the API, `checked_at` in apps, agents and services. A screen whose reading is older than its period says so beside its headline.
+
 ### Changed
 
 - **Study cards open on their front and back, with Edit and Remove**: editing a card changes what it asks and answers and keeps its review schedule and history; removing a card asks first.
@@ -33,6 +38,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A film's release date is shown as a day only.
 - **A bar of progress no longer takes the alert colour or the word of a full disk** — a completed project milestone, reading, title or model says 100% plainly on the page, the shell, the terminal and the television.
 - A name of six letters or more with one letter off still finds the app in the shell and terminal interface search, and an app and a group of the same name appear once.
+- **Pending sectors are no longer called bad sectors.** A disk says how many sectors it could not read and will try again, and for how long they are that many. They reach the headline only when their number grows, when the pool of the machine is not well, or with replaced sectors or a failed self-test.
+- **One failure is one alert**: a service that does not answer, its failing check and the alert about it are one item, with the names each source gave it, and one notice for each person.
+- An alert is called by what stopped, with the name of its rule under it. The checks that have not run for two of their periods, and the alerts of a source that does not answer, are "not known", neither failing nor fine.
+- `GET /api/v1/monitoring` is of the same reading as the overview: what is over leaves both at once.
+- **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
+- **Breaking (Rust API):** `Alert`, `Check`, `Disk`, `Attention`, `App`, `Agent`, `ServiceStatus`, `Overview`, `Monitoring` and the other modules of `paapeos_core::api`, `Card` and `EventKind::AttentionChanged` have new fields. The JSON only gains some.
+
+### Fixed
+
+- **An alert says how long it lasts, and not what its text said when it began**: one of six hours read "failing for 3 min". The time is counted from its start and written in your time zone; the durations in the text of the source are left out.
+- After hours without a visit, two pages opened together could both show what was read hours before.
+- The window of the network on a computer drew its tabs twice once a tab was read again.
+- Whoever was sent an alert by a route for alerts only was never sent that it was over.
+- The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
 
 ## [0.26.0] - 2026-12-30
 

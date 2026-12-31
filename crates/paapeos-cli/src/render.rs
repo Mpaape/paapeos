@@ -19,10 +19,11 @@ use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
 use paapeos_core::presentation::days::{state_key, weeks};
+use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
     Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
-    Mark, PlaceLink, Screen, Series, Target, Tone,
+    Mark, PlaceLink, Screen, Series, Since, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -661,6 +662,21 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
     card_details(card, out);
 }
 
+/// The moment `at`, RFC 3339, on the clock of this computer, to the minute.
+pub(crate) fn here(at: &str) -> Option<String> {
+    let at: jiff::Timestamp = at.parse().ok()?;
+    let here = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    Some(here.strftime("%Y-%m-%d %H:%M").to_string())
+}
+
+/// Since when it is so, with the moment on the clock of this computer.
+fn told_here(since: &Since) -> String {
+    match here(&since.at) {
+        Some(moment) => since.text.replace(&timestamp(&since.at), &moment),
+        None => since.text.clone(),
+    }
+}
+
 /// The lines of a card under its first.
 fn card_details(card: &Card, out: &mut Vec<Line>) {
     if let Some(subtitle) = &card.subtitle {
@@ -668,6 +684,12 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
     }
     for line in &card.lines {
         out.push(Line::of(format!("  {}", clean(line)), Role::Plain));
+    }
+    if let Some(since) = &card.since {
+        out.push(Line::of(
+            format!("  {}", clean(&told_here(since))),
+            Role::Plain,
+        ));
     }
     // A picture is its words here, a private one too.
     let shows = card.picture.as_ref().map(|picture| clean(&picture.alt));

@@ -28,6 +28,8 @@
 // 6. On a page reviewing a study deck, space shows the answer and 1 to 4
 //    grade the card, while no field has the focus.
 // 7. Shows the moments of the server in the reader's zone and language.
+// 8. Writes the moments a page tells in the time zone of its reader; without
+//    it they say that they are in UTC.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -36,6 +38,17 @@ if ("serviceWorker" in navigator) {
     });
   });
 }
+
+(function () {
+  var how = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+  Array.prototype.forEach.call(document.querySelectorAll("time[data-utc]"), function (told) {
+    var at = new Date(told.dateTime);
+    if (!isNaN(at)) {
+      var here = at.toLocaleString(document.documentElement.lang || undefined, how);
+      told.textContent = told.textContent.replace(told.getAttribute("data-utc"), here);
+    }
+  });
+})();
 
 (function () {
   // The asynchronous clipboard needs a secure context (HTTPS or localhost);

@@ -1332,7 +1332,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `files_new_folder`, `files_rename`, `files_move`, `files_copy`, `files_copy_stop`, `files_trash`, `files_restore`, `files_erase`, `files_upload_open`, `files_upload_part`, `files_upload_finish`, `files_upload_cancel`,
 `study_new_deck`, `study_add`, `study_update_card`, `study_review`,
 `study_delete_deck`, `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `reports_solve`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `attention_stop`, `attention_resume`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted. An app's
 action [for members](app-manifest.md#actions-of-the-household) is listed only to
@@ -1960,9 +1960,39 @@ The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
   "source": "metrics", "over": false }
 ```
 
+`since`, when the source says it, is when the condition began: how long it
+lasts is counted from there. `about`, when it is known, is the thing that
+stopped, the same whichever source tells it; `service:<id>` is the service
+whose `health_changed` says the same.
+
 `key` stays the same until the condition is over. `source` is the service that
 reported it, absent when no one service did; an item of `/api/v1/overview`
 carries it too.
+
+### When something was read
+
+Each module of the API (`/api/v1/overview`, `/api/v1/storage`...) has `read`:
+
+```json
+"read": { "at": "2026-12-23T03:12:00Z", "every_seconds": 10 }
+```
+
+A reading older than its period is not of now, and a screen says how old it is.
+An app, an agent and a service have `checked_at`; a check has `checked_at` and,
+when its runs say it, `every_seconds`; a disk has `read_at` when its report is
+read from a file. In the overview and in monitoring:
+
+| Field | What |
+|---|---|
+| `attention[].since` | when it began, by its source |
+| `attention[].known_until` | its source no longer answers, and last did then: it is neither failing nor fine, and `severity` is `unknown` |
+| `attention[].id` | what names it in `attention_stop` |
+| `attention[].told_by` | the names other sources gave the same failure |
+| `alerts[].about` | what the alert is about, by the name people know |
+| `alerts[].summary` | the sentence of its source, without the durations in it: they were true when the alert began |
+| `alerts[].wrote` | that sentence as it was written, when it told a duration |
+| `not_known` | the alerts whose source does not answer, each with `known_until` |
+| `on_purpose` | what an operator said was stopped on purpose, with `by`, `at` and `until` |
 
 A `request_changed` says that a film or a series was asked for through paapeOS,
 or how far such a request got. It names no person, and only who may read that

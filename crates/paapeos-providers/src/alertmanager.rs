@@ -134,6 +134,7 @@ pub fn parse_alerts(body: &Value, ignore: &[String]) -> ProviderResult<Vec<Alert
                 since: text(item, "/startsAt").unwrap_or_default(),
                 name,
                 labels,
+                ..Alert::default()
             })
         })
         .collect();

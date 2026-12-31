@@ -165,7 +165,7 @@ The Markdown document for agents (`/api/v1/context`): the owner's rules, then th
 
 ### `paapeos alerts`
 
-Only the alerts firing now, by severity. `--json` prints the `alerts` section of `/api/v1/monitoring`.
+Only the alerts firing now, by severity, each with what it is about and since when, on the clock of this computer; then those whose source does not answer, as not known. `--json` prints the `alerts` section of `/api/v1/monitoring`.
 
 ### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 

@@ -1622,6 +1622,8 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             },
             health: *health,
             found: Default::default(),
+            checked_at: None,
+            on_purpose: false,
         })
         .collect();
     let sections = paapeos_core::sections::SectionCatalog::default();

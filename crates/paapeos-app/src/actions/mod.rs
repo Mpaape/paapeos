@@ -26,6 +26,7 @@
 // them would only add noise to every `?`.
 #![allow(clippy::result_large_err)]
 
+mod attention_calls;
 pub mod catalog;
 mod files_calls;
 mod media_calls;
@@ -691,6 +692,8 @@ impl Service {
             self.studio.games.configured() && self.pool().is_some()
         } else if id.starts_with("notifications_") {
             self.notifier().is_some()
+        } else if id.starts_with("attention_") {
+            self.audit_log.is_some()
         } else if id == REPORTS_SOLVE {
             self.state_store.is_some()
         } else {
@@ -956,6 +959,9 @@ impl Service {
             MEDIA_REQUEST_CANCEL => self.run_media_request_cancel(actor, arguments, lang).await,
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
+            ATTENTION_STOP | ATTENTION_RESUME => {
+                self.run_attention(actor, &spec.id, &arguments).await
+            }
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             GAMING_PLAY => self.run_gaming_play(asker, arguments, lang).await,
             GAMING_RELEASE => self.run_gaming_release(asker, arguments, lang).await,

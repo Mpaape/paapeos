@@ -13,7 +13,7 @@ use paapeos_core::api::AttentionKind;
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{Health, Module};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 /// Where what was told is kept in the state store, one record a subject.
@@ -48,12 +48,18 @@ pub(crate) struct Condition {
     /// condition cannot end while that source does not say it is up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     machine: Option<String>,
+    /// When it began, when its source says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
+    /// The thing that stopped, to tell its end to whoever was told of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    about: Option<String>,
 }
 
 impl Condition {
-    fn of(item: &Attention, part: &str, machine: Option<String>) -> Condition {
+    fn of(item: &Attention, found: &Found, machine: Option<String>) -> Condition {
         Condition {
-            part: part.to_string(),
+            part: found.part.clone(),
             what: item.kind,
             severity: item.severity,
             title: clean(&item.title, 150),
@@ -61,6 +67,8 @@ impl Condition {
             module: item.module,
             source: item.source.clone(),
             machine,
+            since: item.since.clone(),
+            about: found.about.clone(),
         }
     }
 
@@ -74,6 +82,8 @@ impl Condition {
             module: self.module,
             source: self.source.clone(),
             over,
+            since: self.since.clone(),
+            about: self.about.clone(),
         }
     }
 }
@@ -111,6 +121,9 @@ pub(crate) struct Confirm {
     streaks: HashMap<String, Streak>,
     /// When each part was last read, and whether it ever answered.
     read: HashMap<String, (Instant, bool)>,
+    /// The services that were stopped on purpose: that they do not answer is
+    /// told to nobody.
+    aside: BTreeSet<String>,
 }
 
 impl Confirm {
@@ -122,7 +135,13 @@ impl Confirm {
             told: HashMap::new(),
             streaks: HashMap::new(),
             read: HashMap::new(),
+            aside: BTreeSet::new(),
         }
+    }
+
+    /// The services that were stopped on purpose, from now on.
+    pub fn set_aside(&mut self, services: BTreeSet<String>) {
+        self.aside = services;
     }
 
     pub fn remembers(&self) -> bool {
@@ -218,6 +237,11 @@ impl Confirm {
         }
         for (id, health) in samples {
             let subject = format!("{HEALTH}{id}");
+            // What was told of it before stays until it is back.
+            if self.aside.contains(id) && *health != Health::Up {
+                self.streaks.remove(&subject);
+                continue;
+            }
             let from = match self.told.get(&subject) {
                 Some(Told::Health(told)) => Some(*told),
                 _ => None,
@@ -298,7 +322,7 @@ impl Confirm {
                     continue;
                 };
                 let starts_so = from_start && known.is_none() && !self.remembers;
-                let condition = Condition::of(item, &part.id, machine);
+                let condition = Condition::of(item, one, machine);
                 out.push(Telling {
                     event: (!starts_so).then(|| condition.event(&one.key, false)),
                     told: Some(Told::Attention(condition)),
@@ -381,9 +405,11 @@ mod tests {
                 module: Module::Storage,
                 suggestion: None,
                 source: Some("metrics".into()),
+                ..Attention::default()
             }),
             outage_of: None,
             machine: None,
+            about: None,
         }
     }
 
@@ -558,6 +584,8 @@ mod tests {
                 module: Module::Storage,
                 source: Some("metrics".into()),
                 over: false,
+                since: None,
+                about: None,
             }]
         );
         for _ in 0..3 {

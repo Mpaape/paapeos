@@ -12,6 +12,7 @@ use paapeos_core::presentation::figure::{
     Figure, Gauged, History, Measure as Choice, Part, Reading, PARTS_MAX,
 };
 use paapeos_core::presentation::format;
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::ui::{
     self, Action, Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Meter, Screen,
     Status, Target, Tone,
@@ -196,18 +197,21 @@ fn large(value: f64) -> String {
     format::percent(value).replace('%', " %")
 }
 
+/// `seconds` in the largest unit that says enough.
+pub(crate) fn lasting(i18n: &I18n, lang: Lang, seconds: u64) -> String {
+    let minutes = seconds / 60;
+    let say = |key: &str, count: u64| i18n.t(lang, key).replace("{count}", &count.to_string());
+    match minutes {
+        0..=89 => say("figure.minutes", minutes.max(1)),
+        90..=2879 => say("figure.hours", (minutes + 30) / 60),
+        _ => i18n.count(lang, "figure.days", (minutes + 720) / 1440),
+    }
+}
+
 impl Texts<'_> {
     /// `seconds` in the largest unit that says enough.
     pub(crate) fn lasting(&self, seconds: u64) -> String {
-        let minutes = seconds / 60;
-        match minutes {
-            0..=89 => self.with("figure.minutes", &[("count", &minutes.max(1).to_string())]),
-            90..=2879 => self.with(
-                "figure.hours",
-                &[("count", &((minutes + 30) / 60).to_string())],
-            ),
-            _ => self.count("figure.days", (minutes + 720) / 1440),
-        }
+        lasting(self.i18n, self.lang, seconds)
     }
 
     /// `Memory 94%, limit 85%`.
