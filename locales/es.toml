@@ -2208,6 +2208,8 @@
 "figure.no_reading_for" = "Sin lectura desde hace {time}."
 "figure.no_reading_now" = "Sin lectura."
 "figure.up_unmeasured" = "Funcionando, sin mediciones"
+"figure.up_silent.one" = "{count} funcionando, sin mediciones."
+"figure.up_silent.other" = "{count} funcionando, sin mediciones."
 "figure.up_unmeasured_since" = "Funcionando, sin mediciones desde {time}"
 "figure.unknown_since" = "Desconocido desde {time}"
 "figure.minutes" = "{count} min"

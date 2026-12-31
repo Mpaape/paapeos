@@ -501,4 +501,17 @@ fn a_machine_that_several_sources_name_is_there_once() {
     let state = known[5].state();
     assert_eq!((state.health, state.unmeasured), (Health::Up, true));
     assert_eq!(known[5].values(), [None; 3]);
+    // Only what was measured is counted as measured.
+    let calm: Vec<Known> = known.into_iter().filter(|one| one.name != "gama").collect();
+    let answer = with(Lang::Pt, |tx| {
+        said(&overview_known(tx, &calm, &Kept::default()))
+    });
+    assert_eq!(
+        answer,
+        is(
+            "4 máquinas medidas",
+            "Dentro do limite",
+            "1 no ar, sem medidas."
+        )
+    );
 }
