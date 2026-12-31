@@ -20,7 +20,7 @@ use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
     Axis, Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries, DayState, Field,
-    FieldKind, FileKind, LogLine, Picture, Screen, Series, Stream, Target, Tone,
+    FieldKind, FileKind, LogLine, Mark, Picture, Screen, Series, Stream, Target, Tone,
 };
 
 /// The currencies that have a sign in the reader's language; any other shows
@@ -161,15 +161,64 @@ fn confirmation<'a>(
     Some(confirm)
 }
 
+/// The round mark of a row that is a button: an empty ring for to do, a ring
+/// with a check for done.
+fn row_mark_shape(mark: Mark) -> Html {
+    let done = matches!(mark, Mark::Done);
+    let class = if done {
+        "row-mark-shape done"
+    } else {
+        "row-mark-shape todo"
+    };
+    let check = match mark {
+        Mark::Done => html! { span class="row-mark-check" },
+        _ => html! {},
+    };
+    html! { span class=(class) aria-hidden="true" { (check) } }
+}
+
 /// A command as a button that opens a confirmation, and a form inside it
 /// that posts to its route with the session's CSRF token. No script: the
 /// confirmation is a `<details>` element. Without a session (a token-only
 /// client) there is nothing to draw; a command this build does not know is
 /// its label, without a button.
 fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> Html {
+    command_with(cx, label, subject, command, None)
+}
+
+/// As [`command`], with the round mark of a row as its trigger when `mark`
+/// is `Some`. The mark button's accessible name is the command's label.
+fn command_with(
+    cx: &Ctx,
+    label: &str,
+    subject: Option<&str>,
+    command: &Command,
+    mark: Option<Mark>,
+) -> Html {
+    let trigger_class = if mark.is_some() {
+        "row-mark-button"
+    } else {
+        "button small"
+    };
+    let content = |icon_name: Option<&str>| match mark {
+        Some(mark) => row_mark_shape(mark),
+        None => match icon_name {
+            Some(name) => html! { (icon(name)) span { (label) } },
+            None => html! { (label) },
+        },
+    };
+    let accessible = match (mark, subject) {
+        (Some(_), _) => Some(label.to_string()),
+        (None, Some(subject)) => Some(format!("{label} {subject}")),
+        (None, None) => None,
+    };
     if let Command::Open { target } = command {
         return match target_path(target) {
-            Some(path) => html! { a class="button small" href=(path) { (label) } },
+            Some(path) => html! {
+                a class=(trigger_class) href=(path) aria-label=[mark.map(|_| label.to_string())] {
+                    (content(None))
+                }
+            },
             None => html! { (label) },
         };
     }
@@ -184,10 +233,20 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
             let (source, scope, name) = (&workload.source, &workload.scope, &workload.name);
             let target = format!("{scope}/{name}");
             let question = cx.t("action.confirm").replace("{target}", &target);
+            let class = if mark.is_some() {
+                "row-mark-button"
+            } else {
+                "button danger small"
+            };
+            let risk = if mark.is_some() {
+                Some(label.to_string())
+            } else {
+                Some(format!("{label} {target}"))
+            };
             html! {
                 details class="confirm" {
-                    summary class="button danger small" aria-label=(format!("{label} {target}")) {
-                        (icon("restart")) span { (label) }
+                    summary class=(class) aria-label=[risk] {
+                        (content(Some("restart")))
                     }
                     div class="confirm-pop" role="group" aria-label=(question) {
                         p class="confirm-title" { (question) }
@@ -209,13 +268,14 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
             let Ok(json) = serde_json::to_string(command) else {
                 return html! { (label) };
             };
-            let accessible = subject.map(|subject| format!("{label} {subject}"));
             html! {
                 form method="post" action=(COMMAND_PATH) class="inline" {
                     input type="hidden" name="csrf" value=(csrf);
                     input type="hidden" name="command" value=(json);
                     (back(command))
-                    button type="submit" class="button small" aria-label=[accessible] { (label) }
+                    button type="submit" class=(trigger_class) aria-label=[accessible] {
+                        (content(None))
+                    }
                 }
             }
         }
@@ -226,12 +286,17 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
             ) else {
                 return html! { (label) };
             };
-            let accessible = subject.map(|subject| format!("{label} {subject}"));
+            let class = if mark.is_some() {
+                "row-mark-button"
+            } else if confirm.danger {
+                "button danger small"
+            } else {
+                "button small"
+            };
             html! {
                 details class="confirm" {
-                    summary class=(if confirm.danger { "button danger small" } else { "button small" })
-                        aria-label=[accessible] {
-                        (icon(confirm.icon)) span { (label) }
+                    summary class=(class) aria-label=[accessible] {
+                        (content(Some(confirm.icon)))
                     }
                     div class="confirm-pop" role="group" aria-label=(confirm.question) {
                         p class="confirm-title" { (confirm.question) }
@@ -324,6 +389,17 @@ fn href(card: &Card) -> Option<String> {
             card.module
                 .map(|module| crate::routes::page_path(module).to_string())
         })
+}
+
+/// The title of a card, linked where the card leads.
+fn card_title(card: &Card) -> Html {
+    let lead = href(card);
+    html! {
+        @match lead {
+            Some(url) => { a href=(url) rel="noopener noreferrer" { (card.title) } },
+            None => { (card.title) },
+        }
+    }
 }
 
 /// The picture of a card, with its words when it is one of an app's. A private
@@ -463,6 +539,12 @@ fn panel_with(
     is_row: bool,
     bar: impl Fn(&paapeos_core::presentation::ui::Meter) -> Html,
 ) -> Html {
+    let round = is_row
+        && matches!(card.mark, Some(Mark::Todo | Mark::Done))
+        && card
+            .command
+            .as_ref()
+            .is_some_and(|asked| !matches!(asked.command, Command::Unknown));
     let mark = card.mark.filter(|_| is_row).and_then(mark_key);
     let value = card.value.as_ref().filter(|_| is_row);
     html! {
@@ -470,11 +552,19 @@ fn panel_with(
             (art(card, "card-art"))
             (covered(cx, card))
             header class="card-head" {
-                h3 {
-                    @if let Some(mark) = mark { span class="row-mark" { (cx.t(mark)) } " " }
-                    @match &href(card) {
-                        Some(url) => { a href=(url) rel="noopener noreferrer" { (card.title) } },
-                        None => { (card.title) },
+                @if round {
+                    div class="card-row-title" {
+                        @if let (Some(mark), Some(asked)) = (card.mark, card.command.as_ref()) {
+                            (command_with(cx, &asked.label, Some(&card.title), &asked.command, Some(mark)))
+                        }
+                        h3 { (card_title(card)) }
+                    }
+                } @else {
+                    h3 {
+                        @if let Some(mark) = mark {
+                            span class="row-mark" { (cx.t(mark)) } " "
+                        }
+                        (card_title(card))
                     }
                 }
                 @if let Some(value) = value { span class="row-value" { (value) } }
@@ -493,7 +583,7 @@ fn panel_with(
             @if let Some(action) = &card.action {
                 p { a class="button small" href=(action.url) rel="noopener noreferrer" { (action.label) } }
             }
-            (asked_of(cx, card))
+            (asked_of(cx, card, !round))
         }
     }
 }
@@ -508,10 +598,11 @@ fn since(card: &Card, class: &str) -> Html {
     }
 }
 
-/// The buttons of a card, the first one first.
-fn asked_of(cx: &Ctx, card: &Card) -> Html {
+/// The buttons of a card, the first one first. `command` is left out when the
+/// row's round mark is already its button.
+fn asked_of(cx: &Ctx, card: &Card, with_command: bool) -> Html {
     html! {
-        @for asked in card.command.iter().chain(&card.more) {
+        @for asked in card.command.iter().filter(|_| with_command).chain(&card.more) {
             div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
         }
     }
@@ -524,7 +615,7 @@ fn alert(cx: &Ctx, card: &Card) -> Html {
         return alert_card(card);
     }
     html! {
-        div class="with-acts" { (alert_card(card)) div class="acts" { (asked_of(cx, card)) } }
+        div class="with-acts" { (alert_card(card)) div class="acts" { (asked_of(cx, card, true)) } }
     }
 }
 
@@ -1787,6 +1878,52 @@ mod tests {
         // No other style draws them.
         let panel = row(Lang::En, CardStyle::Panel);
         assert!(!panel.contains("To do") && !panel.contains("3 of 5"));
+    }
+
+    #[test]
+    fn a_row_with_a_todo_or_done_mark_and_a_command_puts_the_button_on_the_mark() {
+        let asked = |mark: Mark, command: Command| {
+            let card = Card {
+                title: "Walk".into(),
+                mark: Some(mark),
+                command: Some(paapeos_core::presentation::ui::CardCommand {
+                    label: "Done".into(),
+                    command,
+                }),
+                ..Card::default()
+            };
+            with_cx_in(Lang::En, Some("token"), |cx| row(cx, &card).into_string())
+        };
+        let call = Command::call("app.goals.tick", serde_json::json!({}));
+        let page = asked(Mark::Todo, call.clone());
+        assert!(page.contains(r#"class="row-mark-button""#), "{page}");
+        assert!(page.contains(r#"aria-label="Done""#), "{page}");
+        assert!(page.contains(r#"class="row-mark-shape todo""#), "{page}");
+        assert!(!page.contains(">To do</span>"), "{page}");
+        assert!(
+            !page.contains(">Done</button>"),
+            "the mark is the button: {page}"
+        );
+        let question = asked(
+            Mark::Done,
+            Command::call("app.goals.undo", serde_json::json!({})).confirmed("Undo?"),
+        );
+        assert!(question.contains("Undo?"), "{question}");
+        assert!(
+            question.contains(r#"class="row-mark-shape done""#),
+            "{question}"
+        );
+        assert!(question.contains(r#"aria-label="Done""#), "{question}");
+        // Without the command the mark stays its word before the title.
+        let plain = in_lang(Lang::En, |cx| {
+            let card = Card {
+                title: "Walk".into(),
+                mark: Some(Mark::Todo),
+                ..Card::default()
+            };
+            row(cx, &card).into_string()
+        });
+        assert!(plain.contains(">To do</span>"), "{plain}");
     }
 
     #[test]

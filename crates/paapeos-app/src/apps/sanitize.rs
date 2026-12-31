@@ -9,9 +9,10 @@
 //! (ADR 87).
 //!
 //! A button is kept only when it asks for one of the app's own declared
-//! actions, for a reader who may run it (ADR 65). What it says and what it
-//! asks are then the core's to write, from what the operator saw at install,
-//! and the table that holds it carries the app's name: an app never puts a
+//! actions, for a reader who may run it (ADR 65), whether it is a cell of a
+//! table or a card's command. What it says and what it asks are then the
+//! core's to write, from what the operator saw at install, and the table or
+//! card block that holds it carries the app's name: an app never puts a
 //! button of the core on a screen, nor one that passes for it. The fields of
 //! a form are the core's too, from the parameters the action declares.
 //!
@@ -31,8 +32,8 @@ use paapeos_core::presentation::days::Days;
 pub use paapeos_core::presentation::format::clean_to;
 use paapeos_core::presentation::icons::{icon_name, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, DaySeries, Fact, Mark,
-    Meter, Named, Picture, Series, SeriesKind, Status, Target, Tone,
+    Action, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Column, Command, DaySeries,
+    Fact, Mark, Meter, Named, Picture, Series, SeriesKind, Status, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -240,25 +241,29 @@ pub(super) fn label_of(declared: &ActionDeclaration, reader: &Reader<'_>) -> Str
     declared.labels.pick(&declared.label, lang).to_string()
 }
 
-/// A button of the app, with the label its manifest declares; empty when the
-/// core drops it. `buttons` counts the ones the screen kept.
-fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
+/// A button of the app, with the label its manifest declares; `None` when the
+/// core drops it. `buttons` counts the ones the screen kept, for tables and
+/// cards alike.
+fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Option<CardCommand> {
     if *buttons >= BUTTONS_MAX {
-        return Cell::Empty;
+        return None;
     }
     let Some((declared, command)) = own_call(command, Given::All, reader) else {
-        return Cell::Empty;
+        return None;
     };
     *buttons += 1;
-    Cell::Command {
+    Some(CardCommand {
         label: label_of(declared, reader),
         command,
-    }
+    })
 }
 
 fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
     match cell {
-        Cell::Command { command, .. } => button(&command, reader, buttons),
+        Cell::Command { command, .. } => match button(&command, reader, buttons) {
+            Some(CardCommand { label, command }) => Cell::Command { label, command },
+            None => Cell::Empty,
+        },
         Cell::Text { text } => Cell::Text { text: clean(&text) },
         Cell::Code { text } => Cell::Code { text: clean(&text) },
         Cell::Link { text, url } => match web(&url) {
@@ -339,8 +344,17 @@ fn picture(sent: Option<&Picture>, reader: &Reader<'_>, pictures: &mut usize) ->
     })
 }
 
-fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize) -> Card {
+fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize, buttons: &mut usize) -> Card {
     let picture = picture(card.picture.as_ref(), reader, pictures);
+    let command = card
+        .command
+        .as_ref()
+        .and_then(|asked| button(&asked.command, reader, buttons));
+    let more = card
+        .more
+        .iter()
+        .filter_map(|asked| button(&asked.command, reader, buttons))
+        .collect();
     Card {
         title: clean(&card.title),
         eyebrow: card.eyebrow.as_deref().map(clean),
@@ -373,8 +387,8 @@ fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize) -> Card {
             .target
             .as_ref()
             .and_then(|target| own_place(target, reader)),
-        // An app's buttons are cells of a table.
-        command: None,
+        command,
+        more,
         action: card.action.and_then(|action| {
             web(&action.url).map(|url| Action {
                 label: clean_to(&action.label, 120),
@@ -408,8 +422,8 @@ struct Kept {
 }
 
 /// One block, cleaned; `None` when its type is not allowed, or when it is a
-/// form the core drops. A table that keeps a button says whose it is. A form
-/// that is `main` may also lead to a screen of the app.
+/// form the core drops. A table or card list that keeps a button says whose
+/// it is. A form that is `main` may also lead to a screen of the app.
 fn block(
     block: Block,
     main: bool,
@@ -486,18 +500,30 @@ fn block(
             title,
             style,
             cards,
-        } => Block::Cards {
-            title: clean(&title),
-            style: match style {
-                CardStyle::Unknown => CardStyle::Panel,
-                known => known,
-            },
-            cards: cards
+        } => {
+            let Kept {
+                buttons, pictures, ..
+            } = &mut *kept;
+            let before = *buttons;
+            let cards = cards
                 .into_iter()
                 .take(CARDS_MAX)
-                .map(|sent| card(sent, reader, &mut kept.pictures))
-                .collect(),
-        },
+                .map(|sent| card(sent, reader, pictures, buttons))
+                .collect();
+            let title = clean(&title);
+            Block::Cards {
+                title: if *buttons > before {
+                    marked(&title, reader)
+                } else {
+                    title
+                },
+                style: match style {
+                    CardStyle::Unknown => CardStyle::Panel,
+                    known => known,
+                },
+                cards,
+            }
+        }
         Block::Notice {
             title,
             tone,
@@ -695,8 +721,13 @@ mod tests {
         BlockKind::Days,
     ];
 
-    /// What anybody reads of an app that was granted nothing.
-    fn sanitized(bytes: &[u8], allowed: &[BlockKind]) -> Result<Vec<Block>, Unreadable> {
+    /// What a reader reads of an app, granted nothing unless `may` says who
+    /// may run an action.
+    fn sanitized_by(
+        bytes: &[u8],
+        allowed: &[BlockKind],
+        may: &dyn Fn(&ActionDeclaration) -> bool,
+    ) -> Result<Vec<Block>, Unreadable> {
         let i18n = I18n::load().unwrap();
         let manifest = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
         let app = InstalledApp {
@@ -724,10 +755,15 @@ mod tests {
         let reader = Reader {
             app: &app,
             tx: &tx,
-            may_run: &|_| false,
+            may_run: may,
             own_screen: false,
         };
         screen_blocks(bytes, allowed, &reader)
+    }
+
+    /// What anybody reads of an app that was granted nothing.
+    fn sanitized(bytes: &[u8], allowed: &[BlockKind]) -> Result<Vec<Block>, Unreadable> {
+        sanitized_by(bytes, allowed, &|_| false)
     }
 
     fn read(value: Value, allowed: &[BlockKind]) -> Vec<Block> {
@@ -781,16 +817,89 @@ mod tests {
                 "meters": [{"label": "m", "percent": 1e300}], "footer": null,
                 "url": "data:text/html,<script>", "module": "vault",
                 "target": {"kind": "enrolment_form"},
-                "action": {"label": "Go", "url": "file:///etc/passwd"}}]}]});
+                "action": {"label": "Go", "url": "file:///etc/passwd"},
+                "command": {"label": "Go", "command": {"action": "call",
+                    "id": "app.personal-finance.mark_paid", "arguments": {"bill": "power"}}},
+                "more": [{"label": "Go", "command": {"action": "call",
+                    "id": "app.personal-finance.archive", "arguments": {"month": "current"}}}]}]}]});
         let blocks = read(screen, &ALL);
         let Block::Cards { cards, style, .. } = &blocks[0] else {
             panic!("cards")
         };
         assert_eq!(*style, CardStyle::Panel);
+        assert_eq!(cards.len(), 1, "the card stays");
         let card = &cards[0];
         assert!(card.url.is_none() && card.module.is_none() && card.target.is_none());
         assert!(card.action.is_none());
+        assert!(card.command.is_none() && card.more.is_empty());
         assert_eq!(card.meters[0].percent, Some(100.0));
+    }
+
+    #[test]
+    fn a_card_keeps_its_commands_with_the_apps_labels_and_the_same_limit() {
+        let allowed =
+            |declared: &ActionDeclaration| matches!(declared.id.as_str(), "mark_paid" | "archive");
+        let card = |title: &str, action: &str, arguments: Value| {
+            json!({"title": title, "lines": [], "meters": [],
+                "mark": "todo", "command": {"label": "Mine", "command": {
+                    "action": "call", "id": format!("app.personal-finance.{action}"),
+                    "arguments": arguments, "confirm": "Mine?"}}})
+        };
+        let many: Vec<Value> = (0..70)
+            .map(|n| {
+                card(
+                    &format!("Bill {n}"),
+                    "mark_paid",
+                    json!({ "bill": format!("bill {n}") }),
+                )
+            })
+            .collect();
+        let screen = json!({"blocks": [
+            {"type": "table", "title": "t", "note": null,
+             "columns": [{"label": "a", "numeric": false}, {"label": "b", "numeric": false}],
+             "rows": [[
+                {"type": "text", "text": "one"},
+                {"type": "command", "label": "Mine", "command": {
+                    "action": "call", "id": "app.personal-finance.archive",
+                    "arguments": {"month": "current"}}}]],
+             },
+            {"type": "cards", "title": "Cards", "style": "row", "cards": many},
+        ]});
+        let bytes = serde_json::to_vec(&screen).unwrap();
+        let blocks = sanitized_by(&bytes, &ALL, &allowed).unwrap();
+        let [Block::Table { title, rows, .. }, Block::Cards {
+            title: cards_title,
+            cards,
+            ..
+        }] = &blocks[..]
+        else {
+            panic!("a table and cards: {blocks:?}")
+        };
+        assert_eq!(title, "Personal finance: t");
+        let Cell::Command { label, .. } = &rows[0][1] else {
+            panic!("a table button: {rows:?}")
+        };
+        assert_eq!(label, "Archive the month");
+        assert_eq!(cards.len(), 70);
+        let mut kept = 1;
+        for card in cards {
+            if let Some(asked) = &card.command {
+                assert_eq!(asked.label, "Mark as paid");
+                let Command::Call {
+                    confirm, arguments, ..
+                } = &asked.command
+                else {
+                    panic!("a call: {asked:?}")
+                };
+                assert!(confirm
+                    .as_deref()
+                    .is_some_and(|q| q.starts_with("Personal finance: ")));
+                assert!(arguments.contains_key("bill"));
+                kept += 1;
+            }
+        }
+        assert_eq!(kept, BUTTONS_MAX);
+        assert_eq!(cards_title, "Personal finance: Cards");
     }
 
     #[test]
