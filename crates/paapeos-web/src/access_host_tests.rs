@@ -3,10 +3,14 @@
 //! as them. A child of `access_view_tests`, whose walk it uses.
 
 use super::*;
+use paapeos_core::exposure::certs::{CertificateIssuer, Issued, IssuerView};
 use paapeos_core::exposure::reach::{Published, PublishedRoutes, Route};
-use paapeos_core::model::{App, AppSource, ClusterNode, Health, Workload};
-use paapeos_core::network::Source;
+use paapeos_core::model::{App, AppSource, ClusterNode, Health, IngressRoute, Workload};
+use paapeos_core::network::{
+    DnsFilter, FilterStatus, ListKind, LocalRecord, NameCount, NameRule, Protection, Source,
+};
 use paapeos_core::ports::ClusterProvider;
+use paapeos_core::topology::{Entity, Layer, Relation};
 
 /// In the hosts and the skipped paths of the applications, and in the own
 /// address of one: never in a name.
@@ -48,8 +52,21 @@ const RULES: &str = r#"
     people = { phone = "operate", tv = "discover" }
 "#;
 
-/// A proxy and a cluster that publish both hosts, and one everybody opens.
+/// A proxy, a cluster, a name server and an issuer of certificates that all
+/// name both hosts, and one everybody opens.
 struct Edge;
+
+/// What each of them has: a name, and the hosts it answers for.
+fn published() -> [(&'static str, Vec<String>); 4] {
+    let host = |name: &str| format!("{name}.example.org");
+    let (diary, notes) = (host("diary-kept-5k"), host("notes-kept-5k"));
+    [
+        ("diary", vec![diary]),
+        ("notes", vec![notes.clone()]),
+        ("weather", vec![host("weather")]),
+        ("both", vec![notes, host("weather")]),
+    ]
+}
 
 #[async_trait]
 impl PublishedRoutes for Edge {
@@ -91,6 +108,91 @@ impl ClusterProvider for Edge {
         });
         Ok(apps.to_vec())
     }
+    async fn ingresses(&self) -> ProviderResult<Vec<IngressRoute>> {
+        let routes = published().map(|(name, hosts)| IngressRoute {
+            namespace: "web".into(),
+            name: name.into(),
+            class: None,
+            hosts,
+            tls: true,
+            addresses: Vec::new(),
+        });
+        Ok(routes.to_vec())
+    }
+    async fn relations(&self) -> ProviderResult<Vec<Relation>> {
+        let mut all = Vec::new();
+        for (name, hosts) in published() {
+            all.extend(hosts.into_iter().map(|host| {
+                let (from, to) = (
+                    Entity::new("dns", "", host),
+                    Entity::new("ingress", "web", name),
+                );
+                Relation::new(Layer::Applications, from, to, "ingress")
+            }));
+        }
+        Ok(all)
+    }
+}
+
+#[async_trait]
+impl CertificateIssuer for Edge {
+    async fn view(&self) -> ProviderResult<IssuerView> {
+        let issued = published().map(|(name, hosts)| Issued {
+            name: name.into(),
+            scope: Some("web".into()),
+            hosts,
+            issuer: "public".into(),
+            // Ended, so that it needs attention too.
+            not_after: Some(1),
+            renew_at: None,
+            ready: None,
+        });
+        Ok(IssuerView {
+            issuers: Vec::new(),
+            issued: issued.to_vec(),
+        })
+    }
+}
+
+#[async_trait]
+impl DnsFilter for Edge {
+    async fn status(&self) -> ProviderResult<FilterStatus> {
+        Ok(FilterStatus {
+            protection: Protection::On,
+            resumes_in_seconds: None,
+            queries: 1,
+            blocked: 0,
+        })
+    }
+    async fn top_blocked(&self, _: usize) -> ProviderResult<Vec<NameCount>> {
+        Ok(Vec::new())
+    }
+    async fn records(&self) -> ProviderResult<Vec<LocalRecord>> {
+        let names = published().into_iter().flat_map(|(_, hosts)| hosts);
+        let records = names.map(|name| LocalRecord {
+            name,
+            answer: "192.0.2.10".into(),
+        });
+        Ok(records.collect())
+    }
+    async fn rules(&self) -> ProviderResult<Vec<NameRule>> {
+        Ok(Vec::new())
+    }
+    async fn pause(&self, _: Duration) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn resume(&self) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn add_record(&self, _: &LocalRecord) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn remove_record(&self, _: &LocalRecord) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn set_rule(&self, _: &str, _: Option<ListKind>) -> ProviderResult<()> {
+        Ok(())
+    }
 }
 
 fn server() -> Router {
@@ -102,6 +204,12 @@ fn server() -> Router {
     providers
         .routes
         .push(Source::new("proxy", "Proxy", edge.clone()));
+    providers
+        .filters
+        .push(Source::new("names", "Names", edge.clone()));
+    providers
+        .issuers
+        .push(Source::new("issuer", "Issuer", edge.clone()));
     providers.cluster.push(Sourced::new("cluster", edge));
     let forward_auth = config.forward_auth.as_ref().unwrap();
     let service = Service::new(
@@ -120,10 +228,15 @@ fn server() -> Router {
 #[tokio::test]
 async fn no_route_tells_the_host_of_an_application_that_is_only_known() {
     let server = server();
-    // The walk only knows the settings' parts by a wrong name.
+    // The walk only knows these by a wrong name.
+    let named = [
+        "/settings/sign_in",
+        "/network/filters/names",
+        "/api/v1/network/filters/names",
+    ];
     let pages = || {
         let all = reads().into_iter().map(|path| filled(path, "1"));
-        all.chain(["/settings/sign_in".to_string()])
+        all.chain(named.map(str::to_string))
     };
     let walk = |token: &'static str| {
         let server = &server;
@@ -145,10 +258,16 @@ async fn no_route_tells_the_host_of_an_application_that_is_only_known() {
         "/api/v1/services",
         "/api/v1/overview",
         "/api/v1/security",
+        "/api/v1/network",
+        "/api/v1/infra/topology",
         "/apps",
+        "/network",
+        "/security",
         "/shell",
-        "/settings/sign_in",
-    ] {
+    ]
+    .into_iter()
+    .chain(named)
+    {
         assert!(opens.iter().any(|one| one == path), "{path}: {opens:?}");
     }
     assert_eq!(walk(VIEWER).await, Vec::<String>::new());
@@ -160,6 +279,19 @@ async fn no_route_tells_the_host_of_an_application_that_is_only_known() {
     for told in ["\"Diary\"", "https://weather.example.org"] {
         assert!(apps.body.contains(told), "{told}: {}", apps.body);
     }
+    for path in [
+        "/api/v1/network",
+        "/api/v1/infra/topology",
+        "/api/v1/security",
+        "/api/v1/network/filters/names",
+    ] {
+        let answer = get_as(&server, path, VIEWER).await.unwrap();
+        let told = answer.body.contains("weather.example.org");
+        assert!(told, "{path}: {}", answer.body);
+    }
+    let network = get_as(&server, "/api/v1/network", VIEWER).await.unwrap();
+    let whole = "\"name\":\"both\",\"class\":null,\"hosts\":[\"weather.example.org\"]";
+    assert!(network.body.contains(whole), "{}", network.body);
     let settings = get_as(&server, "/settings/sign_in", VIEWER).await.unwrap();
     assert_eq!(settings.status, StatusCode::OK);
     for told in ["Diary", "Service notes", "Open on the network"] {
