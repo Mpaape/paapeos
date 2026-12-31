@@ -9,7 +9,7 @@ use paapeos_core::ports::{AlertProvider, CheckProvider, ProviderError, ProviderR
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_store::MemoryStore;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A source of alerts that answers what it is told to.
 struct Source(Mutex<ProviderResult<Vec<Alert>>>);
@@ -279,4 +279,35 @@ async fn what_was_stopped_on_purpose_does_not_alarm_until_it_is_taken_back() {
     assert_eq!(service.overview().await.attention.len(), 1);
     let unknown = service.stop_on_purpose(&ops, "nothing", None).await;
     assert_eq!(unknown, Err(PurposeError::NotFound));
+}
+
+/// Two pages opened together after hours: neither is given what was so then.
+#[tokio::test]
+async fn what_is_far_too_old_is_waited_for_and_what_is_late_says_its_age() {
+    let ago = |seconds| Instant::now() - Duration::from_secs(seconds);
+    let cache = crate::Cached::new(Duration::from_secs(10));
+    cache.store(ago(600), 1);
+    let slow = cache.get(|| async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        2
+    });
+    let read = tokio::join!(slow, cache.get(|| async { 3 }));
+    assert_eq!(read, (2, 2));
+
+    let service = service(&source(Vec::new()));
+    let looked = service.load_overview().await;
+    service.caches.overview.store(ago(40), looked);
+    let _loading = service.caches.overview.loading.lock().await;
+    let i18n = I18n::load().unwrap();
+    let tx = Texts {
+        i18n: &i18n,
+        lang: Lang::En,
+        site: "lab",
+        adapters: &[],
+        caller: None,
+        asker: &paapeos_core::people::NOBODY,
+    };
+    let screen = service.screen(Module::Overview, &tx).await;
+    let said = serde_json::to_string(&screen.blocks).unwrap();
+    assert!(said.contains("lab · Read 1 min ago"), "{said}");
 }

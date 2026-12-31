@@ -990,7 +990,14 @@ pub fn services(
                         } else {
                             status.found.machines.join(", ")
                         }),
-                        tx.status_cell(status.health),
+                        if status.on_purpose && status.health != Health::Up {
+                            Cell::Status {
+                                health: Health::Unknown,
+                                label: tx.t("attention.stopped"),
+                            }
+                        } else {
+                            tx.status_cell(status.health)
+                        },
                     ];
                     if marked {
                         row.push(
