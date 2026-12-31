@@ -108,13 +108,13 @@ pub(crate) async fn show(
             .into_response();
     }
     let pages = map.links.len().div_ceil(topology::LINKS_PER_PAGE).max(1);
-    let page = options
+    let shown = options
         .page
         .unwrap_or(1)
         .max(1)
         .saturating_sub(1)
         .min(pages - 1);
-    let screen = topology::screen_page(&tx, &map, options.view.is_some() && view.is_some(), page);
+    let screen = topology::screen_page(&tx, &map, options.view.is_some() && view.is_some(), shown);
     let download = format!(
         "?svg=true&view={}{}",
         selected.slug(),
@@ -125,7 +125,7 @@ pub(crate) async fn show(
     let links_title = tx.t("topology.links");
     let page_label = tx
         .t("topology.page")
-        .replace("{page}", &(page + 1).to_string())
+        .replace("{page}", &(shown + 1).to_string())
         .replace("{pages}", &pages.to_string());
     let page_href = |number: usize| {
         let mut pairs = vec![format!("view={}", selected.slug())];
@@ -137,8 +137,8 @@ pub(crate) async fn show(
         }
         format!("/infra/topology?{}#topology-links", pairs.join("&"))
     };
-    let previous = (page > 0).then(|| page_href(page));
-    let next = (page + 1 < pages).then(|| page_href(page + 2));
+    let previous = (shown > 0).then(|| page_href(shown));
+    let next = (shown + 1 < pages).then(|| page_href(shown + 2));
     let title = cx.t("topology.title");
     let body = html! {
         (views::page_head(&title, Some(Module::Infra)))

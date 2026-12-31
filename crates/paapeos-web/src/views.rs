@@ -447,7 +447,8 @@ fn menu_group(cx: &Ctx, part: &Part<NavPlace>, open: bool, skip_primary: bool) -
     if slots.is_empty() {
         return html! {};
     }
-    let name = cx.i18n.t(cx.lang, &format!("shell.area.{}", part.area));
+    let key = format!("shell.area.{}", part.area);
+    let name = cx.i18n.t(cx.lang, &key);
     let current = slots.iter().any(|slot| slot.what.current);
     html! {
         details class="nav-group" open[open || current] {

@@ -805,7 +805,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     if input.outbox {
         actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": tx.t("shell.search_words.outbox") }));
     }
-    let jobs: Vec<serde_json::Value> = input.jobs.iter().map(|job| job_entry(tx, job)).collect();
+    let jobs: Vec<serde_json::Value> = input.jobs.iter().map(|job| job_entry(&tx, job)).collect();
     let data = json!({
         "lang": input.lang.code(),
         "texts": texts,
