@@ -951,6 +951,7 @@ async fn the_agent_of_a_node_never_touches_what_the_server_runs() {
         held: Vec::new(),
         packages: None,
         maintenance: None,
+        network: None,
     };
     bench
         .pool

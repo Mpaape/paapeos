@@ -822,6 +822,45 @@ pub fn network(
             error: None,
         });
     }
+    let on = |is: bool| tx.t(if is { "settings.on" } else { "settings.off" });
+    blocks.push(Block::Table {
+        title: tx.t("settings.measure"),
+        note: Some(tx.t("settings.measure_note")),
+        columns: vec![
+            Column::text(tx.t("settings.name")),
+            Column::text(tx.t("settings.value_now")),
+            Column::text(tx.t("settings.origin")),
+        ],
+        rows: vec![vec![
+            Cell::text(tx.t("settings.measure")),
+            Cell::text(on(network.measure)),
+            Cell::text(origin_text(tx, basis, "network.measure")),
+        ]],
+    });
+    if may {
+        let choice = |is: bool| Choice::new(is.to_string(), on(is));
+        blocks.push(Block::Form {
+            title: tx.t("settings.change_measure"),
+            note: None,
+            command: call(SETTINGS_NETWORK, version, json!({})),
+            fields: vec![
+                Field {
+                    value: network.measure.to_string(),
+                    required: true,
+                    ..Field::new(
+                        "measure",
+                        tx.t("settings.measure"),
+                        FieldKind::Choice {
+                            options: vec![choice(true), choice(false)],
+                        },
+                    )
+                },
+                test_or_save(tx),
+            ],
+            submit: tx.t("settings.go"),
+            error: None,
+        });
+    }
     if !services.is_empty() {
         blocks.push(Block::Table {
             title: tx.t("settings.network_services"),

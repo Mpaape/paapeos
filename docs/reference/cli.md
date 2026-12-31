@@ -283,6 +283,7 @@ paapeos settings service wiki --adapter web --url https://wiki.example.org
 paapeos settings service films --url http://192.0.2.21:32400 --token-file /srv/paapeos/plex.token
 paapeos settings disable films                     # enable takes it back; remove forgets one added here
 paapeos settings network --resolver "router 192.0.2.1" --resolver "filter 192.0.2.53"
+paapeos settings network --measure off             # the network stops measuring itself
 paapeos settings interface --default-lang pt --theme dark --shell on --hide ml --order media=5
 paapeos settings reset server.default_lang         # back to the file's value
 paapeos settings history

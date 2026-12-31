@@ -1947,7 +1947,7 @@ one share), so no caller can take them all.
 
 The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
 `app_removed`, `app_state_changed`, `task_finished`, `attention_changed`,
-`app_event` and `request_changed`. An `attention_changed` says that an item of the overview's
+`app_event`, `request_changed` and `device_moved`. An `attention_changed` says that an item of the overview's
 `attention` began, got worse, or is `over`:
 
 ```json
@@ -1973,6 +1973,18 @@ request manager is given it:
 
 `what` is `movie` or `tv`; `state` is `asked`, `partial`, `stuck`,
 `available`, `declined` or `failed`.
+
+A `device_moved` says that a device of the network is joined elsewhere than it
+was, as [the network measured](../how-to/measure-the-network.md). It is told once,
+of the topic `attention`, to those from whom no service is hidden:
+
+```json
+{ "seq": 67, "at": "2026-12-30T18:20:00Z", "kind": "device_moved",
+  "device": "node-3", "from": ["node-1", "node-2"], "to": ["desk-1"] }
+```
+
+`from` are the devices it is no longer joined at the same point as, `to` those it
+is at the same point as now; either may be empty.
 
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,

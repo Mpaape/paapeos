@@ -1,6 +1,6 @@
 # 39. One lab graph with sourced relationships and five views
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed; amended by [ADR 94](0094-the-network-measures-itself.md): the network measures where its devices are joined.
 
 ## Context
 

@@ -9,10 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The map shows where each device is joined, with nothing declared** ([how](docs/how-to/measure-the-network.md), [ADR 94](docs/adr/0094-the-network-measures-itself.md)): the machines of the pool time small echoes to the devices of the server's network, one machine at a time, and the server works out which are joined at the same point. It draws the switches it detects, the router, the machines, the printer, the television and the consoles, each by a measured line, or by a dashed one when its place is not known. Two enrolled machines on a cable are enough, and nothing is said before three rounds agree.
+- **The map says how sure it is**: a list of every device found, what it is, whether it likely has a cable, where it is joined and why when that is not known, with what no measurement can see always beside it. A cable you declared stays; when the measurement contradicts it, the map says since when.
+- **One device does not spoil the map**: a device that answers each machine in a way of its own is the only one left without a place and hides no switch that was found, addresses that nobody answers at take no turn from the devices, and no more than 256 devices of a network are kept.
+- **What moved is told once**: a device joined elsewhere is on the map for a week and is an event, `device_moved`, of the topic `attention`.
+- `[network] measure` (on by default, for the server's own network only) and `measure_networks`, in [the configuration](docs/reference/configuration.md#network). Also **Settings > Network and DNS**, `paapeos settings network --measure on|off` and `measure` of `settings_network_set`. Off, nothing is sent and what was measured is erased.
+- The graph of `GET /api/v1/infra/topology` has the measured relations, with the source `measured` and the points where branches meet.
 - The icon `board` (or `kanban`), a board of tasks with its cards, that an app may name in its [manifest](docs/reference/app-manifest.md) and in its rows: such an app no longer borrows the terminal of the place Code.
 
 ### Changed
 
+- **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
+- The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
+- **Breaking (Rust API):** `HeartbeatRequest` has the field `network`, and `HeartbeatResponse` has `wants_network` and `measure`. An older agent or server works as before.
 - **Security opens at once** from its last reading, with how long ago that was made ("Read 12 min ago, and being read again"), and the new one takes its place when it is there: it asks every service, and took seconds each time. The server makes the first reading by itself, a few seconds after it starts, and for whoever sees only part of the services when their home is opened. `GET /api/v1/ui/security` carries the age of such an answer in the header `Age`.
 - The headline of Security names the thing and the problem in a few words ("8 programs answer without a sign-in"). The address stays in its row.
 

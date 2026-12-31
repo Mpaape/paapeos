@@ -304,6 +304,9 @@ pub struct Overlay {
     /// `network.names`, whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<Vec<String>>,
+    /// `network.measure`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<bool>,
     /// `comms.routes`, whole. Channels, their secrets, users and quiet hours
     /// stay in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -466,9 +469,10 @@ pub fn service_key(id: &str) -> String {
 }
 
 /// The keys the overlay may hold besides services and sections.
-pub const SCALAR_KEYS: [&str; 6] = [
+pub const SCALAR_KEYS: [&str; 7] = [
     "network.resolvers",
     "network.names",
+    "network.measure",
     "server.default_lang",
     "server.shell",
     "interface.theme",
@@ -553,6 +557,7 @@ impl Overlay {
         match key {
             "network.resolvers" => self.resolvers.is_some(),
             "network.names" => self.names.is_some(),
+            "network.measure" => self.measure.is_some(),
             "server.default_lang" => self.default_lang.is_some(),
             "server.shell" => self.shell.is_some(),
             "interface.theme" => self.theme.is_some(),
@@ -589,6 +594,7 @@ impl Overlay {
             match key {
                 "network.resolvers" => next.resolvers = None,
                 "network.names" => next.names = None,
+                "network.measure" => next.measure = None,
                 "server.default_lang" => next.default_lang = None,
                 "server.shell" => next.shell = None,
                 "interface.theme" => next.theme = None,
@@ -692,6 +698,9 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
     }
     if let Some(names) = &overlay.names {
         table_mut(&mut merged, "network")?.insert("names".into(), to_value(names)?);
+    }
+    if let Some(measure) = overlay.measure {
+        table_mut(&mut merged, "network")?.insert("measure".into(), toml::Value::Boolean(measure));
     }
     if let Some(routes) = &overlay.routes {
         table_mut(&mut merged, "comms")?.insert("routes".into(), to_value(routes)?);

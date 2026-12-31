@@ -36,6 +36,7 @@ pub mod audit;
 pub mod comms;
 pub mod consoles;
 pub mod credentials;
+pub mod detect;
 pub mod device_login;
 pub mod device_notices;
 pub mod domains;
@@ -542,6 +543,8 @@ pub struct Service {
     updates: Option<Arc<updates::Updates>>,
     /// The programs kept for devices (ADR 59), also while updates are off.
     programs: Option<Arc<updates::Programs>>,
+    /// The network that measures itself (ADR 94).
+    detector: Option<Arc<detect::Detector>>,
     /// The sections, built-in and declared: who among the household sees
     /// the home and the games (ADR 31).
     sections: paapeos_core::sections::SectionCatalog,
@@ -698,6 +701,7 @@ impl Service {
             studio: studio::Studio::default(),
             updates: None,
             programs: None,
+            detector: None,
             sections: paapeos_core::sections::SectionCatalog::default(),
             settings: None,
             people: None,
@@ -980,6 +984,22 @@ impl Service {
     pub fn with_updates(mut self, updates: Arc<updates::Updates>) -> Service {
         self.updates = Some(updates);
         self
+    }
+
+    /// What measures the network the server is on (ADR 94).
+    #[must_use]
+    pub fn with_detector(mut self, detector: Arc<detect::Detector>) -> Service {
+        self.detector = Some(detector);
+        self
+    }
+
+    /// What the network measured of itself; nothing, and off, without a
+    /// detector.
+    pub async fn detected(&self) -> detect::Detected {
+        match &self.detector {
+            Some(detector) => detector.detected().await,
+            None => detect::Detected::default(),
+        }
     }
 
     /// Updates, when they are on.
@@ -3886,9 +3906,7 @@ mod tests {
                 })
                 .collect(),
             names: names.iter().map(|name| name.to_string()).collect(),
-            check_app_hosts: true,
-            query_log: false,
-            remote_access: false,
+            ..NetworkConfig::default()
         }
     }
 

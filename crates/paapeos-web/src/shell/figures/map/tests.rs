@@ -80,12 +80,42 @@ fn a_part_opens_its_machine_its_service_or_its_row() {
 #[test]
 fn a_line_says_how_a_thing_is_joined_and_the_words_under_it_too() {
     let drawn = paint(&lab(), Frame::Wide, &words());
-    for word in ["cabo", "Wi-Fi", "cabo n\u{e3}o informado"] {
+    for word in ["cabo", "Wi-Fi", "n\u{e3}o se sabe"] {
         assert!(drawn.contains(&format!(">{word}<")), "{word}: {drawn}");
     }
     // Without a wireless one, nothing says what its line means.
     let some: Vec<Spot> = lab().into_iter().filter(|one| one.id != "tv").collect();
     assert!(!paint(&some, Frame::Wide, &words()).contains(">Wi-Fi<"));
+}
+
+#[test]
+fn a_thing_says_whether_its_place_is_measured_or_not_known() {
+    let mut all = lab();
+    all.iter_mut().find(|one| one.id == "alfa").unwrap().by = Some(Join::Measured);
+    let drawn = paint(&all, Frame::Phone, &words());
+    let said = |name: &str| {
+        let mut all = controls(&drawn).into_iter().map(|(said, _)| said);
+        all.find(|said| said.starts_with(name)).unwrap()
+    };
+    assert!(said("alfa").contains("ligado a rack (medido)"));
+    assert!(said("beta").contains("ligado a edge (n\u{e3}o se sabe)"));
+    assert!(!said("tv").contains('('), "it was told");
+    assert!(drawn.contains(">medido<"));
+}
+
+#[test]
+fn a_long_name_of_what_joins_the_others_takes_two_lines() {
+    let mut all = lab();
+    all[2].name = "Conmutador detectado".into();
+    let drawn = paint(&all, Frame::Wide, &words());
+    assert!(drawn.contains(">Conmutador<") && drawn.contains(">detectado<"));
+    // One word alone is cut, and one that fits is left on its line.
+    assert_eq!(two_lines("Conmutadordetectado", 12), None);
+    assert_eq!(two_lines("Switch", 12), None);
+    assert_eq!(
+        two_lines("Ponto de jun\u{e7}\u{e3}o", 12),
+        Some(("Ponto de", "jun\u{e7}\u{e3}o"))
+    );
 }
 
 #[test]
