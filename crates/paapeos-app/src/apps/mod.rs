@@ -1381,7 +1381,8 @@ impl Apps {
             Err(error) => return Err(unavailable(error)),
         }
         self.forget(record.app.id());
-        if from != to {
+        let updated = from != to;
+        if updated {
             self.publish(EventKind::AppUpdated {
                 app: record.app.id().clone(),
                 from,
@@ -1390,7 +1391,7 @@ impl Apps {
             })
             .await;
         }
-        if from != to && !ungranted.is_empty() {
+        if updated && !ungranted.is_empty() {
             if let Some(private) = &self.private {
                 if let Err(error) = private
                     .ungranted(&record.app, &ungranted, self.clock.now_unix())
