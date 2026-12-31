@@ -9,6 +9,7 @@
 
 use crate::access::Visible;
 use paapeos_core::access::{AccessPolicy, Level, Subject};
+use paapeos_core::api::AttentionKind;
 use paapeos_core::apps::AppInfo;
 use paapeos_core::events::{Event, EventKind, Topic};
 use paapeos_core::model::{Audience, Principal, Role};
@@ -114,6 +115,12 @@ impl Reader {
             EventKind::ActionRan { actor, .. } => {
                 !self.visible.hides() || self.name.as_deref() == Some(actor)
             }
+            // A certificate names hosts, and one may be of what is hidden.
+            EventKind::AttentionChanged {
+                what: AttentionKind::Certificate,
+                source: Some(source),
+                ..
+            } => !self.visible.hides() && self.visible.allows(source, None, Level::Read),
             // What reports it is known by its id. Of what no service reports,
             // or several do, it is not known whether it is hidden.
             EventKind::AttentionChanged { source, .. } => match source {

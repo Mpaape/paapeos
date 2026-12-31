@@ -1586,6 +1586,26 @@ async fn what_somebody_is_not_granted_has_no_mark_and_no_finding() {
     );
     assert!(!apps.body.contains(WIKI), "{}", apps.body);
 
+    // The settings tell a viewer who only knows them no host either, not even
+    // in place of a name, nor which paths let anybody in.
+    let discovers = lab.reading(
+        "[access.links.wiki]\npeople = { eva = \"discover\" }\n\
+         [access.services.notes]\npeople = { eva = \"discover\" }",
+        routes.clone(),
+    );
+    let settings = page_of(&discovers, "eva", "/settings/sign_in").await;
+    for said in ["Wiki", "Service notes", "Open on the network"] {
+        assert!(settings.body.contains(said), "{said}: {}", settings.body);
+    }
+    for kept in [WIKI, NOTES, "Without sign-in"] {
+        assert!(!settings.body.contains(kept), "{kept}: {}", settings.body);
+    }
+    // An operator administers them, and reads both.
+    let settings = page_of(&discovers, "ops", "/settings/sign_in").await;
+    for said in [WIKI, NOTES, "Without sign-in: /api/"] {
+        assert!(settings.body.contains(said), "{said}: {}", settings.body);
+    }
+
     // And one who is granted nothing.
     let nothing = lab.reading("", routes);
     let apps = page_of(&nothing, "bo", "/api/v1/apps").await;

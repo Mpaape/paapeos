@@ -250,8 +250,8 @@ mod tests {
 
     /// Whoever no rule of the app names is refused by the sign-in in front of
     /// its site, whatever audience its manifest is for.
-    #[test]
-    fn a_member_is_told_no_site_of_an_app_without_a_rule() {
+    #[tokio::test]
+    async fn a_member_is_told_no_site_of_an_app_without_a_rule() {
         let config = Config::from_toml(FILE).unwrap();
         let links = vec![link(
             "Shop",
@@ -270,6 +270,9 @@ mod tests {
         let view = service.viewed(&service.visible_to(&subject));
         assert!(view.app_sites().is_empty());
         assert!(view.declared_apps.is_empty());
+        // Nor how its sign-in stands, which names its host.
+        assert_eq!(service.sign_ins().await.len(), 3);
+        assert_eq!(view.sign_ins().await, Vec::new());
     }
 
     /// Behind one name a proxy keeps many pages: the app is the shortest, in

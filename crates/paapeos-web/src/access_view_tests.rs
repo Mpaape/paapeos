@@ -1018,3 +1018,6 @@ async fn a_subtitle_is_asked_for_as_far_as_the_rule_lets_and_its_end_is_read() {
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
     }
 }
+
+#[path = "access_host_tests.rs"]
+mod access_host_tests;

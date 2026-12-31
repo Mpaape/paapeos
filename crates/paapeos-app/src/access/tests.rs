@@ -296,6 +296,55 @@ fn addresses_overlap_by_host_port_and_path() {
     }
 }
 
+/// What another service says by host is cut like an address, on any port,
+/// unless something they may open is at that host too.
+#[test]
+fn a_host_that_leads_only_to_what_is_closed_is_withheld() {
+    let forward: paapeos_core::forward_auth::ForwardAuth = toml::from_str(
+        "[apps.arcade]\nhost = \"play.example.org\"\nservice = \"arcade\"\n\
+         [apps.cluster]\nhost = \"nodes.example.org\"\nservice = \"cluster\"\n",
+    )
+    .unwrap();
+    let house = lab(
+        "[services.alarm]\n[services.arcade]\nhousehold = \"discover\"\n\
+         [links.the-arcade]\n",
+    );
+    let house = Arc::try_unwrap(house).unwrap_or_else(|_| panic!("held twice"));
+    let house = Arc::new(house.with_sign_in(&forward, None, Vec::new()));
+    let bo = view(&house, &who("bo", Role::Viewer));
+    for url in [
+        "https://play.example.org",
+        "http://PLAY.example.org:8080/today",
+        "https://play.example.org./",
+    ] {
+        assert!(bo.withholds(url), "{url}");
+        assert!(!house.withholds(url), "{url}");
+    }
+    assert!(!bo.withholds("https://nodes.example.org"));
+    // The host in front of it, and its own.
+    for host in [
+        "play.example.org",
+        "Play.example.org.",
+        "arcade.example.org",
+    ] {
+        assert!(bo.withholds_host(host), "{host}");
+        assert!(!house.withholds_host(host), "{host}");
+    }
+    for host in ["nodes.example.org", "wiki.example.org", "example.org"] {
+        assert!(!bo.withholds_host(host), "{host}");
+    }
+    let mut hosts = vec!["play.example.org".to_string(), "wiki.example.org".into()];
+    assert!(bo.tells_hosts(&mut hosts));
+    assert_eq!(hosts, ["wiki.example.org"]);
+    assert!(!bo.tells_hosts(&mut vec!["play.example.org".into()]));
+    assert!(bo.tells_hosts(&mut Vec::new()));
+    // A link they are given leads there too, so the host is no secret.
+    let given = lab("[services.alarm]\n[links.alarm-page]\nhousehold = \"open\"\n");
+    let bo = view(&given, &who("bo", Role::Viewer));
+    assert!(bo.withholds("https://alarm.example.org"));
+    assert!(!bo.withholds_host("alarm.example.org"));
+}
+
 #[test]
 fn the_settings_name_no_hidden_service_but_to_who_administers_them() {
     let house = lab("[services.alarm]\n");
