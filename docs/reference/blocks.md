@@ -760,11 +760,11 @@ terminal prints `alt`. The television draws none.
 
 `{ "label": String, "percent": Option<f64> }`: a bar from 0 to 100; `null`
 when the provider did not say. Two members may follow (ADR 88), each left out
-when absent and drawn by the visual shell: `limit`, the percent from 1 to 999
-from which it asks for attention, and `usual`, the two percents it usually is
-between. The web draws the label with a percentage and
-a band word (such as "high") above a bar, and `–` without a bar for `null`;
-the terminal draws `–`.
+when absent: `limit`, the percent from 1 to 999 from which it asks for
+attention, and `usual`, the two percents it usually is between. Without
+`limit` it is progress: no alert word or colour, even at 100%. With one, the
+web draws the label with a percentage and a band word (such as "high") above
+the bar; `null` is `–` without a bar, and the terminal draws `–`.
 
 ### `Action`
 
@@ -807,7 +807,7 @@ One cell of a table. Every cell has a `type`.
 | `code` | `text: String` | A path, an address, an identifier. | `<code>` | Code colour |
 | `link` | `text: String`, `url: String` | Text that leads somewhere. | `<a href rel="noopener noreferrer">` | The text only, accent colour; the URL is not printed |
 | `status` | `health: Health`, `label: String` | A state as a coloured label. | Pill | `● label`, `▲ label`, ... |
-| `meter` | `percent: f64`, `label: String`; `limit`, `usual` as a [`Meter`](#meter) | How full, as a bar. Always finite, 0 to 100. | Usage bar and percentage (the column heading names it) | `███░░░░░░░  30%`; amber from 75, red from 90 |
+| `meter` | `percent: f64`, `label: String`; `limit`, `usual` as a [`Meter`](#meter) | How full, as a bar. Always finite, 0 to 100. | Usage bar and percentage (the column heading names it); a band word and alert colour only with a `limit` | `███░░░░░░░  30%`; `│` at the limit and `▓` past it, plain without one |
 | `tags` | `tags: Vec<String>` | A few short words. | One `span.tag` each | Joined with `, `, muted |
 | `warning` | `text: String` | Something missing or wrong in this cell. | Alert icon and text | `▲ text`, warning colour |
 | `command` | `label: String`, `command: Command` | A button that asks the server to carry out an action. | A confirmation (`<details>`) with a form that posts with the session's CSRF token; `–` without a session | `↻ label`; the TUI asks to confirm, then calls the API |

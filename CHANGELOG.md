@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings > History** writes each moment in the reader's words, names what changed instead of leaving internal keys, and asks for confirmation with the list of what going back undoes.
 - Every section of Settings has an icon of its own, and the account shows the person's initial.
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
+- **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
 
 ### Fixed
 
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Charts with bars below zero** draw them downward from a visible, labelled zero line, in another colour and outlined with a dashed edge so the sign is read without colour; the web page, the visual shell and the command line draw them the same.
 - **Times are shown in the reader's own hour and language** on Media, Monitoring, Infrastructure, Updates, Projects, tasks, the shell and `paapeos`, with the full date on hover or tap; a recent one says how many minutes ago.
 - A film's release date is shown as a day only.
+- **A bar of progress no longer takes the alert colour or the word of a full disk** — a completed project milestone, reading, title or model says 100% plainly on the page, the shell, the terminal and the television.
 
 ## [0.26.0] - 2026-12-30
 

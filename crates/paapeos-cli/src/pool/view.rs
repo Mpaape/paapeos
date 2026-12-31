@@ -22,7 +22,7 @@ use paapeos_core::pool::{
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Fact, Meter, Status, Tone,
+    self, Block, Card, CardStyle, Cell, Column, Fact, Meter, Status, Tone,
 };
 use std::collections::BTreeMap;
 
@@ -209,12 +209,12 @@ fn disk_used(machine: &Machine) -> Option<f64> {
     used_percent(machine.disk_bytes, sample.disk_free_bytes)
 }
 
-fn meter_cell(texts: &Texts, label: &str, percent: Option<f64>) -> Cell {
+fn meter_cell(texts: &Texts, label: &str, percent: Option<f64>, limit: f64) -> Cell {
     match percent {
         Some(percent) if percent.is_finite() => Cell::Meter {
             percent: percent.clamp(0.0, 100.0),
             label: texts.t(label),
-            limit: None,
+            limit: Some(limit),
             usual: None,
         },
         _ => Cell::Empty,
@@ -294,8 +294,18 @@ pub fn machines_block(texts: &Texts, list: &MachineList, now: u64) -> Block {
                     health: state.health,
                     label: state.label,
                 },
-                meter_cell(texts, "cli.pool.cpu", cpu_used(machine)),
-                meter_cell(texts, "cli.pool.memory", memory_used(machine)),
+                meter_cell(
+                    texts,
+                    "cli.pool.cpu",
+                    cpu_used(machine),
+                    ui::PROCESSOR_LIMIT,
+                ),
+                meter_cell(
+                    texts,
+                    "cli.pool.memory",
+                    memory_used(machine),
+                    ui::MEMORY_LIMIT,
+                ),
                 Cell::text(free_text(texts, view)),
                 Cell::text(format!(
                     "{}/{}",
@@ -564,16 +574,19 @@ pub fn machine_blocks(texts: &Texts, view: &MachineView, now: u64) -> Vec<Block>
             Meter {
                 label: texts.t("cli.pool.cpu"),
                 percent: cpu_used(machine),
+                limit: Some(ui::PROCESSOR_LIMIT),
                 ..Meter::default()
             },
             Meter {
                 label: texts.t("cli.pool.memory"),
                 percent: memory_used(machine),
+                limit: Some(ui::MEMORY_LIMIT),
                 ..Meter::default()
             },
             Meter {
                 label: texts.t("cli.pool.disk"),
                 percent: disk_used(machine),
+                limit: Some(ui::DISK_LIMIT),
                 ..Meter::default()
             },
         ],

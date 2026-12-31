@@ -303,8 +303,8 @@ pub fn tone_mark(tone: Tone) -> (&'static str, Role) {
 
 /// A bar such as `███░░░░░░░  30%`, from 0 to 100; `None` draws `–`. With the
 /// percent from which it asks for attention, that is a `│` on the bar until
-/// it is reached, and what is past it is `▓`; without one, three quarters
-/// and nine tenths are.
+/// it is reached, and what is past it is `▓`. Without one it is progress,
+/// drawn as the plain bar and never asking for attention.
 #[must_use]
 pub fn meter(percent: Option<f64>, limit: Option<f64>) -> (String, Role) {
     let Some(percent) = percent.filter(|p| p.is_finite()) else {
@@ -329,20 +329,13 @@ pub fn meter(percent: Option<f64>, limit: Option<f64>) -> (String, Role) {
         let role = if over { Role::Warn } else { Role::Plain };
         return (format!("{bar} {percent:>3.0}%"), role);
     }
-    let role = if percent >= 90.0 {
-        Role::Bad
-    } else if percent >= 75.0 {
-        Role::Warn
-    } else {
-        Role::Good
-    };
     let bar = format!(
         "{}{} {:>3.0}%",
         "█".repeat(filled),
         "░".repeat(BAR - filled),
         percent
     );
-    (bar, role)
+    (bar, Role::Plain)
 }
 
 /// Values from 0 to 1 as a line of block characters, a space where nothing
@@ -1898,9 +1891,14 @@ Vault
     }
 
     #[test]
-    fn meters_are_clamped_and_coloured_by_level() {
-        assert_eq!(meter(Some(150.0), None).0, "██████████ 100%");
-        assert_eq!(meter(Some(80.0), None).1, Role::Warn);
+    fn meters_are_clamped_and_only_a_limit_asks_for_attention() {
+        assert_eq!(
+            meter(Some(150.0), None),
+            ("██████████ 100%".into(), Role::Plain)
+        );
+        // Progress has no limit and is never an alarm.
+        assert_eq!(meter(Some(80.0), None).1, Role::Plain);
+        assert_eq!(meter(Some(100.0), None).1, Role::Plain);
         assert_eq!(meter(None, Some(85.0)).0, "–");
         assert_eq!(meter(Some(f64::NAN), None).0, "–");
         // Its own limit says when it asks for attention, in the bar too.

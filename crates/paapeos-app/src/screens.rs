@@ -16,7 +16,7 @@ use paapeos_core::model::{
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Target, Tone,
+    self, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Target, Tone,
 };
 use paapeos_core::section::{Failure, SourceOutcome};
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
@@ -376,11 +376,13 @@ fn machine_card(tx: &Texts, machine: &Machine) -> Card {
             Meter {
                 label: tx.t("infra.cpu"),
                 percent: machine.cpu_percent,
+                limit: Some(ui::PROCESSOR_LIMIT),
                 ..Meter::default()
             },
             Meter {
                 label: tx.t("infra.memory"),
                 percent: machine.memory_percent,
+                limit: Some(ui::MEMORY_LIMIT),
                 ..Meter::default()
             },
         ],
