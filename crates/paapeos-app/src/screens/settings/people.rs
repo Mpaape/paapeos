@@ -285,7 +285,7 @@ pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
             .chain(accounts)
             .chain([test_or_save(tx)])
             .collect(),
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.save"),
             error: None,
         });
     }
@@ -507,7 +507,7 @@ pub fn person(
             .chain(theirs)
             .chain([test_or_save(tx)])
             .collect(),
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.save"),
             error: None,
         });
         let remove = button(

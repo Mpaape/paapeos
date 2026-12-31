@@ -294,7 +294,7 @@ pub fn who_may_use(
                 note: None,
                 command: call(ACCESS_SET, version, about(thing, who)),
                 fields,
-                submit: tx.t("settings.go"),
+                submit: tx.t("shell.save"),
                 error: None,
             });
         }
@@ -392,7 +392,7 @@ pub fn may_use(tx: &Texts<'_>, basis: &Basis<'_>, person: &Person, things: &[Thi
                 json!({ "kind": kind, "person": person.name }),
             ),
             fields,
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.save"),
             error: None,
         });
     }

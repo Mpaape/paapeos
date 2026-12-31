@@ -16,9 +16,9 @@ names it.
    *file* or *changed here*.
 2. Under **Add a service**, choose its adapter. The form asks only what
    that adapter reads.
-3. Fill it in, keep **Then: Test, change nothing**, and send it. The notice
+3. Fill it in, keep **Test**, and send it. The notice
    says what would change and whether the service answered.
-4. Send it again with **Save and apply**. It is served at once, and is
+4. Send it again with **Save**. It is served at once, and is
    still there after a restart.
 
 From a terminal:
