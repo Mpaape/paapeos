@@ -59,7 +59,7 @@
         const said = await r.text().catch(e => { if (signal && signal.aborted) throw e; return ''; });
         /* the desktop and the phone say so when their server gave no answer: here that is a lost connection, not a 502 */
         const lost = r.headers.get('x-paapeos-server');
-        if (lost) throw Object.assign(new Error(said), { name: lost === 'slow' ? 'TimeoutError' : 'NetworkError' });
+        if (lost) throw Object.assign(new Error(said), { name: lost === 'slow' ? 'TimeoutError' : 'NetworkError', client: true });
         let json = null;
         try { json = JSON.parse(said); } catch (e) { }
         return { status: r.status, ok: r.ok, body: json, said, age: Number(r.headers.get('age')) || 0 };
@@ -645,11 +645,13 @@
   /* ---------- staying current: health and notifications; "no data since HH:MM" when the server is silent ---------- */
   let lastOk = Date.now(), quiet = false;
   async function poll() {
+    let apart = false;
+    const none = e => { apart = apart || !!e.client; return null; };
     const [n, o] = await Promise.all([
-      DATA.centre ? api('GET', '/api/v1/notifications?unread=true&limit=1').catch(() => null) : null,
+      DATA.centre ? api('GET', '/api/v1/notifications?unread=true&limit=1').catch(none) : null,
       // A member does not read the lab's health: whether the server
       // answers is all their shell asks.
-      api('GET', DATA.lab ? '/api/v1/overview' : '/api/v1/whoami').catch(() => null),
+      api('GET', DATA.lab ? '/api/v1/overview' : '/api/v1/whoami').catch(none),
     ]);
     /* the server answers, and no longer knows this device: what is on the screen is old, and stays so until somebody signs in */
     const ended = [n, o].some(r => r && r.status === 401);
@@ -659,8 +661,9 @@
       const off = $('#offline');
       if (ended) off.replaceChildren(T.signed_out + ' ', h('a', { href: '/login?next=/shell&why=ended' }, T.sign_in));
       else {
-        /* the device has a network and the server, or what stands before it, gave no answer of its own */
-        const restarting = navigator.onLine && (!o || (o.status >= 502 && o.status <= 504));
+        /* the device has a network and the server, or what stands before it, gave no answer of its own. An application that
+           did not reach it cannot tell why: away from home, or without a network, nothing restarts. */
+        const restarting = !apart && navigator.onLine && (!o || (o.status >= 502 && o.status <= 504));
         off.textContent = (restarting ? T.restarting + ' ' : '') + T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
       }
       off.hidden = false;
