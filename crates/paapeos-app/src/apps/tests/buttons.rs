@@ -32,7 +32,7 @@ fn table(title: &str, cells: Vec<Value>) -> Value {
 }
 
 /// The household's app in `section`, granted `actions`; its section widget
-/// may send tables too.
+/// may send tables too, and its screen of the bills cards.
 async fn installed(section: &str, actions: &[&str]) -> World {
     let w = household().await;
     let text = manifest("member")
@@ -40,6 +40,10 @@ async fn installed(section: &str, actions: &[&str]) -> World {
         .replace(
             "blocks = [\"cards\", \"notice\"]",
             "blocks = [\"cards\", \"table\", \"notice\"]",
+        )
+        .replace(
+            "blocks = [\"hero\", \"table\", \"notice\"]",
+            "blocks = [\"hero\", \"cards\", \"table\", \"notice\"]",
         );
     w.app.manifest(&text);
     let request = InstallRequest {
