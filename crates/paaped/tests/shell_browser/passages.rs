@@ -97,6 +97,7 @@ fn what_comes_by_itself_covers_no_window_and_takes_no_key_of_it() {
              ? new Promise(done => offers.push(() => done(ask(path, how)))) : ask(path, how); })()" }),
     );
     browser.eval("localStorage.removeItem('paapeos.shell.single')");
+    clear_windows(browser);
     browser.open(&format!("{}/shell", lab.url));
     home(browser);
     // Asked for while the home is free, and answered over a window.

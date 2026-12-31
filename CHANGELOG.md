@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
 - **An alert card shows its severity once**, in its coloured state and not also above the title.
+- **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
+- **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
 
 ## [0.26.0] - 2026-12-30
 

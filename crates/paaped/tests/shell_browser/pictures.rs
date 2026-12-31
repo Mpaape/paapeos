@@ -24,6 +24,7 @@ const TWICE: &str = "[...document.querySelectorAll('#wins .ci.lost')].filter(cov
 /// Opens Media and goes to its covers, which a phone has under the figure: the
 /// browser asks for a picture when somebody comes near it.
 fn go_to_the_covers(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "module:media");
@@ -157,6 +158,7 @@ fn a_manager_without_pictures_is_told_in_settings() {
     let browser = &mut browser;
     browser.emulate(1440, 900, false, true);
     sign_in(browser, &lab.url, &lab.token);
+    clear_windows(browser);
     browser.open(&format!("{}/shell", lab.url));
     home(browser);
     let services = r#"{"kind":"settings","part":"services"}"#;
