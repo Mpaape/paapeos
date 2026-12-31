@@ -1366,6 +1366,30 @@ pub struct Field {
     /// The heading of the group of fields it belongs to; consecutive fields
     /// with the same group are drawn together.
     pub group: Option<String>,
+    /// When it is shown; always when absent. A front end that does not know
+    /// it shows the field always, and the server drops what was sent for one
+    /// that was not asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<FieldWhen>,
+}
+
+/// When a [`Field`] is shown: while another field of the same form holds one
+/// of some values. While it is not shown its value is not sent, and it is not
+/// required.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct FieldWhen {
+    /// The name of the other field, a [`FieldKind::Choice`] of the same form.
+    pub field: String,
+    /// The values of that field it is shown with.
+    pub is: Vec<String>,
+}
+
+impl FieldWhen {
+    /// Whether the field is shown while the other one holds `value`.
+    #[must_use]
+    pub fn holds(&self, value: &str) -> bool {
+        self.is.iter().any(|one| one == value)
+    }
 }
 
 impl Field {
@@ -1381,6 +1405,7 @@ impl Field {
             hint: None,
             error: None,
             group: None,
+            when: None,
         }
     }
 }
@@ -1997,5 +2022,36 @@ mod tests {
         assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");
+    }
+
+    #[test]
+    fn a_field_says_when_it_is_shown_and_an_older_reader_still_reads() {
+        let options = vec![Choice::new("mon", "Mon"), Choice::new("wed", "Wed")];
+        let mut days = Field::new("days", "Days", FieldKind::Many { options });
+        // Left out when there is none: the form reads as it did before.
+        let plain = serde_json::to_value(&days).unwrap();
+        assert!(plain.get("when").is_none(), "{plain}");
+        assert_eq!(
+            serde_json::from_value::<Field>(plain.clone()).unwrap(),
+            days
+        );
+        days.when = Some(FieldWhen {
+            field: "repeat".into(),
+            is: vec!["weekly".into()],
+        });
+        let written = serde_json::to_value(&days).unwrap();
+        assert_eq!(
+            written["when"],
+            serde_json::json!({ "field": "repeat", "is": ["weekly"] })
+        );
+        assert_eq!(serde_json::from_value::<Field>(written).unwrap(), days);
+        // A member this build does not know is kept out of its way.
+        let mut newer = plain;
+        newer["shown_until"] = serde_json::json!("2027-01-31");
+        newer["when"] =
+            serde_json::json!({ "field": "repeat", "is": ["weekly"], "unless": ["never"] });
+        assert_eq!(serde_json::from_value::<Field>(newer).unwrap(), days);
+        let when = days.when.as_ref().unwrap();
+        assert!(when.holds("weekly") && !when.holds("never") && !when.holds(""));
     }
 }

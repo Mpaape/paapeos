@@ -84,10 +84,16 @@ The public key is exported from it by each release and served as
 
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
-   minimum Rust, the builds on Linux and Windows; macOS is tried once a week). A tag
-   may follow the merge at once: the release waits for that very run, and
+   minimum Rust, the builds on Linux and Windows; macOS is tried once a week).
+   A tag may follow the merge at once: the release waits for that very run, and
    signs and publishes nothing before it passed. When `main` has no run of the
    commit, or it was cancelled, the release runs the same checks itself.
+
+   **No release goes out before its Android client was opened on an Android.**
+   The job `Android client on a telephone` runs on the pull request of the
+   release, and `main` does not run it again: merge that pull request only when
+   it is green, and look at its pictures before you tag: the artifacts `telephone-android-36` and `telephone-android-37.2`. See
+   [what is walked](#the-android-client-on-a-telephone).
 
 2. **Choose the version** by [semantic versioning](https://semver.org): a
    configuration file that worked keeps working within a major version, so
@@ -296,6 +302,41 @@ for Android X.Y.Z" with the two packages, `index.json` and the signed
 `SHA256SUMS`. Without [the key](#the-key-of-the-android-packages) it fails.
 An app of `examples/` that changed waits for the next full release. The site's
 package repositories stay those of the newest full release.
+
+## The Android client on a telephone
+
+The script [`android/phone`](https://github.com/Mpaape/paapeos/blob/main/.github/live/android/phone.sh)
+opens the release package on an emulated telephone, in Portuguese, and does
+what its owner does, by touch and keyboard: the first start, the server's
+address, the certificate of the server's own authority by the steps of the
+guide, a wrong password and the right one, the offer of two-step verification,
+closing it and opening it again, going back, turning it on its side, the dark
+theme, no network and the network again, turning the two steps on from the
+settings, signing out, the link of the server's page, a newer version told
+before signing in, a wrong code and the right one, the keyboard on the smallest
+screen, and the update over the release before. The server is the one
+of the same commit, over https. A step that does not come to what a person
+expects fails, and says which.
+
+It is a job of `ci.yml` on two Androids: 16, with the web view it came with
+(133), and 17 (149), and takes about a quarter of an hour. It runs on the pull
+request of a release, whose branch is called `join/<version>` or
+`release/<version>`, and by hand; no other push or pull request asks for it.
+A tag whose commit `main` did not check runs it too. By hand:
+
+```sh
+gh workflow run live.yml --ref <branch> -f only=android/phone
+git push origin HEAD:live/android/phone/<task>
+```
+
+It leaves a picture of each step, what the client wrote to the log and the
+server's own. Nothing is tried twice. When the emulator itself ends, the job
+fails, says that it was not the client, and keeps where the emulator was in
+`emulator-ended.log`. It signs with a key made up for the run, so what it cannot say is
+that the release's own key is the one of the package people have: `sign.sh`
+reads the certificate, and the notes name it. It is x86-64: the package for ARM
+is built from the same code and is not opened. A telephone's maker may change
+Android: what depends on that is seen on that telephone alone.
 
 ## When the update index is refused
 

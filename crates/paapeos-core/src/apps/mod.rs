@@ -25,7 +25,7 @@ pub use call::{
 pub use manifest::{
     is_web_url, ActionDeclaration, AppInfo, AuditName, BlockKind, Entry, EventDeclaration,
     HealthCheck, Installation, Level, Manifest, ManifestError, ManifestRule, NotifyMode,
-    OptionsFrom, Param, ParamKind, Permissions, Placement, SearchDeclaration, Severity,
+    OptionsFrom, Param, ParamKind, ParamWhen, Permissions, Placement, SearchDeclaration, Severity,
     Translations, Widget, ACTIONS_MAX, AUTHORS_MAX, CAPABILITIES_MAX, CHOICES_MAX, EVENTS_MAX,
     FILE_MEGABYTES_MAX, MANIFEST_MAX_BYTES, MANIFEST_VERSIONS, PARAMS_MAX, PROTOCOL, WIDGETS_MAX,
 };

@@ -1727,6 +1727,21 @@ fn walk_back(browser: &mut Browser, base: &str) {
     browser.wait_for("its window", "document.querySelector('#wins .wb .scr')");
     back(browser);
     closed(browser, "the notice's window closed");
+
+    // Loaded again on a step, as when somebody comes back from another page:
+    // the steps of the page before are no ways back of this one.
+    start(browser, "module:network");
+    browser.wait_for("its step", "history.state?.shell >= 1");
+    browser.eval("window.before = true; location.reload()");
+    browser.wait_for(
+        "the page loaded again, on its first step",
+        "!window.before && document.readyState === 'complete' && window.paapeosShell && history.state === null",
+    );
+    home(browser);
+    open_window(browser, "module:network");
+    browser.wait_for("its step again", "history.state?.shell === 1");
+    back(browser);
+    closed(browser, "the window closed in the page loaded again");
     browser.nothing_went_wrong("back on a phone");
 
     // An answer that never comes: the page's own limit, reached at once.

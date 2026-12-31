@@ -13,7 +13,9 @@ use paapeos_core::apps::{
     FIELD_PREFIX, OPTIONS_MAX, OPTION_MAX,
 };
 use paapeos_core::presentation::forms::Values;
-use paapeos_core::presentation::ui::{Block, Choice, Command, Field, FieldKind, Screen, Target};
+use paapeos_core::presentation::ui::{
+    Block, Choice, Command, Field, FieldKind, FieldWhen, Screen, Target,
+};
 use serde_json::{Map, Value};
 
 /// The most bytes of a field's hint.
@@ -57,7 +59,7 @@ pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
             .as_deref()
             .map(|hint| clean_to(hint, HINT_MAX))
             .filter(|hint| !hint.trim().is_empty());
-        if param.kind == ParamKind::Choice && !param.offers_options() {
+        if matches!(param.kind, ParamKind::Choice | ParamKind::Many) && !param.offers_options() {
             relabel(&mut field.kind, &own.kind);
         }
     }
@@ -90,8 +92,10 @@ pub(super) fn opens(target: &Target, reader: &Reader<'_>) -> Option<Block> {
 }
 
 /// The parameters of `declared` that `command` does not fix, each with its
-/// field, in the declared order. `None` for an action that has no form: a
-/// dangerous one, or one that must be given what no field asks for.
+/// field, in the declared order. One that is asked for only with a value the
+/// command fixes is always asked for, or never. `None` for an action that has
+/// no form: a dangerous one, or one that must be given what no field asks
+/// for.
 fn asked<'a>(
     declared: &'a ActionDeclaration,
     command: &Command,
@@ -109,8 +113,20 @@ fn asked<'a>(
         if arguments.contains_key(param.name.as_str()) {
             continue;
         }
+        if !param.asked_with(arguments, Given::Fixed) {
+            continue;
+        }
+        let decided = param
+            .when
+            .as_ref()
+            .is_some_and(|when| arguments.contains_key(when.param.as_str()));
         match param.field(tx.lang.code(), [&yes, &no]) {
-            Some(field) => fields.push((param, field)),
+            Some(mut field) => {
+                if decided {
+                    field.when = None;
+                }
+                fields.push((param, field));
+            }
             None if param.required => return None,
             None => {}
         }
@@ -124,6 +140,10 @@ fn named(fields: Vec<(&Param, Field)>) -> Vec<Field> {
         .into_iter()
         .map(|(param, field)| Field {
             name: format!("{FIELD_PREFIX}{}", param.name),
+            when: field.when.clone().map(|when| FieldWhen {
+                field: format!("{FIELD_PREFIX}{}", when.field),
+                ..when
+            }),
             ..field
         })
         .collect()
@@ -182,10 +202,13 @@ fn options(sent: Option<&FieldKind>) -> Vec<Choice> {
     kept
 }
 
-/// The app's own words for the choices it declared; one it says nothing of
-/// shows its id, and one it did not declare is left out.
+/// The app's own words for the choices it declared, of one or of several;
+/// one it says nothing of shows its id, and one it did not declare is left
+/// out.
 fn relabel(kind: &mut FieldKind, sent: &FieldKind) {
-    let (FieldKind::Choice { options }, FieldKind::Choice { options: own }) = (kind, sent) else {
+    let ((FieldKind::Choice { options }, FieldKind::Choice { options: own })
+    | (FieldKind::Many { options }, FieldKind::Many { options: own })) = (kind, sent)
+    else {
         return;
     };
     for option in options {
@@ -473,6 +496,8 @@ impl Apps {
                     .params
                     .iter()
                     .find(|param| param.name.as_str() == name)
+                    // One that is not asked for has nothing wrong with it.
+                    .filter(|param| param.asked_with(sent.arguments, Given::All))
                     .and_then(|param| problem(param, sent.arguments.get(name), tx)),
             };
         }

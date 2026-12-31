@@ -70,7 +70,7 @@ minor versions.
   "version": "0.12.0",
   "api": 1,
   "min_client": "0.10.0",
-  "features": ["app_fields", "app_marks", "app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "second_factor", "sections"],
+  "features": ["app_field_many", "app_field_when", "app_fields", "app_marks", "app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "second_factor", "sections"],
   "android": "0.12.0"
 }
 ```
@@ -85,6 +85,8 @@ minor versions.
 
 | Feature | Means |
 |---|---|
+| `app_field_many` | a parameter of an app's action may take several of its choices, `type = "many"` ([the manifest](app-manifest.md#actions), [ADR 65](../adr/0065-what-an-apps-screen-may-hold.md#forms)) |
+| `app_field_when` | a field of an app's form may be shown only while another has one of some values, `when` ([the manifest](app-manifest.md#actions), [ADR 65](../adr/0065-what-an-apps-screen-may-hold.md#forms)) |
 | `app_fields` | the fields of an app's form that take a day, an exact number, an amount, a photograph or a file, and an app's pictures ([ADR 87](../adr/0087-the-screen-language-of-an-app.md)) |
 | `app_marks` | a row of an app has an icon, a mark and a value; an app sends a board of `days` and a chart with an `axis`, and may tell one user something ([ADR 87](../adr/0087-the-screen-language-of-an-app.md), part 3) |
 | `apps` | installed apps, `/api/v1/apps/...` |

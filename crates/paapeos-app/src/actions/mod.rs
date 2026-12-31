@@ -347,7 +347,8 @@ fn check(
             | ParamKind::Decimal
             | ParamKind::Amount
             | ParamKind::Photo
-            | ParamKind::File => value.is_string(),
+            | ParamKind::File
+            | ParamKind::Many => value.is_string(),
             ParamKind::Choice if param.choices.is_empty() => value.is_string(),
             ParamKind::Choice => value
                 .as_str()

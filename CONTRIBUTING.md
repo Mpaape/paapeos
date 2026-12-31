@@ -57,6 +57,7 @@ gh workflow run live.yml --ref <branch> -f latest=true              # the produc
 git push origin HEAD:check/linux/<task>                             # compile and lint a branch on Linux
 git push origin HEAD:live/check/android/<task>                      # the agent, for Android
 git push origin HEAD:live/personal/miniflux                         # the same as `only`, while live.yml is not on main
+git push origin HEAD:live/android/phone/<task>                      # the Android client, walked on a telephone
 ```
 
 It also runs every Monday, with the moving tags, and on a pull request, for
@@ -87,6 +88,7 @@ at its top change the defaults:
 |---|---|
 | `# runs-on: <label>` | `ubuntu-latest` |
 | `# test: <package> <test target> <filter>` | `paapeos-providers live_<target> <product>`; `# test: none` when the script is the whole proof |
+| `# when: by hand` | with every run; this one only by its name, for a script that takes long |
 | `# cache: <cache-key>-<job id>` | the cargo cache of the live jobs; this reads another job's |
 
 When a product answers what its adapter did not expect, repair the adapter in

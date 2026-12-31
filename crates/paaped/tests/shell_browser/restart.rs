@@ -4,12 +4,19 @@
 use super::{clear_windows, eventually, home, sign_in, Browser, Lab};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-/// A reverse proxy before the lab: while `away` is set it answers "bad
-/// gateway", as one does before a server that restarts. Returns its address.
-fn proxy(lab: &str, away: Arc<AtomicBool>) -> String {
+/// The lab answers.
+const THERE: u8 = 0;
+/// It does not, and the proxy says "bad gateway".
+const RESTARTS: u8 = 1;
+/// The desktop's or the telephone's application did not reach it, and says so.
+const NOT_REACHED: u8 = 2;
+
+/// A reverse proxy before the lab, which `away` tells how to answer. Returns
+/// its address.
+fn proxy(lab: &str, away: Arc<AtomicU8>) -> String {
     let lab = lab.trim_start_matches("http://").to_owned();
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let address = listener.local_addr().expect("its address");
@@ -24,7 +31,7 @@ fn proxy(lab: &str, away: Arc<AtomicBool>) -> String {
 
 /// One request, and its answer: every connection is closed after it, so that
 /// each request is asked while the proxy stands as it does now.
-fn serve(mut client: TcpStream, lab: &str, away: &AtomicBool) {
+fn serve(mut client: TcpStream, lab: &str, away: &AtomicU8) {
     let mut head = Vec::new();
     let mut byte = [0];
     while !head.ends_with(b"\r\n\r\n") {
@@ -33,10 +40,13 @@ fn serve(mut client: TcpStream, lab: &str, away: &AtomicBool) {
         }
         head.push(byte[0]);
     }
-    if away.load(Ordering::SeqCst) {
-        let _ = client.write_all(
-            b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nBad Gateway",
-        );
+    let says = match away.load(Ordering::SeqCst) {
+        THERE => None,
+        NOT_REACHED => Some("x-paapeos-server: away\r\n"),
+        _ => Some(""),
+    };
+    if let Some(says) = says {
+        let _ = write!(client, "HTTP/1.1 502 Bad Gateway\r\n{says}Content-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nBad Gateway");
         return;
     }
     let Ok(mut server) = TcpStream::connect(lab) else {
@@ -68,11 +78,11 @@ fn while_the_server_restarts_the_page_says_so_and_comes_back() {
         return;
     };
     let lab = Lab::start(None);
-    let away = Arc::new(AtomicBool::new(false));
+    let away = Arc::new(AtomicU8::new(THERE));
     let base = proxy(&lab.url, Arc::clone(&away));
     let mut browser = Browser::start(&chromium);
     for (width, height, phone) in [(1440, 900, false), (393, 851, true)] {
-        away.store(false, Ordering::SeqCst);
+        away.store(THERE, Ordering::SeqCst);
         browser.emulate(width, height, phone, true);
         sign_in(&mut browser, &base, &lab.token);
         // A page of signing in installs the worker at this address.
@@ -86,7 +96,21 @@ fn while_the_server_restarts_the_page_says_so_and_comes_back() {
         home(&mut browser);
         browser.nothing_went_wrong(&format!("{width}: before the restart"));
 
-        away.store(true, Ordering::SeqCst);
+        // The home that is open says it too, and an application that did not
+        // reach the server claims no restart.
+        for (how, begins) in [
+            (RESTARTS, "paapeOS is restarting. No data since "),
+            (NOT_REACHED, "No data since "),
+        ] {
+            away.store(how, Ordering::SeqCst);
+            browser.eval("paapeosShell.poll()");
+            browser.wait_for(
+                begins,
+                &format!("!document.querySelector('#offline').hidden && document.querySelector('#offline').textContent.startsWith('{begins}')"),
+            );
+        }
+
+        away.store(RESTARTS, Ordering::SeqCst);
         clear_windows(&mut browser);
         browser.open(&format!("{base}/shell?from=restart"));
         browser.wait_for(
@@ -101,7 +125,7 @@ fn while_the_server_restarts_the_page_says_so_and_comes_back() {
         browser.shot(&format!("{width}-restarting"));
 
         // It comes back by itself, to the address that was asked for.
-        away.store(false, Ordering::SeqCst);
+        away.store(THERE, Ordering::SeqCst);
         browser.wait_for(
             "the home again",
             "location.search === '?from=restart' && document.querySelector('#shell-data') && document.readyState === 'complete'",

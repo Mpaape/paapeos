@@ -870,15 +870,20 @@ fn topics(ctx: &mut Ctx<'_>, topics: &[Topic]) -> Result<(), CliError> {
     ctx.lines(&lines)
 }
 
-/// A value typed for a parameter of an app's action. A day, a choice, a file's
-/// handle and an exact number are text, also when they read as JSON: `7` is a
-/// value an app may offer, and `1.5` as a JSON number is not exact.
+/// A value typed for a parameter of an app's action. A day, a choice, several
+/// of them, a file's handle and an exact number are text, also when they read
+/// as JSON: `7` is a value an app may offer, and `1.5` as a JSON number is not
+/// exact.
 fn typed(kind: Option<ParamKind>, name: &str, text: &str) -> Result<Value, String> {
     match kind {
         Some(kind) if kind.is_exact() => crate::actions::exact(name, text),
-        Some(ParamKind::Date | ParamKind::Choice | ParamKind::Photo | ParamKind::File) => {
-            Ok(json!(text.trim()))
-        }
+        Some(
+            ParamKind::Date
+            | ParamKind::Choice
+            | ParamKind::Many
+            | ParamKind::Photo
+            | ParamKind::File,
+        ) => Ok(json!(text.trim())),
         _ => Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text))),
     }
 }
@@ -891,6 +896,7 @@ mod tests {
     fn a_value_an_app_names_is_text_also_when_it_reads_as_a_number() {
         for (kind, text, value) in [
             (Some(ParamKind::Choice), "7", json!("7")),
+            (Some(ParamKind::Many), "7", json!("7")),
             (Some(ParamKind::Photo), "12", json!("12")),
             (Some(ParamKind::Date), "2027-01-31", json!("2027-01-31")),
             (Some(ParamKind::Decimal), "1,5", json!("1.5")),
