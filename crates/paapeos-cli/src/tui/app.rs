@@ -1468,6 +1468,7 @@ impl App {
                     lines: pool::view::overview_lines(&self.texts, &data),
                     answer: Answer::of(&data.screen),
                     figure: super::figures::of(&data.screen),
+                    ..Loaded::default()
                 });
                 self.loaded(View::Pool, result);
                 Vec::new()

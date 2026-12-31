@@ -1,7 +1,7 @@
 //! What the interface shows beside a list: the areas of the overview, the
 //! figure of a screen and its chosen thing, the search and the actions.
 
-use super::{App, Effect, Focus, LineAction, Page, Tab, View};
+use super::{App, Effect, Focus, LineAction, Page, Tab, View, Wrapped};
 use crate::render::{self, Line, Role, Span};
 use crate::text::clean;
 use crate::tui::figures::{self, Answer};
