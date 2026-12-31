@@ -2336,7 +2336,30 @@ mod tests {
         });
         let titles = table_titles(&screen);
         assert!(titles.contains(&"Load balancer addresses"), "{titles:?}");
-        assert!(titles.contains(&"Ingress routes"), "a failure is shown");
+        // What failed is said once, by the name of what stopped, with what is
+        // no longer shown, a way to try again and its own words for Details.
+        let failures: Vec<_> = screen
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Notice {
+                    tone: Tone::Failed,
+                    text,
+                    detail,
+                    code,
+                    ..
+                } => Some((text.as_str(), detail.as_deref(), code.as_deref())),
+                _ => None,
+            })
+            .collect();
+        let [(text, Some(detail), Some("kubernetes: HTTP 403"))] = failures[..] else {
+            panic!("{failures:?}");
+        };
+        assert_eq!(text, "Kubernetes does not answer");
+        assert!(detail.contains("No longer shown"), "{detail}");
+        let again =
+            |block: &Block| matches!(block, Block::Form { submit, .. } if submit == "Try again");
+        assert_eq!(screen.blocks.iter().filter(|one| again(one)).count(), 1);
         let json = serde_json::to_string(&screen).unwrap();
         assert!(json.contains("waiting for an address"));
     }
