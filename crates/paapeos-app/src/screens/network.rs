@@ -422,6 +422,7 @@ fn field(tx: &Texts, name: &str, label: &str, kind: FieldKind, hint: Option<&str
         hint: hint.map(|key| tx.t(key)),
         error: None,
         group: None,
+        when: None,
     }
 }
 

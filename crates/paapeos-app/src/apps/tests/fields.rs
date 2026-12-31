@@ -226,6 +226,154 @@ async fn the_app_offers_the_choices_and_the_last_value_and_the_core_checks_them(
     }
 }
 
+const REPEAT: &str = r#"
+[[actions]]
+id = "plan"
+label = "Plan"
+role = "member"
+confirm = "Plan it?"
+audit = { verb = "plan" }
+
+[[actions.params]]
+name = "repeat"
+type = "choice"
+choices = ["never", "weekly"]
+
+[[actions.params]]
+name = "days"
+type = "many"
+choices = ["mon", "wed", "fri"]
+when = { param = "repeat", is = ["weekly"] }
+"#;
+
+#[tokio::test]
+async fn what_is_not_asked_for_never_reaches_the_app_and_several_arrive_in_order() {
+    let w = installed_with(REPEAT, &["plan"]).await;
+    w.app
+        .json("/paapeos/v1/actions", json!({ "outcome": "succeeded" }));
+    let kid = Asker::person(member());
+    for (given, name) in [
+        (json!({ "repeat": "weekly" }), "days"),
+        (json!({ "repeat": "weekly", "days": "sun" }), "days"),
+        (json!({ "repeat": "weekly", "days": "mon,mon" }), "days"),
+        (json!({ "repeat": "often", "days": "mon" }), "repeat"),
+    ] {
+        let refused = refusal(run(&w.apps, &kid, "plan", given.clone()).await.unwrap_err());
+        assert_eq!(refused.kind, AppRefusalKind::Invalid, "{given}");
+        assert_eq!(refused.field.unwrap(), format!("params.{name}"), "{given}");
+    }
+    assert!(w.app.seen("/paapeos/v1/actions").is_empty());
+    for (given, received) in [
+        // What an older client shows and sends anyway is accepted, and dropped.
+        (
+            json!({ "repeat": "never", "days": "mon" }),
+            json!({ "repeat": "never" }),
+        ),
+        (
+            json!({ "repeat": "never", "days": "not a day" }),
+            json!({ "repeat": "never" }),
+        ),
+        (json!({ "repeat": "never" }), json!({ "repeat": "never" })),
+        (
+            json!({ "repeat": "weekly", "days": "fri,mon" }),
+            json!({ "repeat": "weekly", "days": "mon,fri" }),
+        ),
+    ] {
+        run(&w.apps, &kid, "plan", given.clone()).await.unwrap();
+        let seen = w.app.seen("/paapeos/v1/actions");
+        let body = seen[seen.len() - 1].body.clone().unwrap();
+        assert_eq!(body["params"], received, "{given}");
+    }
+}
+
+#[tokio::test]
+async fn a_field_says_when_it_is_asked_for_and_what_the_command_fixes_decides() {
+    let w = installed_with(REPEAT, &["plan"]).await;
+    let kid = Asker::person(member());
+    let tx = w.tx_for(&kid);
+    let many = json!({ "type": "many", "options": [
+        { "value": "mon", "label": "Monday" },
+        { "value": "sun", "label": "Sunday" }
+    ] });
+    let fields = json!([field("days", many, "fri,mon", Value::Null)]);
+    let blocks = shown(&w, &tx, vec![sent("plan", json!({}), fields.clone())]).await;
+    let drawn = fields_of(&blocks[0]);
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    assert_eq!(
+        (drawn[0].name.as_str(), &drawn[0].when),
+        ("p.repeat", &None)
+    );
+    // Under the name the other field is sent with.
+    let when = drawn[1].when.as_ref().expect("when it is asked for");
+    assert_eq!(
+        (when.field.as_str(), when.is.as_slice()),
+        ("p.repeat", ["weekly".to_string()].as_slice())
+    );
+    assert_eq!(
+        (drawn[1].name.as_str(), drawn[1].required),
+        ("p.days", true)
+    );
+    assert_eq!(drawn[1].value, "fri,mon");
+    // The app's words for the choices it declared, and no choice of its own.
+    let FieldKind::Many { options } = &drawn[1].kind else {
+        panic!("several: {drawn:?}")
+    };
+    let said: Vec<(&str, &str)> = options
+        .iter()
+        .map(|option| (option.value.as_str(), option.label.as_str()))
+        .collect();
+    assert_eq!(said, [("mon", "Monday"), ("wed", "wed"), ("fri", "fri")]);
+
+    // With the value it depends on fixed, it is always asked for, or never.
+    let fixed = sent("plan", json!({ "repeat": "weekly" }), fields.clone());
+    let blocks = shown(&w, &tx, vec![fixed]).await;
+    let drawn = fields_of(&blocks[0]);
+    assert_eq!(drawn.len(), 1, "{drawn:?}");
+    assert_eq!((drawn[0].name.as_str(), &drawn[0].when), ("p.days", &None));
+    let fixed = sent("plan", json!({ "repeat": "never" }), fields);
+    let blocks = shown(&w, &tx, vec![fixed]).await;
+    let asks = |block: &Block| matches!(block, Block::Form { fields, .. } if !fields.is_empty());
+    assert!(!blocks.iter().any(asks), "{blocks:?}");
+}
+
+#[tokio::test]
+async fn a_refused_form_says_nothing_of_a_field_that_is_not_asked_for() {
+    let w = installed_with(REPEAT, &["plan"]).await;
+    let kid = Asker::person(member());
+    let tx = w.tx_for(&kid);
+    let command = Command::call(format!("app.{GOALS}.plan"), json!({}));
+    for (repeat, wrong) in [
+        ("never", None),
+        ("often", Some("p.repeat")),
+        ("weekly", Some("p.days")),
+    ] {
+        let written: Values = [("repeat".to_string(), repeat.to_string())].into();
+        let arguments: Map<String, Value> = written
+            .iter()
+            .map(|(name, text)| (name.clone(), json!(text)))
+            .collect();
+        let again = w.apps.form_again(
+            crate::apps::Filled {
+                command: &command,
+                values: &written,
+                arguments: &arguments,
+                before: None,
+                answer: None,
+                unsent: None,
+            },
+            &tx,
+        );
+        let again = again.await;
+        let marked: Vec<String> = again
+            .iter()
+            .flat_map(|screen| fields_of(&screen.blocks[0]))
+            .filter(|field| field.error.is_some())
+            .map(|field| field.name.clone())
+            .collect();
+        assert_eq!(marked, wrong.into_iter().collect::<Vec<_>>(), "{repeat}");
+    }
+}
+
 #[tokio::test]
 async fn a_card_shows_a_picture_of_the_app_by_its_id_alone() {
     let w = world_of_fields().await;

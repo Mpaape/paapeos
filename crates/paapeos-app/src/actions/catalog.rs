@@ -1576,6 +1576,21 @@ pub fn native() -> Vec<ActionSpec> {
     .collect()
 }
 
+/// [`described`], and when the parameter is asked for, for one with a `when`.
+fn described_when(param: &Param) -> String {
+    let said = described(param);
+    let Some(when) = &param.when else {
+        return said;
+    };
+    let is: Vec<&str> = when.is.iter().map(|one| one.as_str()).collect();
+    let only = format!("only when {} is {}", when.param, is.join(" or "));
+    if said.is_empty() {
+        only
+    } else {
+        format!("{said}; {only}")
+    }
+}
+
 /// What a parameter of an app's action is: its label, and for a value whose
 /// form is not plain from its type, that form.
 fn described(param: &Param) -> String {
@@ -1583,6 +1598,13 @@ fn described(param: &Param) -> String {
     let mut form = match param.kind {
         ParamKind::Choice if param.offers_options() => {
             "one of the values the app offers in its form".to_string()
+        }
+        ParamKind::Many => {
+            let choices: Vec<&str> = param.choices.iter().map(|one| one.as_str()).collect();
+            format!(
+                "one text with any of {}, in that order with a comma between them",
+                choices.join(", ")
+            )
         }
         ParamKind::Date => "a day as text, YYYY-MM-DD".to_string(),
         ParamKind::Decimal | ParamKind::Amount => {
@@ -1639,8 +1661,10 @@ pub fn app_action(app: &InstalledApp, action: &ActionDeclaration) -> ActionSpec 
             .map(|param| ActionParam {
                 name: param.name.as_str().to_string(),
                 kind: param.kind,
-                description: described(param),
-                required: param.required,
+                description: described_when(param),
+                // Whether one with a `when` must be given is known where the
+                // action runs, with the value it depends on.
+                required: param.required && param.when.is_none(),
                 max_length: (param.kind == ParamKind::String).then(|| param.max_length()),
                 minimum: param.minimum,
                 maximum: param.maximum,

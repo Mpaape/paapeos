@@ -1078,6 +1078,154 @@ fn a_day_a_number_an_amount_and_a_file_are_declared_with_their_own_keys() {
     assert_eq!(wrong.rule, ManifestRule::NotForType);
 }
 
+/// The fixture with one more action: a `repeat` to choose, then `more`.
+fn with_repeat(more: &str) -> String {
+    format!(
+        "{HTTP}\n[[actions]]\nid = \"plan\"\nlabel = \"Plan\"\nrole = \"member\"\nconfirm = \"Sure?\"\naudit = {{ verb = \"plan\" }}\n\n[[actions.params]]\nname = \"repeat\"\ntype = \"choice\"\nchoices = [\"never\", \"weekly\", \"monthly\"]\n\n{more}\n"
+    )
+}
+
+/// A parameter of [`with_repeat`] called `name`, with `keys`.
+fn one(name: &str, keys: &str) -> String {
+    format!("[[actions.params]]\nname = \"{name}\"\n{keys}\n\n")
+}
+
+#[test]
+fn a_parameter_takes_several_of_a_few_choices() {
+    for keys in [
+        "type = \"many\"\nchoices = [\"mon\"]",
+        "type = \"many\"\nchoices = [\"mon\", \"wed\", \"fri\"]\nrequired = false",
+    ] {
+        let read = Manifest::from_toml(&with_repeat(&one("days", keys)));
+        assert!(read.is_ok(), "{keys}: {read:?}");
+        let read = read.unwrap();
+        assert_eq!(read.action("plan").unwrap().params[1].kind, ParamKind::Many);
+        let json = serde_json::to_vec(&read).unwrap();
+        assert_eq!(Manifest::from_json(&json).unwrap(), read, "{keys}");
+    }
+    let most: Vec<String> = (0..=CHOICES_MAX).map(|n| format!("\"c{n}\"")).collect();
+    let too_many = format!("type = \"many\"\nchoices = [{}]", most.join(", "));
+    for (keys, field) in [
+        ("type = \"many\"", "choices"),
+        ("type = \"many\"\nchoices = []", "choices"),
+        ("type = \"many\"\nchoices = [\"a\", \"a\"]", "choices[1]"),
+        ("type = \"many\"\noptions = \"app\"", "options"),
+        (
+            "type = \"many\"\nchoices = [\"a\"]\nmax_length = 9",
+            "max_length",
+        ),
+        (too_many.as_str(), "choices"),
+    ] {
+        let error = refused(&with_repeat(&one("days", keys)));
+        assert_eq!(
+            error.field,
+            format!("actions[2].params[1].{field}"),
+            "{keys}"
+        );
+    }
+    // Editors know the type.
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../schema/app-manifest.schema.json"
+    ))
+    .unwrap();
+    let known = &schema["properties"]["actions"]["items"]["properties"]["params"]["items"];
+    let types = known["properties"]["type"]["enum"].as_array().unwrap();
+    assert!(types.contains(&serde_json::json!("many")));
+    assert!(known["properties"]["when"]["properties"]["is"].is_object());
+}
+
+#[test]
+fn a_parameter_is_asked_for_only_with_some_choices_of_one_before_it() {
+    let days = "type = \"many\"\nchoices = [\"mon\", \"wed\"]";
+    let when = |value: &str| one("days", &format!("{days}\nwhen = {value}"));
+    for value in [
+        "{ param = \"repeat\", is = [\"weekly\"] }",
+        "{ param = \"repeat\", is = [\"monthly\", \"weekly\"] }",
+    ] {
+        let read = Manifest::from_toml(&with_repeat(&when(value)));
+        assert!(read.is_ok(), "{value}: {read:?}");
+        let read = read.unwrap();
+        let json = serde_json::to_vec(&read).unwrap();
+        assert_eq!(Manifest::from_json(&json).unwrap(), read, "{value}");
+    }
+    // Without the key there is none, and nothing says so.
+    let plain = Manifest::from_toml(&with_repeat(&one("days", days))).unwrap();
+    let written = serde_json::to_value(&plain).unwrap();
+    assert!(written["actions"][2]["params"][1].get("when").is_none());
+
+    let weekly = "when = { param = \"repeat\", is = [\"weekly\"] }";
+    let text = "type = \"string\"";
+    let named = |keys: &str| format!("{keys}\nwhen = {{ param = \"other\", is = [\"a\"] }}");
+    let choice = "type = \"choice\"\nchoices = [\"a\", \"b\"]";
+    for (more, field, rule) in [
+        // It names nothing, itself, or one declared after it.
+        (
+            when("{ param = \"nothing\", is = [\"weekly\"] }"),
+            "params[1].when.param",
+            "one of",
+        ),
+        (
+            when("{ param = \"days\", is = [\"mon\"] }"),
+            "params[1].when.param",
+            "one of",
+        ),
+        (
+            one("first", &named(text)) + &one("other", choice),
+            "params[1].when.param",
+            "one of",
+        ),
+        // It names what is no choice with choices of its own.
+        (
+            one("other", text) + &one("last", &named(text)),
+            "params[2].when.param",
+            "one of",
+        ),
+        (
+            one("other", "type = \"choice\"\noptions = \"app\"") + &one("last", &named(text)),
+            "params[2].when.param",
+            "one of",
+        ),
+        // It names one that is asked for only sometimes itself.
+        (
+            one("other", &format!("{choice}\n{weekly}")) + &one("last", &named(text)),
+            "params[2].when.param",
+            "has a when of its own",
+        ),
+        // Its values are some of the choices, each once.
+        (
+            when("{ param = \"repeat\", is = [] }"),
+            "params[1].when.is",
+            "must not be empty",
+        ),
+        (
+            when("{ param = \"repeat\", is = [\"daily\"] }"),
+            "params[1].when.is[0]",
+            "one of",
+        ),
+        (
+            when("{ param = \"repeat\", is = [\"weekly\", \"weekly\"] }"),
+            "params[1].when.is[1]",
+            "is repeated",
+        ),
+    ] {
+        let error = refused(&with_repeat(&more));
+        assert_eq!(error.field, format!("actions[2].{field}"), "{more}");
+        assert!(error.to_string().contains(rule), "{more}: {error}");
+    }
+    let unknown = when("{ param = \"repeat\", is = [\"weekly\"], unless = [\"never\"] }");
+    assert_eq!(
+        refused(&with_repeat(&unknown)).rule,
+        ManifestRule::UnknownKey
+    );
+    // It is a term of the action: changing it asks for the grant again.
+    let before = Manifest::from_toml(&with_repeat(&when(
+        "{ param = \"repeat\", is = [\"weekly\"] }",
+    )))
+    .unwrap();
+    let all = Grants::all(&before);
+    assert!(all.kept_for(&before, &plain).actions.len() < all.actions.len());
+}
+
 #[test]
 fn an_action_receives_one_file_and_no_sentence_names_it() {
     let asks = "confirm = \"Sure?\"";
