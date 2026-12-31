@@ -82,7 +82,10 @@
       told.textContent = '';
       if (!words.length) return;
       fold(false);
-      const all = S.index().filter(e => e.kind !== 'group').map(e => [S.score(e, words), e]).filter(one => one[0] > 0).sort((a, b) => b[0] - a[0]).map(one => one[1]);
+      const pool = S.index().filter(e => e.kind !== 'group');
+      const pick = loose => pool.map(e => [S.score(e, words, loose), e]).filter(one => one[0] > 0).sort((a, b) => b[0] - a[0]).map(one => one[1]);
+      let all = pick(false);
+      if (!all.length) all = pick(true);
       if (!all.length) {
         found.append(h('div', { class: 'glass-empty' }, h('span', { class: 'glass-empty__icon', 'aria-hidden': 'true' }, S.glyph('#b-search svg')),
           h('p', { class: 'glass-empty__title' }, T.nothing_for.replace('{query}', field.value.trim()))));
