@@ -46,6 +46,16 @@ names = { en = "Study", es = "Estudio", pt = "Estudo" }
     assert_eq!(answered.schedule.interval_days, 1);
     assert!(answered.schedule.due >= answered.schedule.last.unwrap() + DAY);
     assert!(lab.viewer.due_cards(deck.id).await.unwrap().is_empty());
+    let edited = lab
+        .viewer
+        .update_card(card.id, "la llave!", "the key!")
+        .await
+        .unwrap();
+    assert_eq!(
+        (edited.front.as_str(), edited.back.as_str()),
+        ("la llave!", "the key!")
+    );
+    assert_eq!(edited.schedule, answered.schedule);
 
     // The operator reaches none of it, not even by id.
     assert!(lab.operator.study().await.unwrap().decks.is_empty());
@@ -53,6 +63,10 @@ names = { en = "Study", es = "Estudio", pt = "Estudo" }
         lab.operator.deck_cards(deck.id).await.unwrap_err(),
         lab.operator
             .review_card(card.id, Grade::Again)
+            .await
+            .unwrap_err(),
+        lab.operator
+            .update_card(card.id, "x", "y")
             .await
             .unwrap_err(),
         lab.operator.delete_deck(deck.id).await.unwrap_err(),
@@ -74,6 +88,10 @@ names = { en = "Study", es = "Estudio", pt = "Estudo" }
     assert_eq!((view.decks[0].cards, view.decks[0].due), (1, 0));
     let cards = lab.viewer.deck_cards(DeckId(deck.id.0)).await.unwrap();
     assert_eq!(cards[0].schedule, answered.schedule);
+    assert_eq!(
+        (cards[0].front.as_str(), cards[0].back.as_str()),
+        ("la llave!", "the key!")
+    );
 
     // The section shows the person's own decks.
     let screen: Screen = lab.viewer.get("api/v1/sections/study/apps").await.unwrap();

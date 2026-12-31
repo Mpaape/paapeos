@@ -925,7 +925,9 @@ never writes a route.
 | `media_ask` | `q: String?` | One search over what the house has and what can be asked for, with the button that asks. Members too. | `/media/ask[?q=]` |
 | `media_wanted` | `source: String`, `item: String` | One title of a request manager (`movie-<id>` or `tv-<id>`), with the seasons and the subtitle to choose before asking for it. Members too. | `/media/ask/{source}/{item}` |
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
-| `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
+| `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, its cards and the way to its menu. | `/study/decks/{deck}` |
+| `study_deck_manage` | `deck: u64` | One of the reader's decks in its own menu: remove it, asked first. | `/study/decks/{deck}/manage` |
+| `study_card` | `deck: u64`, `card: u64` | One card of the reader's deck: its front and back, change it or remove it. | `/study/decks/{deck}/cards/{card}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
 | `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
 | `converter` | `converter: String` | One video converter, for whom the Games section is shown to: what it says of itself, its consoles and, for an operator, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)). | `/games/converters/{converter}` |

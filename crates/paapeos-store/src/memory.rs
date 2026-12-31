@@ -636,6 +636,16 @@ impl paapeos_core::study::StudyStore for MemoryStore {
         self.pool(|tables| crate::study::card(tables, owner, card))
     }
 
+    async fn update_card(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+        front: &str,
+        back: &str,
+    ) -> ProviderResult<Option<paapeos_core::study::Card>> {
+        self.pool_write(|tables| crate::study::update_card(tables, owner, card, front, back))
+    }
+
     async fn reschedule(
         &self,
         owner: &str,

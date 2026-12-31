@@ -163,6 +163,8 @@ pub fn opens(target: &Target) -> bool {
         target,
         Target::Conversation { .. }
             | Target::StudyDeck { .. }
+            | Target::StudyDeckManage { .. }
+            | Target::StudyCard { .. }
             | Target::StudyReview { .. }
             | Target::GameLibrary { .. }
             | Target::Converter { .. }

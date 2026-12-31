@@ -274,6 +274,16 @@ pub struct NewCard {
     pub back: String,
 }
 
+/// `PUT /api/v1/study/cards/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateCard {
+    /// What is asked.
+    pub front: String,
+    /// The answer.
+    pub back: String,
+}
+
 /// `POST /api/v1/study/cards/{id}/review`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -398,6 +408,20 @@ pub trait StudyStore: Send + Sync {
     ///
     /// As [`decks`](Self::decks).
     async fn card(&self, owner: &str, card: CardId) -> ProviderResult<Option<Card>>;
+
+    /// Changes what one of `owner`'s cards asks and answers, keeping its
+    /// schedule; `None` when it is not `owner`'s.
+    ///
+    /// # Errors
+    ///
+    /// As [`decks`](Self::decks).
+    async fn update_card(
+        &self,
+        owner: &str,
+        card: CardId,
+        front: &str,
+        back: &str,
+    ) -> ProviderResult<Option<Card>>;
 
     /// Writes a card's schedule back; `false` when it is not `owner`'s.
     ///

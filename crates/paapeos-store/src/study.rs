@@ -195,6 +195,26 @@ pub(crate) fn card(
         .transpose()
 }
 
+pub(crate) fn update_card(
+    tables: &mut impl TablesMut,
+    owner: &str,
+    id: CardId,
+    front: &str,
+    back: &str,
+) -> ProviderResult<Option<Card>> {
+    let Some(key) = own_card_key(tables, owner, id)? else {
+        return Ok(None);
+    };
+    let Some(bytes) = tables.get(Table::StudyCards, &key)? else {
+        return Ok(None);
+    };
+    let mut card: Card = decode(&bytes, "a study card")?;
+    card.front = front.to_string();
+    card.back = back.to_string();
+    tables.put(Table::StudyCards, &key, &encode(&card)?)?;
+    Ok(Some(card))
+}
+
 pub(crate) fn reschedule(
     tables: &mut impl TablesMut,
     owner: &str,
@@ -258,6 +278,11 @@ pub(crate) mod contract {
             .unwrap()
             .is_none());
         assert!(store.card("bo", card.id).await.unwrap().is_none());
+        assert!(store
+            .update_card("bo", card.id, "x", "y")
+            .await
+            .unwrap()
+            .is_none());
         let later = review(&card.schedule, Grade::Good, 200);
         assert!(!store.reschedule("bo", card.id, later).await.unwrap());
         assert!(!store.delete_card("bo", card.id).await.unwrap());
@@ -268,6 +293,17 @@ pub(crate) mod contract {
             store.card("ana", card.id).await.unwrap().unwrap().schedule,
             later
         );
+        let updated = store
+            .update_card("ana", card.id, "hola!", "hello!")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (updated.front.as_str(), updated.back.as_str()),
+            ("hola!", "hello!")
+        );
+        assert_eq!(updated.schedule, later);
+        assert_eq!(store.card("ana", card.id).await.unwrap().unwrap(), updated);
         assert_eq!(store.cards("ana", deck.id).await.unwrap().unwrap().len(), 1);
         // A name that is a prefix of another is not that person.
         assert!(store.decks("an").await.unwrap().is_empty());

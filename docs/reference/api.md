@@ -386,8 +386,8 @@ admits them; `POST /api/v1/home/actions`
 for the people `[home] people` names), their own messages, study decks and
 photos (`/api/v1/messages...`, `/api/v1/study...`,
 `/api/v1/studio/photos...`), the places of a conversation and a deck
-(`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
-`.../review`), the pages of films and series (`GET /media/titles`,
+(`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}`,
+`.../manage`, `.../cards/{card}` and `.../review`), the pages of films and series (`GET /media/titles`,
 `GET /media/titles/{source}/{library}` and `GET /media/title/{source}/{item}`,
 over the sources of their view), the pages of the requests and of the one
 search (`GET /media/requests` and `GET /media/ask`), and the routes that press a screen's buttons
@@ -471,7 +471,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/files/search` | page | act | What a search of the caller's folders by name found (`?q=`, `&source=` for one of them), with the search form to go on (ADR 36) |
 | `GET` | `/files/{source}` | page | act | A folder or a file of the caller's source (?path=, &offset=): its entries, or opening and downloading it (ADR 36) |
 | `GET` | `/messages/{inbox}/thread` | page | act | One conversation of the caller's own inbox (?conversation=): its messages, mark read, reply (ADR 32) |
-| `GET` | `/study/decks/{deck}` | page | act | One of the caller's study decks: what is due, add a card, remove it (ADR 32) |
+| `GET` | `/study/decks/{deck}` | page | act | One of the caller's study decks: what is due, add a card, its cards and the way to its menu (ADR 32) |
+| `GET` | `/study/decks/{deck}/manage` | page | act | One of the caller's study decks in its own menu: remove it, asked first (ADR 32) |
+| `GET` | `/study/decks/{deck}/cards/{card}` | page | act | One card of the caller's deck: its front and back, change it or remove it (ADR 32) |
 | `GET` | `/study/decks/{deck}/review` | page | act | Review a deck one card at a time (?card= shows its answer and the grades) |
 | `GET` | `/notifications` | page | act | The caller's own notifications, and the form that chooses what they are told of (ADR 63) |
 | `GET` | `/outbox` | page | read | The outbox of communications (?state=): each delivery's state and why it failed; subjects and sending again for operators (ADR 32) |
@@ -929,6 +931,7 @@ A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-h
 | `GET` | `/api/v1/study/decks/{id}/due` | api | act | The cards of one of the caller's decks due now, longest overdue first, at most 50 |
 | `GET` | `/api/v1/study/decks/{id}/due/ui` | api | act | The due cards of one of the caller's decks as a screen, fronts only |
 | `POST` | `/api/v1/study/cards/{id}/review` | api | act | Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back |
+| `PUT` | `/api/v1/study/cards/{id}` | api | act | Change what one of the caller's cards asks and answers ({front, back}), keeping its schedule |
 | `DELETE` | `/api/v1/study/cards/{id}` | api | act | Remove one of the caller's cards |
 
 ### Studio
@@ -1327,8 +1330,8 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `certificates_renew`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `gaming_play`, `gaming_release`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `files_new_folder`, `files_rename`, `files_move`, `files_copy`, `files_copy_stop`, `files_trash`, `files_restore`, `files_erase`, `files_upload_open`, `files_upload_part`, `files_upload_finish`, `files_upload_cancel`,
-`study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
-`study_delete_card`, `studio_image_generate`, `studio_video_submit`,
+`study_new_deck`, `study_add`, `study_update_card`, `study_review`,
+`study_delete_deck`, `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `reports_solve`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted. An app's

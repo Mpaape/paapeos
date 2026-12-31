@@ -20,7 +20,7 @@ Who may reach each service maps to `paapeos security` (show, declare, apply), an
 
 The communications layer maps to `paapeos comms`: the channels, the outbox, sending, a test message and sending a delivery again; sending asks first. `paapeos comms routes` reads and changes which messages go to which channel, as Settings, Communications does. The outbox is a screen of the web pages and the shell ([ADR 32](../adr/0032-outbox-and-section-buttons.md)), not yet of the terminal interface.
 
-The game libraries map to `paapeos games`, the games of the gaming computers to `paapeos games play` and the computers to `paapeos games computers`, with a tab of their own that shows them all and the consoles behind a video converter, which `paapeos games` lists too; a console is chosen with its button in the tab or with `paapeos actions run consoles_select`. Your study decks map to `paapeos study`, with a tab that shows them and what is due; Enter opens a deck, reviews it card by card and can delete it, while making decks, adding and removing cards are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands, among them `paapeos updates index add`, `paapeos updates index remove` and `paapeos updates install`, for the indexes the tab lists. Projects map to `paapeos projects`, with a tab that shows what waits for you and one line per project; one project in detail is `paapeos projects show`.
+The game libraries map to `paapeos games`, the games of the gaming computers to `paapeos games play` and the computers to `paapeos games computers`, with a tab of their own that shows them all and the consoles behind a video converter, which `paapeos games` lists too; a console is chosen with its button in the tab or with `paapeos actions run consoles_select`. Your study decks map to `paapeos study`, with a tab that shows them and what is due; Enter opens a deck, a card with its front and back, reviews it card by card and can delete the deck from its own menu, while making decks, adding and changing cards are commands. Updates map to `paapeos updates`, with a tab that shows what is available and when; one item in detail and every action are commands, among them `paapeos updates index add`, `paapeos updates index remove` and `paapeos updates install`, for the indexes the tab lists. Projects map to `paapeos projects`, with a tab that shows what waits for you and one line per project; one project in detail is `paapeos projects show`.
 
 Your own messages map to `paapeos messages`, with a tab that lists your conversations; Enter opens one and marks it read, while replying is `paapeos messages reply`. The server shows each person only their own inboxes ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)).
 
@@ -83,6 +83,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/study/decks/{deck}` | `paapeos study cards` | TUI | Enter on a deck of tab **study** |
+| `GET` | `/study/decks/{deck}/manage` | `paapeos study cards` | TUI | Enter on a deck of tab **study**, then its menu |
+| `GET` | `/study/decks/{deck}/cards/{card}` | `paapeos study cards` | TUI | Enter on a card of an opened deck |
 | `GET` | `/study/decks/{deck}/review` | `paapeos study review` | TUI | Start on an opened deck, one card at a time |
 | `GET` | `/notifications` | `paapeos notifications list` | Gap | a person's own list, with the command |
 | `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
@@ -280,14 +282,15 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/updates/runs` | `paapeos updates runs` | Gap | the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run |
 | `GET` | `/api/v1/study` | `paapeos study` | TUI | tab **study** |
 | `GET` | `/api/v1/study/ui` | `paapeos study` | TUI | tab **study** |
-| `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card |
-| `DELETE` | `/api/v1/study/decks/{id}` | `paapeos study delete-deck` | TUI | the button of an opened deck, which asks first |
+| `POST` | `/api/v1/study/decks` | `paapeos study new` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add, update-card and delete-card |
+| `DELETE` | `/api/v1/study/decks/{id}` | `paapeos study delete-deck` | TUI | the button of the deck's own menu, which asks first |
 | `GET` | `/api/v1/study/decks/{id}/cards` | `paapeos study cards` | TUI | an opened deck: its cards, fronts only |
-| `POST` | `/api/v1/study/decks/{id}/cards` | `paapeos study add` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card |
+| `POST` | `/api/v1/study/decks/{id}/cards` | `paapeos study add` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add, update-card and delete-card |
 | `GET` | `/api/v1/study/decks/{id}/due` | `paapeos study due` | TUI | an opened deck and its review |
 | `GET` | `/api/v1/study/decks/{id}/due/ui` | `paapeos study due` | TUI | an opened deck and its review |
 | `POST` | `/api/v1/study/cards/{id}/review` | `paapeos study review` | TUI | the grades of a review |
-| `DELETE` | `/api/v1/study/cards/{id}` | `paapeos study delete-card` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card |
+| `PUT` | `/api/v1/study/cards/{id}` | `paapeos study update-card` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add, update-card and delete-card |
+| `DELETE` | `/api/v1/study/cards/{id}` | `paapeos study delete-card` | Gap | the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add, update-card and delete-card |
 | `GET` | `/api/v1/messages` | `paapeos messages` | TUI | tab **messages** |
 | `GET` | `/api/v1/messages/ui` | `paapeos messages` | TUI | tab **messages** |
 | `GET` | `/api/v1/messages/{inbox}/thread` | `paapeos messages show` | TUI | Enter on a conversation of tab **messages** |

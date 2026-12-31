@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Study cards open on their front and back, with Edit and Remove**: editing a card changes what it asks and answers and keeps its review schedule and history; removing a card asks first.
+- **A study deck is removed in a menu of its own**, away from its cards, and still asks first.
+- `PUT /api/v1/study/cards/{id}`, the action `study_update_card`, the MCP tool `study_update_card` and `paapeos study update-card` (also `edit-card`) change a card's front and back, keeping its schedule and its owner check.
 - **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 - Scheduled jobs show their schedule in words ("Todo dia às 04:23", "Toda segunda às 03:00") in the web interface, the shell and the command line, in English, Spanish and Portuguese; a schedule that cannot be said exactly stays in cron syntax.
 - **Updates shows and counts one row per product** — a Helm release or chart, a common label of the workload, else the namespace and registry owner — with its current and new version; tapping it shows its pieces, and the technical names are only there.

@@ -77,6 +77,7 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | MESSAGES_REPLY
         | STUDY_NEW_DECK
         | STUDY_ADD
+        | STUDY_UPDATE_CARD
         | STUDY_REVIEW
         | STUDY_DELETE_DECK
         | STUDY_DELETE_CARD

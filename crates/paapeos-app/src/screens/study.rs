@@ -3,9 +3,11 @@
 //! due cards, fronts only, so nothing is given away before it is answered.
 //!
 //! The buttons (ADR 32) run the catalog's `study_*` actions: a new deck,
-//! a card added, a deck removed (asked first), and a review one card at a
-//! time: the front in one large card, then the answer in it and the four
-//! grades, each with when the card comes back, then the next.
+//! a card added, one card opened with its front and back to change it (its
+//! schedule kept) or remove it (asked first), a deck removed in a menu of
+//! its own (asked first), and a review one card at a time: the front in one
+//! large card, then the answer in it and the four grades, each with when
+//! the card comes back, then the next.
 
 use super::states::{rows, Answer};
 use super::Texts;
@@ -185,7 +187,8 @@ fn new_deck(tx: &Texts, first: bool) -> Block {
 }
 
 /// One deck (`Target::StudyDeck`): what is due and a way in, adding a
-/// card, its cards (fronts only), and removing it, asked first.
+/// card, its cards (fronts only, each opening its card) and the way to the
+/// menu that removes the deck.
 #[must_use]
 pub fn deck(tx: &Texts, summary: &DeckSummary, cards: &[Card]) -> Screen {
     let id = summary.deck.id.0;
@@ -259,7 +262,13 @@ pub fn deck(tx: &Texts, summary: &DeckSummary, cards: &[Card]) -> Screen {
                 .iter()
                 .map(|card| {
                     vec![
-                        Cell::text(card.front.clone()),
+                        Cell::Open {
+                            text: card.front.clone(),
+                            target: Target::StudyCard {
+                                deck: id,
+                                card: card.id.0,
+                            },
+                        },
                         Cell::text(format::near_day(tx.lang, now, card.schedule.due)),
                     ]
                 })
@@ -275,20 +284,127 @@ pub fn deck(tx: &Texts, summary: &DeckSummary, cards: &[Card]) -> Screen {
         ],
         rows: vec![vec![
             Cell::text(summary.deck.name.clone()),
-            Cell::Command {
-                label: tx.t("study.delete_deck"),
-                command: Command::call("study_delete_deck", serde_json::json!({ "deck": id }))
-                    .confirmed(
-                        tx.t("study.confirm_delete")
-                            .replace("{deck}", &summary.deck.name)
-                            .replace("{count}", &summary.cards.to_string()),
-                    ),
+            Cell::Open {
+                text: tx.t("study.manage_deck"),
+                target: Target::StudyDeckManage { deck: id },
             },
         ]],
     });
     Screen {
         module: Module::Apps,
         title: summary.deck.name.clone(),
+        blocks,
+    }
+}
+
+/// The menu of one deck (`Target::StudyDeckManage`), apart from its cards:
+/// what removing it takes with it, asked first.
+#[must_use]
+pub fn deck_manage(tx: &Texts, summary: &DeckSummary) -> Screen {
+    let id = summary.deck.id.0;
+    let blocks = vec![
+        Block::Hero {
+            eyebrow: summary.deck.name.clone(),
+            headline: tx.t("study.manage"),
+            health: Health::Up,
+            facts: vec![Fact {
+                value: summary.cards.to_string(),
+                label: tx.t("study.cards"),
+            }],
+        },
+        Block::Table {
+            title: tx.t("study.manage"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("study.col.deck")),
+                Column::text(String::new()),
+            ],
+            rows: vec![vec![
+                Cell::text(summary.deck.name.clone()),
+                Cell::Command {
+                    label: tx.t("study.delete_deck"),
+                    command: Command::call("study_delete_deck", serde_json::json!({ "deck": id }))
+                        .confirmed(
+                            tx.t("study.confirm_delete")
+                                .replace("{deck}", &summary.deck.name)
+                                .replace("{count}", &summary.cards.to_string()),
+                        ),
+                },
+            ]],
+        },
+        back_to_deck(tx, id),
+    ];
+    Screen {
+        module: Module::Apps,
+        title: summary.deck.name.clone(),
+        blocks,
+    }
+}
+
+/// One card (`Target::StudyCard`): its front and back, a form to change
+/// them (its schedule kept) and removing it, asked first.
+#[must_use]
+pub fn card(tx: &Texts, summary: &DeckSummary, card: &Card) -> Screen {
+    let deck = summary.deck.id.0;
+    let id = card.id.0;
+    let now = time::now_unix();
+    let next = tx
+        .t("study.next_due")
+        .replace("{when}", &format::near_day(tx.lang, now, card.schedule.due));
+    let blocks = vec![
+        Block::Cards {
+            title: String::new(),
+            style: CardStyle::Feature,
+            cards: vec![ui::Card {
+                title: card.front.clone(),
+                eyebrow: Some(summary.deck.name.clone()),
+                subtitle: Some(next),
+                lines: vec![card.back.clone()],
+                ..ui::Card::default()
+            }],
+        },
+        Block::Form {
+            title: tx.t("study.edit_card"),
+            note: None,
+            command: Command::call("study_update_card", serde_json::json!({ "card": id }))
+                .then(Target::StudyCard { deck, card: id }),
+            fields: vec![
+                Field {
+                    required: true,
+                    value: card.front.clone(),
+                    ..Field::new("front", tx.t("study.col.front"), FieldKind::Text)
+                },
+                Field {
+                    required: true,
+                    value: card.back.clone(),
+                    ..Field::new("back", tx.t("study.col.back"), FieldKind::Text)
+                },
+            ],
+            submit: tx.t("study.edit_card_submit"),
+            error: None,
+        },
+        Block::Table {
+            title: tx.t("study.manage_card"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("study.col.front")),
+                Column::text(String::new()),
+            ],
+            rows: vec![vec![
+                Cell::text(card.front.clone()),
+                Cell::Command {
+                    label: tx.t("study.delete_card"),
+                    command: Command::call("study_delete_card", serde_json::json!({ "card": id }))
+                        .confirmed(tx.t("study.confirm_delete_card"))
+                        .then(Target::StudyDeck { deck }),
+                },
+            ]],
+        },
+        back_to_deck(tx, deck),
+    ];
+    Screen {
+        module: Module::Apps,
+        title: card.front.clone(),
         blocks,
     }
 }
@@ -680,5 +796,116 @@ mod tests {
             matches!(&done.blocks[0], Block::Notice { tone: Tone::Good, text, .. }
             if text == "Nothing left to review now.")
         );
+    }
+
+    #[test]
+    fn a_card_opens_with_edit_and_remove_and_the_deck_is_removed_apart() {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let summary = DeckSummary {
+            deck: Deck {
+                id: DeckId(1),
+                owner: "ana".into(),
+                name: "Spanish".into(),
+                created: 0,
+            },
+            cards: 1,
+            due: 1,
+            new: 1,
+            next_due: None,
+            done: 0,
+        };
+        let card = Card {
+            id: paapeos_core::study::CardId(7),
+            deck: DeckId(1),
+            front: "la llave".into(),
+            back: "the key".into(),
+            schedule: paapeos_core::study::Schedule::new(0),
+        };
+        let deck_screen = deck(&tx, &summary, std::slice::from_ref(&card));
+        let list = deck_screen
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Table { title, rows, .. } if title == "Cards" => Some(rows),
+                _ => None,
+            })
+            .expect("the cards table");
+        assert_eq!(
+            list[0][0],
+            Cell::Open {
+                text: "la llave".into(),
+                target: Target::StudyCard { deck: 1, card: 7 },
+            }
+        );
+        // Removing the deck is in a menu of its own, not on the list.
+        let rendered = serde_json::to_string(&deck_screen).unwrap();
+        assert!(!rendered.contains("study_delete_deck"), "{rendered}");
+        assert!(rendered.contains("\"kind\":\"study_deck_manage\""));
+
+        let manage = deck_manage(&tx, &summary);
+        let Block::Table { rows, .. } = &manage.blocks[1] else {
+            panic!("{:?}", manage.blocks);
+        };
+        let Cell::Command { command, .. } = &rows[0][1] else {
+            panic!("{:?}", rows);
+        };
+        assert!(
+            matches!(command, Command::Call { action, confirm: Some(_), .. }
+                if action == "study_delete_deck")
+        );
+        assert!(!manage
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::Cards { .. })));
+
+        let card_screen = card(&tx, &summary, &card);
+        let Block::Cards { cards, .. } = &card_screen.blocks[0] else {
+            panic!("{:?}", card_screen.blocks);
+        };
+        assert_eq!(cards[0].title, "la llave");
+        assert_eq!(cards[0].lines, vec!["the key".to_string()]);
+        let Block::Form {
+            command,
+            fields,
+            submit,
+            ..
+        } = &card_screen.blocks[1]
+        else {
+            panic!("{:?}", card_screen.blocks);
+        };
+        assert_eq!(submit, "Edit");
+        assert_eq!(
+            (fields[0].value.as_str(), fields[1].value.as_str()),
+            ("la llave", "the key")
+        );
+        assert!(
+            matches!(command, Command::Call { action, arguments, then: Some(then), .. }
+            if action == "study_update_card"
+                && arguments["card"] == serde_json::json!(7)
+                && **then == Target::StudyCard { deck: 1, card: 7 })
+        );
+        let Block::Table { rows, .. } = &card_screen.blocks[2] else {
+            panic!("{:?}", card_screen.blocks);
+        };
+        let Cell::Command { command, .. } = &rows[0][1] else {
+            panic!("{:?}", rows);
+        };
+        assert!(matches!(
+            command,
+            Command::Call {
+                action,
+                confirm: Some(_),
+                then: Some(then),
+                ..
+            } if action == "study_delete_card" && **then == Target::StudyDeck { deck: 1 }
+        ));
     }
 }

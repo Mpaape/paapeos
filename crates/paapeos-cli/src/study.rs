@@ -156,6 +156,13 @@ pub(crate) async fn run(
             }
             ctx.lines(&[Line::of(ctx.t("study.done_for_now"), Role::Good)])
         }
+        Some(Cli::UpdateCard { card, front, back }) => {
+            let card = client.update_card(CardId(*card), front, back).await?;
+            if ctx.json {
+                return ctx.json_value(&json(&card));
+            }
+            ctx.lines(&[Line::of(ctx.t("cli.study.card_updated"), Role::Good)])
+        }
         Some(Cli::DeleteDeck { deck, yes }) => {
             crate::apps::ask(ctx, *yes, ctx.t("cli.confirm.delete_deck"))?;
             client.delete_deck(DeckId(*deck)).await?;
