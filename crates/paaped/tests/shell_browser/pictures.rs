@@ -14,6 +14,16 @@ const COVERED: &str = "(all => all.length >= 2 && all.every(c => { \
         && words && getComputedStyle(words).visibility === 'visible'; \
     }))([...document.querySelectorAll('#wins .fig .cover')])";
 
+/// Opens Media and goes to its covers, which a phone has under the figure: the
+/// browser asks for a picture when somebody comes near it.
+fn go_to_the_covers(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:media");
+    browser.wait_for("the covers", "document.querySelector('#wins .ci')");
+    browser.eval("document.querySelector('#wins .ci').scrollIntoView({ block: 'nearest' })");
+}
+
 /// The boxes of what `selector` finds, each as its width and height.
 fn sizes(browser: &mut Browser, selector: &str) -> serde_json::Value {
     browser.eval(&format!(
@@ -41,9 +51,7 @@ fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
         [("1440x900", 1440, 900, false), ("393x851", 393, 851, true)]
     {
         browser.emulate(width, height, phone, true);
-        browser.open(&format!("{}/shell", lab.url));
-        home(browser);
-        open_window(browser, "module:media");
+        go_to_the_covers(browser, &lab.url);
         browser.wait_for(
             "the pictures",
             "document.querySelectorAll('#wins .fig .cover').length >= 2 \
@@ -71,9 +79,7 @@ fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
         // None of them comes, from the start.
         browser.held = (422, r#"{"error":"its image proxy serves no pictures"}"#);
         browser.hold(&[PICTURES]);
-        browser.open(&format!("{}/shell", lab.url));
-        home(browser);
-        open_window(browser, "module:media");
+        go_to_the_covers(browser, &lab.url);
         browser.wait_for("the covers of the figure", COVERED);
         browser.wait_for(
             "the covers under it",
