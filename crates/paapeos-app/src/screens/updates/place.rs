@@ -45,7 +45,7 @@ pub(super) fn product_title(tx: &Texts<'_>, product: &Product<'_>) -> String {
 }
 
 /// From which version to which, in the words of a person.
-fn change(tx: &Texts<'_>, status: &ItemStatus) -> String {
+pub(super) fn change(tx: &Texts<'_>, status: &ItemStatus) -> String {
     let next = status.candidate.as_ref().map_or("", |one| &one.version);
     if let Installed::Packages(_) = status.installed.installed {
         let count = next.split(' ').next().and_then(|n| n.parse().ok());

@@ -761,7 +761,11 @@ fn service_name_rank(
     }
     let alike = all.iter().filter(|one| one.adapter == service.adapter);
     let own_adapter = service.adapter != PAGE_ADAPTER && alike.count() < 2;
-    let adapter = if own_adapter { &service.adapter } else { "" };
+    let adapter = if own_adapter {
+        service.adapter.as_str()
+    } else {
+        ""
+    };
     for (at, own) in [service.id.as_str(), &service.name, adapter]
         .into_iter()
         .enumerate()

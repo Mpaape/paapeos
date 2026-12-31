@@ -728,11 +728,7 @@ pub fn item_with_product(
         .as_ref()
         .filter(|_| !status.candidate_is_same());
     let headline = match candidate {
-        Some(c) => format!(
-            "{} → {}",
-            place::plain(&current(status)),
-            place::plain(&c.version)
-        ),
+        Some(_) => place::change(tx, status),
         None => tx.t("updates.headline.item_up_to_date"),
     };
     let advisories = if status.coverage.checked() || !status.advisories.is_empty() {
