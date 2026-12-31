@@ -2403,6 +2403,9 @@ fn walk_app_form(browser: &mut Browser) {
 /// The page opened as the desktop application's proxy does: a bearer
 /// credential and no cookie.
 fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
+    // The page of the person asks who waits every few seconds: it goes before
+    // its session does, or it is refused as the program it is not.
+    browser.leave();
     browser.call("Network.clearBrowserCookies", serde_json::json!({}));
     browser.call(
         "Network.setBypassServiceWorker",
