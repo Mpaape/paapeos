@@ -565,6 +565,25 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .notice.t-failed>p:first-of-type{font-weight:650}
 .code{display:flex;align-items:flex-start;gap:6px;margin-top:8px}
 .code pre{flex:1;padding:12px 14px;border-radius:calc(12px*var(--r,1));background:var(--fill);overflow:auto;white-space:pre-wrap;word-break:break-word}
+/* the lines of a device: its system on one side, the steps on the other */
+.guide{display:grid;grid-template-columns:220px minmax(0,820px);gap:12px 48px;align-items:start;padding-top:8px}
+.guide>nav{display:flex;flex-direction:column;gap:4px}
+.guide>nav button{min-height:48px;padding:0 16px;border-radius:calc(14px*var(--r,1));text-align:left;font-weight:650;color:var(--ink2s)}
+.guide>nav button[aria-current]{background:var(--fill);color:var(--ink);box-shadow:inset 3px 0 var(--acc)}
+.guide>h3{font-size:20px;font-weight:700}
+.guide ol{display:flex;flex-direction:column;gap:22px;margin:0;padding:0;list-style:none;counter-reset:step}
+.guide li{counter-increment:step}
+.gh{display:flex;align-items:center;gap:12px}
+.gh::before{content:counter(step);flex:none;width:28px;height:28px;border-radius:50%;background:var(--acc);color:var(--on-acc);font-weight:750;font-size:14px;line-height:28px;text-align:center}
+.gh h4{flex:1;font-size:17px;font-weight:700}
+.guide li>.note{margin:2px 0 0 40px}
+.guide li>pre{margin:8px 0 0 40px;padding:12px 14px;border-radius:calc(12px*var(--r,1));background:var(--fill);white-space:pre-wrap;overflow-wrap:anywhere}
+.guide .gb>.blk{margin-top:28px}
+.mapp .guide{display:block}
+.mapp .guide>nav{flex-flow:row wrap;gap:8px;margin-bottom:22px}
+.mapp .guide>nav button{min-height:44px;background:var(--fill)}
+.mapp .guide>nav button[aria-current]{background:var(--acc);color:var(--on-acc);box-shadow:none}
+.mapp .guide li>:is(.note,pre){margin-left:0}
 .log{max-height:360px;overflow:auto;padding:12px 14px;border-radius:calc(12px*var(--r,1));background:var(--fill);white-space:pre-wrap}
 .ln.s-error{color:var(--ink);font-weight:700}.ln.s-system{color:var(--ink2s)}
 .frm{display:flex;flex-direction:column;gap:14px;max-width:520px}

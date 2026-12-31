@@ -1457,7 +1457,20 @@
     return h('section', { class: 'blk' + (foot && !f.querySelector('.fl,.many,.err') ? ' bare' : '') }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
   /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
-  const copy = (text, then) => navigator.clipboard && navigator.clipboard.writeText(text).then(() => { S.toast(T.copied); if (then) then(); }, () => S.toast(T.failed));
+  const copy = (text, then) => {
+    const done = () => { S.toast(T.copied); if (then) then(); }, failed = () => S.toast(T.failed);
+    if (navigator.clipboard) { navigator.clipboard.writeText(text).then(done, failed); return; }
+    /* a page without TLS has no clipboard of its own: what is selected is copied */
+    const from = document.activeElement, box = h('textarea', { class: 'vh', readonly: '', 'aria-hidden': 'true' });
+    box.value = text;
+    (from && from.parentNode || document.body).append(box);
+    box.select();
+    let taken = false;
+    try { taken = document.execCommand('copy'); } catch (e) { /* refused */ }
+    box.remove();
+    if (from && from.focus) from.focus({ preventScroll: true });
+    if (taken) done(); else failed();
+  };
   /* the code is the server's: the page draws its squares as nodes, since its
      content policy loads pictures from this server only */
   function qrCode(box, text, label, failed) {
@@ -2089,6 +2102,30 @@
     const hero = { type: 'hero', eyebrow: said.detail || '', headline: few ? '' : words, health: 'up', facts: few ? [{ value: words, label: '' }] : [] };
     return { ...sc, blocks: [...frame, { type: 'figure', summary: said.text, figure: { kind: 'none' } }, hero, ...(act ? [{ type: 'main' }, act] : [])] };
   }
+  /* the exact lines of a device: a system's name stands on its first step, and the others follow. One system is shown at
+     a time, and each line has its button. Null where `blocks` do not begin with such steps */
+  function guide(sc, ctx) {
+    const blocks = sc.blocks || [], end = blocks.findIndex(b => b.type !== 'notice' || b.tone !== 'empty'), sets = [];
+    const steps = end < 0 ? blocks : blocks.slice(0, end), rest = blocks.slice(steps.length);
+    for (const b of steps) { if (b.title || !sets.length) sets.push([]); sets[sets.length - 1].push(b); }
+    if (steps.length < 2 || !steps.some(b => b.code) || !sets.every(set => set[0].title)) return null;
+    const step = b => {
+      const take = b.code && h('button', { class: 'btn', type: 'button', 'aria-label': T.copy + ': ' + b.text }, T.copy);
+      if (take) take.addEventListener('click', () => copy(b.code));
+      return h('li', {}, h('div', { class: 'gh' }, h('h4', {}, b.text), take), b.detail && h('p', { class: 'note' }, b.detail), b.code && h('pre', { tabindex: '0' }, b.code));
+    };
+    const list = h('ol', {}), names = sets.map(set => h('button', { type: 'button' }, set[0].title));
+    const show = at => {
+      if (ctx) ctx.system = sets[at][0].title;
+      names.forEach((b, i) => { if (i === at) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+      list.setAttribute('aria-label', sets[at][0].title);
+      list.replaceChildren(...sets[at].map(step));
+    };
+    names.forEach((b, i) => b.addEventListener('click', () => show(i)));
+    show(Math.max(0, sets.findIndex(set => ctx && set[0].title === ctx.system)));
+    return h('div', { class: 'guide' }, sets.length > 1 ? h('nav', { 'aria-label': sc.title }, names) : h('h3', {}, sets[0][0].title),
+      h('div', { class: 'gb' }, list, rest.map(b => block(b, ctx))));
+  }
   function screen(sc, ctx, over, old) {
     const frame = (sc.blocks || [])[0];
     /* what the one app of a section shows in it says whose it is: its name over it would only say it again */
@@ -2103,7 +2140,9 @@
     const alone = (sc.blocks || []).length === 1 && first.type === 'secret';
     if ((sc.blocks || []).some(b => b && b.type === 'secret')) out.dataset.secret = '1';
     if (!alone && (!first || first.type !== 'hero')) out.append(h('h2', { class: 'h1' }, sc.title));
-    for (const b of sc.blocks || []) { const el = block(b, ctx, alone); if (el) out.append(el); }
+    const lines = guide(sc, ctx);
+    if (lines) out.append(lines);
+    else for (const b of sc.blocks || []) { const el = block(b, ctx, alone); if (el) out.append(el); }
     // A place with nothing in it says so quietly: that is no failure.
     if (!(sc.blocks || []).length && S.failures()) out.append(h('p', { class: 'note' }, S.failures().empty));
     return out;

@@ -1117,6 +1117,22 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "(all => all.includes('reader') && !all.includes('photos'))([...document.querySelectorAll('#wins .fr .k-load svg text')].map(t => t.textContent.trim()))",
     );
     shot(browser, "10-packages-one");
+    // The lines of a device are of one system at a time, each with its button.
+    browser.eval(
+        "paapeosShell.window.openPlace({ kind: 'package_ways', repository: 'git' }, [...paapeosShell.window.W.values()].pop())",
+    );
+    browser.wait_for(
+        "the lines of the first system",
+        "(all => all.length > 0 && all.every(line => !line.includes('podman')))([...document.querySelectorAll('#wins .guide pre')].map(line => line.textContent))",
+    );
+    browser.eval(
+        "[...document.querySelectorAll('#wins .guide nav button')].find(one => one.textContent.startsWith('Debian')).click()",
+    );
+    browser.wait_for(
+        "the lines of APT",
+        "(all => all.some(line => line.startsWith('deb ')) && document.querySelectorAll('#wins .guide li button').length === all.length)([...document.querySelectorAll('#wins .guide pre')].map(line => line.textContent))",
+    );
+    shot(browser, "10-packages-lines");
     browser.nothing_went_wrong(&format!("{size}: the packages"));
 
     // All apps: what is used every day, the system, and one way to the tools.
