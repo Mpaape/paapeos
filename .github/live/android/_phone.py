@@ -421,7 +421,15 @@ class Walk:
     def picture(self, name):
         self.pictures += 1
         path = self.out / f"{self.pictures:02}-{name}.png"
-        path.write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+        # A runner draws late: the page is there before its picture is.
+        last = None
+        for _ in range(5):
+            shot = adb("exec-out", "screencap", "-p", binary=True)
+            if shot == last:
+                break
+            last = shot
+            time.sleep(0.7)
+        path.write_bytes(shot)
 
     def tell(self, text):
         print(f"   {text}", flush=True)
@@ -972,9 +980,9 @@ def newer(w):
     w.picture("newer-version")
     tap(see(w.t("client.other_server"), kind="Button"))
     tap(offered(until("the question of the server", w.address)))
+    # There the server hands out the package of its own release, which before
+    # that release is nowhere yet.
     until("the browser", lambda: front() == BROWSER, 60)
-    w.in_the_browser(w.t("install.open_app"))
-    w.picture("newer-version-in-the-browser")
     w.newer.unlink()
     w.put_away()
     w.open_from_the_launcher()
