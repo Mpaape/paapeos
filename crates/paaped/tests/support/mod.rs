@@ -1110,6 +1110,7 @@ impl Scripted {
                 held,
                 packages,
                 maintenance: None,
+                network: None,
             })
             .await
     }

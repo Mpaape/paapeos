@@ -33,6 +33,7 @@ crate documentation.
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [See and run the lab's network services](how-to/see-and-run-network-services.md): DNS filters, ways in from outside, firewalls
+- [Let the network measure itself](how-to/measure-the-network.md): where each device is joined, with nothing declared; how to read it and turn it off
 - [Trust the server's certificate](how-to/trust-the-house.md): certificates without warnings, an authority limited to the local names, trusting it on each device
 - [Keep services in the house](how-to/keep-services-in-the-house.md): what reaches each service, opening one on purpose, applying a reach
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows

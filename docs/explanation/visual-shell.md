@@ -387,15 +387,18 @@ the machines.
 
 | On the map | Where it comes from |
 |---|---|
-| The router | A machine of the inventory with a `role` that says router, gateway or firewall, or a service with a firewall |
+| The router | A machine of the inventory with a `role` that says router, gateway or firewall, a service with a firewall, or the gateway the machines go out by |
 | A switch, a wireless point | The `role` of a machine of the inventory |
 | A cable | `[[topology.links]]`, or a neighbour reported by LLDP |
+| A measured line, a switch detected, a meeting point | What the machines of the pool [measured](../how-to/measure-the-network.md) of the network they are on |
+| A printer, a television, a console | A device that announces itself on the network, once its place is measured |
 | Wi-Fi | A cable whose `label` says Wi-Fi or a frequency, or one that starts at a wireless point |
 | What runs on a machine | The services and the links, each on the machines [it was found on](#where-a-service-runs), with the host that opens it; `runs_on` of a service when that names a machine and nothing was found; `runs` of the inventory |
-| Other devices | The DHCP leases of no known machine |
+| Other devices | The devices that answer and have no place on the drawing; without a measurement, the DHCP leases of no known machine |
 
-A dashed line is a machine whose cable nobody told. The list behind the map
-ends with what is missing, and with nothing connected the screen says what to
+A dashed line is a place that is not known. The list behind the map says of each
+device found on the network where it is joined, how sure that is, and what no
+measurement sees, then what moved lately. It ends with what is missing, and with nothing connected the screen says what to
 connect first. See [the topology in the configuration](../reference/configuration.md#topologylinks).
 
 ### Where a service runs

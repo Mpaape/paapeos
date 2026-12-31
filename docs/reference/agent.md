@@ -67,6 +67,16 @@ package database changes, and once a day, never on every beat; after an hour
 when the package manager did not say what waits, as while it is busy. See
 [updates](updates.md).
 
+When the server measures its network (`[network] measure`, on by default), a
+heartbeat also says where the machine stands on it, by its default route, and
+whom it has met, from the system's own table of neighbours. When the server gives
+it a turn, it times small echoes to the devices the server names, only those on
+its own network, under 100 packets a second, and asks them once in a while to
+announce their names. It needs no privilege: on Linux the group of its account
+inside `net.ipv4.ping_group_range`, on Windows nothing. Linux and Windows measure;
+other systems say nothing. See
+[let the network measure itself](../how-to/measure-the-network.md).
+
 A sample of a machine with a battery says its charge, whether it is on
 external power, the battery's temperature and whether the system slows the
 processors down for heat. Linux reads them from

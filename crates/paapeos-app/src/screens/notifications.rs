@@ -79,6 +79,9 @@ fn place(tx: &Texts, event: &EventKind) -> Option<Target> {
             }
         }
         EventKind::RequestChanged { .. } => Target::MediaRequests,
+        EventKind::DeviceMoved { .. } => Target::Network {
+            tab: paapeos_core::shell::launcher::NetworkTab::Map,
+        },
         _ => return None,
     };
     let opens = target != Target::Unknown

@@ -38,7 +38,7 @@ comments, and a test parses it, so it always matches this page.
 | [`[[agents]]`](#agents) | `paapeos-core` | Long-running AI agents |
 | [`[[topology.links]]`](#topologylinks) | `paapeos-core` | Connections between inventory devices |
 | [`[[inventory]]`](#inventory) | `paapeos-core` | Machines and devices, as you describe them |
-| [`[network]`](#network) | `paapeos-core` | DNS servers to compare |
+| [`[network]`](#network) | `paapeos-core` | DNS servers to compare, and whether the network measures itself |
 | [`[context]`](#context) | `paapeos-core` | Notes for the context document for agents |
 | [`[interface]`](#interface) | `paapeos-core` | The default theme, the sections' order and visibility |
 | [`[settings]`](#settings) | `paaped` | What may be changed from paapeOS itself |
@@ -869,6 +869,8 @@ notes and service URLs.
 | `check_app_hosts` | boolean | `true` | Resolve the host of every app on every DNS server. |
 | `remote_access` | boolean | `false` | Whether operators may let new devices in through a way in from outside (`headscale`, `wg-easy`; `tailscale` is read only and never lets one in). A new device can reach the lab from outside, so every enrolment is refused until this is `true`. Taking a device out is always allowed. A device's key is shown once and never stored, logged or audited ([ADR 28](../adr/0028-network-services.md)). |
 | `query_log` | boolean | `false` | Whether operators may read what each device asked a DNS filter for (`GET /api/v1/network/filters/{id}/queries`, `paapeos net queries`). It shows what people browse: off by default, and even when on it never reaches `/context.md`, the MCP tools, the server's log or the audit log ([ADR 28](../adr/0028-network-services.md)). |
+| `measure` | boolean | `true` | Whether the network measures itself for the map ([how](../how-to/measure-the-network.md), [ADR 94](../adr/0094-the-network-measures-itself.md)): the machines of the pool on the server's own network, and the server when it stands on it, time small echoes to the devices there, one machine at a time and under 100 packets a second. `false` sends nothing and erases what was measured. |
+| `measure_networks` | list of strings | `[]` | Networks to measure besides the server's own, such as `["198.51.100.0/24"]`: those of machines of the pool elsewhere. |
 | `resolvers` | list of tables | `[]` | The DNS servers, as `[[network.resolvers]]`. Without any, the DNS comparison is not configured. |
 
 ### `[[network.resolvers]]`
@@ -1192,6 +1194,7 @@ the `[state]` store, never in this file, and wins over it:
 |---|---|
 | `services.<id>` | The whole `[[services]]` entry with that id: it replaces the file's, or is added after the file's entries. A service can also be disabled (left out) without being forgotten. |
 | `network.resolvers`, `network.names` | The whole list. |
+| `network.measure` | The value. |
 | `comms.routes` | The whole list. It may name only channels of `[comms.channels]`. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
@@ -1202,7 +1205,7 @@ Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[forward_auth]`, `[openid_provider]`, `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies`, `local_networks` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
-`[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
+`[network] remote_access`, `query_log` and `measure_networks`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
 
 - Every value says where it comes from: **default**, **file** or **changed

@@ -472,6 +472,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("task_finished", "shell.task_finished"),
         ("task_failed", "shell.task_failed"),
         ("task_ended", "shell.task_ended"),
+        ("device_moved", "shell.device_moved"),
         ("secret_once", "shell.secret.once"),
         ("secret_once_hint", "shell.secret.once_hint"),
         ("secret_done", "shell.secret.done"),

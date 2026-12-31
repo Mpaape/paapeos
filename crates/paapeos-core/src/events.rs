@@ -147,6 +147,16 @@ pub enum EventKind {
         /// `available`, `declined` or `failed`.
         state: String,
     },
+    /// A device of the network is joined elsewhere than it was, as its own
+    /// measurements say (ADR 94). Told once for each move.
+    DeviceMoved {
+        /// The device's name, or its address.
+        device: String,
+        /// The devices it is no longer joined at the same point as.
+        from: Vec<String>,
+        /// The devices it is joined at the same point as now.
+        to: Vec<String>,
+    },
     /// A message of the communications layer, in one person's notification
     /// centre (ADR 18). It is never appended to the event log nor given to
     /// subscribers: the in-product channel writes it for its one recipient.
@@ -311,7 +321,7 @@ impl EventKind {
             | EventKind::AppRemoved { .. }
             | EventKind::AppStateChanged { .. } => Topic::Apps,
             EventKind::TaskFinished { .. } => Topic::Tasks,
-            EventKind::AttentionChanged { .. } => Topic::Attention,
+            EventKind::AttentionChanged { .. } | EventKind::DeviceMoved { .. } => Topic::Attention,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
             EventKind::RequestChanged { .. } => Topic::Media,
             EventKind::Message { .. }
@@ -338,6 +348,7 @@ impl EventKind {
             EventKind::AttentionChanged { .. } => "attention_changed",
             EventKind::AppEvent { .. } => "app_event",
             EventKind::RequestChanged { .. } => "request_changed",
+            EventKind::DeviceMoved { .. } => "device_moved",
             EventKind::Message { .. } => "message",
             EventKind::DeviceAdmitted { .. } => "device_admitted",
             EventKind::DeviceAsking { .. } => "device_asking",
@@ -386,7 +397,8 @@ pub enum Topic {
     Apps,
     /// A task of the pool finished.
     Tasks,
-    /// Something began to need attention, or is over.
+    /// Something began to need attention, or is over; or a device of the
+    /// network is joined elsewhere than it was.
     Attention,
     /// A title was asked for, arrived or got stuck.
     Media,

@@ -99,6 +99,11 @@ impl Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
     }
 
+    /// A server that was told of no cable, on a network that measures itself.
+    fn measured() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_NETWORK", "measured")), None)
+    }
+
     /// The lab with services that only its cluster reaches.
     fn with_places() -> Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_PLACES", "1")), None)
@@ -5556,6 +5561,109 @@ fn a_wide_window_holds_the_map_whole_and_a_page_beside_its_first_number() {
     }
     browser.shot("wide-phone-title");
     browser.nothing_went_wrong("a phone's window");
+}
+
+#[test]
+fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::measured();
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, base, &lab.token);
+    browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    // Five machines, the router, a printer and a television, each at one of two
+    // points, and the edge between the two.
+    eventually("the rounds that place every device", || {
+        let graph = ask(
+            browser,
+            "GET",
+            "/api/v1/infra/topology?view=physical",
+            "undefined",
+        );
+        let links = graph["links"].as_array()?;
+        let measured = links.iter().filter(|link| link["source"] == "measured");
+        let count = measured.count();
+        eprintln!("{count} of 9 places are measured");
+        (count == 9).then_some(())
+    });
+    for (width, height, phone) in [(1440, 900, false), (393, 851, true)] {
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "network:map");
+        browser.wait_for(
+            "the map",
+            "document.querySelectorAll('#wins .on .k-map .alvos [role=button]').length >= 10",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("map-measured-{width}"));
+        let said = browser.eval(
+            "[...document.querySelectorAll('#wins .on .k-map .alvos [role=button]')].map(one => one.getAttribute('aria-label')).join('\\n')",
+        );
+        let said = said.as_str().expect("the words of the map");
+        for name in [
+            "Switch detected",
+            "Meeting point",
+            "Office printer",
+            "Living room",
+            "nas-1",
+        ] {
+            assert!(said.contains(name), "{width}: no {name} in {said}");
+        }
+        assert!(
+            !said.contains("Tablet"),
+            "{width}: placed without a cable: {said}"
+        );
+        assert_eq!(sticking_out(browser), "", "{width}");
+        // The list behind it says in words how sure each place is.
+        browser.eval("document.querySelector('#wins .on .lst').click()");
+        let list = "document.querySelector('#wins .on .tray.open')";
+        browser.wait_for("the list", list);
+        browser.wait_for("the list at rest", AT_REST);
+        let said = browser.eval(&format!("{list}.textContent"));
+        let said = said.as_str().expect("the words of the list");
+        for words in [
+            "Found on the network",
+            "A switch that serves one device alone",
+            "Tabletnot known",
+            "Office printermeasured",
+        ] {
+            assert!(said.contains(words), "{width}: no {words} in {said}");
+        }
+        browser.eval(&format!(
+            "[...{list}.querySelectorAll('*')].find(one => !one.children.length && one.textContent.trim() === 'Found on the network')?.scrollIntoView({{ block: 'start' }})"
+        ));
+        browser.shot(&format!("map-measured-list-{width}"));
+        // Each row opens the whole of it, with the reason.
+        let sheet = "document.querySelector('#wins .on .tray[data-tray=one].open')";
+        for (device, words) in [
+            ("Tablet", "Not known: it has no cable to measure"),
+            ("Office printer", "Joined at the same point as"),
+        ] {
+            browser.eval(&format!(
+                "[...document.querySelectorAll('#wins .on .tray .rw')].filter(row => row.querySelector('b').textContent === '{device}').pop().click()"
+            ));
+            browser.wait_for(
+                "the sheet of a device",
+                &format!("{sheet} && {sheet}.textContent.includes('{words}')"),
+            );
+            browser.wait_for("the sheet at rest", AT_REST);
+            browser.shot(&format!(
+                "map-measured-{}-{width}",
+                device.to_lowercase().replace(' ', "-")
+            ));
+            browser.key("Escape", 27, 0);
+            browser.wait_for("the sheet closed", &format!("!{sheet}"));
+        }
+        browser.nothing_went_wrong(&format!("the measured map at {width}"));
+    }
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the

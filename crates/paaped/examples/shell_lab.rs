@@ -60,10 +60,14 @@
 //! `stopped` or `alike`: the machines and the services of the day the figures are drawn
 //! with (`shell_lab/day.rs`), whose scope may be restarted.
 //! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
-//! (`shell_lab/places.rs`).
+//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_NETWORK` set to `measured` the
+//! server is told of no machine and no cable, and invented machines measure the
+//! network they are on (`shell_lab/network.rs`).
 
 #[path = "shell_lab/day.rs"]
 mod day;
+#[path = "shell_lab/network.rs"]
+mod network;
 #[path = "shell_lab/places.rs"]
 mod places;
 #[path = "../tests/support/port.rs"]
@@ -1762,6 +1766,7 @@ retention = 1000
 allow = ["light.*", "switch.*", "lock.front_door"]
 
 [network]
+measure = false
 remote_access = true
 query_log = true
 names = ["nas.example.org", "tv.example.org", "git.example.org"]
@@ -2286,6 +2291,8 @@ async fn serve(
                 "RUST_LOG",
                 std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
             )
+            // The rounds of a lab follow each other at once.
+            .env("PAAPEOS_MEASURE_PAUSE_SECONDS", "0")
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -2493,6 +2500,9 @@ async fn main() -> anyhow::Result<()> {
         let app = axum::Router::new().fallback(answer);
         let _ = axum::serve(listener, app).await;
     });
+    if network::asked() {
+        return network::open(&dir, &upstream, until_stdin_closes).await;
+    }
 
     let dns = Resolvers {
         router: dns_server(false).await?,
