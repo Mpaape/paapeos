@@ -3744,7 +3744,7 @@ mod tests {
         // What the person is told: who let in what.
         assert_eq!(admitted.person, "ana");
         assert_eq!(admitted.by, "phone");
-        assert!(admitted.device.contains("browser"), "{admitted:?}");
+        assert_eq!(admitted.device, "Command line \u{b7} linux");
         let notes = NotificationStore::notifications(lab.audit.as_ref(), "ana#3", false, 10)
             .await
             .unwrap();
@@ -3757,7 +3757,9 @@ mod tests {
         );
         assert!(!notes[0].read);
         assert!(
-            matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, from, .. } if by == "phone" && device.contains("browser") && from.contains("Firefox"))
+            matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, from, .. } if by == "phone" && device == "Command line \u{b7} linux" && !from.contains("Firefox")),
+            "{:?}",
+            notes[0]
         );
         assert!(
             NotificationStore::notifications(lab.audit.as_ref(), "phone", false, 10)
@@ -3856,7 +3858,9 @@ mod tests {
             .unwrap();
         assert_eq!(notes.len(), 1);
         assert!(
-            matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, .. } if by == "phone" && device.starts_with("browser"))
+            matches!(&notes[0].event.kind, paapeos_core::events::EventKind::DeviceAdmitted { by, device, .. } if by == "phone" && device == "Firefox \u{b7} Android"),
+            "{:?}",
+            notes[0]
         );
         // A role that changed, or a person gone, spends it unused.
         for (secret, standing) in [

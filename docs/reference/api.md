@@ -836,7 +836,7 @@ A person's own folders and the folders shared with them ([ADR 36](../adr/0036-fi
 | `GET` | `/api/v1/files` | api | act | The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36) |
 | `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
 | `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
-| `POST` | `/api/v1/files/archive` | api | act | One zip of chosen files and folders of the caller's sources (source= and path= for each; a browser form carries csrf), made as it is sent and never kept on disk (ADR 93) |
+| `GET` | `/api/v1/files/archive` | api | act | One zip of chosen files and folders of the caller's sources (source= and path= for each), made as it is sent and never kept on disk (ADR 93) |
 | `PUT` | `/api/v1/files/sent` | api | act | A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited |
 | `GET` | `/api/v1/files/recent` | api | act | What the caller last did with their files through paapeOS (limit=), the newest first, only what is still there (ADR 93) |
 | `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; sort= name, modified, size or kind, dir=desc; only= folders, pictures, videos, sound or documents; view=ui for a screen); someone else's is 404 |

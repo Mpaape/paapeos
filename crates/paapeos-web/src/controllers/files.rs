@@ -13,10 +13,10 @@
 //! only for a short list of types and downloaded otherwise, and always sent
 //! with `X-Content-Type-Options: nosniff` and a policy that runs no script.
 
-use crate::auth::{Caller, Via};
-use crate::{lang_from, same_origin, Shared};
+use crate::auth::Caller;
+use crate::{lang_from, Shared};
 use axum::body::{Body, Bytes};
-use axum::extract::{Form, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -367,19 +367,18 @@ pub(crate) async fn content(
     response
 }
 
-/// The fields of one form sent to make an archive: its `csrf`, and for each
-/// chosen entry a `source` and then its `path`.
-fn archive_places(fields: Vec<(String, String)>) -> (String, Vec<(String, String)>) {
-    let (mut csrf, mut source, mut places) = (String::new(), None, Vec::new());
+/// What an archive is asked to hold: for each chosen entry a `source` and
+/// then its `path`.
+fn archive_places(fields: Vec<(String, String)>) -> Vec<(String, String)> {
+    let (mut source, mut places) = (None, Vec::new());
     for (name, value) in fields {
         match name.as_str() {
-            "csrf" => csrf = value,
             "source" => source = Some(value),
             "path" => places.extend(source.take().map(|source| (source, value))),
             _ => {}
         }
     }
-    (csrf, places)
+    places
 }
 
 /// A body that sends what is written to it into the response's stream.
@@ -403,29 +402,15 @@ impl std::io::Write for ChannelWriter {
     }
 }
 
-/// `POST /api/v1/files/archive`: one zip of the chosen files and folders,
-/// made while it is sent. A browser session sends the paths in a form with
-/// its `csrf`; a bearer token needs no form token.
+/// `GET /api/v1/files/archive`: one zip of the chosen files and folders,
+/// made while it is sent. It is a link, as the download of one file is, so
+/// that every client keeps it the same way.
 pub(crate) async fn archive(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
-    headers: HeaderMap,
-    Form(fields): Form<Vec<(String, String)>>,
+    Query(fields): Query<Vec<(String, String)>>,
 ) -> Response {
-    let (csrf, places) = archive_places(fields);
-    let sent_by_browser =
-        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&csrf);
-    if caller.via != Via::Token && !sent_by_browser {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({
-                "error": true,
-                "kind": "forbidden",
-                "message": "a browser session must send its form's csrf token",
-            })),
-        )
-            .into_response();
-    }
+    let places = archive_places(fields);
     let asker = caller.asker();
     let plan = match state.service.file_archive(&asker, &places).await {
         Ok(plan) => plan,

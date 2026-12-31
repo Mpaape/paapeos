@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn a_notice_is_read_in_the_readers_language_whatever_was_stored() {
         let (text, _) = read(notice(1000, asking(Some("a"))), &["a"], 1001);
-        assert_eq!(text, "Chrome \u{b7} Android solicita acesso, de 192.0.2.7.");
+        assert_eq!(text, "Chrome \u{b7} Android solicita acesso.");
         let admitted = |person: Option<&str>| EventKind::DeviceAdmitted {
             subject: "Access approved".into(),
             text: "Access approved for Ana, by bo: Chrome.".into(),
@@ -295,21 +295,20 @@ mod tests {
         assert_eq!(text, "Acesso aprovado para Ana, por bo: Chrome.");
         // One to the person themself, or from before the parts were kept.
         let (text, _) = read(notice(1000, admitted(None)), &[], 1001);
-        assert!(text.starts_with("bo ") && !text.contains('{'), "{text}");
-        assert!(text.contains(", de bo, em "), "{text}");
-        let mut by_token = admitted(None);
-        if let EventKind::DeviceAdmitted { from, .. } = &mut by_token {
-            from.clear();
+        assert_eq!(text, "Chrome entrou como voc\u{ea}.");
+        // One kept before its parts were apart is told the same way, and its
+        // address stays out of the sentence.
+        let mut old = admitted(None);
+        if let EventKind::DeviceAdmitted { device, .. } = &mut old {
+            *device =
+                "device sign-in for ana (browser, Chrome \u{b7} Android, from 192.0.2.7)".into();
         }
-        let (text, _) = read(notice(1000, by_token), &[], 1001);
-        assert!(
-            text.contains(": Chrome, em ") && !text.contains(", de "),
-            "{text}"
-        );
+        let (text, _) = read(notice(1000, old), &[], 1001);
+        assert_eq!(text, "Chrome \u{b7} Android entrou como voc\u{ea}.");
     }
 
     #[test]
-    fn a_password_that_changed_is_told_with_where_from() {
+    fn a_password_that_changed_is_told_with_its_device() {
         let i18n = I18n::load().unwrap();
         let read = |what, device: &str, from: &str, by: &str, lang| {
             let mut one = notice(
@@ -335,10 +334,7 @@ mod tests {
         };
         let (device, from) = ("Chrome \u{b7} Android", "192.0.2.7 (via 192.0.2.1)");
         let words = read(PasswordChange::Changed, device, from, "", Lang::Pt);
-        assert_eq!(
-            words,
-            ["Senha alterada", "Em Chrome \u{b7} Android, de 192.0.2.7."]
-        );
+        assert_eq!(words, ["Senha alterada", "Em Chrome \u{b7} Android."]);
         let words = read(PasswordChange::Created, "", "", SERVER, Lang::Pt);
         assert_eq!(words, ["Senha criada", "Pelo comando do servidor."]);
         let words = read(PasswordChange::Removed, "Chrome", "", "Eva", Lang::En);
@@ -368,14 +364,14 @@ mod tests {
     }
 
     #[test]
-    fn a_second_factor_that_changed_is_told_with_where_from() {
+    fn a_second_factor_that_changed_is_told_with_its_device() {
         let i18n = I18n::load().unwrap();
         let said =
             |what, device, from, by| second_factor_words(what, device, from, by, &i18n, Lang::Pt);
         let from = "192.0.2.7 (via 192.0.2.1)";
         let (subject, text) = said(SecondFactorChange::TurnedOn, "Chrome", from, "");
         assert_eq!(subject, "Verificação em duas etapas ativada");
-        assert_eq!(text, "Em Chrome, de 192.0.2.7.");
+        assert_eq!(text, "Em Chrome.");
         let (subject, text) = said(SecondFactorChange::TurnedOff, "", "", SERVER);
         assert_eq!(subject, "Verificação em duas etapas desativada");
         assert_eq!(text, "Pelo comando do servidor.");

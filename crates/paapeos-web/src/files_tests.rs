@@ -488,13 +488,11 @@ async fn a_source_that_falls_mid_download_cuts_the_answer() {
 #[tokio::test]
 async fn a_zip_holds_the_chosen_files_and_the_folders_walked() {
     use std::io::{Cursor, Read as _};
-    async fn post(lab: &Lab, body: String) -> (StatusCode, HeaderMap, Vec<u8>) {
+    async fn asked(lab: &Lab, body: String) -> (StatusCode, HeaderMap, Vec<u8>) {
         let request = Request::builder()
-            .method("POST")
-            .uri("/api/v1/files/archive")
+            .uri(format!("/api/v1/files/archive?{body}"))
             .header("authorization", format!("Bearer {ANA}"))
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(Body::from(body))
+            .body(Body::empty())
             .unwrap();
         let response = lab.router.clone().oneshot(request).await.unwrap();
         let status = response.status();
@@ -525,7 +523,7 @@ async fn a_zip_holds_the_chosen_files_and_the_folders_walked() {
         .map(|&(name, value)| field(name, value))
         .collect::<Vec<_>>()
         .join("&");
-    let (status, headers, bytes) = post(&lab, body).await;
+    let (status, headers, bytes) = asked(&lab, body).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "application/zip");
     assert!(headers["content-disposition"]
@@ -561,7 +559,7 @@ async fn a_zip_holds_the_chosen_files_and_the_folders_walked() {
     .map(|&(name, value)| field(name, value))
     .collect::<Vec<_>>()
     .join("&");
-    let (status, _, bytes) = post(&lab, body).await;
+    let (status, _, bytes) = asked(&lab, body).await;
     assert_eq!(status, StatusCode::OK);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     assert_eq!(zip.len(), files_contract::MANY + 1);
@@ -577,20 +575,16 @@ async fn a_zip_holds_the_chosen_files_and_the_folders_walked() {
 async fn a_zip_of_nothing_or_of_somebody_elses_files_is_refused() {
     let lab = lab("archive-refused");
     let empty = Request::builder()
-        .method("POST")
-        .uri("/api/v1/files/archive")
+        .uri("/api/v1/files/archive?")
         .header("authorization", format!("Bearer {ANA}"))
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(Body::from("csrf="))
+        .body(Body::empty())
         .unwrap();
     let answer = lab.router.clone().oneshot(empty).await.unwrap();
     assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
     let other = Request::builder()
-        .method("POST")
-        .uri("/api/v1/files/archive")
+        .uri("/api/v1/files/archive?source=ana-files&path=docs%2Fnotes.txt")
         .header("authorization", format!("Bearer {BRUNO}"))
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(Body::from("source=ana-files&path=docs%2Fnotes.txt"))
+        .body(Body::empty())
         .unwrap();
     let answer = lab.router.clone().oneshot(other).await.unwrap();
     assert_eq!(answer.status(), StatusCode::NOT_FOUND);
