@@ -289,6 +289,7 @@ Not a tool:
 | Action | Why |
 |---|---|
 | `pool_enrol` | It hands out a secret meant for a machine joining the pool, not for an agent. An operator creates enrolment tokens with the API, the web page or `paapeos pool enrol`. |
+| `device_request_deny`, `device_access_undo` | Who signs in is answered by a person, in their own browser session. |
 
 ## Resources
 

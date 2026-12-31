@@ -316,7 +316,7 @@ async fn a_notice_of_a_request_is_in_the_readers_words_and_ends_with_it() {
     };
     let (told, needs) = read().await;
     assert_eq!(told[0]["event"]["kind"], "device_asking");
-    let text = "Firefox · Linux solicita acesso, de 10.0.0.7.";
+    let text = "Firefox · Linux solicita acesso.";
     assert_eq!(
         (&told[0]["event"]["text"], &told[0]["event"]["over"]),
         (&json!(text), &json!(false))
