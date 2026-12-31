@@ -128,6 +128,18 @@ fn one_number_one_sentence_one_figure_and_the_list() {
 #[test]
 fn what_asks_for_attention_is_the_sentence() {
     let mut full = view("nas", 90 * GB);
+    full.room.limit_bytes = Some(200 * GB);
+    let half = Packages {
+        repositories: vec![full.clone()],
+        ..Packages::default()
+    };
+    let said = hero(&with(Role::Viewer, Lang::En, |tx| {
+        packages_blocks(tx, &half)
+    }));
+    assert_eq!(
+        said.3,
+        "45% of its limit of 200 GB is in use. Read 2 h ago."
+    );
     full.room.limit_bytes = Some(100 * GB);
     full.nearly_full = true;
     let mut packages = Packages {

@@ -158,7 +158,8 @@ url = "{cloud}"
         repository: Some("home".into()),
         package: Some("image:lab/other".into()),
     };
-    assert!(lab.viewer.open(&gone).await.is_err());
+    // A place that is not there answers 404 with a screen that says so.
+    assert_eq!(lab.viewer.open(&gone).await.unwrap().status, 404);
 
     // Asked again while it is away: what was read stays, and it is said.
     down.store(true, Ordering::SeqCst);

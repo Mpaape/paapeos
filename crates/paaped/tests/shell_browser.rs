@@ -1027,6 +1027,28 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     browser.nothing_went_wrong(&format!("{size}: the network"));
 
+    // One repository of packages has a figure of its own, and not the one of
+    // the place it was opened from (ADR 91). The server reads them by itself.
+    browser.eval(
+        "(() => { const ask = () => fetch('/api/v1/packages', { credentials: 'same-origin' }).then(r => r.json()).then(all => { window.packagesRead = all.repositories.every(one => one.read); if (!window.packagesRead) setTimeout(ask, 250); }); ask(); })()",
+    );
+    browser.wait_for("every repository read", "window.packagesRead === true");
+    browser.eval("paapeosShell.open('section:packages', null, null)");
+    browser.wait_for(
+        "the packages",
+        "document.querySelector('#wins .fr .k-load svg [data-open], #wins .fr .k-load svg text')",
+    );
+    shot(browser, "10-packages");
+    browser.eval(
+        "paapeosShell.window.openPlace({ kind: 'packages', repository: 'cloud-images' }, [...paapeosShell.window.W.values()].pop())",
+    );
+    browser.wait_for(
+        "the figure of one repository",
+        "(all => all.includes('reader') && !all.includes('photos'))([...document.querySelectorAll('#wins .fr .k-load svg text')].map(t => t.textContent.trim()))",
+    );
+    shot(browser, "10-packages-one");
+    browser.nothing_went_wrong(&format!("{size}: the packages"));
+
     // All apps: what is used every day, the system, and one way to the tools.
     // No program of the registry stands there, and the search finds each.
     browser.open(&format!("{base}/shell"));

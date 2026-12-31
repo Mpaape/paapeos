@@ -4985,3 +4985,4 @@
 "packages.trust_note" = "Si el dispositivo no confía en el certificado del repositorio."
 "packages.not_found" = "Esto no está en los repositorios."
 "packages.not_found_note" = "Puede haberse eliminado desde la última lectura."
+"packages.limit_taken" = "El {percent} de su límite de {size} está en uso."

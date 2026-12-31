@@ -2190,7 +2190,8 @@
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
     if (target.kind === 'network') { tabPlace(target, ctx); return; }
     if (!ctx) return;
-    if (target.kind === 'machine') {
+    /* these have a figure of their own, which is asked for by the place */
+    if (target.kind === 'machine' || target.kind === 'packages') {
       await place(ctx, target, replace);
     } else {
       const ask = () => read('POST', '/api/v1/ui/open', target);

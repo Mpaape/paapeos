@@ -286,6 +286,14 @@ fn answer(
     if silent.is_some() {
         detail.push(tx.t("packages.as_last_read"));
     }
+    // The ring says it: so do the words. Of the one that is nearly full, the
+    // sentence did.
+    if let (Some(percent), Health::Up) = (percent(read), health) {
+        let limit: u64 = read.iter().filter_map(|one| one.room.limit_bytes).sum();
+        let (percent, size) = (format::percent(percent), format::bytes(tx.lang, limit));
+        let said = [("percent", percent.as_str()), ("size", size.as_str())];
+        detail.push(tx.with("packages.limit_taken", &said));
+    }
     detail.extend(at_least(tx, !measured));
     detail.extend(read_ago(
         tx,
