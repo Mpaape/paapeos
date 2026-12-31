@@ -216,7 +216,7 @@ impl Lab {
     pub async fn start_with(tag: &str, options: LabOptions) -> Lab {
         let dir = TempDir::new(tag);
         let own = options.listen.is_none().then(Port::free);
-        let listen = match &own {
+        let listen: std::net::SocketAddr = match &own {
             Some(port) => ([127, 0, 0, 1], port.number()).into(),
             None => options.listen.expect("said by the options"),
         };
