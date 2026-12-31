@@ -156,6 +156,9 @@ impl Service {
             };
             let certificates = match certificates {
                 Section::Ready(mut list) => {
+                    list.retain(|one| {
+                        !self.withholds_host(&one.subject) && !self.withholds_host(&one.name)
+                    });
                     list.sort_by_key(|certificate| certificate.expires);
                     Section::Ready(list)
                 }
@@ -210,13 +213,16 @@ impl Service {
     pub async fn network_filter(&self, id: &str) -> Option<FilterDetail> {
         let source = find(&self.providers.filters, id)?;
         let port = &source.port;
-        let (status, top_blocked, records, rules, leases) = tokio::join!(
+        let (status, top_blocked, mut records, rules, leases) = tokio::join!(
             section(Some(port.status()), self.limit),
             section(Some(port.top_blocked(TOP_BLOCKED)), self.limit),
             section(Some(port.records()), self.limit),
             section(Some(port.rules()), self.limit),
             section(Some(port.leases()), self.limit),
         );
+        if let Section::Ready(records) = &mut records {
+            records.retain(|record| !self.withholds_host(&record.name));
+        }
         Some(FilterDetail {
             id: source.id.clone(),
             name: source.name.clone(),

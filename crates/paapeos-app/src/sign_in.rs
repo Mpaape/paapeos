@@ -366,9 +366,11 @@ impl Service {
                 ))
             }
             Of::App(id) => {
-                let opens = self.grants_app(id, Level::Open);
-                self.grants_app(id, Level::Discover)
-                    .then_some((opens, opens))
+                // Without a rule the sign-in lets no member in, whatever the
+                // audience of the app: they are told nothing of it.
+                let level = self.reaches_site(id);
+                let opens = level >= Level::Open;
+                (level >= Level::Discover).then_some((opens, opens))
             }
         }
     }

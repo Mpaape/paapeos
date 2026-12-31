@@ -17,7 +17,8 @@
 //!
 //! A view cuts what a service gives. It cannot cut what *another* service
 //! says about it: an alert, a workload or a machine may carry the name of a
-//! service the reader does not see (`docs/explanation/security.md`).
+//! service the reader does not see (`docs/explanation/security.md`). A host
+//! that is said as one is left out (`Service::withholds_host`).
 
 use crate::apps::Apps;
 use crate::settings::CHANGE_ACTION;
@@ -26,6 +27,7 @@ use futures::future::BoxFuture;
 use paapeos_core::access::{link_slug, AccessPolicy, Grant, Level, Resource, Rule, Subject};
 use paapeos_core::config::{agent_workload, Actions, AgentEntry, AppEntry, Config};
 use paapeos_core::credentials::ActorKind;
+use paapeos_core::exposure::reach::host_of;
 use paapeos_core::model::{Audience, AuditEvent, AuditFilter, Principal, Role};
 use paapeos_core::network::Source;
 use paapeos_core::people::Asker;
@@ -367,6 +369,12 @@ pub(crate) struct View {
     pub(crate) named: Vec<AppEntry>,
     /// The addresses not given to this caller.
     withheld: Vec<String>,
+    /// The hosts at which a reverse proxy serves what they may not open (ADR
+    /// 85), on any port.
+    fronts: Vec<String>,
+    /// The hosts that lead nowhere but to what they are not given: left out
+    /// of what other services say by host.
+    hosts: Vec<String>,
 }
 
 /// The host, port and path of `url`, to tell whether two lead to one place.
@@ -398,7 +406,10 @@ fn overlap(a: &str, b: &str) -> bool {
 
 impl View {
     fn withholds(&self, url: &str) -> bool {
+        let host = host_of(url);
+        let host = host.as_deref().map(|host| host.trim_end_matches('.'));
         self.withheld.iter().any(|kept| overlap(kept, url))
+            || self.fronts.iter().any(|kept| host == Some(kept.as_str()))
     }
 }
 
@@ -472,7 +483,7 @@ impl Service {
             .filter(|service| !visible.allows(&service.id, None, Level::Open))
             .filter_map(|service| service.url.clone())
             .collect();
-        // The host a reverse proxy serves it at leads there as well (ADR 85).
+        // The host a reverse proxy serves something at leads there as well.
         let closed = root.sign_in.apps.values().filter(|entry| {
             let opens = match entry.resource() {
                 Some(Resource::Link(slug)) => visible.link(slug) >= Level::Open,
@@ -482,7 +493,7 @@ impl Service {
             };
             !opens
         });
-        withheld.extend(closed.map(|entry| format!("https://{}", entry.host)));
+        let fronts = closed.map(|entry| entry.host.clone()).collect();
         let (mut open, mut named) = (Vec::new(), Vec::new());
         let mut plain = Vec::new();
         let site = |link: &AppEntry| link.place.and_then(|_| root.app_at(&link.url));
@@ -533,6 +544,8 @@ impl Service {
             visible: visible.clone(),
             named,
             withheld,
+            fronts,
+            hosts: Vec::new(),
         };
         if visible.ruled_only {
             view.withheld.extend(plain.into_iter().map(|app| app.url));
@@ -541,6 +554,23 @@ impl Service {
             // In the order they were declared, as without a rule.
             open.sort_by_key(|app| root.declared_apps.iter().position(|one| one == app));
         }
+        view.hosts = {
+            let services = root.services.iter();
+            let given: Vec<String> = services
+                .filter(|service| visible.allows(&service.id, None, Level::Open))
+                .filter_map(|service| service.url.as_deref())
+                .chain(open.iter().map(|app| app.url.as_str()))
+                .filter_map(host_of)
+                .collect();
+            // Of an address below a host, the host says nothing.
+            let own = view.withheld.iter().filter_map(|url| {
+                let (host, path) = place(url);
+                path.is_empty().then_some(host)
+            });
+            own.chain(view.fronts.iter().cloned())
+                .filter(|host| !given.contains(host))
+                .collect()
+        };
         let agent = |agent: &&AgentEntry| {
             let source = agent.workload.as_deref().and_then(agent_workload);
             !visible.ruled_only
@@ -664,8 +694,13 @@ impl Service {
     /// Whether the sign-in in front of the site of the installed app `id`
     /// lets this caller in.
     pub(crate) fn opens_site(&self, id: &str) -> bool {
+        self.reaches_site(id) >= Level::Open
+    }
+
+    /// How far this caller gets with that site.
+    pub(crate) fn reaches_site(&self, id: &str) -> Level {
         let visible = self.view.as_ref().map(|view| &view.visible);
-        visible.is_none_or(|visible| visible.site_of(id) >= Level::Open)
+        visible.map_or(Level::Operate, |visible| visible.site_of(id))
     }
 
     /// Whether a rule itself grants this caller the actions of `capability`
@@ -741,6 +776,25 @@ impl Service {
     /// Whether `url` is an address this caller is not given.
     pub(crate) fn withholds(&self, url: &str) -> bool {
         self.view.as_ref().is_some_and(|view| view.withholds(url))
+    }
+
+    /// Whether `host`, as another service names it, leads only to what this
+    /// caller is not given.
+    pub(crate) fn withholds_host(&self, host: &str) -> bool {
+        let host = host.trim_end_matches('.');
+        self.view.as_ref().is_some_and(|view| {
+            let mut kept = view.hosts.iter();
+            kept.any(|kept| kept.eq_ignore_ascii_case(host))
+        })
+    }
+
+    /// Takes out of `hosts` the ones this caller is not told; `false` when
+    /// there were some and none is left, so that nothing is to be said of
+    /// what answers for them.
+    pub(crate) fn tells_hosts(&self, hosts: &mut Vec<String>) -> bool {
+        let none = hosts.is_empty();
+        hosts.retain(|host| !self.withholds_host(host));
+        none || !hosts.is_empty()
     }
 
     /// Whether this caller has only what a rule gives them, as a member.
