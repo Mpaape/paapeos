@@ -79,6 +79,7 @@ fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
             "the covers under it",
             "[...document.querySelectorAll('#wins .ci.lost')].some(c => c.innerText.trim())",
         );
+        browser.wait_for("the window at rest", AT_REST);
         assert_eq!(
             sizes(browser, "#wins .ci"),
             covers,
