@@ -4715,6 +4715,8 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
         "the alert among what was stopped",
         "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
     );
+    let bars = browser.eval("document.querySelectorAll('#wins .pbar').length");
+    assert_eq!(bars, 1, "read again, the window has its tabs once");
     browser.shot("1440-aged-on-purpose");
     let state = ask(&mut browser, "GET", "/api/v1/overview", "undefined");
     let left = state["attention"].as_array().unwrap().iter();

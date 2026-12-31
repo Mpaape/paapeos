@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One device does not spoil the map**: a device that answers each machine in a way of its own is the only one left without a place and hides no switch that was found, addresses that nobody answers at take no turn from the devices, and no more than 256 devices of a network are kept.
 - **What moved is told once**: a device joined elsewhere is on the map for a week and is an event, `device_moved`, of the topic `attention`.
 - `[network] measure` (on by default, for the server's own network only) and `measure_networks`, in [the configuration](docs/reference/configuration.md#network). Also **Settings > Network and DNS**, `paapeos settings network --measure on|off` and `measure` of `settings_network_set`. Off, nothing is sent and what was measured is erased.
-- **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **For 1 hour** or **For 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
+- **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **Stopped for 1 hour** or **Stopped for 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
 - **Every reading says when it was taken** ([reference](docs/reference/api.md#when-something-was-read)): `read` in each module of the API, `checked_at` in apps, agents and services. A screen whose reading is older than its period says so beside its headline.
 - The graph of `GET /api/v1/infra/topology` has the measured relations, with the source `measured` and the points where branches meet.
 
@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **An alert says how long it lasts, and not what its text said when it began**: one of six hours read "failing for 3 min". The time is counted from its start and written in your time zone; the durations in the text of the source are left out.
 - After hours without a visit, two pages opened together could both show what was read hours before.
+- The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - An address of `[forward_auth] asked_at` with a space, a backslash or a control character in it is refused at start, and by `--check`. It could be read in two ways, and the lines for the proxies carry it as it is written.
 - **Breaking (Rust API):** `host` of `paapeos_app::sign_in::SignIn` is an `Option`: there is none for whoever may not open the application.

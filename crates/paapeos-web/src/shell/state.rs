@@ -64,6 +64,8 @@ pub(super) fn sentences(input: &PageInput<'_>) -> Html {
             text: match (&one.known_until, one.detail.as_str()) {
                 (Some(_), _) => format!("{}: {}", one.title, t("attention.not_known")),
                 (None, "") => one.title.clone(),
+                // A sentence that begins with its name does not say it twice.
+                (None, detail) if detail.starts_with(&one.title) => detail.to_string(),
                 (None, detail) => format!("{}: {detail}", one.title),
             },
             open,

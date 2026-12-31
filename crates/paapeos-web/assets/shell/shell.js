@@ -2399,12 +2399,7 @@
     win.el.classList.toggle('fw', (base || v).node.classList.contains('fr'));
     if (base && !base.node.isConnected) win.body.prepend(base.node);
     if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
-    // The tabs of the network stand on the line of the title, where a page that scrolls does not take them along.
-    if (win.key === NET && !S.phone()) {
-      const top = (base || v).node, held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
-      if (held && (bar || held.of !== top)) held.remove();
-      if (bar) { bar.of = top; win.title.after(bar); }
-    }
+    tabsUp(win, (base || v).node);
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
     // A tab further on in a bar that slides is brought in sight.
@@ -2423,6 +2418,13 @@
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     if (head && focus) head.focus({ preventScroll: true });
+  }
+  /* The tabs of the network stand on the line of the title, where a page that scrolls does not take them along. */
+  function tabsUp(win, top) {
+    if (win.key !== NET || S.phone()) return;
+    const held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
+    if (held && (bar || held.of !== top)) held.remove();
+    if (bar) { bar.of = top; win.title.after(bar); }
   }
   /* A view read from the server is read again: when its window comes to the
      front and it is older than STALE, every EVERY while it is in front (OFTEN
@@ -2487,6 +2489,7 @@
     if (stood && topView(win) === v && !stand(win, stood.dataset.tray, true) && S.phone()) S.dropStep();
     v.title = sc.title || v.title;
     old.replaceWith(v.node);
+    if (!v.over) tabsUp(win, v.node);
     const head = dress(win, v);
     if (win.box && win.box.panel) markRow(win, topView(win).target);
     area.scrollTop = scroll;

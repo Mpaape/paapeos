@@ -92,8 +92,8 @@ is above `0`, the app platform is on, or a rule of `[[comms.events]]` sends
 ### Something you stopped on purpose
 
 A service under maintenance is no alarm. On the alert itself, in Monitoring or in
-the overview, an operator presses **Stopped on purpose** (until it is back), **For
-1 hour** or **For 1 day**. It then stands in a group of its own, with who said so,
+the overview, an operator presses **Stopped on purpose** (until it is back),
+**Stopped for 1 hour** or **Stopped for 1 day**. It then stands in a group of its own, with who said so,
 out of the headline, and nobody is told of it. **Alarm again** takes it back. The
 same from a program or a terminal, also before you stop the service:
 

@@ -134,7 +134,7 @@ fn lines(tx: &Texts, alert: &Alert) -> Vec<String> {
         .as_ref()
         .is_some_and(|about| *about != alert.name)
     {
-        lines.push(tx.t("attention.told_by").replace("{names}", &alert.name));
+        lines.push(tx.t("monitoring.rule").replace("{name}", &alert.name));
     }
     lines
 }
