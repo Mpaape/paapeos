@@ -193,5 +193,5 @@ stop anywhere.
 ## Left for later
 
 Room left on a storage, how many things a folder holds, a video's subtitles,
-a folder as one archive, thumbnails read from the camera's own, sharing by
+thumbnails read from the camera's own, sharing by
 path and links that expire, favourites.

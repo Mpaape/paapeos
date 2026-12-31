@@ -2554,6 +2554,15 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Act)
         .for_members(),
         route(
+            "POST",
+            "/api/v1/files/archive",
+            Api,
+            "One zip of chosen files and folders of the caller's sources (source= and path= for each; a browser form carries csrf), made as it is sent and never kept on disk (ADR 93)",
+            || post(files::archive),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
             "PUT",
             "/api/v1/files/sent",
             Api,

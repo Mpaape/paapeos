@@ -39,9 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
 - **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
 - **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
+- `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
+- **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
 
 ### Fixed
 
+- **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
 - **An image is no longer shown as an update when it already runs the same tag and digest**, even when one side writes the digest cut short (the same digest of at least eight hexadecimal characters): it is up to date in the list, the totals, the notices, the API and the command line alike. An item whose vulnerabilities were not checked says "not checked" on its page and in the command line, never "0 vulnerabilities".
 - **Charts with bars below zero** draw them downward from a visible, labelled zero line, in another colour and outlined with a dashed edge so the sign is read without colour; the web page, the visual shell and the command line draw them the same.
 - **Times are shown in the reader's own hour and language** on Media, Monitoring, Infrastructure, Updates, Projects, tasks, the shell and `paapeos`, with the full date on hover or tap; a recent one says how many minutes ago.
