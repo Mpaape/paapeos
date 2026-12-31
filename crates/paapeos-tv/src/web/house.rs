@@ -131,7 +131,9 @@ pub(super) fn connect() {
                     .server
                     .clone()
                     .map(|server| (server, app.settings.credential.clone()))
-            }) {
+            })
+            .flatten()
+            {
                 menu::refresh(server, credential);
             }
             show_again();
