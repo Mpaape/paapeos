@@ -129,7 +129,7 @@ impl Texts<'_> {
             module: Module::Services,
         };
         blocks.extend(self.goes(self.t("place.see"), services));
-        blocks.push(self.failed_named(name, error));
+        blocks.push(self.failed(name.to_string(), error));
         blocks
     }
 }

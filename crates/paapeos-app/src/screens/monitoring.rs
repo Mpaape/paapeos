@@ -88,7 +88,11 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
         Some(_) => not_known(tx),
         None => tx.status(item.severity),
     };
-    let eyebrow = Some(tx.t(item.kind.text_key()));
+    let eyebrow = Some(if item.affects.is_empty() {
+        tx.t(item.kind.text_key())
+    } else {
+        tx.t("attention.cause")
+    });
     let (command, more) = stopping(tx, &item.id, &item.title);
     if let Some(suggestion) = &item.suggestion {
         return Card {

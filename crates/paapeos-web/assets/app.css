@@ -190,6 +190,8 @@ main { min-width: 0; padding-bottom: var(--sp-7); }
 /* Attention: what needs the reader. */
 .attention { flex-direction: row; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-4); border-left: 4px solid var(--warn); }
 .attention.down { border-left-color: var(--bad); }
+/* The cause of many things stands out across the whole row. */
+.attention.cause { grid-column: 1 / -1; }
 a.attention:hover { background: var(--surface-2); text-decoration: none; }
 .attention-icon { display: inline-flex; padding: 8px; border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); }
 .attention.down .attention-icon { background: var(--bad-soft); color: var(--bad); }

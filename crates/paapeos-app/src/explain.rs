@@ -5,199 +5,243 @@ use crate::Service;
 use paapeos_core::api::{
     Code, Infra, MachineLearning, Media, MediaSource, Monitoring, Network, Networking, Storage,
 };
-use paapeos_core::model::{time, Capability, Health};
+use paapeos_core::model::{time, Health};
 use paapeos_core::projects::ProjectsView;
 use paapeos_core::section::Failure;
-use paapeos_core::service::ServiceInfo;
+use paapeos_core::service::{Capability, ServiceInfo};
 use paapeos_core::topology::Topology;
 use paapeos_core::Section;
 use std::collections::BTreeMap;
 
-/// Something whose failed sections can be explained.
+/// Something whose failed sections can be explained. Each failure is given
+/// the name of the thing whose section it is, when it has one.
 pub(crate) trait Explain {
-    fn failures(&mut self) -> Vec<&mut Failure>;
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure));
 }
 
-fn section<T>(section: &mut Section<T>, out: &mut Vec<&mut Failure>) {
+fn section<T>(name: &str, section: &mut Section<T>, f: &mut dyn FnMut(&str, &mut Failure)) {
     if let Section::Failed(failure) = section {
-        out.push(failure);
+        f(name, failure);
     }
 }
 
-fn sources(sections: &mut [paapeos_core::section::SourceOutcome], out: &mut Vec<&mut Failure>) {
+fn sources(
+    sections: &mut [paapeos_core::section::SourceOutcome],
+    f: &mut dyn FnMut(&str, &mut Failure),
+) {
     for outcome in sections {
-        section(&mut outcome.section, out);
+        let name = outcome.source.clone();
+        section(&name, &mut outcome.section, f);
     }
 }
 
-fn media_sources<T>(sources: &mut [MediaSource<T>], out: &mut Vec<&mut Failure>) {
+fn media_sources<T>(sources: &mut [MediaSource<T>], f: &mut dyn FnMut(&str, &mut Failure)) {
     for source in sources {
-        section(&mut source.data, out);
+        let name = source.name.clone();
+        section(&name, &mut source.data, f);
     }
 }
 
-fn net_sources<T>(sources: &mut [paapeos_core::api::NetSource<T>], out: &mut Vec<&mut Failure>) {
+fn net_sources<T>(
+    sources: &mut [paapeos_core::api::NetSource<T>],
+    f: &mut dyn FnMut(&str, &mut Failure),
+) {
     for source in sources {
-        section(&mut source.data, out);
+        let name = source.name.clone();
+        section(&name, &mut source.data, f);
     }
 }
 
 impl Explain for Storage {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
-        section(&mut self.filesystems, &mut out);
-        section(&mut self.pools, &mut out);
-        section(&mut self.disks, &mut out);
-        section(&mut self.claims, &mut out);
-        section(&mut self.volumes, &mut out);
-        sources(&mut self.sources, &mut out);
-        out
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
+        section("", &mut self.filesystems, f);
+        section("", &mut self.pools, f);
+        section("", &mut self.disks, f);
+        section("", &mut self.claims, f);
+        section("", &mut self.volumes, f);
+        sources(&mut self.sources, f);
     }
 }
 
 impl Explain for Infra {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
-        section(&mut self.machines, &mut out);
-        section(&mut self.nodes, &mut out);
-        section(&mut self.workloads, &mut out);
-        section(&mut self.jobs, &mut out);
-        sources(&mut self.sources, &mut out);
-        out
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
+        section("", &mut self.machines, f);
+        section("", &mut self.nodes, f);
+        section("", &mut self.workloads, f);
+        section("", &mut self.jobs, f);
+        sources(&mut self.sources, f);
     }
 }
 
 impl Explain for Networking {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
-        section(&mut self.ports, &mut out);
-        section(&mut self.health, &mut out);
-        net_sources(&mut self.bandwidth, &mut out);
-        net_sources(&mut self.speed_tests, &mut out);
-        out
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
+        section("", &mut self.ports, f);
+        section("", &mut self.health, f);
+        net_sources(&mut self.bandwidth, f);
+        net_sources(&mut self.speed_tests, f);
     }
 }
 
 impl Explain for Network {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
-        section(&mut self.dns, &mut out);
-        section(&mut self.load_balancers, &mut out);
-        section(&mut self.ingresses, &mut out);
-        sources(&mut self.sources, &mut out);
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
+        section("", &mut self.dns, f);
+        section("", &mut self.load_balancers, f);
+        section("", &mut self.ingresses, f);
+        sources(&mut self.sources, f);
         for filter in &mut self.filters {
-            section(&mut filter.status, &mut out);
+            let name = filter.id.clone();
+            section(&name, &mut filter.status, f);
         }
         for access in &mut self.access {
-            section(&mut access.peers, &mut out);
-            section(&mut access.probe, &mut out);
-            section(&mut access.keys, &mut out);
+            let name = access.id.clone();
+            section(&name, &mut access.peers, f);
+            section(&name, &mut access.probe, f);
+            section(&name, &mut access.keys, f);
         }
         for firewall in &mut self.firewalls {
-            section(&mut firewall.exposure, &mut out);
-            section(&mut firewall.zones, &mut out);
-            section(&mut firewall.rules, &mut out);
-            section(&mut firewall.forwards, &mut out);
-            section(&mut firewall.leases, &mut out);
-            section(&mut firewall.certificates, &mut out);
+            let name = firewall.id.clone();
+            section(&name, &mut firewall.exposure, f);
+            section(&name, &mut firewall.zones, f);
+            section(&name, &mut firewall.rules, f);
+            section(&name, &mut firewall.forwards, f);
+            section(&name, &mut firewall.leases, f);
+            section(&name, &mut firewall.certificates, f);
         }
-        out
     }
 }
 
 impl Explain for MachineLearning {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
         for source in &mut self.sources {
-            section(&mut source.models, &mut out);
-            section(&mut source.transfers, &mut out);
+            let name = source.name.clone();
+            section(&name, &mut source.models, f);
+            section(&name, &mut source.transfers, f);
         }
-        out
     }
 }
 
 impl Explain for Media {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
         for server in &mut self.servers {
-            section(&mut server.libraries, &mut out);
-            section(&mut server.playing, &mut out);
+            let name = server.name.clone();
+            section(&name, &mut server.libraries, f);
+            section(&name, &mut server.playing, f);
         }
-        media_sources(&mut self.downloads, &mut out);
-        media_sources(&mut self.wanted, &mut out);
-        media_sources(&mut self.requests, &mut out);
-        media_sources(&mut self.indexers, &mut out);
-        media_sources(&mut self.subtitles, &mut out);
-        out
+        media_sources(&mut self.downloads, f);
+        media_sources(&mut self.wanted, f);
+        media_sources(&mut self.requests, f);
+        media_sources(&mut self.indexers, f);
+        media_sources(&mut self.subtitles, f);
     }
 }
 
 impl Explain for Code {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
         for host in &mut self.hosts {
-            section(&mut host.repositories, &mut out);
+            let name = host.name.clone();
+            section(&name, &mut host.repositories, f);
         }
-        out
     }
 }
 
 impl Explain for Monitoring {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
-        section(&mut self.alerts, &mut out);
-        section(&mut self.checks, &mut out);
-        sources(&mut self.sources, &mut out);
-        out
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
+        section("", &mut self.alerts, f);
+        section("", &mut self.checks, f);
+        sources(&mut self.sources, f);
     }
 }
 
 impl Explain for Topology {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
-        sources(&mut self.sources, &mut out);
-        out
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
+        sources(&mut self.sources, f);
     }
 }
 
 impl Explain for ProjectsView {
-    fn failures(&mut self) -> Vec<&mut Failure> {
-        let mut out = Vec::new();
+    fn each_failure(&mut self, f: &mut dyn FnMut(&str, &mut Failure)) {
         for one in &mut self.projects {
-            section(&mut one.project, &mut out);
+            let name = one.host.clone();
+            section(&name, &mut one.project, f);
         }
-        out
     }
+}
+
+fn words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            word.extend(c.to_lowercase());
+        } else if !word.is_empty() {
+            out.push(std::mem::take(&mut word));
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
 }
 
 impl Service {
     fn service_named(&self, name: &str) -> Option<&ServiceInfo> {
         let name = name.trim();
         let same = |value: &str| value.eq_ignore_ascii_case(name);
-        self.services
+        let exact = self
+            .services
             .iter()
             .find(|service| same(&service.id) || same(&service.name) || same(&service.adapter))
             .or_else(|| {
-                (name.eq_ignore_ascii_case("code host"))
-                    .then(|| {
-                        self.services
-                            .iter()
-                            .find(|service| service.capabilities.contains(&Capability::Code))
-                    })
-                    .flatten()
-            })
+                if name.eq_ignore_ascii_case("code host") {
+                    self.services
+                        .iter()
+                        .find(|service| service.capabilities.contains(&Capability::Code))
+                } else {
+                    None
+                }
+            });
+        if exact.is_some() {
+            return exact;
+        }
+        let wanted = words(name);
+        if wanted.is_empty() {
+            return None;
+        }
+        let mut best: Option<(&ServiceInfo, (usize, usize))> = None;
+        for service in &self.services {
+            for form in [
+                service.id.as_str(),
+                service.name.as_str(),
+                service.adapter.as_str(),
+            ] {
+                let own = words(form);
+                if own.is_empty() || own.len() > wanted.len() {
+                    continue;
+                }
+                if !own.iter().all(|word| wanted.contains(word)) {
+                    continue;
+                }
+                let score = (
+                    own.len(),
+                    form.chars().filter(|c| c.is_alphanumeric()).count(),
+                );
+                if best.is_none_or(|(_, seen)| score > seen) {
+                    best = Some((service, score));
+                }
+            }
+        }
+        best.map(|(service, _)| service)
     }
 
     /// Fills in what the history and the registry know of each failure: since
     /// when the service is down, and the machine or store that explains it.
     pub(crate) async fn explained<T: Explain>(&self, mut data: T) -> T {
-        {
-            let failures = data.failures();
-            if failures.is_empty() {
-                return data;
-            }
+        let mut any = false;
+        data.each_failure(&mut |_, _| any = true);
+        if !any {
+            return data;
         }
-        let infra = self.infra().await;
+        let infra = self.uncaused_infra().await;
         let down_machines: Vec<String> = infra
             .machines
             .ready()
@@ -209,7 +253,7 @@ impl Service {
                     .collect()
             })
             .unwrap_or_default();
-        let storage = self.storage().await;
+        let storage = self.uncaused_storage().await;
         let down_stores: Vec<(String, String)> = storage
             .pools
             .ready()
@@ -259,12 +303,19 @@ impl Service {
                 since.insert(service.id.clone(), time::rfc3339(at));
             }
         }
-        for failure in data.failures() {
-            let Some(source) = failure.source() else {
-                continue;
-            };
-            let Some(service) = self.service_named(source) else {
-                continue;
+        data.each_failure(&mut |hint, failure| {
+            let service = failure
+                .source()
+                .and_then(|source| self.service_named(source))
+                .or_else(|| {
+                    if hint.is_empty() {
+                        None
+                    } else {
+                        self.service_named(hint)
+                    }
+                });
+            let Some(service) = service else {
+                return;
             };
             if failure.since.is_none() {
                 failure.since = since.get(&service.id).cloned();
@@ -279,7 +330,118 @@ impl Service {
                     })
                     .map(|(_, cause)| cause.clone());
             }
-        }
+        });
         data
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Providers;
+    use paapeos_core::model::{HealthSample, Library, Machine, Playback, Pool};
+    use paapeos_core::ports::{
+        HealthHistory, MachineProvider, MediaProvider, ProviderError, ProviderResult, Sourced,
+    };
+    use std::sync::Arc;
+
+    struct OnNas;
+
+    #[paapeos_core::async_trait]
+    impl MachineProvider for OnNas {
+        async fn machines(&self) -> ProviderResult<Vec<Machine>> {
+            Ok(vec![Machine {
+                name: "nas".into(),
+                instance: "192.0.2.10:9100".into(),
+                up: true,
+                cpu_percent: None,
+                memory_percent: None,
+                memory_total_bytes: None,
+                root_avail_bytes: None,
+                root_size_bytes: None,
+            }])
+        }
+        async fn filesystems(&self) -> ProviderResult<Vec<paapeos_core::model::Filesystem>> {
+            Ok(Vec::new())
+        }
+        async fn pools(&self) -> ProviderResult<Vec<Pool>> {
+            Ok(vec![Pool {
+                machine: "nas".into(),
+                name: "tank".into(),
+                state: "suspended".into(),
+                size_bytes: None,
+                free_bytes: None,
+            }])
+        }
+    }
+
+    struct DownPlex;
+
+    #[paapeos_core::async_trait]
+    impl MediaProvider for DownPlex {
+        fn name(&self) -> String {
+            "Plex".into()
+        }
+        async fn libraries(&self) -> ProviderResult<Vec<Library>> {
+            Err(ProviderError::Timeout("timed out".into()))
+        }
+        async fn playing(&self) -> ProviderResult<Vec<Playback>> {
+            Err(ProviderError::Timeout("timed out".into()))
+        }
+    }
+
+    struct Stop;
+
+    #[paapeos_core::async_trait]
+    impl HealthHistory for Stop {
+        async fn record(&self, _unix: u64, _samples: &[(String, Health)]) -> ProviderResult<()> {
+            Ok(())
+        }
+        async fn history(&self, service: &str, _limit: usize) -> ProviderResult<Vec<HealthSample>> {
+            if service != "plex" {
+                return Ok(Vec::new());
+            }
+            Ok(vec![
+                HealthSample {
+                    at: time::rfc3339(200),
+                    health: Health::Down,
+                },
+                HealthSample {
+                    at: time::rfc3339(100),
+                    health: Health::Up,
+                },
+            ])
+        }
+        async fn prune(&self, _before: u64) -> ProviderResult<usize> {
+            Ok(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_on_a_stopped_store_is_caused_by_it_and_dated_from_the_history() {
+        let providers = Providers {
+            machines: vec![Sourced::new("metrics", Arc::new(OnNas))],
+            media: vec![Sourced::new("plex", Arc::new(DownPlex))],
+            ..Providers::default()
+        };
+        let service = Service::new(providers, Vec::new(), std::time::Duration::from_millis(500))
+            .with_services(vec![ServiceInfo {
+                place: None,
+                id: "plex".into(),
+                name: "Plex".into(),
+                adapter: "plex".into(),
+                capabilities: Vec::new(),
+                modules: Vec::new(),
+                url: None,
+                url_is_page: true,
+                runs_on: Some("nas".into()),
+                health_url: None,
+            }])
+            .with_history(Arc::new(Stop), Some(std::time::Duration::from_secs(86_400)));
+        let media = service.media().await;
+        let failure = media.servers[0].playing.failure().expect("it failed");
+        assert_eq!(failure.message, "timed out", "the technical words stay");
+        assert_eq!(failure.cause.as_deref(), Some("nas · tank"));
+        assert_eq!(failure.since.as_deref(), Some(time::rfc3339(200).as_str()));
     }
 }

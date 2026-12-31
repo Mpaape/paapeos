@@ -47,25 +47,26 @@ fn machine_of<'a>(item: &Attention, homes: &'a [Home]) -> Option<&'a str> {
         .map(|(_, machine)| machine.as_str())
 }
 
-/// The key under which two items are symptoms of one service.
+/// The key under which two items are symptoms of one thing: the thing that
+/// stopped, as the sources named it. A provider that failed is one service.
 fn service_key(item: &Attention) -> Option<String> {
-    if item.id.starts_with("service:") {
-        return Some(item.id.clone());
+    let from_provider = item
+        .source
+        .as_deref()
+        .filter(|source| item.kind == AttentionKind::Provider && !source.is_empty());
+    if let Some(source) = from_provider {
+        return Some(format!("service:{source}"));
     }
-    if item.kind == AttentionKind::Provider {
-        if let Some(source) = item.source.as_deref().filter(|source| !source.is_empty()) {
-            return Some(format!("service:{source}"));
-        }
-    }
-    None
+    (!item.id.is_empty()).then(|| item.id.clone())
 }
 
 /// How specific an item is when one of several represents the service.
 fn rank(item: &Attention) -> (u8, u8) {
     let preferred = match item.kind {
-        AttentionKind::Provider => 2,
-        AttentionKind::Other => 1,
-        _ => 0,
+        AttentionKind::Machine | AttentionKind::Storage if is_cause(item) => 0,
+        AttentionKind::Other => 2,
+        AttentionKind::Provider => 3,
+        _ => 1,
     };
     (preferred, u8::from(item.id.is_empty()))
 }
@@ -394,6 +395,19 @@ mod tests {
         assert_eq!(out[0].kind, AttentionKind::Machine);
         assert!(out[0].affects.contains(&"nas · tank".to_string()));
         assert!(out[0].affects.contains(&"Plex".to_string()));
+    }
+
+    #[test]
+    fn a_check_and_an_app_of_the_same_thing_are_one_card() {
+        let mut check = item(AttentionKind::Check, "Plex", "check:web/Plex");
+        check.severity = Health::Down;
+        check.source = Some("checks".into());
+        let mut app = item(AttentionKind::App, "Plex", "check:web/Plex");
+        app.source = Some("apps".into());
+        let out = group(vec![check, app], &[]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].severity, Health::Down);
+        assert_eq!(out[0].symptoms.len(), 0);
     }
 
     #[test]

@@ -5,18 +5,18 @@
 use super::{speed, when, Texts};
 use paapeos_core::api::{BuiltinSpeedTest, NetSource, Networking};
 use paapeos_core::model::{
-    Bandwidth, Health, Module, NetHealthStatus, PortStatus, SpeedTestResult, SpeedTests,
+    Bandwidth, BandwidthInterface, Health, Module, NetHealthStatus, PortStatus, SpeedTestResult,
+    SpeedTests,
 };
 use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Screen, Target, Tone};
 use paapeos_core::service::Capability;
 use paapeos_core::Section;
+use std::collections::BTreeMap;
 
 const PORTS_HINT: &str =
     "[[networking.ports]]\nname = \"NAS SMB\"\nhost = \"192.0.2.20\"\nport = 445";
 const HEALTH_HINT: &str = "[[networking.health]]\nname = \"Gateway\"\nurl = \"http://192.0.2.1/\"";
 const EMPTY_HINT: &str = "[[networking.ports]]\nname = \"NAS SMB\"\nhost = \"192.0.2.20\"\nport = 445\n\n[[networking.health]]\nname = \"Gateway\"\nurl = \"http://192.0.2.1/\"";
-/// Interfaces a bandwidth table shows, busiest first.
-const BANDWIDTH_ROWS: usize = 30;
 
 /// The networking screen.
 #[must_use]
@@ -41,7 +41,7 @@ pub fn screen(tx: &Texts, data: &Networking) -> Screen {
         blocks.push(health_block(tx, &data.health));
     }
     for source in &data.bandwidth {
-        blocks.push(bandwidth_block(tx, source));
+        blocks.extend(bandwidth_blocks(tx, source));
     }
     blocks.extend(builtin_speedtest_blocks(tx, &data.builtin_speedtest));
     for source in &data.speed_tests {
@@ -181,80 +181,148 @@ fn rate_cell(tx: &Texts, rate: Option<u64>) -> Cell {
     }
 }
 
-fn bandwidth_block(tx: &Texts, source: &NetSource<Bandwidth>) -> Block {
-    tx.section(
-        format!("{} \u{2014} {}", source.name, tx.t("networking.bandwidth")),
-        &source.data,
-        tx.hint_for(Capability::Bandwidth),
-        |title, bandwidth| {
-            if bandwidth.interfaces.is_empty() {
-                return tx.note(title, Tone::Empty, "networking.no_interfaces");
-            }
-            let mut interfaces: Vec<_> = bandwidth.interfaces.iter().collect();
-            interfaces.sort_by(|a, b| {
-                let total = |item: &&paapeos_core::model::BandwidthInterface| {
-                    item.receive_bytes_per_second
-                        .unwrap_or(0)
-                        .saturating_add(item.transmit_bytes_per_second.unwrap_or(0))
-                };
-                total(b)
-                    .cmp(&total(a))
-                    .then_with(|| a.machine.cmp(&b.machine))
-                    .then_with(|| a.interface.cmp(&b.interface))
-            });
-            let shown = interfaces.len().min(BANDWIDTH_ROWS);
-            let mut note = format!(
-                "\u{2193} {} \u{00b7} \u{2191} {}",
-                bandwidth
-                    .receive_bytes_per_second
-                    .map_or_else(|| "—".into(), |value| speed(tx, value)),
-                bandwidth
-                    .transmit_bytes_per_second
-                    .map_or_else(|| "—".into(), |value| speed(tx, value))
-            );
-            if interfaces.len() > shown {
-                note.push_str(&format!(
-                    " \u{00b7} {} {} {}",
-                    shown,
-                    tx.t("networking.shown_of"),
-                    interfaces.len()
-                ));
-            }
-            Block::Table {
-                title,
-                note: Some(note),
-                columns: vec![
-                    Column::text(tx.t("networking.machine")),
-                    Column::text(tx.t("networking.interface")),
-                    Column::text(tx.t("networking.download")),
-                    Column::text(tx.t("networking.upload")),
-                    Column::text(tx.t("networking.link")),
-                ],
-                rows: interfaces
-                    .iter()
-                    .take(shown)
-                    .map(|interface| {
-                        let link = match interface.up {
-                            Some(true) => {
-                                state(tx, true, "networking.state_up", "networking.state_down")
-                            }
-                            Some(false) => {
-                                state(tx, false, "networking.state_up", "networking.state_down")
-                            }
-                            None => Cell::Empty,
-                        };
-                        vec![
-                            Cell::text(interface.machine.as_str()),
-                            Cell::text(interface.interface.as_str()),
-                            rate_cell(tx, interface.receive_bytes_per_second),
-                            rate_cell(tx, interface.transmit_bytes_per_second),
-                            link,
-                        ]
-                    })
-                    .collect(),
-            }
-        },
-    )
+fn traffic(interface: &BandwidthInterface) -> u64 {
+    interface
+        .receive_bytes_per_second
+        .unwrap_or(0)
+        .saturating_add(interface.transmit_bytes_per_second.unwrap_or(0))
+}
+
+fn link_cell(tx: &Texts, interface: &BandwidthInterface) -> Cell {
+    if traffic(interface) > 0 || interface.up == Some(true) {
+        state(tx, true, "networking.state_up", "networking.state_down")
+    } else if interface.up == Some(false) {
+        state(tx, false, "networking.state_up", "networking.state_down")
+    } else {
+        Cell::Empty
+    }
+}
+
+fn bandwidth_columns(tx: &Texts) -> Vec<Column> {
+    vec![
+        Column::text(tx.t("networking.machine")),
+        Column::text(tx.t("networking.interface")),
+        Column::text(tx.t("networking.download")),
+        Column::text(tx.t("networking.upload")),
+        Column::text(tx.t("networking.link")),
+    ]
+}
+
+fn bandwidth_row(
+    tx: &Texts,
+    machine: &str,
+    primary: &BandwidthInterface,
+    total_receive: Option<u64>,
+    total_transmit: Option<u64>,
+) -> Vec<Cell> {
+    vec![
+        Cell::text(machine),
+        Cell::text(primary.interface.as_str()),
+        rate_cell(tx, total_receive),
+        rate_cell(tx, total_transmit),
+        link_cell(tx, primary),
+    ]
+}
+
+fn sum_rate(
+    interfaces: &[&BandwidthInterface],
+    pick: fn(&BandwidthInterface) -> Option<u64>,
+) -> Option<u64> {
+    interfaces
+        .iter()
+        .filter_map(|interface| pick(interface))
+        .try_fold(0_u64, |total, rate| total.checked_add(rate))
+}
+
+fn busiest<'a>(interfaces: &[&'a BandwidthInterface]) -> Option<&'a BandwidthInterface> {
+    interfaces.iter().copied().max_by(|a, b| {
+        traffic(a)
+            .cmp(&traffic(b))
+            .then_with(|| b.interface.cmp(&a.interface))
+    })
+}
+
+fn bandwidth_blocks(tx: &Texts, source: &NetSource<Bandwidth>) -> Vec<Block> {
+    let title = tx.t("networking.bandwidth");
+    let bandwidth = match &source.data {
+        Section::Ready(bandwidth) => bandwidth,
+        Section::NotConfigured => {
+            return vec![tx.not_configured(title, tx.hint_for(Capability::Bandwidth))];
+        }
+        Section::Failed(error) => return vec![tx.failed_source(&source.name, error)],
+    };
+    if bandwidth.interfaces.is_empty() {
+        return vec![tx.note(title, Tone::Empty, "networking.no_interfaces")];
+    }
+    let mut by_machine: BTreeMap<&str, Vec<&BandwidthInterface>> = BTreeMap::new();
+    for interface in &bandwidth.interfaces {
+        by_machine
+            .entry(interface.machine.as_str())
+            .or_default()
+            .push(interface);
+    }
+    let mut machines = Vec::new();
+    let mut internal = Vec::new();
+    for (machine, interfaces) in &by_machine {
+        let mains: Vec<&BandwidthInterface> = interfaces
+            .iter()
+            .copied()
+            .filter(|interface| !super::network::map::inner(&interface.interface))
+            .collect();
+        let primary = busiest(&mains).or_else(|| busiest(interfaces));
+        if let Some(primary) = primary {
+            machines.push(bandwidth_row(
+                tx,
+                machine,
+                primary,
+                sum_rate(interfaces, |one| one.receive_bytes_per_second),
+                sum_rate(interfaces, |one| one.transmit_bytes_per_second),
+            ));
+        }
+        let mut inner: Vec<&BandwidthInterface> = interfaces
+            .iter()
+            .copied()
+            .filter(|interface| super::network::map::inner(&interface.interface))
+            .collect();
+        inner.sort_by(|a, b| {
+            traffic(b)
+                .cmp(&traffic(a))
+                .then_with(|| a.interface.cmp(&b.interface))
+        });
+        for interface in inner {
+            internal.push(vec![
+                Cell::text(interface.machine.as_str()),
+                Cell::text(interface.interface.as_str()),
+                rate_cell(tx, interface.receive_bytes_per_second),
+                rate_cell(tx, interface.transmit_bytes_per_second),
+                link_cell(tx, interface),
+            ]);
+        }
+    }
+    let note = format!(
+        "\u{2193} {} \u{00b7} \u{2191} {}",
+        bandwidth
+            .receive_bytes_per_second
+            .map_or_else(|| "—".into(), |value| speed(tx, value)),
+        bandwidth
+            .transmit_bytes_per_second
+            .map_or_else(|| "—".into(), |value| speed(tx, value))
+    );
+    let mut blocks = vec![Block::Table {
+        title,
+        note: Some(note),
+        columns: bandwidth_columns(tx),
+        rows: machines,
+    }];
+    if !internal.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("networking.show_internal"),
+            note: None,
+            columns: bandwidth_columns(tx),
+            rows: internal,
+        });
+    }
+    blocks
 }
 
 fn mbps(bits: Option<u64>) -> Cell {
@@ -610,5 +678,87 @@ mod tests {
             !json.contains("Run now"),
             "viewers do not get the button: {json}"
         );
+    }
+
+    #[test]
+    fn connection_shows_one_main_interface_per_machine_and_folds_the_internal_ones() {
+        let data = Networking {
+            bandwidth: vec![NetSource {
+                name: "Prometheus".to_string(),
+                data: Section::Ready(Bandwidth {
+                    interfaces: vec![
+                        BandwidthInterface {
+                            machine: "node-00".to_string(),
+                            interface: "eth0".to_string(),
+                            receive_bytes_per_second: Some(1500),
+                            transmit_bytes_per_second: Some(300),
+                            up: Some(true),
+                        },
+                        BandwidthInterface {
+                            machine: "node-00".to_string(),
+                            interface: "flannel.1".to_string(),
+                            receive_bytes_per_second: Some(200),
+                            transmit_bytes_per_second: Some(100),
+                            up: Some(false),
+                        },
+                        BandwidthInterface {
+                            machine: "node-00".to_string(),
+                            interface: "veth743a86cb".to_string(),
+                            receive_bytes_per_second: Some(10),
+                            transmit_bytes_per_second: Some(10),
+                            up: Some(true),
+                        },
+                        BandwidthInterface {
+                            machine: "node-01".to_string(),
+                            interface: "eth0".to_string(),
+                            receive_bytes_per_second: Some(500),
+                            transmit_bytes_per_second: Some(50),
+                            up: Some(false),
+                        },
+                    ],
+                    receive_bytes_per_second: Some(2210),
+                    transmit_bytes_per_second: Some(460),
+                }),
+            }],
+            ..Networking::default()
+        };
+        with(Lang::En, |tx| {
+            let screen = screen(tx, &data);
+            let table = |title: &str| {
+                screen.blocks.iter().find_map(|block| match block {
+                    Block::Table {
+                        title: seen, rows, ..
+                    } if seen == title => Some(rows.as_slice()),
+                    _ => None,
+                })
+            };
+            let main = table("Bandwidth").expect("the bandwidth table is named by its subject");
+            assert_eq!(main.len(), 2, "one row per machine");
+            assert_eq!(main[0][0], Cell::text("node-00"));
+            assert_eq!(main[0][1], Cell::text("eth0"));
+            assert_eq!(
+                main[1][4],
+                Cell::Status {
+                    health: Health::Up,
+                    label: "Up".to_string(),
+                },
+                "traffic means the interface is not down"
+            );
+            let internal = table("Show internal").expect("the internal ones stay folded");
+            assert_eq!(internal.len(), 2);
+            assert!(internal.iter().any(|row| row[1] == Cell::text("flannel.1")));
+            assert!(internal.iter().all(|row| row[1] != Cell::text("eth0")));
+            let flannel = internal
+                .iter()
+                .find(|row| row[1] == Cell::text("flannel.1"))
+                .unwrap();
+            assert_eq!(
+                flannel[4],
+                Cell::Status {
+                    health: Health::Up,
+                    label: "Up".to_string(),
+                }
+            );
+        });
     }
 }

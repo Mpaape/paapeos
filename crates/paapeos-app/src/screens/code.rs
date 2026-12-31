@@ -108,6 +108,7 @@ fn blocks(tx: &Texts, data: &Code, now: u64, q: &str) -> Vec<Block> {
         .filter_map(|host| Some((host.name.as_str(), host.repositories.failure()?)));
     let failed: Vec<_> = failed.collect();
     if let (Some((_, failure)), true) = (failed.first(), failed.len() == data.hosts.len()) {
+        let first = failed[0].1;
         let mut blocks = tx.silent(
             bare(),
             (tx.t("code.off"), None),
@@ -115,7 +116,11 @@ fn blocks(tx: &Texts, data: &Code, now: u64, q: &str) -> Vec<Block> {
             Some(Module::Code),
         );
         for (name, failure) in failed.iter().skip(1) {
-            blocks.push(tx.failed_source(name, failure));
+            // The same failure, told by the generic notice above, is not
+            // repeated for every host.
+            if *failure != first {
+                blocks.push(tx.failed_source(name, failure));
+            }
         }
         return blocks;
     }

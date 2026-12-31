@@ -187,6 +187,9 @@ impl Texts<'_> {
             return cause.to_string();
         }
         if let Some(source) = error.source() {
+            if source.eq_ignore_ascii_case("code host") {
+                return self.t("code.host");
+            }
             return capitalize(source);
         }
         String::new()
@@ -194,7 +197,13 @@ impl Texts<'_> {
 
     fn failed(&self, title: String, error: &Failure) -> Block {
         let name = self.named_failure(error);
-        let name = if name.is_empty() { title } else { name };
+        let name = if !name.is_empty() {
+            name
+        } else if !title.is_empty() {
+            title
+        } else {
+            self.t("failure.a_service")
+        };
         self.failed_named(&name, error)
     }
 
@@ -2230,6 +2239,57 @@ mod tests {
             Cell::text("rack-1, rack-2"),
         );
         assert_eq!(row(films), found);
+    }
+
+    #[test]
+    fn a_cause_that_explains_several_services_is_one_notice_with_its_affected_list() {
+        use paapeos_core::section::FailureKind;
+        with(Lang::En, &[], |tx| {
+            let one = Failure::new(FailureKind::Timeout, "plex: timed out")
+                .since("2026-12-31T10:00:00Z")
+                .caused_by("nas");
+            let two = Failure::new(FailureKind::Timeout, "sonarr: timed out")
+                .since("2026-12-31T10:00:00Z")
+                .caused_by("nas");
+            let blocks = vec![
+                tx.failed_source("Plex", &one),
+                tx.failed_source("Sonarr", &two),
+            ];
+            let blocks = tx.settle_failures(
+                blocks,
+                "media.off_what",
+                Target::Module {
+                    module: Module::Media,
+                },
+            );
+            let notices: Vec<_> = blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Notice {
+                        title,
+                        tone: Tone::Failed,
+                        text,
+                        detail,
+                        code,
+                    } => Some((title, text, detail, code)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(notices.len(), 1, "{blocks:?}");
+            let (title, text, detail, code) = notices[0];
+            assert_eq!(title, "nas");
+            assert_eq!(text, "nas does not answer");
+            let detail = detail.as_deref().unwrap();
+            assert!(detail.contains("No longer shown: the films, series and downloads."));
+            assert!(detail.contains("Affects: Plex, Sonarr."), "{detail}");
+            assert!(detail.contains("No answer since"), "{detail}");
+            assert!(code.as_deref().unwrap().contains("plex: timed out"));
+            assert!(code.as_deref().unwrap().contains("sonarr: timed out"));
+            assert!(blocks.iter().any(|block| matches!(
+                block,
+                Block::Form { submit, .. } if submit == "Try again"
+            )));
+        });
     }
 
     #[test]

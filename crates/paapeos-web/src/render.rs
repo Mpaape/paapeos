@@ -634,15 +634,18 @@ fn asked_of(cx: &Ctx, card: &Card, with_command: bool) -> Html {
 /// it stand its buttons, which are no part of the link.
 fn alert(cx: &Ctx, card: &Card) -> Html {
     if card.command.is_none() && card.more.is_empty() {
-        return alert_card(card);
+        return alert_card(cx, card);
     }
     html! {
-        div class="with-acts" { (alert_card(card)) div class="acts" { (asked_of(cx, card, true)) } }
+        div class="with-acts" { (alert_card(cx, card)) div class="acts" { (asked_of(cx, card, true)) } }
     }
 }
 
-fn alert_card(card: &Card) -> Html {
+fn alert_card(cx: &Ctx, card: &Card) -> Html {
     let class = match &card.status {
+        Some(status) if card.eyebrow.as_deref() == Some(cx.t("attention.cause")) => {
+            format!("card attention {} cause", status.health.slug())
+        }
         Some(status) => format!("card attention {}", status.health.slug()),
         None => "card attention".to_string(),
     };
@@ -707,7 +710,16 @@ fn notice(
                 div class="state-body" {
                     p class=[strong.then_some("state-title")] { (text) }
                     @if let Some(detail) = detail { p { (detail) } }
-                    @if let Some(code) = code { (copyable(cx, code)) }
+                    @if let Some(code) = code {
+                        @if *tone == Tone::Failed {
+                            details class="fold" {
+                                summary { (cx.t("failure.do.details")) }
+                                (copyable(cx, code))
+                            }
+                        } @else {
+                            (copyable(cx, code))
+                        }
+                    }
                 }
             }
         }
@@ -747,40 +759,52 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     .any(|row| matches!(row.get(at), Some(Cell::Status { .. })))
                     .then_some(at)
             });
-            html! {
-                section class="shelf" {
-                    (heading(title))
-                    @if let Some(note) = note { p class="note" { (note) } }
-                    div class="table-wrap" {
-                        table class=(if choices {
-                            "stack choices"
-                        } else if state.is_some() {
-                            "stack state"
-                        } else {
-                            "stack"
-                        }) {
-                            thead { tr {
-                                @for column in columns {
-                                    th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
-                                }
-                            } }
-                            tbody {
-                                @for row in rows {
-                                    tr {
-                                        @for (index, item) in row.iter().enumerate() {
-                                            @let label = columns.get(index).map(|column| column.label.as_str());
-                                            @let subject = row.first().and_then(cell_text);
-                                            @if index == 0 {
-                                                th scope="row" { (cell(cx, item, None)) }
-                                            } @else {
-                                                td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric), state == Some(index))]
-                                                    data-label=[label] { (cell(cx, item, subject)) }
-                                            }
+            let drawn = html! {
+                @if let Some(note) = note { p class="note" { (note) } }
+                div class="table-wrap" {
+                    table class=(if choices {
+                        "stack choices"
+                    } else if state.is_some() {
+                        "stack state"
+                    } else {
+                        "stack"
+                    }) {
+                        thead { tr {
+                            @for column in columns {
+                                th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
+                            }
+                        } }
+                        tbody {
+                            @for row in rows {
+                                tr {
+                                    @for (index, item) in row.iter().enumerate() {
+                                        @let label = columns.get(index).map(|column| column.label.as_str());
+                                        @let subject = row.first().and_then(cell_text);
+                                        @if index == 0 {
+                                            th scope="row" { (cell(cx, item, None)) }
+                                        } @else {
+                                            td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric), state == Some(index))]
+                                                data-label=[label] { (cell(cx, item, subject)) }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            };
+            if title == cx.t("networking.show_internal") {
+                html! {
+                    details class="fold" {
+                        summary { (title) }
+                        (drawn)
+                    }
+                }
+            } else {
+                html! {
+                    section class="shelf" {
+                        (heading(title))
+                        (drawn)
                     }
                 }
             }
@@ -2363,6 +2387,11 @@ mod tests {
         .into_string();
         assert!(html.contains("role=\"alert\""));
         assert!(!html.contains("<h2>"));
+        assert!(
+            html.contains("<details class=\"fold\"><summary>Details</summary>"),
+            "{html}"
+        );
+        assert!(html.contains("timed out"), "{html}");
     }
 
     #[test]
