@@ -543,6 +543,16 @@ paapeos games --playable --offset 30
 
 `paapeos games` also lists the consoles behind a video converter ([adapter](adapters.md#gbs-control)), with the input to choose on the television. An operator chooses one and changes how it is drawn with actions: `paapeos actions run consoles_select converter=converter console=console-1`, `paapeos actions run consoles_set converter=converter setting=scanlines value=on` and `paapeos actions run consoles_restore converter=converter`. The last two ask first, since the picture changes for whoever is watching; `--yes` skips the question.
 
+### `paapeos packages [list|show|use]`
+
+The repositories of container images and packages ([ADR 91](../adr/0091-packages-and-images.md)), as each was last read.
+
+- `paapeos packages` (or `list`): how much room they take, each repository, and what takes most room. `--json` prints `GET /api/v1/packages`.
+- `paapeos packages show <repository> [kind:name]`: what one repository holds, or one thing of it with its versions. `--json` prints the repository.
+- `paapeos packages use <repository> [kind:name]`: the exact lines a device uses it with, for each system.
+
+Ask for a reading now with `paapeos actions run packages_read`.
+
 ### `paapeos projects [list|show]`
 
 How the work on your repositories is going ([ADR 37](../adr/0037-projects.md), [reference](projects.md)), read from the code hosts; nothing is changed there.

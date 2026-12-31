@@ -8,6 +8,7 @@ use super::sum::Sum;
 use super::uses::{Known, Uses};
 use super::ways::Way;
 use crate::network::address::{reach, Reach};
+use crate::section::Failure;
 use crate::updates::ItemRef;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -149,7 +150,7 @@ pub struct RepositoryView {
     /// Why the last read took nothing, when it did not: what is shown is
     /// then of an earlier one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub failure: Option<Failure>,
     /// How many versions are not shown because of their names.
     #[serde(default)]
     pub left_out: u64,
@@ -182,6 +183,11 @@ pub struct RepositoryWays {
     pub repository: String,
     /// The name people read.
     pub name: String,
+    /// The address the devices take it by.
+    pub address: String,
+    /// Where it is; `None` while its name does not resolve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
     /// The ways, for each kind it keeps.
     pub kinds: Vec<KindWays>,
 }

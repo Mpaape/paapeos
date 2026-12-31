@@ -60,6 +60,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/games/converters/{id}` | `paapeos games` | TUI | Enter on a console of tab **games** |
 | `GET` | `/games/send` | `paapeos actions run` | TUI | Enter on a game or on a computer's television of tab **games** |
 | `GET` | `/games/play` | `paapeos actions run` | TUI | Enter on a game of the gaming computers of tab **games** |
+| `GET` | `/packages` | `paapeos packages` | TUI | tab **packages** |
+| `GET` | `/packages/{repository}` | `paapeos packages show` | Gap | the tab lists the repositories; paapeos packages show opens one, and paapeos packages use gives its lines |
+| `GET` | `/packages/{repository}/use` | `paapeos packages use` | Gap | the tab lists the repositories; paapeos packages show opens one, and paapeos packages use gives its lines |
 | `GET` | `/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
 | `GET` | `/media/titles` | `paapeos open` | TUI | module **media**: its libraries |
@@ -269,6 +272,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/files/{source}/uploads` | `paapeos files uploads` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
 | `GET` | `/api/v1/files/{source}/uploads/{upload}` | `paapeos files put` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
 | `PUT` | `/api/v1/files/{source}/uploads/{upload}` | `paapeos files put` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
+| `GET` | `/api/v1/packages` | `paapeos packages` | TUI | tab **packages** |
+| `GET` | `/api/v1/packages/ui` | `paapeos packages` | TUI | tab **packages** |
+| `GET` | `/api/v1/packages/repositories/{repository}` | `paapeos packages show` | Gap | the tab lists the repositories; paapeos packages show opens one, and paapeos packages use gives its lines |
+| `GET` | `/api/v1/packages/repositories/{repository}/ways` | `paapeos packages use` | Gap | the tab lists the repositories; paapeos packages show opens one, and paapeos packages use gives its lines |
 | `GET` | `/api/v1/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/api/v1/projects/ui` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/api/v1/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |

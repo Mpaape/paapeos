@@ -11,6 +11,7 @@ mod games;
 mod home;
 mod messages;
 mod network;
+mod packages;
 mod personal;
 mod pool;
 mod projects;

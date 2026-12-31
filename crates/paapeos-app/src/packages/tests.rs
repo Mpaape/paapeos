@@ -127,14 +127,13 @@ async fn what_was_read_stays_when_the_place_stops_answering() {
     service.read_packages(later).await.unwrap();
     let one = service.packages().await.repositories.remove(0);
     assert_eq!((one.read, one.room.bytes()), (Some(1_000 + READ_EVERY), 20));
-    assert!(one
-        .error
-        .is_some_and(|error| error.contains("connection failed")));
+    let failure = one.failure.expect("why");
+    assert!(failure.message.contains("connection failed"));
 
     // It is asked again sooner than one that answers.
     shelf.silent.store(false, Ordering::SeqCst);
     service.read_packages(later + ASK_AGAIN).await.unwrap();
-    assert_eq!(service.packages().await.repositories[0].error, None);
+    assert_eq!(service.packages().await.repositories[0].failure, None);
 }
 
 #[tokio::test]

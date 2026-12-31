@@ -81,7 +81,7 @@ a new status.
 | [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed; amended by 92 |
 | [89](0089-a-name-and-a-password.md) | A user signs in with a name and a password | 2026-12-25 | Accepted |
 | [90](0090-a-second-factor.md) | A second factor, from an authenticator app | 2026-12-25 | Accepted |
-| [91](0091-packages-and-images.md) | Packages and images: a repository is a place, here or in a cloud | 2026-12-25 | Proposed |
+| [91](0091-packages-and-images.md) | Packages and images: a repository is a place, here or in a cloud | 2026-12-25 | Proposed; the reading half is in place |
 | [92](0092-one-place-each.md) | One place each: the shell shows the places of the system | 2026-12-30 | Proposed; amended by 94 |
 | [93](0093-writing-files.md) | Writing files: read only until it is written who may, and nothing lost on the way | 2026-12-30 | Accepted |
 | [94](0094-the-network-measures-itself.md) | The network measures itself: where each device is joined, with nothing declared | 2026-12-30 | Proposed |

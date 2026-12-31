@@ -911,6 +911,8 @@ never writes a route.
 | `trust` | none | Trust this house: the house's authority and the step for each system ([ADR 33](../adr/0033-certificates-and-reach.md)). Members too. | `/trust` |
 | `programs` | none | Get the applications: the program for the device that asks, by its `User-Agent`, then every one the server keeps ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)). Members too. | `/get` |
 | `project` | `project: String` (`service/owner/name`) | One project: what waits for the owner, its roadmap, what is in progress and to do, its pull requests and releases ([ADR 37](../adr/0037-projects.md)). | `/projects/{service}/{owner}/{name}` |
+| `packages` | `repository: String?`, `package: String?` | Packages and images ([ADR 91](../adr/0091-packages-and-images.md)): every repository, one by its service id, or one thing of it, as `kind:name`, with its versions. Viewers. | `/packages`, `/packages/{repository}[?package=]` |
+| `package_ways` | `repository: String`, `package: String?` | The exact lines a device uses that repository with, for each system; with `package`, for that thing. Viewers. | `/packages/{repository}/use[?package=]` |
 | `media_home` | none | Films and series: what the reader was watching, then a row for each library of the media sources they browse ([ADR 64](../adr/0064-films-and-series-in-the-browser.md)). | `/media/titles` |
 | `media_library` | `source: String`, `library: String`, `offset: usize?` | One library, a page at a time. | `/media/titles/{source}/{library}[?offset=]` |
 | `media_title` | `source: String`, `item: String` | One film, series, season or episode. | `/media/title/{source}/{item}` |

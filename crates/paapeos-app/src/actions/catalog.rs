@@ -124,6 +124,8 @@ pub const NOTIFICATIONS_CHOOSE_APP: &str = "notifications_choose_app";
 pub const UPDATES_KEEP: &str = "updates_keep";
 /// Stop keeping a program.
 pub const UPDATES_FORGET: &str = "updates_forget";
+/// Read the repositories of packages now (ADR 91).
+pub const PACKAGES_READ: &str = "packages_read";
 /// Look for updates and vulnerabilities now (ADR 34).
 pub const UPDATES_SCAN: &str = "updates_scan";
 /// Update one item now.
@@ -1382,6 +1384,19 @@ pub fn native() -> Vec<ActionSpec> {
                 UPDATES_FORGET,
                 "Stop keeping a program",
                 "Stop offering a program to the network's devices and remove its files from the server. Devices that installed it keep it. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![optional_text(
+                "repository",
+                64,
+                "The id of one repository, as GET /api/v1/packages lists it; every one without it",
+            )],
+            ..Native::operator(
+                PACKAGES_READ,
+                "Read the packages again",
+                "Ask the repositories of packages and images what they hold now, and not at their next time. Changes nothing in them. Audited.",
             )
         }
         .spec(),

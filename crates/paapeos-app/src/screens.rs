@@ -39,6 +39,7 @@ pub mod models;
 pub mod network;
 pub mod networking;
 pub mod notifications;
+pub mod packages;
 pub mod personal;
 pub mod pool;
 pub mod programs;

@@ -98,6 +98,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | MEDIA_REQUEST_CANCEL => About::Nothing,
         // Updates as a whole: the scan, the calendar, the indexes, the
         // programs kept.
+        // The use case reads only the repositories the caller may read.
+        PACKAGES_READ => About::Nothing,
         UPDATES_SCAN | UPDATES_SCHEDULE | UPDATES_RESUME | UPDATES_KEEP | UPDATES_FORGET
         | UPDATES_INDEX_ADD | UPDATES_INDEX_REMOVE | UPDATES_INSTALL => About::Nothing,
         SETTINGS_SERVICE

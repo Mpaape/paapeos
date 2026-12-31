@@ -14,6 +14,7 @@ use paapeos_core::packages::{
     VERSIONS_MAX,
 };
 use paapeos_core::ports::{ProviderResult, StateStore};
+use paapeos_core::section::Failure;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -36,7 +37,7 @@ struct Reading {
     asked: u64,
     /// Why it was not read the last time.
     #[serde(default)]
-    error: Option<String>,
+    failure: Option<Failure>,
     #[serde(default)]
     place: Option<Place>,
     #[serde(default)]
@@ -53,7 +54,7 @@ struct Reading {
 
 impl Reading {
     fn due(&self, now: u64) -> bool {
-        let wait = if self.error.is_some() {
+        let wait = if self.failure.is_some() {
             ASK_AGAIN
         } else {
             READ_EVERY
@@ -128,7 +129,7 @@ async fn read(
         address: repository.address(),
         read: Some(now),
         asked: now,
-        error: None,
+        failure: None,
         place: Place::of(&repository.resolved().await),
         offers,
         kept,
@@ -169,6 +170,34 @@ impl Service {
         Ok(())
     }
 
+    /// Reads the repository `id` now, or every one, whether or not its time
+    /// has come; the ids of those that were asked. `None` when there is no
+    /// such repository for this caller.
+    ///
+    /// # Errors
+    ///
+    /// When the state store cannot be written.
+    pub async fn read_packages_now(
+        &self,
+        id: Option<&str>,
+        now: u64,
+    ) -> ProviderResult<Option<Vec<String>>> {
+        let asked: Vec<&Repository> = match id {
+            Some(id) => match self.repository(id) {
+                Some(one) => vec![one],
+                None => return Ok(None),
+            },
+            None => self.providers.packages.iter().collect(),
+        };
+        let mut read = Vec::new();
+        for repository in asked {
+            let before = self.reading(repository).await;
+            self.read_repository(repository, before, now).await?;
+            read.push(repository.id.clone());
+        }
+        Ok(Some(read))
+    }
+
     async fn read_repository(
         &self,
         repository: &Repository,
@@ -185,7 +214,7 @@ impl Service {
             Err(error) => Reading {
                 address: port.address(),
                 asked: now,
-                error: Some(error.message().to_string()),
+                failure: Some(Failure::from(&error)),
                 ..before
             },
         };
@@ -235,7 +264,7 @@ impl Service {
                 nearly_full: room.warns(limits.warn_percent),
                 room,
                 read: reading.read,
-                error: reading.error,
+                failure: reading.failure,
                 left_out: reading.left_out,
                 more: reading.more,
                 packages: packages.len() as u64,
@@ -310,6 +339,8 @@ impl Service {
         Some(RepositoryWays {
             repository: repository.id.clone(),
             name: repository.name.clone(),
+            address: port.address(),
+            place: self.reading(repository).await.and_then(|one| one.place),
             kinds: all,
         })
     }

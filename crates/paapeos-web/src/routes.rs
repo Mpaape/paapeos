@@ -5,9 +5,9 @@
 use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
     files_write, forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
-    media_subtitles, media_titles, media_watch, messages, network, openid, pages, password,
-    personal, pool, projects, reports, second_factor, security, session, settings_pages, sso,
-    study, system, topology, updates, workloads,
+    media_subtitles, media_titles, media_watch, messages, network, openid, packages, pages,
+    password, personal, pool, projects, reports, second_factor, security, session, settings_pages,
+    sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -293,6 +293,19 @@ pub fn target_path(target: &Target) -> Option<String> {
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
             .map(|project| format!("/projects/{project}")),
+        Target::Packages {
+            repository: None, ..
+        } => Some("/packages".to_string()),
+        Target::Packages {
+            repository: Some(repository),
+            package,
+        } => service_id(repository)
+            .then(|| with_query(&format!("/packages/{repository}"), &named(package))),
+        Target::PackageWays {
+            repository,
+            package,
+        } => service_id(repository)
+            .then(|| with_query(&format!("/packages/{repository}/use"), &named(package))),
         Target::MediaHome => Some("/media/titles".to_string()),
         Target::MediaLibrary {
             source,
@@ -431,6 +444,14 @@ pub fn target_path(target: &Target) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The thing of a repository a place is of, as a query.
+fn named(package: &Option<String>) -> Vec<String> {
+    let package = package.iter();
+    package
+        .map(|package| format!("package={}", query_value(package)))
+        .collect()
 }
 
 /// `path`, with the pairs of a query when there are any.
@@ -752,6 +773,27 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One item of updates: what changes, the vulnerabilities it fixes, its history and the actions",
             || get(pages::updates_item),
+        ),
+        route(
+            "GET",
+            "/packages",
+            Page,
+            "Packages and images: how much room they take, what takes it, and each repository (ADR 91)",
+            || get(pages::packages),
+        ),
+        route(
+            "GET",
+            "/packages/{repository}",
+            Page,
+            "One repository of packages, and with `package` one thing of it with its versions",
+            || get(pages::package_repository),
+        ),
+        route(
+            "GET",
+            "/packages/{repository}/use",
+            Page,
+            "The exact lines a device uses a repository of packages with, for each system",
+            || get(pages::package_ways),
         ),
         route(
             "GET",
@@ -2404,6 +2446,34 @@ fn core_catalog() -> Vec<Route> {
             || get(pages::games_converter),
         )
         .for_members(),
+        route(
+            "GET",
+            "/api/v1/packages",
+            Api,
+            "Packages and images: each repository with the room it takes, what can be done there and when it was last read, and what takes most room (ADR 91)",
+            || get(packages::packages),
+        ),
+        route(
+            "GET",
+            "/api/v1/packages/ui",
+            Api,
+            "The packages and images as a screen of generic blocks, translated",
+            || get(packages::packages_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/packages/repositories/{repository}",
+            Api,
+            "One repository and what it holds: each thing with its versions, their size and what runs them",
+            || get(packages::repository),
+        ),
+        route(
+            "GET",
+            "/api/v1/packages/repositories/{repository}/ways",
+            Api,
+            "The exact lines a device uses the repository with, for each system; with `package` (`kind:name`), for that thing",
+            || get(packages::ways),
+        ),
         route(
             "GET",
             "/api/v1/projects",

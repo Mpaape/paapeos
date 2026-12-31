@@ -16,6 +16,7 @@ pub mod games;
 pub mod home;
 pub mod messages;
 pub mod network;
+pub mod packages;
 pub mod parity;
 pub mod people;
 pub mod pool;

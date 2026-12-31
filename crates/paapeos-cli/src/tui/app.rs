@@ -70,11 +70,13 @@ pub enum Place {
     Updates,
     /// The projects (ADR 37).
     Projects,
+    /// The packages and images (ADR 91).
+    Packages,
 }
 
 impl Place {
     /// Every place, in sidebar order, after the modules.
-    pub const ALL: [Place; 7] = [
+    pub const ALL: [Place; 8] = [
         Place::Home,
         Place::Messages,
         Place::Games,
@@ -82,6 +84,7 @@ impl Place {
         Place::Files,
         Place::Updates,
         Place::Projects,
+        Place::Packages,
     ];
 
     /// Its slug, as `paapeos tui` takes it, and its command.
@@ -95,6 +98,7 @@ impl Place {
             Place::Files => "files",
             Place::Updates => "updates",
             Place::Projects => "projects",
+            Place::Packages => "packages",
         }
     }
 
@@ -109,6 +113,7 @@ impl Place {
             Place::Files => "files.title",
             Place::Updates => "updates.title",
             Place::Projects => "projects.title",
+            Place::Packages => "packages.title",
         }
     }
 
@@ -123,6 +128,7 @@ impl Place {
             Place::Files => "api/v1/files/ui",
             Place::Updates => "api/v1/updates/ui",
             Place::Projects => "api/v1/projects/ui",
+            Place::Packages => "api/v1/packages/ui",
         }
     }
 }
@@ -364,6 +370,25 @@ fn place_command(target: &Target) -> String {
     match target {
         Target::AppScreen { .. } | Target::Machine { .. } => render::open_command(target),
         Target::Updates => "paapeos updates".to_string(),
+        Target::Packages {
+            repository: None, ..
+        } => "paapeos packages".to_string(),
+        Target::Packages {
+            repository: Some(repository),
+            package,
+        } => {
+            let package = package.iter().map(|one| format!(" {}", word(one)));
+            let package: String = package.collect();
+            format!("paapeos packages show {}{package}", word(repository))
+        }
+        Target::PackageWays {
+            repository,
+            package,
+        } => {
+            let package = package.iter().map(|one| format!(" {}", word(one)));
+            let package: String = package.collect();
+            format!("paapeos packages use {}{package}", word(repository))
+        }
         Target::Conversation {
             inbox,
             conversation,

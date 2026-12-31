@@ -165,7 +165,7 @@ pub(super) fn href(open: &Open) -> (String, bool) {
 /// The places that say what is being read while they are, by the id of their
 /// module or section: those with a text `shell.reading.<id>`.
 fn reading(i18n: &I18n, lang: Lang) -> BTreeMap<&'static str, String> {
-    let own = ["updates", "projects", "study"];
+    let own = ["updates", "projects", "study", "packages"];
     let ids = Module::ALL.iter().map(|module| module.slug()).chain(own);
     ids.filter_map(|id| {
         let key = format!("shell.reading.{id}");

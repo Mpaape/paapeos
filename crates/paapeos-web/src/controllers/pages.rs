@@ -239,6 +239,9 @@ pub(crate) async fn place_screen(
     if let Target::Updates = target {
         return Some((StatusCode::OK, state.service.updates_screen(tx).await));
     }
+    if matches!(target, Target::Packages { .. } | Target::PackageWays { .. }) {
+        return Some(Box::pin(packages_place(state, tx, target)).await);
+    }
     if let Target::Trust = target {
         return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
     }
@@ -471,6 +474,39 @@ fn refused_screen(title: String, message: String) -> Screen {
             detail: None,
             code: None,
         }],
+    }
+}
+
+/// The places of the packages and images (ADR 91).
+async fn packages_place(
+    state: &Shared,
+    tx: &paapeos_app::screens::Texts<'_>,
+    target: &Target,
+) -> (StatusCode, Screen) {
+    use paapeos_app::screens::packages as screens;
+    let screen = match target {
+        Target::PackageWays {
+            repository,
+            package,
+        } => {
+            let ways = state.service.package_ways(repository, package.as_deref());
+            ways.await.map(|ways| screens::ways(tx, &ways))
+        }
+        Target::Packages {
+            repository: Some(repository),
+            package,
+        } => {
+            let held = state.service.package_repository(repository).await;
+            held.and_then(|held| match package {
+                Some(package) => screens::package(tx, &held, package),
+                None => Some(screens::repository(tx, &held)),
+            })
+        }
+        _ => Some(screens::packages(tx, &state.service.packages().await)),
+    };
+    match screen {
+        Some(screen) => (StatusCode::OK, screen),
+        None => (StatusCode::NOT_FOUND, screens::not_found(tx)),
     }
 }
 
@@ -1080,6 +1116,52 @@ pub(crate) async fn project(
     let cx = state.ctx(&headers, &caller, None);
     let project = format!("{service}/{owner}/{name}");
     place_page(&state, &caller, &cx, &Target::Project { project }, false).await
+}
+
+/// `GET /packages`: packages and images (ADR 91).
+pub(crate) async fn packages(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    let target = Target::Packages {
+        repository: None,
+        package: None,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /packages/{repository}?package=`: one repository, or one thing of it.
+pub(crate) async fn package_repository(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(repository): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<super::packages::WaysQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    let target = Target::Packages {
+        repository: Some(repository),
+        package: query.package,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /packages/{repository}/use?package=`: the lines of a device.
+pub(crate) async fn package_ways(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(repository): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<super::packages::WaysQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    let target = Target::PackageWays {
+        repository,
+        package: query.package,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
 }
 
 /// `GET /updates`: updates of the lab (ADR 34).

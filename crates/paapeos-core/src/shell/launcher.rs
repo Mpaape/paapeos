@@ -160,14 +160,14 @@ pub fn of_module(module: Module) -> Option<Shelf> {
 }
 
 /// Where a section stands: as its module does, and any other one among what
-/// is used every day, but the updates of the lab, which the server adds by
-/// itself ([`IMPLICIT`]).
+/// is used every day, but the updates of the lab and the packages (ADR 91),
+/// which the server adds by itself ([`IMPLICIT`]).
 #[must_use]
 pub fn of_section(section: &SectionDeclaration) -> Option<Shelf> {
-    let updates = section.id.as_str() == IMPLICIT[0];
+    let ours = [IMPLICIT[0], IMPLICIT[3]].contains(&section.id.as_str());
     match section.module {
         Some(module) => of_module(module),
-        None if updates => Some(Shelf::System),
+        None if ours => Some(Shelf::System),
         None => Some(Shelf::Everyday),
     }
 }

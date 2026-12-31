@@ -420,6 +420,13 @@ pub enum Command {
         #[arg(long, value_name = "GAMES")]
         limit: Option<usize>,
     },
+    /// Packages and images (ADR 91): the repositories, how much room they
+    /// take, what takes it, and the lines a device uses one with.
+    Packages {
+        /// What to do; nothing to list the repositories.
+        #[command(subcommand)]
+        command: Option<PackagesCommand>,
+    },
     /// How the work on your repositories is going (ADR 37): what waits
     /// for you, then one line per project. Read from the code hosts.
     Projects {
@@ -1479,6 +1486,27 @@ pub enum GamesCommand {
     /// `paapeos actions run games_send source=ID television=ID`, and
     /// `game=N` of a library or `app=N` of a computer.
     Televisions,
+}
+
+/// What `paapeos packages` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum PackagesCommand {
+    /// Every repository, as it was last read, and what takes most room.
+    List,
+    /// One repository and what it holds, or one thing of it with its versions.
+    Show {
+        /// The repository, by its id.
+        repository: String,
+        /// One thing of it, as `kind:name`, such as `image:lab/site`.
+        package: Option<String>,
+    },
+    /// The exact lines a device uses a repository with, for each system.
+    Use {
+        /// The repository, by its id.
+        repository: String,
+        /// The thing the lines name, as `kind:name`.
+        package: Option<String>,
+    },
 }
 
 /// What `paapeos projects` does.

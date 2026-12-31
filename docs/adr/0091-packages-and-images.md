@@ -1,6 +1,6 @@
 # 91. Packages and images: a repository is a place, here or in a cloud
 
-Date: 2026-12-25. Status: proposed. Builds on [ADR 7](0007-service-registry.md), [ADR 23](0023-action-catalog.md), [ADR 66](0066-modules-are-neutral-apis.md) and [ADR 88](0088-one-figure-a-screen.md). Amends [ADR 34](0034-updates.md): the client of container registries is no longer of the updates alone, and learns to write.
+Date: 2026-12-25. Status: proposed; the half that reads is in place since 2026-12-30, and [copying and deleting are not](#what-is-in-place). Builds on [ADR 7](0007-service-registry.md), [ADR 23](0023-action-catalog.md), [ADR 66](0066-modules-are-neutral-apis.md) and [ADR 88](0088-one-figure-a-screen.md). Amends [ADR 34](0034-updates.md): the client of container registries is no longer of the updates alone, and learns to write.
 
 ## Context
 
@@ -32,7 +32,7 @@ So three things a port must not assume: that a place can say what it holds, that
 
 ### Reading
 
-5. **No screen waits for a registry.** Sizes cost a request a version, and Docker Hub counts them. The use case reads every repository in the background (every six hours, after each action, and when asked), keeps what it read in the state store and shows it with its time. A repository that does not answer keeps what was last read, and says so.
+5. **No screen waits for a registry.** Sizes cost a request a version, and Docker Hub counts them. The use case reads every repository in the background (every six hours, fifteen minutes after one that failed, after each action, and when asked), keeps what it read in the state store and shows it with its time. A repository that does not answer keeps what was last read, and says so.
 6. **Room is counted by content**: a layer in ten images is there once. It is what the repository says it holds, not what the disk lost: a registry frees a layer at its own cleaning. Where something could not be read the sum says "at least".
 7. **The limit is the smaller of two**: the quota the repository reports, and `limit_gb` in the settings. The warning comes at `warn_percent`, 85 unless changed. Without a limit there is an amount and no warning.
 8. **Who uses an image is what the updates know** (ADR 34). An image is in use when something runs its digest, from whatever address it was taken, or is declared with its address and tag, because it is asked for again at the next start. For packages of a system nobody can tell, and it is said.
@@ -64,6 +64,21 @@ So three things a port must not assume: that a place can say what it holds, that
 22. **What exists is used.** The registry client of the updates moves to a place of its own and serves both; it gains the scope to push, ranges, uploads and the referrers, with the tag that stands for them where a registry has no such route. `oci-spec` (Apache-2.0) for the types of manifests, `quick-xml` (MIT) for the feeds of version 2. `oci-client` is not taken: it would be a second client beside one that has the rate limits, the redirects and the token exchange tried already.
 
 Forgejo is the first program behind the module; any registry of the distribution API, and any NuGet feed, is the second that shows the port is not Forgejo's own (ADR 66).
+
+## What is in place
+
+Written on 2026-12-30. **The reading half is there: the three adapters, the reading in the background, the API, the action that reads now, the command, the tool for agents and the place itself. Nothing is copied and nothing is deleted.** The rules for both (points 9 to 15) are in `paapeos_core::packages` with their tests, no adapter implements the writes or `open`, and every `Offer` says `takes: false` and `deletion: none`. So no screen offers either.
+
+What was decided while it was built:
+
+- **The place is a section of the system, `packages`**, that the server adds when a service keeps packages, as it adds the updates ([ADR 92](0092-one-place-each.md)). It is no value of `Module`.
+- **The figure is what takes the room** (`load`, [ADR 88](0088-one-figure-a-screen.md)): a disc a thing, the largest first. The families of point 1 are in the row of each repository. With several images on one base the discs count that base in each, and the number beside them counts it once; the ring is how much of the limits is taken, only when every repository has one.
+- **The lines are a place of their own**, one step from the repository or from one thing of it. The step for the certificate (point 17) is a way to the page that installs the server's authority, shown for an address of the network with TLS: the adapters do not know which authority signed it. For a registry without TLS there are the lines that Docker and Podman need.
+- **At most 5,000 versions of a repository are read.** Past that it says that there is more. A public feed is read by the names in its options.
+- **`oci` does not use the API of GitHub nor of Docker Hub** (point 19). `docker.io` and `ghcr.io` are read by the names in the options, and need them.
+- **A feed of version 3 says no size; the address of the file does**, by a `HEAD` for each version.
+- **Two crates of point 22 were not needed.** `roxmltree`, already here, reads the feeds of version 2, and the few fields of a manifest are read by `serde`: `oci-spec` would have brought fourteen more crates for them, and a copy passes manifests on unchanged.
+- **The limit** of a repository is `limit_gb` and `warn_percent` in the options of its service. No adapter reports a quota yet.
 
 ## Consequences
 

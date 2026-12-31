@@ -449,6 +449,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/media/requests` | page | act | What was asked of the request managers, each followed to where it is now, under the search (ADR 64) |
 | `GET` | `/media/ask` | page | act | One search over what the library has and what can be asked for, with the button that asks (q=) |
 | `GET` | `/media/ask/{source}/{item}` | page | act | One title that may be asked for: its seasons and the language of a subtitle to choose, and the button that asks |
+| `GET` | `/packages` | page | read | Packages and images: how much room they take, what takes it, and each repository (ADR 91) |
+| `GET` | `/packages/{repository}` | page | read | One repository of packages, and with `package` one thing of it with its versions |
+| `GET` | `/packages/{repository}/use` | page | read | The exact lines a device uses a repository of packages with, for each system |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
@@ -884,6 +887,17 @@ offset, or another part being written), `415` `no_picture`, `502`
 `full`. In the envelope of an action: `forbidden` with `needs`
 `options.writers`, `conflict` with `if_exists`, `state` with `offset`, and
 `failed`, with `needs` `room` or `write_access` for the last two.
+
+### Packages and images
+
+What the repositories of container images and packages hold, here and in the clouds ([ADR 91](../adr/0091-packages-and-images.md)), as each was last read in the background; no request waits for a repository. A service that keeps them adds the section `packages`. Viewers and operators read it, each only the services they may read ([ADR 49](../adr/0049-access-to-services.md)). Asking for a reading now is the action `packages_read`. Nothing is copied or deleted by this version, and `offers` says so for each kind. One repository as a screen is `POST /api/v1/ui/open` with `{"kind": "packages", "repository": "nas"}`, and its lines `{"kind": "package_ways", "repository": "nas"}`.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/packages` | api | read | Packages and images: each repository with the room it takes, what can be done there and when it was last read, and what takes most room (ADR 91) |
+| `GET` | `/api/v1/packages/ui` | api | read | The packages and images as a screen of generic blocks, translated |
+| `GET` | `/api/v1/packages/repositories/{repository}` | api | read | One repository and what it holds: each thing with its versions, their size and what runs them |
+| `GET` | `/api/v1/packages/repositories/{repository}/ways` | api | read | The exact lines a device uses the repository with, for each system; with `package` (`kind:name`), for that thing |
 
 ### Projects
 

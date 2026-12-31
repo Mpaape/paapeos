@@ -673,6 +673,8 @@ impl Service {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
             self.study.is_some()
+        } else if id == PACKAGES_READ {
+            self.has_packages() && self.state_store.is_some()
         } else if id.starts_with("updates_") {
             self.updates().is_some()
         } else if id == STUDIO_IMAGE {
@@ -948,6 +950,7 @@ impl Service {
             MEDIA_REQUEST_CANCEL => self.run_media_request_cancel(actor, arguments, lang).await,
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
+            PACKAGES_READ => self.run_packages_read(&arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             GAMING_PLAY => self.run_gaming_play(asker, arguments, lang).await,
             GAMING_RELEASE => self.run_gaming_release(asker, arguments, lang).await,
@@ -1401,6 +1404,25 @@ impl Service {
 
     /// Marks the reports of one failure solved (ADR 60): the use case
     /// checks the role and audits.
+    /// The repositories are read now; what each answered is on its screen.
+    async fn run_packages_read(&self, arguments: &Map<String, Value>) -> Result<Ran, Refused> {
+        let one = arguments.get("repository").and_then(Value::as_str);
+        let now = paapeos_core::model::time::now_unix();
+        // On the heap: a reading asks every repository, and whoever calls an
+        // action would carry the room for it on the stack.
+        let read = Box::pin(self.read_packages_now(one, now)).await;
+        match read {
+            Ok(Some(read)) => Ok(done(serde_json::json!({ "read": read }))),
+            Ok(None) => Err(ErrorBody::new(
+                ErrorKind::NotFound,
+                "there is no such repository: GET /api/v1/packages lists the ones there are",
+            )
+            .needs("repository")
+            .into()),
+            Err(error) => Err(ErrorBody::new(ErrorKind::Unavailable, error.to_string()).into()),
+        }
+    }
+
     async fn run_reports_solve(
         &self,
         actor: &Principal,

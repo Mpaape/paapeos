@@ -107,6 +107,9 @@ const UPDATES: &str =
     "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
 /// Why one item's page is a command only.
 const UPDATES_ITEM: &str = "the tab lists the items; paapeos updates show opens one";
+/// Why one repository is a command only.
+const PACKAGES: &str =
+    "the tab lists the repositories; paapeos packages show opens one, and paapeos packages use gives its lines";
 const PROJECT: &str = "the tab lists the projects; paapeos projects show opens one";
 
 /// Why a search is a command only.
@@ -193,6 +196,9 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/games/converters/{id}", "games", Tui::Opened),
     entry("GET", "/games/send", "actions run", Tui::Opened),
     entry("GET", "/games/play", "actions run", Tui::Opened),
+    entry("GET", "/packages", "packages", Tui::Module("packages")),
+    entry("GET", "/packages/{repository}", "packages show", Tui::Gap(PACKAGES)),
+    entry("GET", "/packages/{repository}/use", "packages use", Tui::Gap(PACKAGES)),
     entry("GET", "/projects", "projects", Tui::Module("projects")),
     entry(
         "GET",
@@ -1032,6 +1038,10 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("a terminal draws no images; a television asks for them in groups"),
     ),
+    entry("GET", "/api/v1/packages", "packages", Tui::Module("packages")),
+    entry("GET", "/api/v1/packages/ui", "packages", Tui::Module("packages")),
+    entry("GET", "/api/v1/packages/repositories/{repository}", "packages show", Tui::Gap(PACKAGES)),
+    entry("GET", "/api/v1/packages/repositories/{repository}/ways", "packages use", Tui::Gap(PACKAGES)),
     entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
     entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
     entry(
