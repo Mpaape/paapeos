@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 pub mod house;
+pub mod port;
 pub mod test_dir;
 
 use paapeos_agent::facts::Load;
@@ -36,6 +37,7 @@ use paapeos_core::pool::{
     Arch, AttemptRef, EnvVar, LogStream, MachineId, Os, Outcome, ProcessSpec, Registration,
     RunnerKind, Sample, TaskId, TaskRequest, TaskSpec, TaskState,
 };
+use port::Port;
 use std::future::Future;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -161,27 +163,6 @@ pub fn toml_string(text: &str) -> String {
     toml::Value::String(text.to_string()).to_string()
 }
 
-/// A free port on the loopback interface, never handed out twice.
-///
-/// The server binds it only later, so a port the system picked could be
-/// given to another test in between, and one lab would then talk to
-/// another's server, which takes the same tokens. These are counted up
-/// instead, below the ranges systems pick ports from.
-pub fn free_port() -> u16 {
-    const FIRST: u32 = 20_000;
-    const COUNT: u32 = 10_000;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let start = std::process::id().wrapping_mul(97) % COUNT;
-    for _ in 0..COUNT {
-        let next = u32::try_from(NEXT.fetch_add(1, Ordering::Relaxed)).unwrap();
-        let port = u16::try_from(FIRST + (start + next) % COUNT).unwrap();
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-    panic!("no free port");
-}
-
 /// The test-only container engine, built with the examples of this crate
 /// (`cargo test` builds them).
 ///
@@ -211,6 +192,9 @@ pub struct Lab {
     /// Everything the lab writes: configuration, state, logs, marks.
     pub dir: TempDir,
     port: u16,
+    /// Its own from before the server listens until the lab is over, so that
+    /// it is started again where it was; none when the options say where.
+    _port: Option<Port>,
     config: PathBuf,
     server: Option<Child>,
     starts: u32,
@@ -231,9 +215,11 @@ impl Lab {
     /// Starts a server configured by `options`.
     pub async fn start_with(tag: &str, options: LabOptions) -> Lab {
         let dir = TempDir::new(tag);
-        let listen = options
-            .listen
-            .unwrap_or_else(|| ([127, 0, 0, 1], free_port()).into());
+        let own = options.listen.is_none().then(Port::free);
+        let listen: std::net::SocketAddr = match &own {
+            Some(port) => ([127, 0, 0, 1], port.number()).into(),
+            None => options.listen.expect("said by the options"),
+        };
         let port = listen.port();
         let config = dir.path().join("config.toml");
         let c = options.clocks;
@@ -333,6 +319,7 @@ max_disk_bytes = 1099511627776
             viewer: client(VIEWER_TOKEN),
             dir,
             port,
+            _port: own,
             config,
             server: None,
             starts: 0,

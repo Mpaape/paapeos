@@ -95,6 +95,20 @@ fn list(title: String, cards: Vec<paapeos_app_sdk::ui::Card>) -> Block {
     }
 }
 
+/// `block`, saying whose days it names: this app keeps no zone of anybody's,
+/// so where the evening is still going on its last day may have begun already.
+fn days_in_utc(mut block: Block, caller: &Caller) -> Block {
+    if let Block::Days { note, .. } | Block::Chart { note, .. } = &mut block {
+        *note = Some(say(
+            caller,
+            "The days are counted in UTC.",
+            "Los días se cuentan en UTC.",
+            "Os dias são contados em UTC.",
+        ));
+    }
+    block
+}
+
 /// The blocks of the widget [`READING`].
 pub fn reading(items: &[Bookmark], now: u64, caller: &Caller) -> Vec<Block> {
     if items.is_empty() {
@@ -123,29 +137,38 @@ pub fn reading(items: &[Bookmark], now: u64, caller: &Caller) -> Vec<Block> {
             say(caller, "Reading", "Lectura", "Leitura"),
             rows(items, false),
         ),
-        list(say(caller, "Sites", "Sitios", "Sites"), sites(items, caller)),
-        days(
-            say(
-                caller,
-                "Days with a new bookmark",
-                "Días con un marcador nuevo",
-                "Dias com um favorito novo",
-            ),
-            utc_day(from * DAY),
-            [(bookmarks.clone(), board)],
+        list(
+            say(caller, "Sites", "Sitios", "Sites"),
+            sites(items, caller),
         ),
-        chart_by(
-            Every::Day,
-            utc_day(charted * DAY),
-            say(
-                caller,
-                "Added in two weeks",
-                "Añadidos en dos semanas",
-                "Adicionados em duas semanas",
+        days_in_utc(
+            days(
+                say(
+                    caller,
+                    "Days with a new bookmark",
+                    "Días con un marcador nuevo",
+                    "Dias com um favorito novo",
+                ),
+                utc_day(from * DAY),
+                [(bookmarks.clone(), board)],
             ),
-            "",
-            ChartStyle::Bars,
-            [(bookmarks, points.collect())],
+            caller,
+        ),
+        days_in_utc(
+            chart_by(
+                Every::Day,
+                utc_day(charted * DAY),
+                say(
+                    caller,
+                    "Added in two weeks",
+                    "Añadidos en dos semanas",
+                    "Adicionados em duas semanas",
+                ),
+                "",
+                ChartStyle::Bars,
+                [(bookmarks, points.collect())],
+            ),
+            caller,
         ),
     ]
 }
@@ -209,7 +232,9 @@ pub fn action(
             "Entre como usuário para receber o aviso.",
         )));
     };
-    let after = request.integer("days").and_then(|days| u64::try_from(days).ok());
+    let after = request
+        .integer("days")
+        .and_then(|days| u64::try_from(days).ok());
     item.reminders.retain(|reminder| reminder.person != person);
     item.reminders.push(Reminder {
         person,
@@ -307,6 +332,61 @@ mod tests {
         };
         assert_eq!(cards[0].value.as_deref(), Some("1 of 2"));
         assert_eq!(cards[0].meters[0].percent, Some(50.0));
+    }
+
+    #[test]
+    fn the_last_day_is_the_one_in_utc_and_says_so() {
+        // 2027-01-18, 00:00 UTC.
+        let midnight = 1_800_230_400;
+        let mut item = bookmark("Docs", "https://docs.example.org/", false);
+        item.added = Some(midnight - 1);
+        let read = |now: u64| {
+            let blocks = reading(std::slice::from_ref(&item), now, &Caller::default());
+            let Block::Days {
+                first,
+                series,
+                note,
+                ..
+            } = &blocks[2]
+            else {
+                panic!("days: {blocks:?}")
+            };
+            assert_eq!(note.as_deref(), Some("The days are counted in UTC."));
+            let Block::Chart {
+                axis: Some(axis),
+                note: said,
+                series: bars,
+                ..
+            } = &blocks[3]
+            else {
+                panic!("a chart by days: {blocks:?}")
+            };
+            assert_eq!(note, said);
+            let board: Vec<_> = series[0].days.iter().rev().take(2).copied().collect();
+            let bars: Vec<_> = bars[0].points.iter().rev().take(2).copied().collect();
+            (first.clone(), axis.first.clone(), board, bars)
+        };
+        let day = |board: String, chart: String, last: [DayState; 2], bars: [f64; 2]| {
+            (board, chart, last.to_vec(), bars.map(Some).to_vec())
+        };
+        assert_eq!(
+            read(midnight - 1),
+            day(
+                "2026-12-21".into(),
+                "2027-01-04".into(),
+                [DayState::Done, DayState::Unsaid],
+                [1.0, 0.0]
+            )
+        );
+        assert_eq!(
+            read(midnight),
+            day(
+                "2026-12-22".into(),
+                "2027-01-05".into(),
+                [DayState::Unsaid, DayState::Done],
+                [0.0, 1.0]
+            )
+        );
     }
 
     #[test]

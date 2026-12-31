@@ -20,7 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
 - The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
+- The bookmarks example says under its board of days and its chart by days that the days are counted in UTC: where the evening is still going on, the last one may have begun already.
 - **Breaking (Rust API):** `HeartbeatRequest` has the field `network`, and `HeartbeatResponse` has `wants_network` and `measure`. An older agent or server works as before.
+
+### Fixed
+
+- The button of an invitation, pressed before the page had heard whom the invitation is for, signed you in and left the used invitation in the tab: it is forgotten there now, as it is otherwise.
 - An address of `[forward_auth] asked_at` with a space, a backslash or a control character in it is refused at start, and by `--check`. It could be read in two ways, and the lines for the proxies carry it as it is written.
 - **Breaking (Rust API):** `host` of `paapeos_app::sign_in::SignIn` is an `Option`: there is none for whoever may not open the application.
 

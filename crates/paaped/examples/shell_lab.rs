@@ -70,6 +70,8 @@ mod day;
 mod network;
 #[path = "shell_lab/places.rs"]
 mod places;
+#[path = "../tests/support/port.rs"]
+mod port;
 #[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
 #[allow(dead_code)]
 mod stand_in;
@@ -84,6 +86,7 @@ use paapeos_core::api::apps::InstallRequest;
 use paapeos_core::api::pool::CreateEnrolment;
 use paapeos_core::apps::{Grants, Manifest};
 use paapeos_core::pool::{ProcessSpec, TaskRequest, TaskSpec};
+use port::Port;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1458,13 +1461,6 @@ fn toml_path(path: &Path) -> String {
     toml_string(&path.display().to_string())
 }
 
-/// A free port on the loopback interface.
-fn free_port() -> std::io::Result<u16> {
-    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
-        .local_addr()?
-        .port())
-}
-
 /// Somebody's token: the one kept in `<dir>/<name>`, or a new one.
 fn kept_token(dir: &Path, name: &str) -> anyhow::Result<String> {
     let file = dir.join(name);
@@ -2345,7 +2341,8 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
         _ => {}
     }
     let token = kept_token(dir, "token")?;
-    let port = lab_port(dir)?;
+    let own = lab_port(dir)?;
+    let port = own.number();
     let mut text = format!(
         "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\nshell = true\n\
          trusted_proxies = [\"127.0.0.1/32\"]\n\n[state]\npath = {}\n\n\
@@ -2512,7 +2509,8 @@ async fn main() -> anyhow::Result<()> {
         filter: dns_server(true).await?,
     };
     let token = kept_token(&dir, "token")?;
-    let port = lab_port(&dir)?;
+    let own = lab_port(&dir)?;
+    let port = own.number();
     let program = paaped()?;
     let config = dir.join("config.toml");
     let device = stand_in::StandIn::start().await;
@@ -2576,18 +2574,15 @@ async fn main() -> anyhow::Result<()> {
 
 /// The port of the lab's server: the one it had before in this directory
 /// when it is free (the agent's state names the server's address), or a
-/// new one.
-fn lab_port(dir: &Path) -> anyhow::Result<u16> {
+/// new one. It is the lab's for as long as it is held.
+fn lab_port(dir: &Path) -> anyhow::Result<Port> {
     let file = dir.join("port");
     let before = std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| text.trim().parse::<u16>().ok())
-        .filter(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok());
-    let port = match before {
-        Some(port) => port,
-        None => free_port()?,
-    };
-    std::fs::write(&file, port.to_string())?;
+        .and_then(Port::claim);
+    let port = before.unwrap_or_else(Port::free);
+    std::fs::write(&file, port.number().to_string())?;
     Ok(port)
 }
 
