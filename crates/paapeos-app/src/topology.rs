@@ -748,6 +748,7 @@ mod tests {
             health: Health::Up,
             sign_in: None,
             found: Default::default(),
+            checked_at: None,
         });
         g.edge(
             "resolver",

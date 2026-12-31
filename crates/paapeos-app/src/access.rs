@@ -596,6 +596,9 @@ impl Service {
             shell: root.shell.clone(),
             // Only the whole service samples health.
             confirm: root.confirm.clone(),
+            alerts: root.alerts.clone(),
+            sectors: root.sectors.clone(),
+            on_purpose: root.on_purpose.clone(),
             home: root.home.for_a_view(),
             study: root.study.clone(),
             studio: root.studio.clone(),
@@ -758,6 +761,8 @@ impl Service {
                         service: service.clone(),
                         health: read.health,
                         found: Default::default(),
+                        checked_at: read.checked_at.clone(),
+                        on_purpose: false,
                     })
                 })
                 .collect()

@@ -339,6 +339,8 @@ mod tests {
             },
             health: Health::Up,
             found: Found::default(),
+            checked_at: None,
+            on_purpose: false,
         };
         let opens = |one: &ServiceStatus| {
             let screen = drawn_with(ready(), &[], std::slice::from_ref(one));

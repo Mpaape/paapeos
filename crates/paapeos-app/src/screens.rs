@@ -6,7 +6,7 @@
 //! this file names no product either.
 
 use crate::sign_in::{Of, SignIn};
-use crate::{Attention, AttentionKind, Infra, Monitoring, Network, Overview};
+use crate::{Infra, Network, Overview};
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::model::{
     App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer, Machine, Module,
@@ -22,6 +22,8 @@ use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 
+pub(crate) use monitoring::say_age;
+pub use monitoring::{monitoring, read_ago};
 pub use storage::storage;
 
 pub mod agents;
@@ -36,6 +38,7 @@ pub mod machines;
 pub mod media;
 pub mod messages;
 pub mod models;
+mod monitoring;
 pub mod network;
 pub mod networking;
 pub mod notifications;
@@ -281,38 +284,6 @@ fn up_or_down(up: bool) -> Health {
     }
 }
 
-fn attention_card(tx: &Texts, item: &Attention) -> Card {
-    if let Some(suggestion) = &item.suggestion {
-        return Card {
-            eyebrow: Some(tx.t(item.kind.text_key())),
-            title: item.title.clone(),
-            lines: vec![
-                tx.t(suggestion.reason.text_key()),
-                tx.t(suggestion.action.text_key()),
-            ],
-            status: Some(tx.status(item.severity)),
-            url: Some(suggestion.workload.page_path()),
-            ..Card::default()
-        };
-    }
-    Card {
-        eyebrow: Some(tx.t(item.kind.text_key())),
-        title: if item.kind == AttentionKind::Provider {
-            tx.t(item.module.text_key())
-        } else {
-            item.title.clone()
-        },
-        lines: if item.detail.is_empty() {
-            Vec::new()
-        } else {
-            vec![item.detail.clone()]
-        },
-        status: Some(tx.status(item.severity)),
-        module: Some(item.module),
-        ..Card::default()
-    }
-}
-
 /// A mark in a table: what is open beside stands out, and says where.
 fn sign_in_cell(tx: &Texts, mark: &SignInMark) -> Cell {
     let (state, sentence) = crate::sign_in::words(tx.i18n, tx.lang, mark);
@@ -485,10 +456,11 @@ pub fn overview(tx: &Texts, data: &Overview) -> Screen {
             cards: data
                 .attention
                 .iter()
-                .map(|item| attention_card(tx, item))
+                .map(|item| monitoring::attention_card(tx, item))
                 .collect(),
         });
     }
+    blocks.extend(monitoring::on_purpose(tx, &data.on_purpose));
     blocks.push(apps_block(tx, tx.t("nav.apps"), &data.apps));
     blocks.push(machines_block(tx, &data.machines));
     tx.screen(Module::Overview, blocks)
@@ -912,92 +884,6 @@ fn source_failures(tx: &Texts, sources: &[SourceOutcome]) -> Vec<Block> {
         .collect()
 }
 
-/// The monitoring screen: firing alerts and health checks.
-pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
-    let mut blocks = vec![tx.section(
-        tx.t("monitoring.alerts"),
-        &data.alerts,
-        tx.hint_for(Capability::Alerts),
-        |title, alerts| {
-            if alerts.is_empty() {
-                return tx.note(title, Tone::Good, "monitoring.no_alerts");
-            }
-            Block::Cards {
-                title,
-                style: CardStyle::Alert,
-                cards: alerts
-                    .iter()
-                    .map(|alert| {
-                        let mut lines = Vec::new();
-                        if !alert.summary.is_empty() {
-                            lines.push(alert.summary.clone());
-                        }
-                        lines.push(format!(
-                            "{} {}",
-                            tx.t("monitoring.since"),
-                            format::timestamp(&alert.since)
-                        ));
-                        Card {
-                            eyebrow: Some(tx.known("severity", &alert.severity)),
-                            title: alert.name.clone(),
-                            lines,
-                            status: Some(Status {
-                                health: if alert.severity == "critical" {
-                                    Health::Down
-                                } else {
-                                    Health::Degraded
-                                },
-                                label: tx.known("severity", &alert.severity),
-                            }),
-                            ..Card::default()
-                        }
-                    })
-                    .collect(),
-            }
-        },
-    )];
-    let checks_title = tx.t("monitoring.checks");
-    match &data.checks {
-        Section::NotConfigured => {
-            blocks.push(tx.not_configured(checks_title, tx.hint_for(Capability::Checks)))
-        }
-        Section::Failed(error) => blocks.push(tx.failed(checks_title, error)),
-        Section::Ready(checks) if checks.is_empty() => blocks.push(tx.empty(checks_title)),
-        Section::Ready(checks) => {
-            for (group, members) in grouped(checks) {
-                blocks.push(Block::Table {
-                    title: if group.is_empty() {
-                        checks_title.clone()
-                    } else {
-                        format!("{checks_title} · {group}")
-                    },
-                    note: None,
-                    columns: vec![
-                        Column::text(tx.t("infra.name")),
-                        Column::number(tx.t("monitoring.response")),
-                        Column::text(tx.t("infra.state")),
-                    ],
-                    rows: members
-                        .iter()
-                        .map(|check| {
-                            vec![
-                                Cell::text(check.name.as_str()),
-                                match check.response_ms {
-                                    Some(ms) => Cell::text(format!("{ms} ms")),
-                                    None => Cell::Empty,
-                                },
-                                tx.status_cell(up_or_down(check.healthy)),
-                            ]
-                        })
-                        .collect(),
-                });
-            }
-        }
-    }
-    blocks.extend(source_failures(tx, &data.sources));
-    tx.screen(Module::Monitoring, blocks)
-}
-
 const SERVICE_EXAMPLE: &str =
     "[[services]]\nid = \"metrics\"\nadapter = \"prometheus\"\nurl = \"http://prometheus:9090\"";
 
@@ -1167,6 +1053,7 @@ pub fn services(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Monitoring;
     use crate::{CheckSummary, Code, Dns, MachineLearning, Media, Storage, Vault};
     use paapeos_core::api::Networking;
     use paapeos_core::service::{ServiceInfo, TokenUse};
@@ -1210,6 +1097,8 @@ mod tests {
             },
             health: Health::Up,
             found: Default::default(),
+            checked_at: None,
+            on_purpose: false,
         }
     }
 
@@ -1524,6 +1413,7 @@ mod tests {
             health: Health::Unknown,
             sign_in: None,
             found: Default::default(),
+            checked_at: None,
         };
         assert_eq!(
             display_name(&app("git.example.test", AppSource::Discovered)),

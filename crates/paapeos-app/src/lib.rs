@@ -17,6 +17,7 @@ use paapeos_core::ports::{
 };
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
+use paapeos_core::read_at::ReadAt;
 use paapeos_core::section::{join, Failure, FailureKind, Joinable, SourceOutcome};
 use paapeos_core::service::{Capability, ServiceInfo, ServiceStatus};
 use paapeos_core::Section;
@@ -66,6 +67,7 @@ pub mod messages;
 pub mod network;
 pub mod network_place;
 pub mod notices;
+pub mod on_purpose;
 pub mod openid;
 pub mod passwords;
 pub mod people;
@@ -76,6 +78,7 @@ pub mod projects;
 pub mod reports;
 pub mod screens;
 pub mod second_factor;
+mod sectors;
 pub mod security;
 pub mod sessions;
 pub mod settings;
@@ -116,6 +119,10 @@ const DATA_TTL: Duration = Duration::from_secs(10);
 const SAMPLE_AGE: Duration = Duration::from_secs(5);
 /// How long slow-changing data is reused: media, repositories, models, the vault.
 const SLOW_TTL: Duration = Duration::from_secs(30);
+/// How much older than its period a value may be to be given while another is
+/// loaded. Past it the reader waits: after hours without one, the first two
+/// readers would be given what was so hours ago.
+const LATE: Duration = Duration::from_secs(60);
 /// How many health samples a service's sparkline shows.
 pub const TREND_POINTS: usize = 60;
 
@@ -128,8 +135,9 @@ pub const PARALLEL: usize = 16;
 /// A value that is expensive to produce, reused for a while.
 ///
 /// One load runs at a time. While it runs, other readers get the previous
-/// value if there is one (stale while revalidate), and wait for the load
-/// only when there is nothing to give them yet. A load that is cancelled
+/// value if there is one that is not older than [`LATE`] says (stale while
+/// revalidate), and wait for the load only when there is nothing to give them
+/// yet. A load that is cancelled
 /// leaves the previous value in place.
 struct Cached<T> {
     ttl: Duration,
@@ -172,6 +180,22 @@ impl<T: Clone> Cached<T> {
         self.get_at(self.ttl, load).await.1
     }
 
+    /// The value, and when it was read as whoever is given it is told.
+    async fn read<F, Fut>(&self, load: F) -> (Option<ReadAt>, T)
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let (at, value) = self.get_at(self.ttl, load).await;
+        (Some(self.said(at)), value)
+    }
+
+    /// `at` as whoever is given what was loaded then is told.
+    fn said(&self, at: Instant) -> ReadAt {
+        let at = time::now_unix().saturating_sub(at.elapsed().as_secs());
+        ReadAt::new(at, self.ttl.as_secs())
+    }
+
     /// The value and when it was loaded, loading it when it is older than
     /// `max_age`.
     async fn get_at<F, Fut>(&self, max_age: Duration, load: F) -> (Instant, T)
@@ -185,7 +209,7 @@ impl<T: Clone> Cached<T> {
         let _guard = match self.loading.try_lock() {
             Ok(guard) => guard,
             Err(_) => {
-                if let Some(stale) = self.peek_at(None) {
+                if let Some(stale) = self.peek_at(Some(self.ttl.max(max_age) + LATE)) {
                     return stale;
                 }
                 let guard = self.loading.lock().await;
@@ -224,7 +248,6 @@ struct Caches {
     storage: Cached<Storage>,
     network: Cached<Network>,
     networking: Cached<Networking>,
-    monitoring: Cached<Monitoring>,
     machine_learning: Cached<MachineLearning>,
     media: Cached<Media>,
     code: Cached<Code>,
@@ -243,7 +266,6 @@ impl Caches {
             storage: Cached::new(DATA_TTL),
             network: Cached::new(DATA_TTL),
             networking: Cached::new(PROBE_TTL),
-            monitoring: Cached::new(DATA_TTL),
             machine_learning: Cached::new(SLOW_TTL),
             media: Cached::new(SLOW_TTL),
             code: Cached::new(SLOW_TTL),
@@ -493,6 +515,12 @@ pub struct Service {
     /// What was told of each service and of what needs attention, and the
     /// samples since that say otherwise (ADR 63).
     confirm: Arc<Mutex<events::confirm::Confirm>>,
+    /// What each source of alerts last said, for when it does not answer.
+    alerts: Arc<alerts::Memory>,
+    /// Since when the pending sectors of each disk are that many.
+    sectors: Arc<sectors::Sectors>,
+    /// What was stopped on purpose, and does not alarm.
+    on_purpose: Arc<on_purpose::Marks>,
     /// The smart home: `[home]` and the last read (ADR 26).
     home: home::HomePart,
     /// Where study decks and cards are kept (ADR 26).
@@ -656,6 +684,9 @@ impl Service {
             events: None,
             shell: None,
             confirm: Arc::new(Mutex::new(events::confirm::Confirm::new(CONFIRM, false))),
+            alerts: Arc::default(),
+            sectors: Arc::default(),
+            on_purpose: Arc::default(),
             home: home::HomePart::default(),
             study: None,
             studio: studio::Studio::default(),
@@ -696,6 +727,9 @@ impl Service {
         self.throttle = previous.throttle.clone();
         self.wakes = previous.wakes.clone();
         self.confirm = previous.confirm.clone();
+        self.alerts = previous.alerts.clone();
+        self.sectors = previous.sectors.clone();
+        self.on_purpose = previous.on_purpose.clone();
         self.converters = previous.converters.clone();
         self.sends = previous.sends.clone();
         self.played = previous.played.clone();
@@ -1434,8 +1468,10 @@ impl Service {
     /// Publishes every service whose health, read at `at`, is confirmed to
     /// differ from what was last told.
     async fn publish_changes(&self, at: Instant, samples: &[(String, Health)]) {
+        let on_purpose = self.services_on_purpose(time::now_unix()).await;
         let mut confirm = self.confirm.lock().await;
         if self.recall(&mut confirm).await {
+            confirm.set_aside(on_purpose);
             let tellings = confirm.health(at, samples);
             self.tell(&mut confirm, tellings).await;
         }
@@ -1534,11 +1570,12 @@ impl Service {
 
     /// The overview module, reused for a few seconds so that every reader shares one load.
     pub async fn overview(&self) -> Overview {
-        self.caches
-            .overview
-            .get(|| self.load_overview())
-            .await
-            .overview
+        let cache = &self.caches.overview;
+        let (read, looked) = cache.read(|| self.load_overview()).await;
+        Overview {
+            read,
+            ..looked.overview
+        }
     }
 
     async fn load_overview(&self) -> attention::Looked {
@@ -1571,8 +1608,10 @@ impl Service {
             self.issuers_at(),
             self.sign_ins_at(),
         );
-        let at = Instant::now();
+        let (at, now) = (Instant::now(), time::now_unix());
         let apps = probed.apps;
+        let disks = self.with_counts(disks, now).await;
+        let marks = self.marks(now).await;
         let discoverer = match p.cluster.as_slice() {
             [only] => Some(only.source.as_str()),
             _ => None,
@@ -1582,11 +1621,23 @@ impl Service {
             self.access.rule(&link).is_some()
         };
 
-        let mut list = attention::List::new(&self.services);
         let (mut joined_machines, mut sources) = join("machines", machines.clone());
         told_once::machines(&mut joined_machines);
-        let (joined_alerts, from_alerts) = join("alerts", alerts.clone());
         let (joined_checks, from_checks) = join("checks", checks.clone());
+        let known = alerts::Known {
+            services: &self.services,
+            machines: joined_machines.ready().map_or(&[], Vec::as_slice),
+            checks: joined_checks.ready().map_or(&[], Vec::as_slice),
+            apps: apps.ready().map_or(&[], Vec::as_slice),
+        };
+        let mut list = attention::List::new(&self.services).knowing(known);
+        let alerts = alerts::told(alerts, &known);
+        let plain = alerts::plain(&alerts);
+        let lost = self.alerts.read(&plain, now);
+        let (mut joined_alerts, from_alerts) = join("alerts", plain);
+        told_once::alerts(&mut joined_alerts);
+        let mut watched = from_alerts.clone();
+        watched.extend(from_checks.iter().cloned());
         sources.extend(from_alerts);
         sources.extend(from_checks);
         sources.extend(join("jobs", jobs.clone()).1);
@@ -1603,8 +1654,9 @@ impl Service {
         list.failed_part("checks", joined_checks.error(), Module::Monitoring, &checks);
         list.failed_apps(&apps, p.cluster.iter().map(|one| one.source.as_str()));
         list.alerts(&alerts, at);
+        list.lost(&lost);
         list.machines(&machines, at);
-        list.checks(&checks, at);
+        list.checks(&checks, now, at);
         list.apps(&apps, probed.discovered, discoverer, apps_at, ruled);
         list.partial_failures(&sources, |part| match part {
             "alerts" | "checks" => Module::Monitoring,
@@ -1617,8 +1669,8 @@ impl Service {
         list.dns(&dns, dns_at);
         list.jobs(&jobs, at);
         list.pools(&pools, &machines, at);
-        list.disks(&disks, &machines, at);
-        list.certificates(&issuers, time::now_unix(), issuers_at);
+        list.disks(&disks, &machines, now, at);
+        list.certificates(&issuers, now, issuers_at);
         list.sign_ins(
             &self.shown_sign_ins(&sign_ins),
             sign_ins.sources,
@@ -1627,23 +1679,54 @@ impl Service {
         let measured = attention::measured(&machines, &pools, &disks, &checks);
         let attention::List {
             items: mut attention,
-            found,
+            mut found,
             parts,
             ..
         } = list;
+        let whole = sources.iter().all(|one| one.section.failure().is_none());
+        self.marks_seen(&attention, whole, now).await;
+        // What was stopped on purpose is shown apart and told to nobody; what
+        // was told of it before stays as it was told, until it is over.
+        attention.retain(|item| !on_purpose::is_on(&marks, item));
+        for one in &mut found {
+            if one
+                .item
+                .as_ref()
+                .is_some_and(|item| on_purpose::is_on(&marks, item))
+            {
+                one.item = None;
+            }
+        }
         told_once::attention(&mut attention);
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
             .fold(Health::Up, |worst, item| worst.worst(item.severity));
+        let mut monitoring = Monitoring {
+            alerts: joined_alerts,
+            checks: joined_checks.clone(),
+            sources: watched,
+            not_known: lost
+                .into_iter()
+                .filter(|one| !marks.iter().any(|mark| mark.id == one.alert.id))
+                .collect(),
+            on_purpose: marks.clone(),
+            read: None,
+        };
         let checks = match joined_checks {
             Section::Ready(list) => Section::Ready(CheckSummary {
-                healthy: list.iter().filter(|check| check.healthy).count(),
+                healthy: list
+                    .iter()
+                    .filter(|check| check.healthy && check.old(now).is_none())
+                    .count(),
                 total: list.len(),
             }),
             Section::NotConfigured => Section::NotConfigured,
             Section::Failed(error) => Section::Failed(error),
         };
+        if let Section::Ready(alerts) = &mut monitoring.alerts {
+            alerts.retain(|alert| !marks.iter().any(|mark| mark.id == alert.id));
+        }
         attention::Looked {
             overview: Overview {
                 health,
@@ -1652,9 +1735,10 @@ impl Service {
                 machines: joined_machines,
                 apps,
                 sources,
-                on_purpose: Vec::new(),
+                on_purpose: marks,
                 read: None,
             },
+            monitoring,
             found: Arc::new(found),
             parts: Arc::new(parts),
             measured: Arc::new(measured),
@@ -1729,6 +1813,7 @@ impl Service {
                     workload_ref: entry.workload.clone(),
                     workload,
                     health,
+                    checked_at: Some(time::rfc3339(time::now_unix())),
                 }
             }
         });
@@ -1738,7 +1823,9 @@ impl Service {
     /// The networking module: runtime data is reused for a few seconds so
     /// that every reader shares one load and the probes are not repeated.
     pub async fn networking(&self) -> Networking {
-        self.caches.networking.get(|| self.load_networking()).await
+        let cache = &self.caches.networking;
+        let (read, networking) = cache.read(|| self.load_networking()).await;
+        Networking { read, ..networking }
     }
 
     async fn load_networking(&self) -> Networking {
@@ -1833,7 +1920,9 @@ impl Service {
 
     /// The network module, reused for a few seconds so that every reader shares one load.
     pub async fn network(&self) -> Network {
-        self.caches.network.get(|| self.load_network()).await
+        let cache = &self.caches.network;
+        let (read, network) = cache.read(|| self.load_network()).await;
+        Network { read, ..network }
     }
 
     async fn load_network(&self) -> Network {
@@ -1924,6 +2013,7 @@ impl Service {
                 place: entry.place,
                 sign_in: None,
                 found: Default::default(),
+                checked_at: None,
             })
             .collect();
         // Those this caller knows by name alone: asked at their address
@@ -1939,6 +2029,7 @@ impl Service {
             place: entry.place,
             sign_in: None,
             found: Default::default(),
+            checked_at: None,
         }));
         let named = opened..apps.len();
         let (discovered, outcomes) = joined(&self.providers.cluster, "apps", self.limit, |c| {
@@ -1971,8 +2062,10 @@ impl Service {
                     .unwrap_or(Health::Down)
             });
             let results = bounded(probes, PARALLEL).await;
+            let checked_at = time::rfc3339(time::now_unix());
             for (app, health) in apps.iter_mut().zip(results) {
                 app.health = health;
+                app.checked_at = Some(checked_at.clone());
             }
         }
         for app in &mut apps[named] {
@@ -1983,7 +2076,9 @@ impl Service {
 
     /// The infra module, reused for a few seconds so that every reader shares one load.
     pub async fn infra(&self) -> Infra {
-        self.caches.infra.get(|| self.load_infra()).await
+        let cache = &self.caches.infra;
+        let (read, infra) = cache.read(|| self.load_infra()).await;
+        Infra { read, ..infra }
     }
 
     async fn load_infra(&self) -> Infra {
@@ -2016,7 +2111,9 @@ impl Service {
 
     /// The storage module, reused for a few seconds so that every reader shares one load.
     pub async fn storage(&self) -> Storage {
-        self.caches.storage.get(|| self.load_storage()).await
+        let cache = &self.caches.storage;
+        let (read, storage) = cache.read(|| self.load_storage()).await;
+        Storage { read, ..storage }
     }
 
     async fn load_storage(&self) -> Storage {
@@ -2041,6 +2138,10 @@ impl Service {
         told_once::filesystems(&mut filesystems);
         told_once::pools(&mut pools);
         told_once::disks(&mut disks);
+        if let Section::Ready(disks) = &mut disks {
+            let store = self.state_store.as_deref();
+            self.sectors.mark(disks, store, time::now_unix()).await;
+        }
         Storage {
             filesystems,
             pools,
@@ -2052,35 +2153,38 @@ impl Service {
         }
     }
 
-    /// The monitoring module, reused for a few seconds so that every reader shares one load.
+    /// The monitoring module: the alerts and the checks of the overview's own
+    /// reading, so that what is over leaves both at once.
     pub async fn monitoring(&self) -> Monitoring {
-        self.caches.monitoring.get(|| self.load_monitoring()).await
+        let cache = &self.caches.overview;
+        let (read, looked) = cache.read(|| self.load_overview()).await;
+        Monitoring {
+            read,
+            ..looked.monitoring
+        }
     }
 
-    async fn load_monitoring(&self) -> Monitoring {
-        let p = &self.providers;
-        let ((mut alerts, mut sources), (checks, from_checks)) = tokio::join!(
-            joined(&p.alerts, "alerts", self.limit, |a| a.alerts()),
-            joined(&p.checks, "checks", self.limit, |c| c.checks()),
-        );
-        sources.extend(from_checks);
-        told_once::alerts(&mut alerts);
-        Monitoring {
-            alerts,
-            checks,
-            sources,
-            not_known: Vec::new(),
-            on_purpose: Vec::new(),
-            read: None,
+    /// The disks of each source with since when their pending sectors are
+    /// that many.
+    async fn with_counts(
+        &self,
+        mut asked: attention::Asked<Vec<paapeos_core::model::Disk>>,
+        now: u64,
+    ) -> attention::Asked<Vec<paapeos_core::model::Disk>> {
+        for (_, section) in &mut asked {
+            if let Section::Ready(disks) = section {
+                let store = self.state_store.as_deref();
+                self.sectors.mark(disks, store, now).await;
+            }
         }
+        asked
     }
 
     /// The machine learning module, reused for a few seconds so that every reader shares one load.
     pub async fn machine_learning(&self) -> MachineLearning {
-        self.caches
-            .machine_learning
-            .get(|| self.load_machine_learning())
-            .await
+        let cache = &self.caches.machine_learning;
+        let (read, models) = cache.read(|| self.load_machine_learning()).await;
+        MachineLearning { read, ..models }
     }
 
     async fn load_machine_learning(&self) -> MachineLearning {
@@ -2123,10 +2227,39 @@ impl Service {
             };
         }
         let mut screen = self.module_screen(module, tx).await;
+        let old = self
+            .last_read(module)
+            .and_then(|read| read.old(time::now_unix()));
+        if let Some(age) = old {
+            screens::say_age(tx, &mut screen, age);
+        }
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
         }
         screen
+    }
+
+    /// When what the screen of `module` shows was read; `None` for one that
+    /// is read as it is asked for.
+    fn last_read(&self, module: Module) -> Option<ReadAt> {
+        fn of<T: Clone>(cache: &Cached<T>) -> Option<ReadAt> {
+            cache.peek_at(None).map(|(at, _)| cache.said(at))
+        }
+        match module {
+            Module::Overview | Module::Monitoring => of(&self.caches.overview),
+            Module::Apps => of(&self.apps_cache),
+            Module::Agents => of(&self.agents_cache),
+            Module::Services => of(&self.services_cache),
+            Module::Infra => of(&self.caches.infra),
+            Module::Storage => of(&self.caches.storage),
+            Module::Network => of(&self.caches.network),
+            Module::Networking => of(&self.caches.networking),
+            Module::Media => of(&self.caches.media),
+            Module::Code => of(&self.caches.code),
+            Module::Ml => of(&self.caches.machine_learning),
+            Module::Vault => of(&self.caches.vault),
+            Module::Pool | Module::Security => None,
+        }
     }
 
     /// Whether `caller` is in the audience of `module`'s screen (ADR 22).
@@ -2230,7 +2363,12 @@ impl Service {
     /// and the reverse proxies: for a page that has a deadline and tells it
     /// itself ([`Service::located`]).
     pub async fn listed_services(&self) -> Vec<ServiceStatus> {
-        self.services_cache.get(|| self.probe_services()).await
+        let mut services = self.services_cache.get(|| self.probe_services()).await;
+        let on_purpose = self.services_on_purpose(time::now_unix()).await;
+        for status in &mut services {
+            status.on_purpose = on_purpose.contains(&status.service.id);
+        }
+        services
     }
 
     /// The latest health samples of each service, oldest first, for the
@@ -2297,6 +2435,8 @@ impl Service {
                 service: service.clone(),
                 health,
                 found: Default::default(),
+                checked_at: Some(time::rfc3339(time::now_unix())),
+                on_purpose: false,
             }
         });
         bounded(probes, PARALLEL).await
@@ -2347,7 +2487,8 @@ impl Service {
 
     /// The code module, reused for a few seconds so that every reader shares one load.
     pub async fn code(&self) -> Code {
-        self.caches.code.get(|| self.load_code()).await
+        let (read, code) = self.caches.code.read(|| self.load_code()).await;
+        Code { read, ..code }
     }
 
     async fn load_code(&self) -> Code {
@@ -2364,7 +2505,8 @@ impl Service {
 
     /// The media module, reused for a few seconds so that every reader shares one load.
     pub async fn media(&self) -> Media {
-        self.caches.media.get(|| self.load_media()).await
+        let (read, media) = self.caches.media.read(|| self.load_media()).await;
+        Media { read, ..media }
     }
 
     async fn load_media(&self) -> Media {
@@ -2440,7 +2582,8 @@ impl Service {
 
     /// The vault module, reused for a few seconds so that every reader shares one load.
     pub async fn vault(&self) -> Vault {
-        self.caches.vault.get(|| self.load_vault()).await
+        let (read, vault) = self.caches.vault.read(|| self.load_vault()).await;
+        Vault { read, ..vault }
     }
 
     async fn load_vault(&self) -> Vault {
