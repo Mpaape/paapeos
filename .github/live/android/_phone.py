@@ -569,6 +569,7 @@ class Walk:
     def the_persons_page(self):
         """The settings of the shell, and in them what is the person's own."""
         tap(until("the list of applications", self.all_applications, 20))
+        until("the list of applications to open", self.list_open, 20)
         self.reach(self.t("shell.settings"))
 
         def person():
