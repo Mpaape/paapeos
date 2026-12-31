@@ -427,6 +427,28 @@ pub fn services(
     screen(tx, Module::Services, Some(SettingsPart::Services), blocks)
 }
 
+/// That a service gives no pictures of its titles, and which setting of that
+/// program it is, in the words its adapter has for it.
+#[must_use]
+pub fn without_pictures(tx: &Texts<'_>, entry: &ServiceEntry) -> Block {
+    let said = tx
+        .t("settings.no_pictures_text")
+        .replace("{name}", entry.display_name());
+    let key = format!("adapter.{}.pictures", entry.adapter);
+    let turn_on = tx.i18n.has(tx.lang, &key).then(|| tx.t(&key));
+    Block::Notice {
+        title: tx.t("settings.no_pictures"),
+        tone: Tone::Empty,
+        text: [Some(said), turn_on]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" "),
+        detail: None,
+        code: None,
+    }
+}
+
 fn option_text(value: &toml::Value) -> String {
     match value {
         toml::Value::String(text) => text.clone(),
@@ -1275,6 +1297,27 @@ mod tests {
     fn buttons(screen: &Screen) -> usize {
         let json = serde_json::to_string(screen).unwrap();
         json.matches("\"type\":\"command\"").count()
+    }
+
+    #[test]
+    fn a_service_without_pictures_is_told_with_the_setting_that_turns_them_on() {
+        let told = |adapter: &str| {
+            let entry = ServiceEntry {
+                id: "asks".into(),
+                name: Some("Requests".into()),
+                adapter: adapter.into(),
+                ..ServiceEntry::default()
+            };
+            match with(Role::Operator, |tx| without_pictures(tx, &entry)) {
+                Block::Notice { text, .. } => text,
+                other => panic!("{other:?}"),
+            }
+        };
+        let known = told("seerr");
+        assert!(known.starts_with("Requests serves no pictures. "));
+        assert!(known.contains("\"Enable Image Caching\""), "{known}");
+        // Of a program whose setting nobody wrote down, only what is known.
+        assert_eq!(told("plex"), "Requests serves no pictures.");
     }
 
     /// What is written and what is found may differ: that is said in the list,
