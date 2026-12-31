@@ -1299,6 +1299,8 @@ button.ngt:focus-visible,.ngc:focus-visible{outline:3px solid var(--focus);outli
 /* a line of news says when at its end, and what it offers stands beside it */
 .c-news .card>time.cl{grid-column:3;grid-row:1;justify-self:end;padding-left:8px;font-size:13px;line-height:22px;color:var(--ink2s);white-space:nowrap}
 .c-news .card>.cf{font-size:13px;color:var(--ink2s)}
+/* on a phone the words keep the width, and the moment stands under them */
+#os.mobile .c-news .card>time.cl{grid-column:2;grid-row:auto;justify-self:start;padding-left:0;line-height:18px}
 .c-news .cw{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;border-bottom:1px solid var(--fill)}
 .c-news .cw>.card{border-bottom:0}
 .c-news .cw>.btn{min-height:44px}
