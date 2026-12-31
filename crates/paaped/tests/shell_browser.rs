@@ -51,6 +51,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// at the first of them.
 const ACTIONS: usize = 10;
 const MINUTE: Duration = Duration::from_secs(60);
+/// The most actions a walk asks for from one look at the home to the next.
+const WALK: usize = 3;
 
 /// An HTTPS address the lab is shown at: what the browser asks of it is
 /// answered with the lab's pages, headers included.
@@ -813,7 +815,7 @@ fn url_path(url: &str) -> &str {
 /// server, and the script that makes it work fills in the clock. A walk begins
 /// here, with room for the actions it asks for.
 fn home(browser: &mut Browser) {
-    browser.room_for(ACTIONS / 2);
+    browser.room_for(WALK);
     browser.wait_for(
         "the home screen and its script",
         "document.readyState === 'complete' && document.querySelector('#dock .di') && document.querySelector('#clock').textContent !== ''",
