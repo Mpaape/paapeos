@@ -11,9 +11,8 @@ use paapeos_core::cron;
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::exposure::{Certificates, IssuerSource};
 use paapeos_core::model::{
-    service_state, time, App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs,
-    LoadBalancer, Machine, Module, Principal, ServiceFacts, SignInMark, Workload, WorkloadKind,
-    WorkloadVerb,
+    service_state, time, App, AppSource, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer,
+    Machine, Module, Principal, ServiceFacts, SignInMark, Workload, WorkloadKind, WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -440,17 +439,6 @@ fn used_percent(size: u64, avail: u64) -> Option<f64> {
     } else {
         None
     }
-}
-
-fn grouped(checks: &[Check]) -> Vec<(&str, Vec<&Check>)> {
-    let mut groups: Vec<(&str, Vec<&Check>)> = Vec::new();
-    for check in checks {
-        match groups.last_mut() {
-            Some((group, members)) if *group == check.group => members.push(check),
-            _ => groups.push((check.group.as_str(), vec![check])),
-        }
-    }
-    groups
 }
 
 fn robustness_health(robustness: &str) -> Health {
@@ -2106,23 +2094,6 @@ mod tests {
             "{lines}"
         );
         assert_eq!(cards[0].status.as_ref().unwrap().health, Health::Degraded);
-    }
-
-    #[test]
-    fn checks_are_grouped_in_order() {
-        let check = |group: &str, name: &str| Check {
-            group: group.to_string(),
-            name: name.to_string(),
-            healthy: true,
-            response_ms: None,
-            checked_at: None,
-            every_seconds: None,
-        };
-        let checks = vec![check("a", "1"), check("a", "2"), check("b", "3")];
-        let groups = grouped(&checks);
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].1.len(), 2);
-        assert_eq!(groups[1].0, "b");
     }
 
     fn table_titles(screen: &Screen) -> Vec<&str> {

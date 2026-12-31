@@ -410,6 +410,7 @@ impl Texts<'_> {
 }
 
 /// The figure of `machines`, its answer and the rows that hold the same.
+#[cfg(test)]
 pub(super) fn overview(tx: &Texts, machines: &[Machine], kept: &Kept) -> Vec<Block> {
     let known = gather(machines, &[], &[], kept);
     overview_known(tx, &known, kept)
@@ -467,6 +468,7 @@ pub(super) fn unread(tx: &Texts, data: &Section<Vec<Machine>>) -> Vec<Block> {
     blocks
 }
 
+#[cfg(test)]
 fn leads(machine: &Machine) -> Target {
     Target::Machine {
         machine: machine.name.clone(),

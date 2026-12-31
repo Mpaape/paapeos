@@ -456,10 +456,6 @@ impl<'a> List<'a> {
         }));
     }
 
-    pub fn machines(&mut self, asked: &Asked<Vec<Machine>>, at: Instant) {
-        self.machines_with(asked, &[], &[], at);
-    }
-
     /// The machines that are down, with what the cluster and the pool know of
     /// each: a machine that is up in the cluster or through its agent is not
     /// down because its measures are missing.

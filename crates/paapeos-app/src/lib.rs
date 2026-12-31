@@ -2792,7 +2792,7 @@ impl Service {
                             url: Some(app.url.clone()),
                             url_is_page: true,
                             runs_on: None,
-                            place: app.place.clone(),
+                            place: app.place,
                             health_url: None,
                         });
                     }

@@ -67,7 +67,7 @@ pub async fn read(client: &Client, texts: &Texts) -> Result<(App, Screen), CliEr
         if let Effect::Glance(view) = effect {
             let (client, turns) = (client.clone(), turns.clone());
             let section = app.section_id(view);
-            tasks.spawn(async move { turns.wait(fetch(&client, view, section, None)).await });
+            tasks.spawn(async move { turns.wait(fetch(&client, view, section, None, None)).await });
         }
     }
     while let Some(message) = tasks.join_next().await {
