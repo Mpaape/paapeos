@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Charts with bars below zero** draw them downward from a visible, labelled zero line, in another colour and outlined with a dashed edge so the sign is read without colour; the web page, the visual shell and the command line draw them the same.
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always

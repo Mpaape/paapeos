@@ -263,11 +263,18 @@ td.wide { min-width: 180px; }
 .spark.down polyline { stroke: var(--bad); } .spark.down circle { fill: var(--bad); }
 .spark .baseline { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .chart { margin: 0; display: flex; flex-direction: column; gap: var(--sp-1); color: var(--soft); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.plot { display: block; width: 100%; height: 160px; overflow: visible; border-bottom: 1px solid var(--line); }
+.plot-area { position: relative; height: 160px; }
+.plot-area:not(.mixed):not(.down)::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; border-top: 1px solid var(--line); }
+.plot { display: block; width: 100%; overflow: visible; }
 .plot path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .plot.bars path { fill: currentColor; stroke: none; }
+/* Bars below zero are outlined and dashed, not only another colour. */
+.plot.bars.down path { color: var(--bad); fill: currentColor; fill-opacity: .22; stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 4 3; stroke-linecap: butt; vector-effect: non-scaling-stroke; }
 .plot:not(.bars) path.ser1 { stroke-dasharray: 8 5; } .plot:not(.bars) path.ser2 { stroke-dasharray: 2 4; } .plot:not(.bars) path.ser3 { stroke-dasharray: 10 4 2 4; }
 .chart .ser0 { color: var(--accent); } .chart .ser1 { color: var(--warn); } .chart .ser2 { color: var(--ok); } .chart .ser3 { color: var(--ink); }
+.plot-zero { position: relative; height: 0; overflow: visible; }
+.plot-zero::before { content: ""; position: absolute; left: 0; right: 0; top: 0; border-top: 1px solid var(--soft); }
+.plot-zero span { position: absolute; right: 0; top: 0; transform: translateY(-50%); padding: 0 4px; background: var(--bg); color: var(--soft); font-size: var(--fs-xs); font-weight: 600; line-height: 1.2; white-space: nowrap; }
 .chart-key { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
 .chart-key li::before { content: ""; display: inline-block; width: 18px; margin-right: var(--sp-2); vertical-align: middle; border-top: 3px solid currentColor; }
 .chart-key li.ser1::before { border-top-style: dashed; } .chart-key li.ser2::before { border-top-style: dotted; } .chart-key li.ser3::before { border-top-style: double; }
@@ -277,7 +284,7 @@ td.wide { min-width: 180px; }
 .chart-times.each { gap: 0; }
 .chart-times.each span { flex: 0 0 0; display: flex; justify-content: center; white-space: nowrap; }
 .chart-times.each span:first-child { justify-content: flex-start; } .chart-times.each span:last-child { justify-content: flex-end; }
-.bars ~ .chart-times.each span { flex: 1 1 0; justify-content: center; min-width: 0; }
+.chart.bars .chart-times.each span { flex: 1 1 0; justify-content: center; min-width: 0; }
 @media (min-width: 541px) and (max-width: 900px) { .chart-times.many span:nth-child(even) { visibility: hidden; } }
 @media (max-width: 540px) { .chart-times.many span:not(:nth-child(3n+1)) { visibility: hidden; } }
 /* What a row of an app says at a glance, and a board of days (ADR 87). */

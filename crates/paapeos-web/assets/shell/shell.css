@@ -296,11 +296,18 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .trend{width:100px;height:24px}.trend polyline{fill:none;stroke:var(--acc-hi);stroke-width:2}
 /* A chart block: the full width of its window, a fixed height. */
 .chart{margin:0 0 8px;display:flex;flex-direction:column;gap:4px;color:var(--ink2s);font-size:12.5px;font-variant-numeric:tabular-nums}
-.plot{width:100%;height:150px;overflow:visible;border-bottom:1px solid var(--fill2)}
+.plot-area{position:relative;height:150px}
+.plot-area:not(.mixed):not(.down)::after{content:"";position:absolute;left:0;right:0;bottom:0;border-top:1px solid var(--fill2)}
+.plot{width:100%;overflow:visible}
 .plot path{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .plot.bars path{fill:currentColor;stroke:none}
+/* Bars below zero are outlined and dashed, not only another colour. */
+.plot.bars.down path{color:var(--warn);fill:currentColor;fill-opacity:.22;stroke:currentColor;stroke-width:1.5;stroke-dasharray:4 3;stroke-linecap:butt;vector-effect:non-scaling-stroke}
 .plot:not(.bars) path.ser1{stroke-dasharray:8 5}.plot:not(.bars) path.ser2{stroke-dasharray:2 4}.plot:not(.bars) path.ser3{stroke-dasharray:10 4 2 4}
 .chart .ser0{color:var(--acc-hi)}.chart .ser1{color:var(--warn)}.chart .ser2{color:var(--link)}.chart .ser3{color:var(--ink)}
+.plot-zero{position:relative;height:0;overflow:visible}
+.plot-zero::before{content:"";position:absolute;left:0;right:0;top:0;border-top:1px solid var(--ink2s)}
+.plot-zero span{position:absolute;right:0;top:0;transform:translateY(-50%);padding:0 4px;background:var(--glass);color:var(--ink2s);font-size:11.5px;font-weight:650;line-height:1.2;white-space:nowrap}
 .chart-key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0;list-style:none}
 .chart-key li::before{content:"";display:inline-block;width:18px;margin-right:6px;vertical-align:middle;border-top:3px solid currentColor}
 .chart-key li.ser1::before{border-top-style:dashed}.chart-key li.ser2::before{border-top-style:dotted}.chart-key li.ser3::before{border-top-style:double}
@@ -506,7 +513,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .chart-times.each{gap:0}
 .chart-times.each span{flex:0 0 0;display:flex;justify-content:center;white-space:nowrap}
 .chart-times.each span:first-child{justify-content:flex-start}.chart-times.each span:last-child{justify-content:flex-end}
-.bars~.chart-times.each span{flex:1 1 0;justify-content:center;min-width:0}
+.chart.bars .chart-times.each span{flex:1 1 0;justify-content:center;min-width:0}
 @container (min-width:481px) and (max-width:760px){.chart-times.many span:nth-child(even){visibility:hidden}}
 @container (max-width:480px){.chart-times.many span:not(:nth-child(3n+1)){visibility:hidden}}
 /* The news of one person (ADR 63): a line each, marked when it is new, as in

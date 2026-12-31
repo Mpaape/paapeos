@@ -740,22 +740,14 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
 /// stretches it to its width.
 const PLOT: (f64, f64) = (300.0, 100.0);
 
-/// The path of the series `index` of `count`, whose times are `times`
-/// apart: a line, broken where nothing is known, or its bars.
-fn path(
-    points: &[Option<f64>],
-    (index, count): (usize, usize),
-    times: usize,
-    style: ChartStyle,
-    range: (f64, f64),
-) -> String {
+/// The path of a line series, whose times are `times` apart, broken where
+/// nothing is known.
+fn line_path(points: &[Option<f64>], times: usize, range: (f64, f64)) -> String {
     use std::fmt::Write as _;
     let (width, tall) = PLOT;
     let y = |value: f64| tall - height(value, range) * tall;
-    // A chart has at most 360 points of 4 series.
     #[allow(clippy::cast_precision_loss)]
-    let (index, count, times_f) = (index as f64, count as f64, times as f64);
-    let slot = width / times_f.max(1.0);
+    let times_f = times as f64;
     let mut out = String::new();
     let mut run = 0;
     for (at, point) in points.iter().enumerate() {
@@ -765,13 +757,6 @@ fn path(
             run = 0;
             continue;
         };
-        if style == ChartStyle::Bars {
-            let bar = slot * 0.8 / count;
-            let x = slot * (at_f + 0.1) + bar * index;
-            let (top, base) = (y(value), y(0.0));
-            let _ = write!(out, "M{x:.2} {base:.2}V{top:.2}h{bar:.2}V{base:.2}Z");
-            continue;
-        }
         let x = if times > 1 {
             at_f * width / (times_f - 1.0)
         } else {
@@ -785,6 +770,58 @@ fn path(
             out.push_str("h0");
         }
         run += 1;
+    }
+    out
+}
+
+/// Which side of zero a part of a bar chart holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BarSide {
+    /// Every bar, when values lie on one side of zero only.
+    All,
+    /// Bars at or above zero, in the part above the zero line.
+    Up,
+    /// Bars below zero, in the part below the zero line.
+    Down,
+}
+
+/// The path of the bars of `index` of `count`, whose times are `times`
+/// apart, on one side of zero; `base` is the height of that part's zero.
+fn bar_path(
+    points: &[Option<f64>],
+    (index, count): (usize, usize),
+    times: usize,
+    range: (f64, f64),
+    side: BarSide,
+    base: f64,
+) -> String {
+    use std::fmt::Write as _;
+    let (width, tall) = PLOT;
+    let y = |value: f64| tall - height(value, range) * tall - base;
+    // A chart has at most 360 points of 4 series.
+    #[allow(clippy::cast_precision_loss)]
+    let (index, count, times_f) = (index as f64, count as f64, times as f64);
+    let slot = width / times_f.max(1.0);
+    let zero = y(0.0);
+    let mut out = String::new();
+    for (at, point) in points.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let at_f = at as f64;
+        let Some(value) = point.filter(|value| value.is_finite()) else {
+            continue;
+        };
+        let keep = match side {
+            BarSide::All => true,
+            BarSide::Up => value >= 0.0,
+            BarSide::Down => value < 0.0,
+        };
+        if !keep {
+            continue;
+        }
+        let bar = slot * 0.8 / count;
+        let x = slot * (at_f + 0.1) + bar * index;
+        let top = y(value);
+        let _ = write!(out, "M{x:.2} {zero:.2}V{top:.2}h{bar:.2}V{zero:.2}Z");
     }
     out
 }
@@ -809,8 +846,16 @@ fn plot(
         let seconds = (at as u64).saturating_mul(u64::from(step));
         timestamp(&time::rfc3339(start.saturating_add(seconds)))
     };
+    let bars = style == ChartStyle::Bars;
+    let mixed = bars && range.0 < 0.0 && range.1 > 0.0;
+    let down_only = bars && range.1 <= 0.0 && range.0 < 0.0;
+    // Where zero is, and the height of each part of the drawing, in its
+    // units: a slice above zero and one below meet at the zero line.
+    let zero = PLOT.1 - height(0.0, range) * PLOT.1;
+    let below = PLOT.1 - zero;
+    let zero_label = with_unit(lang, 0.0, unit);
     html! {
-        figure class="chart" {
+        figure class=(if bars { "chart bars" } else { "chart" }) {
             @if series.len() > 1 {
                 ul class="chart-key" {
                     @for (index, one) in series.iter().enumerate() {
@@ -819,12 +864,48 @@ fn plot(
                 }
             }
             span { (with_unit(lang, range.1, unit)) }
-            svg class=(if style == ChartStyle::Bars { "plot bars" } else { "plot" })
-                viewBox=(format!("0 0 {} {}", PLOT.0, PLOT.1)) preserveAspectRatio="none"
-                role="img" aria-label=(summary) {
-                @for (index, one) in series.iter().enumerate() {
-                    path class=(format!("ser{index}"))
-                        d=(path(&one.points, (index, series.len()), times, style, range)) {}
+            @if mixed {
+                div class="plot-area mixed" {
+                    svg class="plot bars"
+                        viewBox=(format!("0 0 {} {zero:.2}", PLOT.0))
+                        height=(format!("{:.2}%", zero / PLOT.1 * 100.0))
+                        preserveAspectRatio="none" role="img" aria-label=(summary) {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(bar_path(&one.points, (index, series.len()), times, range, BarSide::Up, 0.0)) {}
+                        }
+                    }
+                    div class="plot-zero" { span { (zero_label) } }
+                    svg class="plot bars down"
+                        viewBox=(format!("0 0 {} {below:.2}", PLOT.0))
+                        height=(format!("{:.2}%", below / PLOT.1 * 100.0))
+                        preserveAspectRatio="none" aria-hidden="true" {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(bar_path(&one.points, (index, series.len()), times, range, BarSide::Down, zero)) {}
+                        }
+                    }
+                }
+            } @else {
+                div class=(if down_only { "plot-area down" } else { "plot-area" }) {
+                    svg class=(if !bars {
+                            "plot"
+                        } else if down_only {
+                            "plot bars down"
+                        } else {
+                            "plot bars"
+                        })
+                        viewBox=(format!("0 0 {} {}", PLOT.0, PLOT.1)) height="100%"
+                        preserveAspectRatio="none" role="img" aria-label=(summary) {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(if bars {
+                                    bar_path(&one.points, (index, series.len()), times, range, BarSide::All, 0.0)
+                                } else {
+                                    line_path(&one.points, times, range)
+                                }) {}
+                        }
+                    }
                 }
             }
             span { (with_unit(lang, range.0, unit)) }
@@ -1771,6 +1852,58 @@ mod tests {
         let empty = chart(ChartStyle::Line, Vec::new());
         let html = with_cx(None, |cx| super::block(cx, &empty).into_string());
         assert!(!html.contains("<svg") && html.contains("Now 3 Mbit/s"));
+    }
+
+    #[test]
+    fn bars_below_zero_go_down_from_a_labelled_zero_line() {
+        let points = [Some(-2.0), Some(3.0), Some(-1.0)];
+        let bars = |points: &[Option<f64>]| {
+            let mut block = chart(
+                ChartStyle::Bars,
+                vec![Series {
+                    label: "Month".into(),
+                    points: points.to_vec(),
+                    ..Series::default()
+                }],
+            );
+            if let Block::Chart { unit, .. } = &mut block {
+                *unit = "€".into();
+            }
+            with_cx(None, |cx| super::block(cx, &block).into_string())
+        };
+        let html = bars(&points);
+        assert!(html.contains("class=\"chart bars\""), "{html}");
+        assert!(html.contains("class=\"plot-area mixed\""), "{html}");
+        assert!(html.contains("class=\"plot bars\""), "{html}");
+        assert!(html.contains("class=\"plot bars down\""), "{html}");
+        assert!(
+            html.contains("class=\"plot-zero\"><span>0 €</span>"),
+            "{html}"
+        );
+        // Above and below zero each have their own slice of the scale.
+        assert!(html.contains("viewBox=\"0 0 300 60.00\""), "{html}");
+        assert!(html.contains("viewBox=\"0 0 300 40.00\""), "{html}");
+        assert!(html.contains("height=\"60.00%\""), "{html}");
+        assert!(html.contains("height=\"40.00%\""), "{html}");
+        assert!(
+            html.contains("d=\"M110.00 60.00V0.00h80.00V60.00Z\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("d=\"M10.00 0.00V40.00h80.00V0.00ZM210.00 0.00V20.00h80.00V0.00Z\""),
+            "{html}"
+        );
+        assert!(!html.contains("style="), "{html}");
+
+        // Below zero alone is outlined and has no false line at its foot.
+        let down = bars(&[Some(-2.0), Some(-1.0)]);
+        assert!(down.contains("class=\"plot-area down\""), "{down}");
+        assert!(down.contains("class=\"plot bars down\""), "{down}");
+        assert!(
+            !down.contains("plot-zero") && !down.contains("plot-area mixed"),
+            "{down}"
+        );
+        assert!(!down.contains("style="), "{down}");
     }
 
     /// What `draw` writes for a reader of `lang`.
