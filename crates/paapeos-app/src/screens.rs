@@ -16,7 +16,8 @@ use paapeos_core::model::{
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Target, Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status,
+    Target, Tone,
 };
 use paapeos_core::section::{Failure, SourceOutcome};
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
@@ -673,6 +674,287 @@ fn ingresses_block(tx: &Texts, data: &Section<Vec<IngressRoute>>) -> Option<Bloc
     })
 }
 
+/// One owner application: the workloads of one scope, kept together.
+#[derive(Debug, Clone, PartialEq)]
+struct WorkloadApp<'a> {
+    name: &'a str,
+    health: Health,
+    workloads: Vec<&'a Workload>,
+}
+
+/// What the workload screen shows, in order: cluster parts that failed,
+/// owner applications grouped by name, and the rest of the cluster parts.
+#[derive(Debug, Clone, PartialEq)]
+struct WorkloadGroups<'a> {
+    failed_cluster: Vec<&'a Workload>,
+    apps: Vec<WorkloadApp<'a>>,
+    cluster: Vec<&'a Workload>,
+}
+
+/// Whether a workload belongs to the cluster itself rather than to an app
+/// the owner put there: a system scope.
+fn is_cluster_part(workload: &Workload) -> bool {
+    let scope = workload.scope.as_str();
+    scope == "kube-system"
+        || scope == "kube-public"
+        || scope == "kube-node-lease"
+        || scope.starts_with("kube-")
+        || scope.ends_with("-system")
+}
+
+fn failed(workload: &Workload) -> bool {
+    matches!(workload.health(), Health::Down | Health::Degraded)
+}
+
+/// `0` for stopped, `1` for partly ready, `2` for unknown, `3` for up.
+fn severity(health: Health) -> u8 {
+    match health {
+        Health::Down => 0,
+        Health::Degraded => 1,
+        Health::Unknown => 2,
+        Health::Up => 3,
+    }
+}
+
+/// Arranges the workloads: what failed is first, owner apps are grouped by
+/// their name with every workload of the app inside, and cluster parts keep
+/// their own group.
+fn workload_groups(workloads: &[Workload]) -> WorkloadGroups<'_> {
+    let mut failed_cluster: Vec<&Workload> = Vec::new();
+    let mut apps: Vec<WorkloadApp<'_>> = Vec::new();
+    let mut cluster: Vec<&Workload> = Vec::new();
+    for workload in workloads {
+        if is_cluster_part(workload) {
+            if failed(workload) {
+                failed_cluster.push(workload);
+            } else {
+                cluster.push(workload);
+            }
+            continue;
+        }
+        let app = match apps
+            .iter_mut()
+            .find(|app| app.name == workload.scope.as_str())
+        {
+            Some(app) => app,
+            None => {
+                apps.push(WorkloadApp {
+                    name: workload.scope.as_str(),
+                    health: workload.health(),
+                    workloads: Vec::new(),
+                });
+                apps.last_mut().expect("just pushed")
+            }
+        };
+        app.workloads.push(workload);
+        app.health = app.health.worst(workload.health());
+    }
+    failed_cluster.sort_by(|a, b| {
+        severity(a.health())
+            .cmp(&severity(b.health()))
+            .then_with(|| a.scope.cmp(&b.scope))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    apps.sort_by(|a, b| {
+        severity(a.health)
+            .cmp(&severity(b.health))
+            .then_with(|| a.name.cmp(b.name))
+    });
+    for app in &mut apps {
+        app.workloads.sort_by(|a, b| {
+            severity(a.health())
+                .cmp(&severity(b.health()))
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.source.cmp(&b.source))
+        });
+    }
+    cluster.sort_by(|a, b| {
+        a.scope
+            .cmp(&b.scope)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    WorkloadGroups {
+        failed_cluster,
+        apps,
+        cluster,
+    }
+}
+
+fn workload_row(
+    tx: &Texts,
+    workload: &Workload,
+    several: bool,
+    actions: bool,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Vec<Cell> {
+    let page = workload
+        .can(WorkloadVerb::Diagnose)
+        .then(|| workload.reference().page_path());
+    let mut row = vec![Cell::link(workload.name.as_str(), page.as_deref())];
+    if several {
+        row.push(Cell::text(workload.source.as_str()));
+    }
+    row.extend([
+        Cell::text(workload.scope.as_str()),
+        Cell::text(tx.t(workload.kind.text_key())),
+        Cell::text(format!("{}/{}", workload.ready, workload.desired)),
+        tx.status_cell(workload.health()),
+    ]);
+    if actions {
+        row.push(restart_cell(tx, workload, restartable));
+    }
+    row
+}
+
+fn workload_table(
+    tx: &Texts,
+    title: String,
+    workloads: &[&Workload],
+    several: bool,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Block {
+    let actions = workloads.iter().any(|workload| restartable(workload));
+    let mut columns = vec![Column::text(tx.t("infra.name"))];
+    if several {
+        columns.push(Column::text(tx.t("infra.source")));
+    }
+    columns.extend([
+        Column::text(tx.t("infra.scope")),
+        Column::text(tx.t("infra.kind")),
+        Column::number(tx.t("infra.ready")),
+        Column::text(tx.t("infra.state")),
+    ]);
+    if actions {
+        columns.push(Column::text(tx.t("infra.actions")));
+    }
+    Block::Table {
+        title,
+        note: None,
+        columns,
+        rows: workloads
+            .iter()
+            .map(|workload| workload_row(tx, workload, several, actions, restartable))
+            .collect(),
+    }
+}
+
+fn failed_workload_card(
+    tx: &Texts,
+    workload: &Workload,
+    several: bool,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Card {
+    let mut lines = vec![format!(
+        "{}/{} · {}",
+        workload.ready,
+        workload.desired,
+        tx.t(workload.kind.text_key())
+    )];
+    if several {
+        lines.push(workload.source.clone());
+    }
+    Card {
+        title: workload.name.clone(),
+        subtitle: Some(workload.scope.clone()),
+        lines,
+        status: Some(tx.status(workload.health())),
+        url: workload
+            .can(WorkloadVerb::Diagnose)
+            .then(|| workload.reference().page_path()),
+        command: (WorkloadKind::ALL.contains(&workload.kind) && restartable(workload)).then(|| {
+            CardCommand {
+                label: tx.t("action.restart"),
+                command: Command::restart(workload.kind, &workload.reference()),
+            }
+        }),
+        ..Card::default()
+    }
+}
+
+fn workload_app_card(
+    tx: &Texts,
+    app: &WorkloadApp<'_>,
+    several: bool,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Card {
+    let lines = app
+        .workloads
+        .iter()
+        .map(|workload| {
+            let mut parts = vec![workload.name.clone()];
+            if several {
+                parts.push(workload.source.clone());
+            }
+            parts.push(format!("{}/{}", workload.ready, workload.desired));
+            parts.push(tx.t(workload.health().text_key()));
+            parts.join(" · ")
+        })
+        .collect();
+    let only = (app.workloads.len() == 1).then(|| app.workloads[0]);
+    Card {
+        title: app.name.to_string(),
+        lines,
+        status: Some(tx.status(app.health)),
+        url: only
+            .filter(|workload| workload.can(WorkloadVerb::Diagnose))
+            .map(|workload| workload.reference().page_path()),
+        command: only
+            .filter(|workload| WorkloadKind::ALL.contains(&workload.kind) && restartable(workload))
+            .map(|workload| CardCommand {
+                label: tx.t("action.restart"),
+                command: Command::restart(workload.kind, &workload.reference()),
+            }),
+        ..Card::default()
+    }
+}
+
+fn workload_blocks(
+    tx: &Texts,
+    title: &str,
+    workloads: &[Workload],
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Vec<Block> {
+    let groups = workload_groups(workloads);
+    let several = workloads
+        .iter()
+        .any(|workload| workload.source != workloads[0].source);
+    let mut blocks = Vec::new();
+    if !groups.failed_cluster.is_empty() {
+        blocks.push(Block::Cards {
+            title: format!("{title} · {}", tx.t("infra.failed")),
+            style: CardStyle::Panel,
+            cards: groups
+                .failed_cluster
+                .iter()
+                .map(|workload| failed_workload_card(tx, workload, several, restartable))
+                .collect(),
+        });
+    }
+    if !groups.apps.is_empty() {
+        blocks.push(Block::Cards {
+            title: title.to_string(),
+            style: CardStyle::Panel,
+            cards: groups
+                .apps
+                .iter()
+                .map(|app| workload_app_card(tx, app, several, restartable))
+                .collect(),
+        });
+    }
+    if !groups.cluster.is_empty() {
+        let title = tx.count("infra.cluster_parts", groups.cluster.len() as u64);
+        blocks.push(workload_table(
+            tx,
+            title,
+            &groups.cluster,
+            several,
+            restartable,
+        ));
+    }
+    blocks
+}
+
 /// The infrastructure screen: the machines against their limits (ADR 88),
 /// then the cluster. `kept` is the last day of each machine. `restartable`
 /// says which workloads get a restart button; it is false for every workload
@@ -714,60 +996,15 @@ pub fn infra(
             }
         },
     );
-    let workloads = tx.section(
-        tx.t("infra.workloads"),
-        &data.workloads,
-        tx.hint_for(Capability::Cluster),
-        |title, workloads| {
-            if workloads.is_empty() {
-                return tx.empty(title);
-            }
-            let actions = workloads.iter().any(restartable);
-            let several = workloads
-                .iter()
-                .any(|workload| workload.source != workloads[0].source);
-            let mut columns = vec![Column::text(tx.t("infra.name"))];
-            if several {
-                columns.push(Column::text(tx.t("infra.source")));
-            }
-            columns.extend([
-                Column::text(tx.t("infra.scope")),
-                Column::text(tx.t("infra.kind")),
-                Column::number(tx.t("infra.ready")),
-                Column::text(tx.t("infra.state")),
-            ]);
-            if actions {
-                columns.push(Column::text(tx.t("infra.actions")));
-            }
-            Block::Table {
-                title,
-                note: None,
-                columns,
-                rows: workloads
-                    .iter()
-                    .map(|workload| {
-                        let page = workload
-                            .can(WorkloadVerb::Diagnose)
-                            .then(|| workload.reference().page_path());
-                        let mut row = vec![Cell::link(workload.name.as_str(), page.as_deref())];
-                        if several {
-                            row.push(Cell::text(workload.source.as_str()));
-                        }
-                        row.extend([
-                            Cell::text(workload.scope.as_str()),
-                            Cell::text(tx.t(workload.kind.text_key())),
-                            Cell::text(format!("{}/{}", workload.ready, workload.desired)),
-                            tx.status_cell(workload.health()),
-                        ]);
-                        if actions {
-                            row.push(restart_cell(tx, workload, restartable));
-                        }
-                        row
-                    })
-                    .collect(),
-            }
-        },
-    );
+    let title = tx.t("infra.workloads");
+    let workloads = match &data.workloads {
+        Section::Ready(workloads) if workloads.is_empty() => vec![tx.empty(title)],
+        Section::Ready(workloads) => workload_blocks(tx, &title, workloads, restartable),
+        Section::NotConfigured => {
+            vec![tx.not_configured(title, tx.hint_for(Capability::Cluster))]
+        }
+        Section::Failed(error) => vec![tx.failed(title, error)],
+    };
     let map = Block::Cards {
         title: String::new(),
         style: CardStyle::Panel,
@@ -782,7 +1019,8 @@ pub fn infra(
         Section::Ready(machines) => machines::overview(tx, machines, kept),
         other => machines::unread(tx, other),
     };
-    blocks.extend([nodes, workloads]);
+    blocks.push(nodes);
+    blocks.extend(workloads);
     blocks.extend(jobs_blocks(tx, &data.jobs));
     blocks.push(map);
     blocks.extend(source_failures(tx, &data.sources));
@@ -1522,6 +1760,131 @@ mod tests {
     fn used_space_is_a_percentage_of_size() {
         assert_eq!(used_percent(100, 25), Some(75.0));
         assert_eq!(used_percent(0, 0), None);
+    }
+
+    fn workload(scope: &str, name: &str, ready: u64, desired: u64) -> Workload {
+        Workload {
+            source: "cluster".to_string(),
+            scope: scope.to_string(),
+            name: name.to_string(),
+            kind: WorkloadKind::Service,
+            ready,
+            desired,
+            verbs: vec![WorkloadVerb::Diagnose],
+            rollout: None,
+        }
+    }
+
+    #[test]
+    fn failed_workloads_come_first_and_owner_apps_keep_their_workloads_together() {
+        let all = vec![
+            workload("web", "web", 1, 1),
+            workload("listmonk", "web", 1, 1),
+            workload("paapeoffice", "web", 1, 1),
+            workload("paapeoffice", "postgres", 1, 2),
+            workload("kube-system", "coredns", 1, 1),
+            workload("kube-system", "kube-vip-ds", 0, 1),
+            workload("longhorn-system", "longhorn-csi-plugin", 1, 1),
+            workload("db", "postgres", 1, 1),
+        ];
+        let groups = workload_groups(&all);
+        assert_eq!(
+            groups
+                .failed_cluster
+                .iter()
+                .map(|w| format!("{}/{}", w.scope, w.name))
+                .collect::<Vec<_>>(),
+            ["kube-system/kube-vip-ds"]
+        );
+        assert_eq!(
+            groups.apps.iter().map(|app| app.name).collect::<Vec<_>>(),
+            ["paapeoffice", "db", "listmonk", "web"]
+        );
+        assert_eq!(groups.apps[0].health, Health::Degraded);
+        assert_eq!(
+            groups.apps[0]
+                .workloads
+                .iter()
+                .map(|w| w.name.as_str())
+                .collect::<Vec<_>>(),
+            ["postgres", "web"]
+        );
+        assert_eq!(
+            groups
+                .cluster
+                .iter()
+                .map(|w| format!("{}/{}", w.scope, w.name))
+                .collect::<Vec<_>>(),
+            ["kube-system/coredns", "longhorn-system/longhorn-csi-plugin"]
+        );
+        let counted: usize = groups.failed_cluster.len()
+            + groups
+                .apps
+                .iter()
+                .map(|app| app.workloads.len())
+                .sum::<usize>()
+            + groups.cluster.len();
+        assert_eq!(counted, all.len(), "every workload is shown once");
+    }
+
+    #[test]
+    fn the_infra_screen_puts_failures_first_groups_apps_and_counts_cluster_parts() {
+        let all = vec![
+            workload("web", "web", 1, 1),
+            workload("paapeoffice", "web", 1, 1),
+            workload("paapeoffice", "postgres", 1, 2),
+            workload("kube-system", "coredns", 1, 1),
+            workload("kube-system", "kube-vip-ds", 0, 1),
+            workload("longhorn-system", "longhorn-csi-plugin", 1, 1),
+        ];
+        let screen = with(Lang::En, &[], |tx| {
+            infra(
+                tx,
+                &Infra {
+                    machines: Section::NotConfigured,
+                    nodes: Section::NotConfigured,
+                    workloads: Section::Ready(all),
+                    jobs: Section::NotConfigured,
+                    sources: Vec::new(),
+                },
+                &machines::Kept::default(),
+                &|_| false,
+            )
+        });
+        let failed = screen
+            .blocks
+            .iter()
+            .position(|block| {
+                matches!(block, Block::Cards { title, .. } if title == "Workloads · With problems")
+            })
+            .expect("failed workloads first");
+        let apps = screen
+            .blocks
+            .iter()
+            .position(|block| matches!(block, Block::Cards { title, .. } if title == "Workloads"))
+            .expect("owner apps");
+        let cluster = screen
+            .blocks
+            .iter()
+            .position(
+                |block| matches!(block, Block::Table { title, .. } if title == "2 cluster parts"),
+            )
+            .expect("cluster parts with their count");
+        assert!(failed < apps && apps < cluster);
+        let Some(Block::Cards { cards, .. }) = &screen.blocks[apps] else {
+            panic!("owner apps are cards");
+        };
+        assert_eq!(cards.len(), 2);
+        assert_eq!(
+            cards[0].title, "paapeoffice",
+            "the app with a problem first"
+        );
+        let lines = cards[0].lines.join(" ");
+        assert!(
+            lines.contains("postgres") && lines.contains("web"),
+            "{lines}"
+        );
+        assert_eq!(cards[0].status.as_ref().unwrap().health, Health::Degraded);
     }
 
     #[test]

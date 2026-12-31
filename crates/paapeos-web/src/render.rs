@@ -302,7 +302,10 @@ fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Html {
     }
 }
 
-fn cell_class(cell: &Cell, numeric: bool) -> Option<&'static str> {
+fn cell_class(cell: &Cell, numeric: bool, state: bool) -> Option<&'static str> {
+    if state {
+        return Some("st");
+    }
     match cell {
         Cell::Meter { .. } => Some("wide"),
         Cell::Command { .. } => Some("act"),
@@ -594,12 +597,23 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                 && rows.iter().all(|row| {
                     !row.is_empty() && row.iter().all(|cell| matches!(cell, Cell::Command { .. }))
                 });
+            let state = columns.iter().enumerate().find_map(|(at, _)| {
+                rows.iter()
+                    .any(|row| matches!(row.get(at), Some(Cell::Status { .. })))
+                    .then_some(at)
+            });
             html! {
                 section class="shelf" {
                     (heading(title))
                     @if let Some(note) = note { p class="note" { (note) } }
                     div class="table-wrap" {
-                        table class=(if choices { "stack choices" } else { "stack" }) {
+                        table class=(if choices {
+                            "stack choices"
+                        } else if state.is_some() {
+                            "stack state"
+                        } else {
+                            "stack"
+                        }) {
                             thead { tr {
                                 @for column in columns {
                                     th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
@@ -614,7 +628,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                                             @if index == 0 {
                                                 th scope="row" { (cell(cx, item, None)) }
                                             } @else {
-                                                td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))]
+                                                td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric), state == Some(index))]
                                                     data-label=[label] { (cell(cx, item, subject)) }
                                             }
                                         }
@@ -2020,6 +2034,33 @@ mod tests {
         assert!(html.contains("How to read it"));
         assert!(html.contains("<a href=\"http://one.test\""));
         assert!(html.contains("<td class=\"num\" data-label=\"Count\">7</td>"));
+    }
+
+    #[test]
+    fn a_table_with_a_state_column_marks_it_to_stand_beside_the_name() {
+        let html = with_cx(None, |cx| {
+            block(
+                cx,
+                &Block::Table {
+                    title: "Things".to_string(),
+                    note: None,
+                    columns: vec![Column::text("Name"), Column::text("State")],
+                    rows: vec![vec![
+                        Cell::text("One"),
+                        Cell::Status {
+                            health: Health::Up,
+                            label: "Ready".to_string(),
+                        },
+                    ]],
+                },
+            )
+        })
+        .into_string();
+        assert!(html.contains("table class=\"stack state\""), "{html}");
+        assert!(
+            html.contains("<td class=\"st\" data-label=\"State\"><span class=\"pill up\""),
+            "{html}"
+        );
     }
 
     #[test]

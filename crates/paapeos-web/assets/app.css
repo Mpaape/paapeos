@@ -164,6 +164,8 @@ main { min-width: 0; padding-bottom: var(--sp-7); }
 .posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-4); }
 
 .card { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); color: var(--ink); text-decoration: none; }
+/* An application that stopped is told by its shape as well as its state. */
+.grid .card:has(.pill.down) { border-color: var(--bad); border-radius: 0; clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
 .card-head h3 { font-size: var(--fs-lg); font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
 .card-head h3 a { color: inherit; }
@@ -584,6 +586,13 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   table.stack td.act form.inline { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .usage { min-width: 0; }
   table.stack td { justify-items: start; }
+  /* A table with a state column puts the name and the state together on the first line, and the rest below. */
+  table.stack.state tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: start; }
+  table.stack.state tbody th { grid-column: 1; grid-row: 1; min-width: 0; padding-bottom: var(--sp-2); overflow-wrap: anywhere; }
+  table.stack.state td.st { grid-column: 2; grid-row: 1; display: block; justify-self: end; max-width: 55%; padding: var(--sp-1) 0 var(--sp-2); border: 0; text-align: right; white-space: normal; }
+  table.stack.state td.st::before { content: none; }
+  table.stack.state td.st .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  table.stack.state td:not(.st) { grid-column: 1 / -1; }
   .confirm { display: block; }
   .confirm-pop { position: static; width: auto; margin-top: var(--sp-2); box-shadow: none; background: var(--surface-2); }
   .posters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }

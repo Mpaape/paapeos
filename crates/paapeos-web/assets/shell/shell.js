@@ -1063,17 +1063,23 @@
       b.rows.every(row => row.length === 4 && row[0]?.type === 'link' &&
         row[1]?.type === 'text' && row[2]?.type === 'text' && row[3]?.type === 'command');
     const choices = b.rows?.length && b.rows.every(row => row.length && row.every(c => c && c.type === 'command'));
-    const t = h('table', {});
-    if (!choices) t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
+    const columns = b.columns || [];
+    const stateAt = columns.findIndex((_, i) => (b.rows || []).some(row => row[i] && row[i].type === 'status'));
+    const t = h('table', { class: stateAt >= 0 ? 'state' : null });
+    if (!choices) t.append(h('thead', {}, h('tr', {}, columns.map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
     const body = h('tbody');
     for (const row of b.rows || []) {
       const subject = cellText(row[0]);
-      body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
+      body.append(h('tr', {}, row.map((c, i) => {
+        const column = columns[i] || {};
+        const cls = [column.numeric ? 'num' : null, i === stateAt ? 'st' : null].filter(Boolean).join(' ') || null;
+        return h(i === 0 ? 'th' : 'td', { class: cls, scope: i === 0 ? 'row' : null, 'data-label': column.label || null }, cell(c, ctx, subject));
+      })));
     }
     t.append(body);
-    const box = h('div', { class: linked ? 'tw linked-results' : choices ? 'tw btns' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
+    const box = h('div', { class: (linked ? 'tw linked-results' : choices ? 'tw btns' : stateAt >= 0 ? 'tw state' : 'tw'), tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
     /* whether columns are hidden past its edge, which fades then */
-    const more = () => box.classList.toggle('more', box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+    const more = () => box.classList.toggle('more', !(stateAt >= 0 && S.phone()) && box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
     box.addEventListener('scroll', more, { passive: true });
     wides.observe(box); box.more = more;
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, box);
