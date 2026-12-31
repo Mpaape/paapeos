@@ -282,6 +282,8 @@
 .fr{--v:var(--surf)}
 .win.fw .tb{position:absolute;inset:0 0 auto}.win.fw .tb :is(.tt,.bk){visibility:hidden}
 #os .fw>.wb{padding:0}
+/* a figure takes the whole window; the parts of Settings beside it begin under the window's own mark */
+.win.fw .cfg>.side{width:244px;padding:56px 8px 24px 24px}
 .win .cab{position:relative;z-index:4;height:56px;padding:0 200px 0 52px;pointer-events:none}.win .cab>*{pointer-events:auto}
 .win .cab .bk{width:36px;height:36px;margin:0 2px 0 -6px;color:var(--ink)}.win .cab .bk svg{width:18px;height:18px}
 .win .cab .h{pointer-events:none}#os.desktop .cab .h{font-size:16px;line-height:24px;font-weight:750;font-stretch:100%;letter-spacing:0}
