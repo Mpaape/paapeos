@@ -662,16 +662,10 @@ async fn refused_with(house: &House) -> String {
 /// language.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tunnel_that_does_not_answer_refuses_an_apply() {
-    // A port nobody listens on: bound, then let go.
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
-    let beside = format!(
-        "\n[[services]]\nid = \"tunnel\"\nadapter = \"cloudflared\"\n\
-         url = \"http://127.0.0.1:{port}\"\n"
-    );
-    let house = house_beside("security-silent", false, "nginx", None, &beside).await;
+    // Nobody listens there: a port just freed may be another test's next.
+    let beside = "\n[[services]]\nid = \"tunnel\"\nadapter = \"cloudflared\"\n\
+                  url = \"http://127.0.0.1:1\"\n";
+    let house = house_beside("security-silent", false, "nginx", None, beside).await;
     assert_eq!(refused_with(&house).await, "routes_not_known");
     let spanish = Client::new(
         ClientConfig::new(&house.lab.url())

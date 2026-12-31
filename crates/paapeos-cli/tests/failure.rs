@@ -26,19 +26,16 @@ fn text(bytes: &[u8]) -> String {
         .replace("\r\n", "\n")
 }
 
-/// The address of a port nobody listens on.
-fn nobody() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}", listener.local_addr().unwrap())
-}
+/// Where nobody listens: a port just freed may be another test's next.
+const NOBODY: &str = "http://127.0.0.1:1";
 
 #[test]
 fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
     let home = tempfile::TempDir::with_prefix("paapeos-cli-failure-").unwrap();
     let home = home.path().join("d");
-    let url = nobody();
+    let url = NOBODY;
 
-    let failed = paapeos(&home, &["--url", &url, "infra"]);
+    let failed = paapeos(&home, &["--url", url, "infra"]);
     assert_eq!(failed.status.code(), Some(5));
     assert_eq!(text(&failed.stdout), "");
     assert_eq!(
@@ -49,17 +46,17 @@ fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
          Code C-NET-000 · --verbose says the cause · paapeos report sends it to your server\n"
     );
 
-    let verbose = paapeos(&home, &["--url", &url, "infra", "--verbose"]);
+    let verbose = paapeos(&home, &["--url", url, "infra", "--verbose"]);
     let said = text(&verbose.stderr);
     assert!(said.contains("Cause: cannot reach the server"), "{said}");
 
-    let json = paapeos(&home, &["--url", &url, "infra", "--json"]);
+    let json = paapeos(&home, &["--url", url, "infra", "--json"]);
     let answer: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(answer["error"]["kind"], "unreachable");
     assert_eq!(answer["error"]["code"], "C-NET-000");
 
     // It is shown, and nothing is sent without a yes.
-    let shown = paapeos(&home, &["--url", &url, "report", "--note", "twice today"]);
+    let shown = paapeos(&home, &["--url", url, "report", "--note", "twice today"]);
     assert_eq!(shown.status.code(), Some(2));
     let lines = text(&shown.stdout);
     for line in [
@@ -73,7 +70,7 @@ fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
     }
     assert!(!lines.contains("127.0.0.1"), "{lines}");
     // One that cannot be sent still waits, and is not itself reported.
-    let unsent = paapeos(&home, &["--url", &url, "report", "--yes"]);
+    let unsent = paapeos(&home, &["--url", url, "report", "--yes"]);
     assert_eq!(unsent.status.code(), Some(5));
     let waiting = paapeos(&home, &["report", "--json"]);
     let waiting: serde_json::Value = serde_json::from_slice(&waiting.stdout).unwrap();

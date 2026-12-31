@@ -27,6 +27,8 @@
 
 #[path = "support/example_app.rs"]
 mod example_app;
+#[path = "support/port.rs"]
+mod port;
 #[path = "support/provider.rs"]
 mod provider;
 #[path = "support/test_dir.rs"]
@@ -35,6 +37,7 @@ mod test_dir;
 mod two_steps;
 
 use base64::Engine as _;
+use port::Port;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -2447,6 +2450,7 @@ struct Bookmarks {
     _app: example_app::Running,
     dir: test_dir::TestDir,
     authority: String,
+    _port: Port,
 }
 
 fn bookmarks() -> Bookmarks {
@@ -2470,13 +2474,15 @@ fn bookmarks() -> Bookmarks {
         .collect();
     let file = dir.path().join("bookmarks.json");
     std::fs::write(&file, serde_json::Value::from(items).to_string()).expect("written");
-    let authority = format!("127.0.0.1:{}", example_app::free_port());
+    let port = Port::free();
+    let authority = port.authority();
     let app = example_app::run_bookmarks(&binary, &authority, &dir.path().join("secret"), &file);
     eventually("the app", || TcpStream::connect(&authority).ok());
     Bookmarks {
         _app: app,
         dir,
         authority,
+        _port: port,
     }
 }
 
@@ -6577,6 +6583,7 @@ struct WithAccounts {
     /// Removed once the process has ended.
     dir: test_dir::TestDir,
     url: String,
+    _port: Port,
 }
 
 impl Drop for WithAccounts {
@@ -6601,9 +6608,8 @@ impl WithAccounts {
     /// A server with the configuration that `text` gives for a port and for
     /// the file of its state.
     fn run(dir: test_dir::TestDir, text: impl FnOnce(u16, toml::Value) -> String) -> WithAccounts {
-        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let port = free.local_addr().expect("its address").port();
-        drop(free);
+        let own = Port::free();
+        let port = own.number();
         let state = toml::Value::String(dir.path().join("state.redb").display().to_string());
         let config = dir.path().join("config.toml");
         let text = text(port, state);
@@ -6620,6 +6626,7 @@ impl WithAccounts {
             process,
             dir,
             url: format!("http://127.0.0.1:{port}"),
+            _port: own,
         };
         eventually("the server", || get(port, "/healthz"));
         server

@@ -16,7 +16,7 @@ mod example_app;
 mod support;
 
 use clap::Parser;
-use example_app::{build, cargo, free_port, root, run_bookmarks};
+use example_app::{build, cargo, root, run_bookmarks};
 use paapeos_cli::app_dev::{self, Seen};
 use paapeos_cli::args::Cli;
 use paapeos_cli::commands::execute;
@@ -32,6 +32,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
+use support::port::Port;
 use support::{eventually, Lab, LabOptions, TempDir};
 
 /// The title of the screen's table and its buttons.
@@ -73,7 +74,8 @@ async fn cli_as(token: &str, lab: &Lab, home: &Path, args: &[&str]) -> Result<St
 /// Its button is the person's own, and gives way to the one that takes it
 /// back.
 async fn grant_all_asks_and_the_new_app_knows_who_asks(notes: &Path, work: &Path) {
-    let authority = format!("127.0.0.1:{}", free_port());
+    let port = Port::free();
+    let authority = port.authority();
     let url = format!("http://{authority}");
     let secret_file = work.join("notes-secret");
     let _app = example_app::run(notes, &authority, &secret_file);
@@ -419,8 +421,8 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     );
     let binary = build(&example, &work.path().join("bookmarks"), "bookmarks");
 
-    let port = free_port();
-    let authority = format!("127.0.0.1:{port}");
+    let port = Port::free();
+    let authority = port.authority();
     let url = format!("http://{authority}");
     let secret_file = work.path().join("secret");
     let _app = run_bookmarks(
@@ -804,7 +806,8 @@ async fn an_app_tells_one_member_what_nobody_else_can_read() {
     let list = work.path().join("bookmarks.json");
     let kept = json!([{ "title": TITLE, "url": "https://example.org/lease" }]);
     std::fs::write(&list, kept.to_string()).unwrap();
-    let app = format!("127.0.0.1:{}", free_port());
+    let port = Port::free();
+    let app = port.authority();
     let secret_file = work.path().join("secret");
     let _app = run_bookmarks(&binary, &app, &secret_file, &list);
     let authority = as_the_next_release(app).await;
