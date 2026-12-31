@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A click on a service that is stopped says so first**, "stopped 2 hr. ago" when the health history shows when, with **Open anyway**, in place of a tab that fails.
 - **While the server restarts, a page of paapeOS says so**, "paapeOS is restarting", in place of the browser's error or a proxy's "Bad Gateway": it asks again by itself and comes back to the address that was asked for. An open home says it too, beside since when it has no data. It takes a browser that has signed in here before.
 - **Sign out** no longer stands among the applications, in **All apps**, nor in the menu under the paapeOS mark: it is in the control centre and in Settings, on a phone and on a computer, and the search still finds it.
 - **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.

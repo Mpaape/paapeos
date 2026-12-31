@@ -31,6 +31,8 @@ mod example_app;
 mod provider;
 #[path = "shell_browser/restart.rs"]
 mod restart;
+#[path = "shell_browser/stopped.rs"]
+mod stopped;
 #[path = "support/test_dir.rs"]
 mod test_dir;
 #[path = "shell_browser/two_steps.rs"]
