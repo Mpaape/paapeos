@@ -10,6 +10,11 @@
 use crate::Service;
 use paapeos_core::ports::{Measure, MeasureKey, Resolution};
 
+/// The id under which the health of a check is kept in the health history.
+pub(crate) fn check_history_id(group: &str, name: &str) -> String {
+    ["check", group, name].join("\u{1f}")
+}
+
 /// What a measure is of, named as the screens name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thing<'a> {

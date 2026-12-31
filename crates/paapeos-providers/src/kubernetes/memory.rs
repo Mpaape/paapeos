@@ -19,37 +19,86 @@ pub(super) async fn read(cluster: &Kubernetes) -> ProviderResult<Vec<WorkloadMem
     Ok(build(&usage, &pods, &sets))
 }
 
+/// Milliseconds of a processor from a Kubernetes CPU quantity (`1213n`,
+/// `250m`, `1.5`), as the metrics API writes it.
+fn parse_cpu_millis(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (number, factor) = if let Some(n) = text.strip_suffix('n') {
+        (n, 1e-6)
+    } else if let Some(u) = text.strip_suffix('u') {
+        (u, 1e-3)
+    } else if let Some(m) = text.strip_suffix('m') {
+        (m, 1.0)
+    } else if let Some(k) = text.strip_suffix('k') {
+        (k, 1e6)
+    } else {
+        (text, 1000.0)
+    };
+    let value: f64 = number.parse().ok()?;
+    let millis = value * factor;
+    (millis.is_finite() && millis >= 0.0).then(|| {
+        if millis > 0.0 && millis < 1.0 {
+            1
+        } else {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                millis.round() as u64
+            }
+        }
+    })
+}
+
 fn build(usage: &[Value], pods: &[Value], sets: &[Value]) -> Vec<WorkloadMemory> {
-    let used: BTreeMap<_, u64> = usage
+    let used: BTreeMap<_, (u64, Option<u64>)> = usage
         .iter()
         .filter_map(|pod| {
-            let bytes = topology::list(pod, "/containers")
-                .filter_map(|one| parse_quantity(one.pointer("/usage/memory")?.as_str()?))
-                .sum();
-            Some((topology::identity(pod)?, bytes))
+            let mut bytes = 0;
+            let mut cpu: Option<u64> = None;
+            for one in topology::list(pod, "/containers") {
+                bytes += one
+                    .pointer("/usage/memory")
+                    .and_then(Value::as_str)
+                    .and_then(parse_quantity)
+                    .unwrap_or(0);
+                if let Some(millis) = one
+                    .pointer("/usage/cpu")
+                    .and_then(Value::as_str)
+                    .and_then(parse_cpu_millis)
+                {
+                    cpu = Some(cpu.unwrap_or(0).saturating_add(millis));
+                }
+            }
+            Some((topology::identity(pod)?, (bytes, cpu)))
         })
         .collect();
     let owners = topology::owners(sets);
-    let mut held: BTreeMap<(&str, &str, &str), u64> = BTreeMap::new();
+    let mut held: BTreeMap<(&str, &str, &str), (u64, Option<u64>)> = BTreeMap::new();
     for pod in pods {
         let Some((scope, name)) = topology::identity(pod) else {
             continue;
         };
         let node = pod.pointer("/spec/nodeName").and_then(Value::as_str);
-        let (Some(node), Some(bytes)) = (node, used.get(&(scope, name))) else {
+        let (Some(node), Some((bytes, cpu))) = (node, used.get(&(scope, name))) else {
             continue;
         };
         let workload = topology::owner_of(pod, &owners)
             .and_then(|owner| owner["name"].as_str())
             .unwrap_or(name);
-        *held.entry((node, scope, workload)).or_default() += bytes;
+        let entry = held.entry((node, scope, workload)).or_insert((0, None));
+        entry.0 = entry.0.saturating_add(*bytes);
+        if let Some(cpu) = cpu {
+            entry.1 = Some(entry.1.unwrap_or(0).saturating_add(*cpu));
+        }
     }
     held.into_iter()
-        .map(|((node, scope, name), bytes)| WorkloadMemory {
-            machine: node.to_string(),
-            workload: WorkloadRef::new("", scope, name),
-            bytes,
-        })
+        .map(
+            |((node, scope, name), (bytes, cpu_millis))| WorkloadMemory {
+                machine: node.to_string(),
+                workload: WorkloadRef::new("", scope, name),
+                bytes,
+                cpu_millis,
+            },
+        )
         .collect()
 }
 
@@ -102,17 +151,21 @@ mod tests {
         ];
         let read: Vec<_> = build(&usage, &pods, &sets)
             .into_iter()
-            .map(|one| (one.machine, one.workload.name, one.bytes))
+            .map(|one| (one.machine, one.workload.name, one.bytes, one.cpu_millis))
             .collect();
-        let row = |machine: &str, name: &str, bytes| (machine.to_string(), name.to_string(), bytes);
+        let row = |machine: &str, name: &str, bytes, cpu| {
+            (machine.to_string(), name.to_string(), bytes, cpu)
+        };
         assert_eq!(
             read,
             [
-                row("alfa", "indexer", 2 << 30),
-                row("gama", "alone", 1 << 20),
-                row("gama", "bank", 100 << 10),
-                row("gama", "indexer", (2 << 30) + (512 << 20)),
+                row("alfa", "indexer", 2 << 30, Some(1)),
+                row("gama", "alone", 1 << 20, Some(1)),
+                row("gama", "bank", 100 << 10, Some(1)),
+                row("gama", "indexer", (2 << 30) + (512 << 20), Some(3)),
             ]
         );
+        assert_eq!(parse_cpu_millis("250m"), Some(250));
+        assert_eq!(parse_cpu_millis("1.5"), Some(1500));
     }
 }

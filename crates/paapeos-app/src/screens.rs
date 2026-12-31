@@ -27,8 +27,8 @@ use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub(crate) use monitoring::say_age;
-pub use monitoring::{monitoring, monitoring_with, read_ago};
-pub use storage::storage;
+pub use monitoring::{checks_screen, monitoring, monitoring_with, read_ago};
+pub use storage::{storage, storage_with};
 
 pub mod agents;
 pub mod code;
@@ -1728,6 +1728,7 @@ mod tests {
                         disks: Section::NotConfigured,
                         claims: Section::NotConfigured,
                         volumes: Section::NotConfigured,
+                        backups: Section::NotConfigured,
                         sources: Vec::new(),
                         read: None,
                     },
@@ -1738,6 +1739,7 @@ mod tests {
                         attention: Vec::new(),
                         alerts: Section::NotConfigured,
                         checks: Section::NotConfigured,
+                        check_history: Vec::new(),
                         sources: Vec::new(),
                         not_known: Vec::new(),
                         on_purpose: Vec::new(),
@@ -2162,6 +2164,7 @@ mod tests {
                     disks: Section::Ready(Vec::new()),
                     claims: Section::Ready(vec![claim]),
                     volumes: Section::NotConfigured,
+                    backups: Section::NotConfigured,
                     sources: Vec::new(),
                     read: None,
                 },
@@ -2192,6 +2195,7 @@ mod tests {
                 last_schedule: Some("2026-01-02T03:00:00Z".to_string()),
                 last_success: None,
                 last_failure: None,
+                labels: std::collections::BTreeMap::new(),
             }],
             failed: vec![FailedJob {
                 namespace: "web".to_string(),

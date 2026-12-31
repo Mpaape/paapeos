@@ -222,6 +222,10 @@ pub struct WorkloadMemory {
     pub workload: WorkloadRef,
     /// What it has in use there, all its instances on that machine together.
     pub bytes: u64,
+    /// Processor it has in use there, in thousandths of a processor, when
+    /// the source says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millis: Option<u64>,
 }
 
 /// The text is not `source/scope/name`. Holds the text.

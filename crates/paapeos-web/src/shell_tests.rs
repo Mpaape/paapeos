@@ -1814,6 +1814,7 @@ fn the_search_lists_scheduled_jobs_with_their_last_run_and_state() {
         last_schedule: Some("2026-01-10T03:00:00Z".into()),
         last_success: Some("2026-01-09T03:01:00Z".into()),
         last_failure: Some("2026-01-10T03:02:00Z".into()),
+        labels: std::collections::BTreeMap::new(),
     };
     let page = page_of_jobs(&[paapeos_core::model::Health::Up; 34], 0, &[job]);
     let data = page.split_once("id=\"shell-data\">").unwrap().1;

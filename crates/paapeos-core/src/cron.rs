@@ -118,6 +118,21 @@ impl Cron {
         parse(text)
     }
 
+    /// How many seconds pass between two runs, when this form says it.
+    /// `None` for a form it cannot say exactly or a day of a month, whose
+    /// period is not one number.
+    #[must_use]
+    pub fn period_seconds(&self) -> Option<u64> {
+        match self {
+            Cron::EveryMinutes { minutes, .. } => Some(u64::from(*minutes).saturating_mul(60)),
+            Cron::EveryHour { .. } => Some(3600),
+            Cron::EveryDay { .. } => Some(86_400),
+            Cron::OnWeekday { .. } => Some(7 * 86_400),
+            Cron::OnMonthDay { .. } => Some(30 * 86_400),
+            Cron::Raw(_) => None,
+        }
+    }
+
     /// Writes this schedule in `lang`, through the translations of
     /// `locales/`. A [`Cron::Raw`] is returned as it came. A time zone given
     /// by the source is written after the time, in parentheses.

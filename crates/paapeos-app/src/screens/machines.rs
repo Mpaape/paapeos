@@ -716,6 +716,7 @@ struct Held<'a> {
     name: &'a str,
     scope: &'a str,
     bytes: u64,
+    cpu: Option<u64>,
     share: f64,
     state: Option<Health>,
     workload: Option<&'a Workload>,
@@ -728,7 +729,10 @@ fn held<'a>(one: &One<'a>) -> Vec<Held<'a>> {
     // Of what is said twice, by two sources of one cluster, the first.
     let here: Vec<&WorkloadMemory> = all
         .iter()
-        .filter(|one| one.bytes > 0 && one.machine.eq_ignore_ascii_case(&machine.name))
+        .filter(|one| {
+            (one.bytes > 0 || one.cpu_millis.is_some())
+                && one.machine.eq_ignore_ascii_case(&machine.name)
+        })
         .collect();
     let sum = here.iter().map(|one| one.bytes).sum();
     let whole = machine.memory_total_bytes.unwrap_or(sum);
@@ -749,6 +753,7 @@ fn held<'a>(one: &One<'a>) -> Vec<Held<'a>> {
                 name: &of.name,
                 scope: &of.scope,
                 bytes: memory_of.bytes,
+                cpu: memory_of.cpu_millis,
                 share,
                 state: match workload.map(Workload::health) {
                     Some(Health::Down) => Some(Health::Down),
@@ -761,6 +766,19 @@ fn held<'a>(one: &One<'a>) -> Vec<Held<'a>> {
         .collect();
     held.sort_by_key(|one| (Reverse(one.bytes), one.scope, one.name));
     held
+}
+
+/// The three largest of `held` in memory, or in processor.
+fn largest<'a, 'b>(held: &'b [Held<'a>], processor: bool) -> Vec<&'b Held<'a>> {
+    let mut all: Vec<&Held> = held
+        .iter()
+        .filter(|one| !processor || one.cpu.is_some())
+        .collect();
+    if processor {
+        all.sort_by_key(|one| (Reverse(one.cpu.unwrap_or(0)), one.scope, one.name));
+    }
+    all.truncate(3);
+    all
 }
 
 /// The services as parts of the memory: each is the row of its place in the
@@ -981,14 +999,35 @@ pub fn machine_with(
     match one.memory {
         Section::Failed(error) => blocks.push(tx.failed(tx.t("figure.services"), error)),
         _ if held.is_empty() => {}
-        _ => blocks.push(Block::Cards {
-            title: tx.t("figure.services"),
-            style: CardStyle::Row,
-            cards: held
-                .iter()
-                .map(|service| card(tx, machine, (service, &held), restartable))
-                .collect(),
-        }),
+        _ => {
+            let cpu_total: u64 = held.iter().filter_map(|one| one.cpu).sum();
+            let memory_top = largest(&held, false);
+            if !memory_top.is_empty() {
+                blocks.push(Block::Cards {
+                    title: tx.t("figure.memory"),
+                    style: CardStyle::Row,
+                    cards: memory_top
+                        .iter()
+                        .map(|service| {
+                            card(tx, machine, (service, &held), false, cpu_total, restartable)
+                        })
+                        .collect(),
+                });
+            }
+            let processor_top = largest(&held, true);
+            if !processor_top.is_empty() {
+                blocks.push(Block::Cards {
+                    title: tx.t("figure.processor"),
+                    style: CardStyle::Row,
+                    cards: processor_top
+                        .iter()
+                        .map(|service| {
+                            card(tx, machine, (service, &held), true, cpu_total, restartable)
+                        })
+                        .collect(),
+                });
+            }
+        }
     }
     Screen {
         module: Module::Infra,
@@ -1057,17 +1096,34 @@ fn card(
     tx: &Texts,
     machine: &Machine,
     (service, held): (&Held, &[Held]),
+    processor: bool,
+    cpu_total: u64,
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Card {
-    let value = format::bytes(tx.lang, service.bytes);
+    let cpu_text = || {
+        format!(
+            "{} {}",
+            format::processors(tx.lang, service.cpu.unwrap_or(0)),
+            tx.t("figure.cpu")
+        )
+    };
+    let value = if processor {
+        cpu_text()
+    } else {
+        format::bytes(tx.lang, service.bytes)
+    };
     // Its scope only where two are called the same.
     let twice = held.iter().filter(|one| one.name == service.name).count() > 1;
-    let mut said = match machine.memory_total_bytes {
-        Some(total) => tx.with(
-            "figure.used_memory",
-            &[("used", &value), ("total", &format::bytes(tx.lang, total))],
-        ),
-        None => String::new(),
+    let mut said = if processor {
+        tx.with("figure.used_processor", &[("used", &cpu_text())])
+    } else {
+        match machine.memory_total_bytes {
+            Some(total) => tx.with(
+                "figure.used_memory",
+                &[("used", &value), ("total", &format::bytes(tx.lang, total))],
+            ),
+            None => String::new(),
+        }
     };
     let named = [("name", service.name)];
     let command = service
@@ -1080,6 +1136,28 @@ fn card(
     if command.is_some() {
         said = format!("{said} {}", tx.with("figure.restart_cost", &named));
     }
+    let meter = if processor {
+        #[allow(clippy::cast_precision_loss)]
+        let percent = match (machine.cpu_percent, cpu_total) {
+            (Some(machine_percent), total) if total > 0 => {
+                Some(machine_percent * service.cpu.unwrap_or(0) as f64 / total as f64)
+            }
+            _ => None,
+        };
+        Meter {
+            label: tx.t(KINDS[PROCESSOR].text),
+            percent,
+            limit: Some(KINDS[PROCESSOR].limit),
+            ..Meter::default()
+        }
+    } else {
+        Meter {
+            label: tx.t(KINDS[MEMORY].text),
+            percent: Some(service.share * 100.0),
+            limit: Some(KINDS[MEMORY].limit),
+            ..Meter::default()
+        }
+    };
     Card {
         title: service.name.to_string(),
         subtitle: twice.then(|| service.scope.to_string()),
@@ -1091,12 +1169,7 @@ fn card(
             health,
             label: tx.marked(health),
         }),
-        meters: vec![Meter {
-            label: tx.t(KINDS[MEMORY].text),
-            percent: Some(service.share * 100.0),
-            limit: Some(KINDS[MEMORY].limit),
-            ..Meter::default()
-        }],
+        meters: vec![meter],
         value: Some(value),
         action: service
             .workload
