@@ -158,6 +158,112 @@ async fn the_shell_is_off_by_default() {
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
 }
 
+/// The menu in words, as the API served it: each group by its id, with the
+/// keys of its places and `-` before one that is off.
+fn menu_said(answer: &serde_json::Value) -> Vec<String> {
+    let groups = answer["groups"].as_array().cloned().unwrap_or_default();
+    let line = |group: &serde_json::Value| {
+        let places = group["places"].as_array().cloned().unwrap_or_default();
+        let keys: Vec<String> = places
+            .iter()
+            .map(|place| {
+                let off = if place["on"] == true { "" } else { "-" };
+                format!("{off}{}", place["key"].as_str().unwrap_or_default())
+            })
+            .collect();
+        format!(
+            "{}: {}",
+            group["id"].as_str().unwrap_or_default(),
+            keys.join(" ")
+        )
+    };
+    groups.iter().map(line).collect()
+}
+
+/// Every front end asks one place for the menu, and is answered what the
+/// person arranged: their order, the group they moved a place to, and what
+/// they turned off, which is told as off and never left out in silence.
+#[tokio::test]
+async fn the_menu_is_served_as_each_person_arranged_it() {
+    let lab = shell_lab(true, false);
+    let (operator, viewer) = (bearer(OPERATOR), bearer(VIEWER));
+    let menu = |who: String| {
+        let lab = lab.clone();
+        async move {
+            let headers = [("authorization", who.as_str()), ("accept-language", "pt")];
+            call(&lab, "GET", "/api/v1/shell/menu", &headers, "").await
+        }
+    };
+    let first = menu(operator.clone()).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let said = menu_said(&first.json());
+    assert_eq!(said[0], "media: m:media", "{said:?}");
+    assert!(
+        said.contains(&"work: m:code m:agents m:ml m:pool".to_string()),
+        "{said:?}"
+    );
+    assert_eq!(said[said.len() - 1], "system: sys:settings", "{said:?}");
+    // Named in the reader's language, and each place says what it stands for.
+    let json = first.json();
+    assert_eq!(json["groups"][0]["name"], "Mídia");
+    assert_eq!(
+        json["groups"][0]["places"][0]["stands_for"],
+        json!(["media"])
+    );
+    let network = json["groups"].as_array().unwrap().iter();
+    let network = network
+        .clone()
+        .find(|group| group["id"] == "network")
+        .unwrap();
+    assert_eq!(network["places"][0]["key"], "sys:network");
+    assert_eq!(
+        network["places"][0]["stands_for"],
+        json!(["infra", "network", "networking", "monitoring"])
+    );
+    let sent = json!({ "arrangement": { "menu": {
+        "groups": ["work"], "places": { "m:vault": "work" },
+        "order": { "work": ["m:pool"] }, "off": ["m:ml", "sys:network"]
+    } } });
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &operator)],
+        &sent.to_string(),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    let said = menu_said(&menu(operator.clone()).await.json());
+    assert_eq!(
+        said[0], "work: m:pool m:code m:vault m:agents -m:ml",
+        "{said:?}"
+    );
+    assert_eq!(said[1], "media: m:media", "{said:?}");
+    assert!(
+        said.contains(&"network: -sys:network m:security".to_string()),
+        "{said:?}"
+    );
+    // Somebody else has the order of the system.
+    let theirs = menu_said(&menu(viewer).await.json());
+    assert_eq!(theirs, menu_said(&first.json()));
+    // Nobody turns the settings off.
+    let wrong = json!({ "arrangement": { "menu": { "off": ["sys:settings"] } } });
+    let refused = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &operator)],
+        &wrong.to_string(),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        refused.body
+    );
+}
+
 #[tokio::test]
 async fn each_person_keeps_their_own_preferences() {
     let lab = shell_lab(true, false);
