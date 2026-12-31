@@ -20,7 +20,7 @@ pub enum Logs<'a> {
     NotForYou,
     /// An operator who did not ask for them yet: reading is audited and
     /// counts against their actions, so it is a link, not a page view.
-    Offer(String),
+    Offer,
     /// What reading them gave.
     Read(&'a Result<WorkloadLogs, WorkloadError>),
 }
@@ -242,13 +242,12 @@ fn logs_blocks(tx: &Texts, workload: &WorkloadRef, logs: Logs<'_>) -> Vec<Block>
             detail: None,
             code: None,
         }],
-        Logs::Offer(url) => vec![Block::Cards {
+        Logs::Offer => vec![Block::Cards {
             title,
             style: CardStyle::Panel,
             cards: vec![Card {
                 title: tx.t("workload.logs_show"),
                 lines: vec![tx.t("workload.logs_audited")],
-                url: Some(url),
                 target: Some(Target::Workload {
                     source: workload.source.clone(),
                     scope: workload.scope.clone(),

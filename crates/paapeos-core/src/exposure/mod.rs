@@ -347,6 +347,31 @@ pub struct IssuerSource {
     pub view: crate::Section<certs::IssuerView>,
 }
 
+impl IssuerSource {
+    /// How its issuers stand, or that it did not answer.
+    #[must_use]
+    pub fn health(&self) -> crate::model::Health {
+        use crate::model::Health;
+        match &self.view {
+            crate::Section::NotConfigured => Health::Unknown,
+            crate::Section::Failed(_) => Health::Down,
+            crate::Section::Ready(view) => {
+                if view
+                    .issuers
+                    .iter()
+                    .any(|issuer| issuer.ready == Some(false) || issuer.authority_error.is_some())
+                {
+                    Health::Down
+                } else if view.issuers.iter().any(|issuer| issuer.ready == Some(true)) {
+                    Health::Up
+                } else {
+                    Health::Unknown
+                }
+            }
+        }
+    }
+}
+
 /// The house's certificates as paapeOS sees them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Certificates {

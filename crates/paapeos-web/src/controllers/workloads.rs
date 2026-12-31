@@ -71,11 +71,7 @@ pub(crate) async fn screen_of(
     let read;
     let logs = match (operator, asked) {
         (None, _) => Logs::NotForYou,
-        (Some(_), None) => Logs::Offer(format!(
-            "{}?logs={}",
-            workload.page_path(),
-            LogLimits::DEFAULT_LINES
-        )),
+        (Some(_), None) => Logs::Offer,
         (Some(principal), Some(tail)) => {
             read = state
                 .service

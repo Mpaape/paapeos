@@ -1854,6 +1854,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
     }
     let theme = builtin("cyberpunk").unwrap();
     let health = home::worst(states.iter().copied()).unwrap_or(states[0]);
+    let certificates = paapeos_core::exposure::Certificates::default();
     page::render(&page::PageInput {
         lang: Lang::Pt,
         i18n: &i18n,
@@ -1882,6 +1883,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
         two_steps: None,
         prefs: json!({}),
         services: &services,
+        certificates: &certificates,
         sections: &sections,
         own_themes: Vec::new(),
         version: "test",

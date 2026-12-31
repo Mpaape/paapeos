@@ -332,6 +332,11 @@ impl Service {
         self.issuers_at().await.1
     }
 
+    /// What the certificate sources last said, reused for 30 seconds.
+    pub async fn certificate_issuers(&self) -> Arc<Certificates> {
+        self.issuers().await
+    }
+
     /// The same, with when it was read.
     pub(crate) async fn issuers_at(&self) -> (Instant, Arc<Certificates>) {
         self.security

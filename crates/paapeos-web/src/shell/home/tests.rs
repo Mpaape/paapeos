@@ -533,6 +533,16 @@ fn a_service_whose_address_is_no_page_opens_its_page_here() {
     );
 }
 
+/// A service that only reports certificates stands in Settings, not in the
+/// folder of the tools.
+#[test]
+fn a_service_that_only_reports_certificates_is_no_tool() {
+    let mut certificates = service("certificates", "certificate-files", Module::Security, None);
+    certificates.service.capabilities = vec![Capability::Certificates];
+    let built = home(&[certificates], &[], &Arrangement::default());
+    assert!(item(&built, "svc:certificates").is_none());
+}
+
 /// What a service answers this server at may be an address of a cluster alone:
 /// its icon opens the host in front of it, and never that address.
 #[test]

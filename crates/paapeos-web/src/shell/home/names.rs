@@ -48,9 +48,7 @@ pub(super) fn words_of(module: Module) -> Vec<String> {
             "connectivity conectividade conectividad speed velocidade velocidad banda bandwidth port porta puerto ping latencia latency"
         }
         Module::Network => "dns vpn firewall adblock dhcp",
-        Module::Security => {
-            "security seguridad seguranca https certificate certificado reach tunnel trust"
-        }
+        Module::Security => "security seguridad seguranca https reach tunnel trust",
         Module::Monitoring => "monitoring monitoramento monitoreo alert alerta metric metrica check",
         Module::Ml => "machine learning aprendizaje ai ia model modelo llm",
         Module::Vault => "password senha contrasena secret",

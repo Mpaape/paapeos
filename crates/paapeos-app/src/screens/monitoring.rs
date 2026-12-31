@@ -9,7 +9,7 @@ use paapeos_core::model::{
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardCommand, CardStyle, Cell, Column, Command, Screen, Since, Status, Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Column, Command, Screen, Since, Status, Target, Tone,
 };
 use paapeos_core::service::Capability;
 use paapeos_core::Section;
@@ -80,6 +80,7 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
     let eyebrow = Some(tx.t(item.kind.text_key()));
     let (command, more) = stopping(tx, &item.id, &item.title);
     if let Some(suggestion) = &item.suggestion {
+        let workload = suggestion.workload.clone();
         return Card {
             eyebrow,
             title: item.title.clone(),
@@ -92,7 +93,12 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
             .flatten()
             .collect(),
             status: Some(status),
-            url: Some(suggestion.workload.page_path()),
+            target: Some(Target::Workload {
+                source: workload.source,
+                scope: workload.scope,
+                name: workload.name,
+                logs: None,
+            }),
             since,
             command,
             more,
@@ -100,6 +106,10 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
         };
     }
     let detail = Some(item.detail.clone()).filter(|detail| !detail.is_empty());
+    let target = (item.kind == AttentionKind::Certificate).then_some(Target::Settings {
+        part: paapeos_core::settings::SettingsPart::Certificates,
+        item: None,
+    });
     Card {
         eyebrow,
         title: if item.kind == AttentionKind::Provider {
@@ -113,6 +123,7 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
             .collect(),
         status: Some(status),
         module: Some(item.module),
+        target,
         since,
         command,
         more,

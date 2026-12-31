@@ -21,9 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
 - **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
 - **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
+- **Workloads and their logs open in a shell window** as places of paapeOS, with the way back at the same scroll, instead of a new tab.
+- **Certificates in the search and in the services lead to Settings, Certificates**, where certificate sources show whether their issuers are ready instead of standing in the tools as an icon.
 
 ### Fixed
 
+- **The old `/infra/topology` page opens on the physical view**, with its controls styled, its connections in a collapsed table of pages, and the diagram readable without being squeezed to the screen.
+- **Internal links of paapeOS screens open in the same tab**, while other sites keep their new tab.
 - **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
 - **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
 - **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.

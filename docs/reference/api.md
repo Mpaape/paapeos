@@ -1032,14 +1032,17 @@ seconds, or waits for one.
 - `sources` includes provider outcomes and errors from collection.
   A failed provider can leave the graph incomplete.
 
-`GET /api/v1/ui/infra/topology` returns the corresponding translated screen.
-Both endpoints and the page accept `?view=physical`, `logical`, `compute`,
-`applications` or `storage`. Omit the parameter for all layers.
+`GET /api/v1/ui/infra/topology` returns the corresponding translated screen, a
+page of its connections at a time with `?page=` (counted from 1).
+Both endpoints accept `?view=physical`, `logical`, `compute`, `applications`
+or `storage`; the API returns all layers when the parameter is omitted.
+The page opens on the physical view and accepts `?view=all` for every layer.
 They follow the same access rules as Infra.
 
 The page `/infra/topology` accepts `?node=<encoded name>` to focus on a
-device and its neighbours. An unknown name returns 404. Set `svg=true`
-to download that view as SVG. An empty map returns 204 for the download.
+device and its neighbours and `?page=` for its connections table. An unknown
+name returns 404. Set `svg=true` to download that view as SVG. An empty map
+returns 204 for the download.
 
 ## Authentication
 

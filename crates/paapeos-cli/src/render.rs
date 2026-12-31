@@ -182,6 +182,8 @@ pub fn opens(target: &Target) -> bool {
             | Target::Programs
             | Target::AppScreen { .. }
             | Target::Machine { .. }
+            | Target::Workload { .. }
+            | Target::Topology
     )
 }
 

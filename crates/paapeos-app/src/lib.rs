@@ -2534,7 +2534,14 @@ impl Service {
             Module::Services => {
                 let services = self.services().await;
                 let trends = self.trends(&services).await;
-                screens::services(tx, &services, &trends, &self.sign_ins().await)
+                let certificates = self.certificate_issuers().await;
+                screens::services_with(
+                    tx,
+                    &services,
+                    &trends,
+                    &self.sign_ins().await,
+                    &certificates,
+                )
             }
         }
     }
