@@ -197,6 +197,32 @@ impl<T: Clone> Cached<T> {
                 guard
             }
         };
+        self.load(load).await
+    }
+
+    /// The value, waiting for the load under way when the last one is older
+    /// than its time: for whoever is not told how old it is.
+    async fn get_fresh<F, Fut>(&self, load: F) -> T
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        if let Some((_, fresh)) = self.peek_at(Some(self.ttl)) {
+            return fresh;
+        }
+        let _guard = self.loading.lock().await;
+        if let Some((_, fresh)) = self.peek_at(Some(self.ttl)) {
+            return fresh;
+        }
+        self.load(load).await.1
+    }
+
+    /// Loads it and keeps it. Whoever calls it holds `loading`.
+    async fn load<F, Fut>(&self, load: F) -> (Instant, T)
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
         let cleared = || self.cleared.load(std::sync::atomic::Ordering::SeqCst);
         let before = cleared();
         let value = load().await;

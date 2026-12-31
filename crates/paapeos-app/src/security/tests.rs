@@ -1232,6 +1232,11 @@ async fn an_old_reading_is_shown_at_once_with_its_age_and_read_again_behind_it()
         .await
         .unwrap();
     assert!(serde_json::to_string(&one).unwrap().contains(AGE));
+    // Whoever is not told an age is never given an old one, not even while it
+    // is being read again.
+    let given = service.security().await;
+    let (at, kept) = service.security.cache.peek_at(None).unwrap();
+    assert!(at.elapsed() < Duration::from_secs(30) && Arc::ptr_eq(&given, &kept));
     let started = Instant::now();
     while service.read_security_again().is_some() {
         assert!(started.elapsed() < Duration::from_secs(20), "never read");

@@ -463,11 +463,12 @@ impl Service {
         }
     }
 
-    /// Everything the Security screen shows, reused for 30 seconds.
+    /// Everything the Security screen shows, reused for 30 seconds: nobody is
+    /// given an older one here, since nothing would say its age.
     pub async fn security(&self) -> Arc<View> {
         self.security
             .cache
-            .get(|| async { Arc::new(self.load_view().await) })
+            .get_fresh(|| async { Arc::new(self.load_view().await) })
             .await
     }
 
@@ -489,7 +490,7 @@ impl Service {
         let (at, _) = self.security.cache.peek_at(None)?;
         let ago = too_old(at)?;
         let service = self.clone();
-        // One reads at a time: the others are given what there is.
+        // One reads at a time: the others find what it read.
         tokio::spawn(async move { service.security().await });
         Some(ago)
     }
