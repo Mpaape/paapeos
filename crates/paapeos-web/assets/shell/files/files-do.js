@@ -305,13 +305,10 @@
       document.body.append(a); a.click(); a.remove();
       return;
     }
-    const field = (name, value) => h('input', { type: 'hidden', name, value });
-    const form = h('form', { method: 'post', action: '/api/v1/files/archive', hidden: '' },
-      field('csrf', S.csrf || ''),
-      ...list.flatMap(one => [field('source', one.service), field('path', one.entry.path)]));
-    document.body.append(form);
-    form.submit();
-    form.remove();
+    /* a link, as of one file: the programs of the computer and of the telephone keep it the same way */
+    const asked = new URLSearchParams(list.flatMap(one => [['source', one.service], ['path', one.entry.path]]));
+    const a = h('a', { href: '/api/v1/files/archive?' + asked, download: 'files.zip' });
+    document.body.append(a); a.click(); a.remove();
   }
   function deeds(list) {
     if (!list.length) return {};

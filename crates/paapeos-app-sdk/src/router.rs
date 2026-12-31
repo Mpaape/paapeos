@@ -251,34 +251,40 @@ pub fn run<A: App>(app: A, secret: Secret, address: &str) -> std::io::Result<()>
         .build()?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(address).await?;
+        // Before it says that it serves: whoever reads that may stop it.
+        let stopped = asked_to_stop();
         eprintln!(
             "{} listening on http://{}",
             app.manifest().app.id.as_str(),
             listener.local_addr()?
         );
         axum::serve(listener, router(Arc::new(app), secret))
-            .with_graceful_shutdown(asked_to_stop())
+            .with_graceful_shutdown(stopped)
             .await
     })
 }
 
 /// Ends on Ctrl-C, and on SIGTERM where there is one.
-async fn asked_to_stop() {
-    let interrupt = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
+/// It hears both from when it is called, not only once awaited.
+fn asked_to_stop() -> impl std::future::Future<Output = ()> + Send + 'static {
     #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                () = interrupt => {}
-                _ = terminate.recv() => {}
+    let terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
+    async move {
+        let interrupt = async {
+            let _ = tokio::signal::ctrl_c().await;
+        };
+        #[cfg(unix)]
+        {
+            if let Ok(mut terminate) = terminate {
+                tokio::select! {
+                    () = interrupt => {}
+                    _ = terminate.recv() => {}
+                }
+                return;
             }
-            return;
         }
+        interrupt.await;
     }
-    interrupt.await;
 }
 
 fn refusal(status: StatusCode, message: &str) -> Response {

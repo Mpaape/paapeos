@@ -1205,8 +1205,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a", "b"]
         );
-        assert_eq!(groups[1].name(), "bo", "another person is another item");
-        assert_eq!(groups[2].device_title(), "Firefox \u{b7} Linux");
+        assert_eq!(
+            groups[1].device_title(),
+            "Firefox \u{b7} Linux",
+            "by the latest use"
+        );
+        assert_eq!(groups[2].name(), "bo", "another person is another item");
     }
 
     #[test]

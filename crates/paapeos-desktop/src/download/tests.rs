@@ -46,8 +46,11 @@ fn only_the_servers_downloads_are_downloads() {
 const ATTACHMENTS: [(&str, usize, &[&str]); 5] = [
     (
         "files.rs",
-        1,
-        &["/api/v1/files/home/content?path=a.pdf&download=1"],
+        2,
+        &[
+            "/api/v1/files/home/content?path=a.pdf&download=1",
+            "/api/v1/files/archive?source=home&path=a",
+        ],
     ),
     ("pool.rs", 1, &["/api/v1/tasks/42/artifacts/1/report.pdf"]),
     (

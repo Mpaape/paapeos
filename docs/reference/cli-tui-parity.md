@@ -265,7 +265,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
-| `POST` | `/api/v1/files/archive` | `paapeos files get` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `GET` | `/api/v1/files/archive` | `paapeos files get` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `PUT` | `/api/v1/files/sent` | `paapeos actions run` | Gap | a terminal draws no images and says their words; paapeos actions run --file sends an app a file |
 | `GET` | `/api/v1/files/recent` | `paapeos files recent` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
 | `GET` | `/api/v1/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |

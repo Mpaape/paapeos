@@ -215,7 +215,7 @@ mod tests {
             paapeos_core::presentation::ui::Block::Cards { cards, .. }
                 if cards.iter().any(|card| card.title == "example/site")
         )));
-        assert_eq!(host.0.load(Ordering::SeqCst), 1);
+        assert_eq!(host.0.load(Ordering::SeqCst), 2, "each repository once");
     }
 
     #[tokio::test]

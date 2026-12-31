@@ -60,7 +60,9 @@ pub fn is_download(path: &str) -> bool {
     }
     match parts[..] {
         ["files", _, "content"] => asked("download"),
-        ["tasks", _, "artifacts", _, _, ..] | ["updates", "programs", _, "files", _] => true,
+        ["files", "archive"]
+        | ["tasks", _, "artifacts", _, _, ..]
+        | ["updates", "programs", _, "files", _] => true,
         _ => false,
     }
 }

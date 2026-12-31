@@ -203,13 +203,33 @@ fn a_section_of_one_app_is_that_app() {
 /// the same while no service gives that data; with one, it is a place.
 #[test]
 fn a_private_section_no_service_feeds_is_its_app() {
-    use paapeos_core::service::Capability;
     let mut finance = catalog().get("finance").unwrap().clone();
+    finance.audience = paapeos_core::model::Audience::Member;
     finance.shows = Some(Capability::Finance);
+    finance.readers = Some(toml::from_str("people = [\"ana\"]").unwrap());
     let sections = SectionCatalog::new(vec![finance]).unwrap();
+    let ana = Principal {
+        name: "ana".into(),
+        role: paapeos_core::model::Role::Member,
+    };
     let icons = |services: &[ServiceStatus]| {
         let apps = [installed("money", true)];
-        let built = home_of(&sections, services, &[], &apps, &Arrangement::default());
+        let sources = Sources {
+            lang: "pt",
+            sections: &sections,
+            services,
+            apps: &[],
+            installed: &apps,
+            attention: Some(&[]),
+            sites: &[],
+            network_names: NAMES,
+            folders: &[],
+            titles_name: None,
+            requests_name: None,
+            own_names: ("Serviços", "Ajustes", "Dispositivos", "Aprovar"),
+            caller: Some(&ana),
+        };
+        let built = build(&sources, &Arrangement::default());
         let places = built.items.iter().filter(|item| item.is_place());
         let own = places.filter(|item| item.section.as_deref() == Some("finance"));
         own.map(|item| item.key.clone()).collect::<Vec<_>>()
