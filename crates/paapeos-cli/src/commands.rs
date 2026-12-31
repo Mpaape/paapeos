@@ -793,7 +793,7 @@ async fn alerts(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
         return ctx.blocks(&[notice]);
     }
     let alerts = monitoring.alerts.ready().cloned().unwrap_or_default();
-    if alerts.is_empty() {
+    if alerts.is_empty() && monitoring.not_known.is_empty() {
         return ctx.blocks(&[Block::Notice {
             title: ctx.t("cli.alerts"),
             tone: Tone::Good,
@@ -802,6 +802,31 @@ async fn alerts(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             code: None,
         }]);
     }
+    let now = paapeos_core::model::time::now_unix();
+    let since = |at: &str| {
+        let unix = paapeos_core::model::time::unix(at);
+        let lasts = unix.map(|unix| crate::pool::view::span(now.saturating_sub(unix)));
+        match (render::here(at), lasts) {
+            (Some(here), Some(lasts)) => format!("{here} ({lasts})"),
+            _ => at.to_string(),
+        }
+    };
+    let name = |alert: &paapeos_core::model::Alert| match &alert.about {
+        Some(about) => format!("{about} ({})", alert.name),
+        None => alert.name.clone(),
+    };
+    // What nobody knows of any more is neither firing nor over.
+    let lost = monitoring.not_known.iter().map(|lost| {
+        vec![
+            Cell::Status {
+                health: Health::Unknown,
+                label: ctx.t("attention.not_known"),
+            },
+            Cell::text(name(&lost.alert)),
+            Cell::text(&lost.alert.summary),
+            Cell::code(since(&lost.known_until)),
+        ]
+    });
     let rows = alerts
         .iter()
         .map(|alert| {
@@ -815,11 +840,12 @@ async fn alerts(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
                     health,
                     label: alert.severity.clone(),
                 },
-                Cell::text(&alert.name),
+                Cell::text(name(alert)),
                 Cell::text(&alert.summary),
-                Cell::code(&alert.since),
+                Cell::code(since(&alert.since)),
             ]
         })
+        .chain(lost)
         .collect();
     let block = table(
         ctx,
