@@ -2697,6 +2697,10 @@ fn walk_choices(browser: &mut Browser, base: &str) {
         clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
+        // Looked at in the bell, what is new is read.
+        browser.click("the bell", "#b-bell");
+        browser.wait_for("the notices", "document.querySelector('#layers .nl .n')");
+        browser.key("Escape", 27, 0);
         open_window(browser, "place:notifications");
         browser.wait_for(
             "the news and the choices",
