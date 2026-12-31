@@ -1006,7 +1006,8 @@
       el.replaceWith(h('span', { class: 'ci lost', ...says }, h('span', {}, el.dataset.title), svgOf('', '0 0 24 24', 'M2 5h20v14H2z', 'm10 9 5 3-5 3z')));
     }
   }, true);
-  document.addEventListener('load', e => { if (e.target instanceof Element && e.target.matches('image.pic')) e.target.removeAttribute('data-lost'); }, true);
+  /* heard at the root element: Chrome tells of a picture inside a drawing only when an element listens, not the document */
+  document.documentElement.addEventListener('load', e => { if (e.target.matches('image.pic')) e.target.removeAttribute('data-lost'); }, true);
   /* the picture an app shows in a card (ADR 87), with its words; a private one
      is not named here, and is covered below */
   function cardPicture(c) {
@@ -3666,7 +3667,8 @@
     const r = await api('POST', at('offer'), {}, 10000).catch(() => null);
     if (turn !== offers) return;
     if (!r || !r.ok) { if (!still) S.toast(failed(r)); return; }
-    /* what somebody opened while the server answered is not taken from them: it comes by itself later */
+    /* what somebody opened while the server answered is not taken from them: it comes by itself later, or, when that
+       was a window, with the next page */
     if (still && ((S.layered() && !mine()) || $('.win'))) { begun = false; api('DELETE', at('offer')).catch(() => null); return; }
     const { address, qr: code } = r.body;
     const code_ = code ? qr(code, T.add_device) : null;
