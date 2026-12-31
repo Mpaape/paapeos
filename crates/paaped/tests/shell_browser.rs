@@ -4859,6 +4859,19 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
     home(&mut browser);
     open_window(&mut browser, "module:monitoring");
     browser.click(
+        "the menu of the alert's other choices",
+        "#wins .cw .cacts .btn[aria-haspopup='menu']",
+    );
+    browser.wait_for(
+        "the other stop choices in the menu",
+        "[...document.querySelectorAll('#layers .menu [role=menuitem]')].map(b => b.textContent).join('|') === 'Parado por 1 hora|Parado por 1 dia'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the menu closed",
+        "!document.querySelector('#layers .menu')",
+    );
+    browser.click(
         "the button on the alert",
         "#wins .cw .btn[aria-label='Parado de propósito wiki']",
     );

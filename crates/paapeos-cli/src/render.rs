@@ -382,6 +382,20 @@ fn command_action(label: &str, command: &Command) -> Option<LineAction> {
     }
 }
 
+/// A button of a card or a table cell as a line, with what pressing it does.
+fn command_line(label: &str, command: &Command) -> Line {
+    let action = command_action(label, command);
+    let mark = if matches!(action, Some(LineAction::Call { .. })) {
+        "▶"
+    } else {
+        "↻"
+    };
+    Line {
+        spans: vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
+        action,
+    }
+}
+
 /// One table cell as spans, and the action it carries.
 fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
     let one = |text: String, role| (vec![Span::new(text, role)], None);
@@ -409,16 +423,8 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
-            let action = command_action(label, command);
-            let mark = if matches!(action, Some(LineAction::Call { .. })) {
-                "▶"
-            } else {
-                "↻"
-            };
-            (
-                vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
-                action,
-            )
+            let line = command_line(label, command);
+            (line.spans, line.action)
         }
         _ => one("–".to_string(), Role::Muted),
     }
@@ -744,6 +750,13 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
             format!("  ↗ {}: {}", clean(&action.label), clean(&action.url))
         };
         out.push(Line::of(line, Role::Accent));
+    }
+    for asked in card.command.iter().chain(&card.more) {
+        let mut line = command_line(&asked.label, &asked.command);
+        if let Some(first) = line.spans.first_mut() {
+            first.text.insert_str(0, "  ");
+        }
+        out.push(line);
     }
 }
 
@@ -1962,6 +1975,56 @@ Vault
         assert!(lines
             .iter()
             .any(|line| line.action == Some(LineAction::Open(Module::Storage))));
+    }
+
+    #[test]
+    fn a_card_lists_every_command_with_what_pressing_it_does() {
+        use paapeos_core::presentation::ui::CardCommand;
+        let asked = |label: &str, hours: Option<u64>| CardCommand {
+            label: label.into(),
+            command: Command::call(
+                "attention_stop",
+                hours.map_or_else(
+                    || serde_json::json!({ "id": "alert-1" }),
+                    |hours| serde_json::json!({ "id": "alert-1", "hours": hours }),
+                ),
+            )
+            .confirmed("Stop?"),
+        };
+        let block = Block::Cards {
+            title: "Alerts".into(),
+            style: CardStyle::Alert,
+            cards: vec![Card {
+                title: "Disk".into(),
+                command: Some(asked("Stopped on purpose", None)),
+                more: vec![
+                    asked("Stopped for 1 hour", Some(1)),
+                    asked("Stopped for 1 day", Some(24)),
+                ],
+                ..Card::default()
+            }],
+        };
+        let lines = blocks_in(&[block], 80);
+        for label in [
+            "  ▶ Stopped on purpose",
+            "  ▶ Stopped for 1 hour",
+            "  ▶ Stopped for 1 day",
+        ] {
+            let line = lines
+                .iter()
+                .find(|line| line.plain() == label)
+                .unwrap_or_else(|| panic!("{label}: {lines:?}"));
+            let Some(LineAction::Call {
+                label: said,
+                confirm,
+                ..
+            }) = &line.action
+            else {
+                panic!("{label}: {:?}", line.action);
+            };
+            assert_eq!(confirm.as_deref(), Some("Stop?"));
+            assert!(!said.is_empty());
+        }
     }
 
     #[test]

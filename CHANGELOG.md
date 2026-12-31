@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
 - Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
 - **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
+- **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
 
 ### Fixed
 
@@ -54,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
+- **An alert card shows its severity once**, in its coloured state and not also above the title.
 
 ## [0.26.0] - 2026-12-30
 

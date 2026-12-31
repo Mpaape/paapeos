@@ -147,7 +147,6 @@ fn alert_card(tx: &Texts, alert: &Alert) -> Card {
     let severity = tx.known("severity", &alert.severity);
     let (command, more) = stopping(tx, &alert.id, &title(alert));
     Card {
-        eyebrow: Some(severity.clone()),
         title: title(alert),
         lines: lines(tx, alert),
         since: since(tx, "attention.since", &alert.since),
@@ -167,7 +166,6 @@ fn alert_card(tx: &Texts, alert: &Alert) -> Card {
 
 fn lost_card(tx: &Texts, lost: &LostAlert) -> Card {
     Card {
-        eyebrow: Some(tx.known("severity", &lost.alert.severity)),
         title: title(&lost.alert),
         lines: lines(tx, &lost.alert),
         since: since(tx, "attention.not_known_since", &lost.known_until),
@@ -323,5 +321,58 @@ pub(crate) fn say_age(tx: &Texts, screen: &mut Screen, age: u64) {
                 code: None,
             },
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::{Principal, Role};
+
+    fn with_caller<T>(run: impl FnOnce(&Texts) -> T) -> T {
+        let i18n = I18n::load().unwrap();
+        let ops = Principal {
+            name: "ops".into(),
+            role: Role::Operator,
+        };
+        run(&Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: Some(&ops),
+            asker: &paapeos_core::people::NOBODY,
+        })
+    }
+
+    #[test]
+    fn an_alert_card_shows_its_severity_once_and_keeps_its_other_choices_apart() {
+        let alert = Alert {
+            name: "Disk".into(),
+            severity: "critical".into(),
+            summary: "full".into(),
+            since: time::rfc3339(time::now_unix()),
+            id: "alert-1".into(),
+            ..Alert::default()
+        };
+        with_caller(|tx| {
+            let card = alert_card(tx, &alert);
+            assert_eq!(card.eyebrow, None);
+            assert_eq!(
+                card.status.as_ref().map(|status| status.label.as_str()),
+                Some("Critical")
+            );
+            let first = card.command.as_ref().expect("the first choice");
+            assert_eq!(first.label, "Stopped on purpose");
+            let more: Vec<_> = card.more.iter().map(|one| one.label.as_str()).collect();
+            assert_eq!(more, ["Stopped for 1 hour", "Stopped for 1 day"]);
+
+            let lost = LostAlert {
+                alert: alert.clone(),
+                source: "alerts".into(),
+                known_until: time::rfc3339(time::now_unix()),
+            };
+            assert_eq!(lost_card(tx, &lost).eyebrow, None);
+        });
     }
 }
