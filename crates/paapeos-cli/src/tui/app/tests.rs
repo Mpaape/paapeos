@@ -274,7 +274,7 @@ fn the_search_finds_settings_and_takes_one_letter_off() {
     // A name with one letter off still finds its tab.
     let mut app = machines();
     app.update(key(KeyCode::Char('/')));
-    for c in "infraestruturo".chars() {
+    for c in "máquinaz".chars() {
         app.update(key(KeyCode::Char(c)));
     }
     let found = app.found();
