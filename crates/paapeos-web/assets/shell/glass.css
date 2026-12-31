@@ -116,6 +116,7 @@
 .finder>svg{flex:none;width:20px;height:20px}
 .finder kbd{margin-left:auto;padding:3px 8px;border-radius:8px;background:rgb(var(--edge-l)/.15);font:600 12px/16px ui-monospace,"Cascadia Code",Consolas,monospace}
 #os[data-base="light"] .finder kbd{background:rgb(var(--shade)/.1)}
+@media (hover:none){.finder kbd{display:none}}
 #os.desktop .finder:hover{--a:calc(var(--gd) + .1)}
 /* the glasses: one thing that was read on each */
 #glasses{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:28px}

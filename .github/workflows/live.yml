@@ -90,6 +90,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     defaults:
       run:
         shell: bash
@@ -114,6 +115,8 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: cargo test --locked -p "$PACKAGE" --test "$SUITE" --no-run
       - name: Run the script
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           export LIVE_DIR="$RUNNER_TEMP/live"
           mkdir -p "$LIVE_DIR"

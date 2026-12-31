@@ -214,9 +214,12 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request<Body>) -> R
 }
 
 fn protect(response: &mut Response) {
+    // No other site is told the shell's private address. Not `no-referrer`: a
+    // page under it sends its forms with the origin `null`, which `admits`
+    // refuses.
     response
         .headers_mut()
-        .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+        .insert("referrer-policy", HeaderValue::from_static("same-origin"));
     response
         .headers_mut()
         .insert("cache-control", HeaderValue::from_static("no-store"));
@@ -257,6 +260,9 @@ mod tests {
                 .unwrap(),
         );
         assert!(admits(&local, &Method::POST, &uri, &headers));
+        headers.insert(ORIGIN, "null".parse().unwrap());
+        assert!(!admits(&local, &Method::POST, &uri, &headers));
+        headers.remove(ORIGIN);
         headers.insert(REFERER, "https://service.example.org/".parse().unwrap());
         assert!(!admits(&local, &Method::GET, &uri, &headers));
         headers.remove(REFERER);
@@ -288,6 +294,7 @@ mod tests {
                     .status(200)
                     .header("content-type", "text/plain")
                     .header("set-cookie", "never=forward")
+                    .header("referrer-policy", "unsafe-url")
                     .body(Body::from("ok"))
                     .unwrap()
             }
@@ -344,6 +351,8 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status(), 200);
         assert!(answer.headers().get("set-cookie").is_none());
+        // Under `no-referrer` the forms of the page would come from `null`.
+        assert_eq!(answer.headers()["referrer-policy"], "same-origin");
         assert_eq!(answer.text().await.unwrap(), "ok");
         assert_eq!(
             seen.lock().unwrap().as_slice(),

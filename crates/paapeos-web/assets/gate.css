@@ -318,6 +318,8 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 .digits.drawn input:focus ~ i.at::after { content: ""; width: 2px; height: 26px; border-radius: 1px; background: var(--link); animation: beat 1.2s steps(1, end) infinite; }
 .named-line .label { margin: 0; }
 .named-line + .digits { margin-top: var(--g2); }
+/* Scrolled to, they do not touch the keyboard. */
+.digits { scroll-margin-block: var(--g3); }
 .beside .opens { margin-top: var(--g5); }
 /* Its words take two lines on a narrow telephone: both as long, with the sign
    beside the first. */

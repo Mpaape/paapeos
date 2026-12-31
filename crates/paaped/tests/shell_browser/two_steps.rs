@@ -210,6 +210,24 @@ fn walk_the_key(browser: &mut Browser, size: Size) -> Authenticator {
     assert_eq!(there, serde_json::json!([true, "code", ""]));
     size.looks(browser, "code-wrong", title, ".digits");
     browser.only_this_went_wrong("a wrong code", "/second-factor");
+    if size.phone {
+        // Under the QR code, with the keyboard open: what is wrong is seen
+        // together with the field.
+        browser.click("the QR code", ".last a[href*='app=elsewhere']");
+        browser.wait_for("it", "document.querySelector('.well .qr svg')");
+        browser.wait_for("its places", "document.querySelector('.digits.drawn')");
+        browser.emulate(size.width, size.height.max(780) - 292, true, true);
+        write_in(browser, "#code", app.never_shows());
+        browser.wait_for("what is wrong", "document.querySelector('.digits.bad')");
+        let whole = browser.eval(
+            "['.problem', '.digits'].map(s => document.querySelector(s).getBoundingClientRect()) \
+             .every(r => r.height > 0 && r.top >= 0 && r.bottom <= innerHeight)",
+        );
+        assert_eq!(whole, true, "what is wrong, at {}", size.width);
+        browser.shot(&format!("{}-two-steps-elsewhere-wrong", size.width));
+        size.emulate(browser);
+        browser.only_this_went_wrong("a wrong code under the QR code", "/second-factor");
+    }
     // The right one, pasted as an app writes it: the sixth digit sends it.
     let code = app.shows(0);
     write_in(browser, "#code", &format!("{} {}", &code[..3], &code[3..]));
