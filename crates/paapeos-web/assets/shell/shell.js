@@ -1757,18 +1757,25 @@
   }
 
   /* ---------- the passage (ADR 88): what was touched grows into the figure it opens, and back ---------- */
-  const WAIT = 300, EDGE = 22;
+  const WAIT = 300, LATE = 700, EDGE = 22;
   const figOf = v => { const box = v && v.node.isConnected && v.node.querySelector(':scope>.fig'); return box && box.querySelector('svg') ? box : null; };
   let passing = null, land = () => { };
   /* `go` changes the page, and may ask the server first: what is shown stays WAIT at most, and a screen that is not
      here by then, or has no figure, opens as any window. `old` is what was touched, `fresh` finds what it becomes,
-     `at` the place in the figure, in percent, from which its part grows or into which it goes `back`. */
+     `at` the place in the figure, in percent, from which its part grows or into which it goes `back`.
+     The browser takes a picture of the page before it calls what changes it, and may take none: what a person did
+     waits LATE for it at most, and is then done without a passage. */
   S.passage = (old, go, { fresh, at, back, fade } = {}) => {
     if (!document.startViewTransition || S.calm()) { go(); return; }
     const root = document.documentElement, me = passing = {}, now = () => figOf(topView(front() || { views: [] }));
     const only = el => { $$('.vt').forEach(x => x.classList.remove('vt')); if (el && !fade) el.classList.add('vt'); };
+    const over = () => { if (passing === me) { only(null); delete root.dataset.vt; } };
     only(old);
+    let gone = false;
     const v = document.startViewTransition(async () => {
+      if (gone) return;
+      gone = true;
+      clearTimeout(late);
       const was = now(), opened = () => { const box = now(); return box === was ? null : box; };
       const here = new Promise(done => { land = done; setTimeout(done, WAIT); });
       go();
@@ -1777,12 +1784,13 @@
       const el = back ? fresh() : opened();
       if (!el && !back) { v.skipTransition(); return; }
       only(el);
-      if (at) { const [x, y] = at(); root.style.setProperty('--ox', x + '%'); root.style.setProperty('--oy', y + '%'); }
+      if (el && at) { const [x, y] = at(); root.style.setProperty('--ox', x + '%'); root.style.setProperty('--oy', y + '%'); }
       root.dataset.vt = fade ? 'troca' : !at ? '' : back ? 'sai' : 'entra';
       if (!back) el.closest('.mapp,.win').style.animation = 'none';
     });
     v.ready.catch(() => { });
-    v.finished.finally(() => { if (passing === me) { only(null); delete root.dataset.vt; } });
+    v.finished.finally(over);
+    const late = setTimeout(() => { gone = true; over(); go(); v.skipTransition(); }, LATE);
   };
   /* where a part is in its figure: as its painter wrote it, else its middle */
   function placeOn(part) {
@@ -2695,7 +2703,12 @@
     else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
   });
   /* back, by a key or by a finger from the left edge: what stands over the screen first */
-  function goBack(win) { if (win.box) up(win); else if (!fold(win)) level(win); }
+  function goBack(win) {
+    if (win.box) up(win);
+    /* a screen still being read is given up: the one it was asked for from is there again */
+    else if (win.views.length && win.body.querySelector(':scope>.waits')) paint(win);
+    else if (!fold(win)) level(win);
+  }
   $('#wins').addEventListener('touchstart', e => {
     const win = front();
     if (win && S.phone() && e.touches[0].clientX <= EDGE) S.finger(e, (dx, dy) => { if (dx >= 60 && dx > Math.abs(dy) && W.get(win.key) === win) goBack(win); });
@@ -2900,7 +2913,9 @@
   S.escape = () => {
     const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
     if (!win) return;
-    if (!document.activeElement || !win.el.contains(document.activeElement)) return;
+    /* While a screen is read what held the focus is gone, and nothing holds it: the key is for the window in front. */
+    const at = document.activeElement;
+    if (at && at !== document.body && !win.el.contains(at)) return;
     goBack(win);
   };
 })();

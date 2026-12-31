@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Escape key, and every other step, no longer waits for an animation.** The passage from one screen to the next begins with a picture of the page that the browser takes, and when it took none the key was lost for good. The page now changes at the latest 0.7 s later, without the passage. Escape is also heard while the next screen is still being read: it gives that screen up and shows the one before it.
+
 ## [0.25.0] - 2026-12-30
 
 Storage, security, updates, tasks, media, agents, models, the vault, code,
