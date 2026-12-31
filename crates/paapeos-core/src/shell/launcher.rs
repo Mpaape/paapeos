@@ -339,7 +339,7 @@ pub fn area_of_capability(capability: Capability) -> Area {
         | C::Photos
         | C::VideoLinks => Area::Media,
         C::Files | C::Volumes => Area::Files,
-        C::Code | C::Projects | C::Models | C::Images => Area::Work,
+        C::Code | C::Projects | C::Models | C::Images | C::Packages => Area::Work,
         C::Machines
         | C::Alerts
         | C::Checks
@@ -372,7 +372,7 @@ pub fn area_of_section(section: &SectionDeclaration) -> Area {
     }
     match section.id.as_str() {
         "updates" => Area::System,
-        "projects" => Area::Work,
+        "projects" | "packages" => Area::Work,
         "files" => Area::Files,
         "games" => Area::Media,
         "home" => Area::Network,
