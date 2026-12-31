@@ -304,11 +304,17 @@
           var at = part.getBoundingClientRect();
           return at.top < 0 || at.bottom > window.innerHeight;
         };
-        if (away(says) || away(box)) {
+        var shows = function () {
+          if (!document.contains(says) || (!away(says) && !away(box))) { return; }
           form.prepend(says);
           box.scrollIntoView({ block: "nearest" });
           says.scrollIntoView({ block: "nearest" });
-        }
+        };
+        shows();
+        // The keyboard may open, or the browser bring the field alone into
+        // sight, after the answer.
+        window.addEventListener("resize", function () { window.setTimeout(shows, 100); });
+        window.setTimeout(shows, 100);
         return;
       }
       document.title = page.title;

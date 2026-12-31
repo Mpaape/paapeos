@@ -6103,7 +6103,7 @@ fn open_windows_come_back_after_a_reload_and_minimized_stay_in_the_dock() {
     );
     browser.wait_for(
         "a window in the dock",
-        "#wins>.win[hidden] && document.querySelector('#dock .di[data-key=\"m:media\"]').classList.contains('open')",
+        "document.querySelector('#wins>.win[hidden]') && document.querySelector('#dock .di[data-key=\"m:media\"]').classList.contains('open')",
     );
     browser.call("Page.reload", serde_json::json!({}));
     home(&mut browser);
@@ -6241,7 +6241,9 @@ fn transparency_reaches_every_piece_of_the_shell() {
         );
         let put = |browser: &mut Browser, ga: &str, gw: &str, gd: &str, gb: &str| {
             browser.eval(&format!(
-                "(() => {{ const r = document.documentElement.style; \
+                "(() => {{ if (!window.still) {{ window.still = new CSSStyleSheet(); window.still.replaceSync('*,*::before,*::after{{transition:none!important}}'); \
+                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.still]; }} \
+                 const r = document.documentElement.style; \
                  r.setProperty('--ga', '{ga}'); r.setProperty('--gw', '{gw}'); \
                  r.setProperty('--gd', '{gd}'); r.setProperty('--gb', '{gb}'); \
                  r.setProperty('--seen', 'saturate(1.8) contrast(0.55) brightness(0.70)'); }})()"

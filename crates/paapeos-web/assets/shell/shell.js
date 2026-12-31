@@ -727,7 +727,7 @@
     const clickable = !!go && !acts.length;
     const row = h(clickable ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: clickable ? 'button' : null },
       h('span', { class: 'mk' }, m.state ? markIcon(m.state) : null, said ? h('span', { class: 'vh' }, said) : null),
-      h('span', { class: 'tx' }, eventText(n), extra ? h('small', {}, extra) : null), h('time', { datetime: e.at }, isNaN(at) ? '' : showAt(at, Date.now())), dayLine(m));
+      h('span', { class: 'tx' }, eventText(n), extra ? h('small', {}, extra) : null), h('time', { datetime: e.at }, isNaN(at) ? '' : showAt(new Date(at), Date.now())), dayLine(m));
     for (const b of acts) row.append(b);
     if (clickable) row.addEventListener('click', () => {
       /* what opens takes the panel's place in history: one back closes it */
