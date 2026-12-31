@@ -325,8 +325,10 @@ pub fn area_of_capability(capability: Capability) -> Area {
 }
 
 /// The group of the menu a section stands in: its module's, else that of
-/// what it shows, else by which of the sections the server adds by itself
-/// it is ([`IMPLICIT`]). One that says nothing of itself is a person's own.
+/// what it shows, else by which of the sections the system knows by their id
+/// it is: those the server adds by itself ([`IMPLICIT`]), the games and the
+/// devices of a home (ADR 26). One that says nothing of itself is a person's
+/// own.
 #[must_use]
 pub fn area_of_section(section: &SectionDeclaration) -> Area {
     if let Some(module) = section.module {
@@ -339,6 +341,8 @@ pub fn area_of_section(section: &SectionDeclaration) -> Area {
         "updates" => Area::System,
         "projects" => Area::Work,
         "files" => Area::Files,
+        "games" => Area::Media,
+        "home" => Area::Network,
         _ => Area::Personal,
     }
 }
@@ -466,6 +470,9 @@ mod tests {
         assert_eq!(area_of_section(&plain("updates")), Area::System);
         assert_eq!(area_of_section(&plain("projects")), Area::Work);
         assert_eq!(area_of_section(&plain("files")), Area::Files);
+        assert_eq!(area_of_section(&plain("games")), Area::Media);
+        assert_eq!(area_of_section(&plain("home")), Area::Network);
+        assert_eq!(area_of_section(&plain("messages")), Area::Personal);
         let shows = declared(&format!(
             "id = \"shelf\"\nicon = \"apps\"\norder = 5\nshows = \"reading\"\n{names}"
         ));

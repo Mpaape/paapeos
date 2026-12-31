@@ -99,7 +99,8 @@ the vault. Nothing could be taken out of the menu, only off the home, and the or
 
 1. **Few groups, by what a person comes to do, each place once.** Media, Files, Personal, Work, Network and security,
    System, in this order. The rule is `paapeos_core::shell::launcher::Area` and asks what a thing is: its module, what
-   its section shows, which of the sections the server adds by itself it is. It names no product. A section or an app
+   its section shows, which of the sections the system knows by their id it is (the updates, the projects, the files,
+   the games, the devices of a home). It names no product. A section or an app
    that says no more of itself is a person's own. `place` (rule 2) still says whether a program is a place at all, and
    which dock it is of; the group follows from what it is.
 2. **The media are what plays and what obtains.** The program that plays the libraries and the ones that follow what is
