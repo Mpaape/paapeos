@@ -26,8 +26,10 @@ use paapeos_core::access::{AccessPolicy, Subject};
 use paapeos_core::apps::{AppId, NotifyMode};
 use paapeos_core::async_trait;
 use paapeos_core::events::{Event, EventKind, EventPage, Notification, Topic, SUBSCRIPTIONS_MAX};
+use paapeos_core::model::time;
 use paapeos_core::ports::{
     AppStore, Clock, EventLog, EventSink, NotificationStore, ProviderError, ProviderResult,
+    StateStore,
 };
 use paapeos_core::roster::Roster;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -326,6 +328,8 @@ pub struct Notifier {
     store: Arc<dyn NotificationStore>,
     apps: Option<Arc<dyn AppStore>>,
     readers: Arc<Readers>,
+    /// What each centre was told of each thing that stops.
+    memory: Option<Arc<dyn StateStore>>,
 }
 
 impl Notifier {
@@ -343,7 +347,17 @@ impl Notifier {
             bus,
             store,
             apps,
+            memory: None,
         }
+    }
+
+    /// Remembers in `state` what each centre was told of each thing, so that
+    /// one failure told by its health, its check and an alert is one notice.
+    /// Without it each of them is.
+    #[must_use]
+    pub fn with_memory(mut self, state: Arc<dyn StateStore>) -> Notifier {
+        self.memory = Some(state);
+        self
     }
 
     /// Who the people are, to know what a subscriber may be told: the rules
@@ -494,9 +508,16 @@ impl Notifier {
             }
             let reader = self.readers.subscriber(&user);
             // Who no longer reads the lab keeps the topic and gets nothing.
-            if reader.follows(&topic) && self.readers.tells(&reader, &event.kind).await? {
-                users.push(user);
+            if !reader.follows(&topic) || !self.readers.tells(&reader, &event.kind).await? {
+                continue;
             }
+            let at = time::unix(&event.at).unwrap_or(0);
+            if let Some(memory) = &self.memory {
+                if !spoken::is_news(memory.as_ref(), &user, &event.kind, at).await? {
+                    continue;
+                }
+            }
+            users.push(user);
         }
         Ok(users)
     }
@@ -659,6 +680,7 @@ impl Notifier {
 pub(crate) mod confirm;
 mod pool;
 mod readers;
+pub(crate) mod spoken;
 #[cfg(test)]
 mod tests;
 
