@@ -2593,9 +2593,17 @@
     const alone = (sc.blocks || []).length === 1 && first.type === 'secret';
     if ((sc.blocks || []).some(b => b && b.type === 'secret')) out.dataset.secret = '1';
     if (!alone && (!first || first.type !== 'hero')) out.append(h('h2', { class: 'h1' }, sc.title));
+    /* a block called as the screen is does not say the name again */
+    const titled = out.querySelector(':scope>.h1') ? String(sc.title || '').split(' · ').pop() : null;
     const lines = guide(sc, ctx);
     if (lines) out.append(lines);
-    else for (const b of sc.blocks || []) { const el = block(b, ctx, alone); if (el) out.append(el); }
+    else for (const b of sc.blocks || []) {
+      const el = block(b, ctx, alone);
+      if (!el) continue;
+      const said = titled && el.querySelector(':scope>.bh');
+      if (said && said.textContent === titled) said.remove();
+      out.append(el);
+    }
     // A place with nothing in it says so quietly: that is no failure.
     if (!(sc.blocks || []).length && S.failures()) out.append(h('p', { class: 'note' }, S.failures().empty));
     return out;

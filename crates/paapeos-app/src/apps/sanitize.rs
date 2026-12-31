@@ -878,7 +878,8 @@ mod tests {
             panic!("a table button: {rows:?}")
         };
         assert_eq!(label, "Archive the month");
-        assert_eq!(cards.len(), 70);
+        // The table has one button already, so the last card is without its.
+        assert_eq!(cards.len(), CARDS_MAX);
         let mut kept = 1;
         for card in cards {
             if let Some(asked) = &card.command {
