@@ -2,7 +2,9 @@
 //! five machines instead of the lab's own, gama past the limit of its memory,
 //! and eight services on it, the largest the one that fills it. `calm` is the
 //! ordinary day, `stopped` the one where delta does not answer, and `alike`
-//! the busy one of machines that are called almost the same.
+//! the busy one of machines that are called almost the same. On the `aged` one
+//! an alert is of six hours ago and still says three minutes, and a disk has
+//! sectors that wait to be read again on a pool without errors.
 
 use super::{deployment, list, node, vector, Reply};
 use serde_json::{json, Value};
@@ -57,9 +59,106 @@ fn use_of(day: &str, machine: &Machine) -> [f64; 3] {
     }
 }
 
+/// The moment `seconds` ago, as the products write one.
+fn ago(seconds: u64) -> String {
+    use paapeos_core::model::time;
+    time::rfc3339(time::now_unix() - seconds)
+}
+
+/// The alerts of the `aged` day.
+pub fn alerts(day: &str) -> Option<Reply> {
+    (day == "aged").then(|| {
+        Reply::json(&json!([
+            { "labels": { "alertname": "EndpointFailing", "severity": "critical",
+                          "name": "wiki", "group": "apps" },
+              "annotations": { "summary": "wiki is failing the health check for 3 min" },
+              "startsAt": ago(6 * 3600) },
+            { "labels": { "alertname": "DiskFilling", "severity": "warning",
+                          "instance": "192.0.2.42:9100", "mountpoint": "/srv" },
+              "annotations": { "summary": "/srv is filling" },
+              "startsAt": ago(3 * 86_400) }
+        ]))
+    })
+}
+
+/// The checks of the `aged` day: the one the alert is about, and one that has
+/// not run for a day.
+pub fn checks(day: &str) -> Option<Reply> {
+    let runs = |success: bool, since: u64| {
+        json!([{ "success": success, "duration": 8_000_000, "timestamp": ago(since + 60) },
+               { "success": success, "duration": 8_000_000, "timestamp": ago(since) }])
+    };
+    (day == "aged").then(|| {
+        Reply::json(&json!([
+            { "name": "wiki", "group": "apps", "key": "apps_wiki", "results": runs(false, 5) },
+            { "name": "agenda", "group": "apps", "key": "apps_agenda", "results": runs(true, 5) },
+            { "name": "copies", "group": "apps", "key": "apps_copies", "results": runs(true, 86_400) }
+        ]))
+    })
+}
+
+/// The pool and the disks of the `aged` day.
+fn stored(query: &str) -> Option<Reply> {
+    let one = |name: &str, more: Value| {
+        let mut labels = json!({ "__name__": name, "instance": "192.0.2.41:9100" });
+        let more = more.as_object().cloned().unwrap_or_default();
+        labels.as_object_mut()?.extend(more);
+        Some(labels)
+    };
+    let samples = if query.contains("node_zfs_zpool_state") {
+        vec![
+            (
+                one(
+                    "node_zfs_zpool_state",
+                    json!({ "zpool": "tank", "state": "online" }),
+                ),
+                1.0,
+            ),
+            (
+                one("zfs_pool_size_bytes", json!({ "pool": "tank" })),
+                24_000.0 * GB,
+            ),
+            (
+                one("zfs_pool_free_bytes", json!({ "pool": "tank" })),
+                15_000.0 * GB,
+            ),
+        ]
+    } else if query.contains("smartctl_device") {
+        let disks = ["sda", "sdb", "sdc"].map(|disk| {
+            let is = json!({ "device": disk });
+            let sectors = json!({ "device": disk, "attribute_name": "Current_Pending_Sector" });
+            let pending = if disk == "sdb" { 16.0 } else { 0.0 };
+            [
+                (one("smartctl_device_smart_status", is.clone()), 1.0),
+                (
+                    one("smartctl_device_capacity_bytes", is.clone()),
+                    8000.0 * GB,
+                ),
+                (one("smartctl_device_temperature", is), 37.0),
+                (one("smartctl_device_attribute", sectors), pending),
+            ]
+        });
+        disks.into_iter().flatten().collect()
+    } else {
+        return None;
+    };
+    let samples = samples.into_iter();
+    Some(vector(
+        samples
+            .filter_map(|(labels, value)| Some((labels?, value)))
+            .collect(),
+    ))
+}
+
 /// What the metrics system answers to a question about the machines; `None`
 /// for any other.
 pub fn metrics(day: &str, query: &str) -> Option<Reply> {
+    if let Some(reply) = Some(day)
+        .filter(|day| *day == "aged")
+        .and_then(|_| stored(query))
+    {
+        return Some(reply);
+    }
     let each = |value: &dyn Fn([f64; 3]) -> f64| {
         let samples = MACHINES.iter().map(|machine| {
             let labels =

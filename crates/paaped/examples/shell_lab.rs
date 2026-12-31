@@ -57,7 +57,7 @@
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
 //! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm`,
-//! `stopped` or `alike`: the machines and the services of the day the figures are drawn
+//! `stopped`, `alike` or `aged`: the machines and the services of the day the figures are drawn
 //! with (`shell_lab/day.rs`), whose scope may be restarted.
 //! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
 //! (`shell_lab/places.rs`). With `PAAPEOS_LAB_NETWORK` set to `measured` the
@@ -481,6 +481,9 @@ fn prometheus(asked: &Asked) -> Option<Reply> {
 
 fn alertmanager(asked: &Asked) -> Option<Reply> {
     (asked.path == "/api/v2/alerts").then(|| {
+        if let Some(reply) = day::asked().and_then(|day| day::alerts(&day)) {
+            return reply;
+        }
         Reply::json(&json!([
             {"labels": {"alertname": "Watchdog", "severity": "none"}, "annotations": {},
              "startsAt": "2026-12-01T00:00:00Z"},
@@ -496,6 +499,9 @@ fn alertmanager(asked: &Asked) -> Option<Reply> {
 
 fn gatus(asked: &Asked) -> Option<Reply> {
     (asked.path == "/api/v1/endpoints/statuses").then(|| {
+        if let Some(reply) = day::asked().and_then(|day| day::checks(&day)) {
+            return reply;
+        }
         Reply::json(&json!([
             {"name": "web", "group": "apps", "key": "apps_web", "results": [
                 {"success": false, "duration": 9_000_000, "timestamp": "2026-12-18T08:00:00Z"},

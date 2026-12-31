@@ -343,3 +343,47 @@ impl Service {
         kept.map_err(|error| PurposeError::Unavailable(error.to_string()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_store::MemoryStore;
+
+    const NOW: u64 = 1_798_761_600;
+
+    fn mark(until: Option<u64>) -> OnPurpose {
+        OnPurpose {
+            id: "service:films".into(),
+            title: "Films".into(),
+            by: "ops".into(),
+            at: time::rfc3339(NOW),
+            until: until.map(time::rfc3339),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mark_ends_when_its_time_is_over_or_its_thing_is_back() {
+        let store = MemoryStore::default();
+        let marks = Marks::default();
+        let kept: Option<&dyn StateStore> = Some(&store);
+        marks.put(kept, mark(Some(NOW + 3600))).await.unwrap();
+        assert_eq!(marks.now(kept, NOW + 3599).await.len(), 1);
+        assert!(marks.now(kept, NOW + 3600).await.is_empty());
+        assert!(store.keys(KEPT).await.unwrap().is_empty());
+
+        let away = BTreeSet::from(["service:films".to_string()]);
+        let none = BTreeSet::new();
+        marks.put(kept, mark(None)).await.unwrap();
+        // Marked before it stops, it is not taken for one that is back.
+        marks.seen(kept, &none, NOW + 60).await;
+        marks.seen(kept, &none, NOW + 600).await;
+        marks.seen(kept, &away, NOW + 900).await;
+        // One good answer is no return.
+        marks.seen(kept, &none, NOW + 1000).await;
+        marks.seen(kept, &away, NOW + 1060).await;
+        assert_eq!(marks.now(kept, NOW + 1060).await.len(), 1);
+        marks.seen(kept, &none, NOW + 1120).await;
+        marks.seen(kept, &none, NOW + 1180).await;
+        assert!(marks.now(kept, NOW + 1180).await.is_empty());
+    }
+}

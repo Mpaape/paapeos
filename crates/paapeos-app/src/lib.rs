@@ -142,6 +142,8 @@ pub const PARALLEL: usize = 16;
 struct Cached<T> {
     ttl: Duration,
     slot: std::sync::Mutex<Option<(Instant, T)>>,
+    /// When the value was loaded, by the clock on the wall.
+    loaded: std::sync::Mutex<Option<(Instant, u64)>>,
     loading: Mutex<()>,
 }
 
@@ -150,6 +152,7 @@ impl<T: Clone> Cached<T> {
         Cached {
             ttl,
             slot: std::sync::Mutex::new(None),
+            loaded: std::sync::Mutex::new(None),
             loading: Mutex::new(()),
         }
     }
@@ -166,6 +169,11 @@ impl<T: Clone> Cached<T> {
     }
 
     fn store(&self, at: Instant, value: T) {
+        let wall = time::now_unix().saturating_sub(at.elapsed().as_secs());
+        *self
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((at, wall));
         *self
             .slot
             .lock()
@@ -192,8 +200,14 @@ impl<T: Clone> Cached<T> {
 
     /// `at` as whoever is given what was loaded then is told.
     fn said(&self, at: Instant) -> ReadAt {
-        let at = time::now_unix().saturating_sub(at.elapsed().as_secs());
-        ReadAt::new(at, self.ttl.as_secs())
+        let loaded = *self
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Another one was loaded meanwhile: counted back from now.
+        let back = || time::now_unix().saturating_sub(at.elapsed().as_secs());
+        let same = loaded.filter(|(own, _)| *own == at);
+        ReadAt::new(same.map_or_else(back, |(_, wall)| wall), self.ttl.as_secs())
     }
 
     /// The value and when it was loaded, loading it when it is older than
