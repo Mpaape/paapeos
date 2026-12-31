@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
 - The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
 - **Breaking (Rust API):** `HeartbeatRequest` has the field `network`, and `HeartbeatResponse` has `wants_network` and `measure`. An older agent or server works as before.
+
+### Fixed
+
+- **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so in 0.24.0 and 0.25.0.
+
 ## [0.25.0] - 2026-12-30
 
 Storage, security, updates, tasks, media, agents, models, the vault, code,
