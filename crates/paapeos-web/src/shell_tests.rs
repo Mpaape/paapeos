@@ -1855,7 +1855,7 @@ fn page_with(
     attention: &[paapeos_core::api::Attention],
     overview: Option<&paapeos_core::api::Overview>,
 ) -> String {
-    page_of(states, dials, attention, overview, &[])
+    page_drawn(states, dials, attention, overview, &[])
 }
 
 fn page_of_jobs(
@@ -1863,10 +1863,10 @@ fn page_of_jobs(
     dials: usize,
     jobs: &[paapeos_core::model::ScheduledJob],
 ) -> String {
-    page_of(states, dials, &[], None, jobs)
+    page_drawn(states, dials, &[], None, jobs)
 }
 
-fn page_of(
+fn page_drawn(
     states: &[paapeos_core::model::Health],
     dials: usize,
     attention: &[paapeos_core::api::Attention],
