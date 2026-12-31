@@ -312,7 +312,13 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
     assert_eq!(
         groups(&first.body),
-        ["Mídia", "Trabalho", "Rede e segurança", "Sistema"],
+        [
+            "Mídia",
+            "Arquivos",
+            "Trabalho",
+            "Rede e segurança",
+            "Sistema"
+        ],
         "{}",
         first.body
     );
@@ -332,7 +338,13 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
     assert_eq!(second.status, StatusCode::OK, "{}", second.body);
     assert_eq!(
         groups(&second.body),
-        ["Sistema", "Trabalho", "Mídia", "Rede e segurança"],
+        [
+            "Sistema",
+            "Trabalho",
+            "Mídia",
+            "Arquivos",
+            "Rede e segurança"
+        ],
         "{}",
         second.body
     );
