@@ -4206,8 +4206,6 @@
 "shell.notice_cleared" = "Limpiado"
 "shell.notice_count" = "{group}, {count} avisos"
 "shell.undo_what" = "Deshacer: {what}"
-"switch.on" = "Activado"
-"switch.off" = "Desactivado"
 "settings.devices_count.one" = "{count} dispositivo"
 "settings.devices_count.other" = "{count} dispositivos"
 "reports.last_at" = "Último a las {at}"

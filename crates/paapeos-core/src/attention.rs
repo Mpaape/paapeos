@@ -275,19 +275,20 @@ pub fn group(items: Vec<Attention>, homes: &[Home]) -> Vec<Attention> {
 
     let mut out = Vec::new();
     // The causes first, each with everything it explains, then the rest.
-    for (at, mut card) in cards.iter().enumerate() {
+    for (at, card) in cards.iter().enumerate() {
         if attached.contains(&at) {
             continue;
         }
         if is_cause(&card.item) {
+            let mut item = card.item.clone();
             let mut affects = add_affected[at].clone();
-            for thing in card.item.affects.drain(..) {
+            for thing in item.affects.drain(..) {
                 if !affects.contains(&thing) {
                     affects.push(thing);
                 }
             }
-            card.item.affects = affects;
-            out.push(card.item.clone());
+            item.affects = affects;
+            out.push(item);
         }
     }
     for (at, card) in cards.iter().enumerate() {

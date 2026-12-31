@@ -2433,7 +2433,7 @@ mod tests {
     #[test]
     fn a_service_follows_its_check_then_its_reading_or_workload() {
         let now = 1_798_761_600 + 30;
-        let check = |healthy, at, every| Check {
+        let check = |healthy, at: Option<&str>, every| Check {
             group: "g".into(),
             name: "s".into(),
             healthy,

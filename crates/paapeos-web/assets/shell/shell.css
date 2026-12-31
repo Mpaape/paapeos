@@ -593,7 +593,6 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-news .pill.p-degraded i::before{content:"⚠\FE0E";display:block;font:18px/18px system-ui;text-align:center;color:var(--warn)}
 .c-news button.card::after{content:"";grid-column:3;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
 .blk:has(>.c-news)>:is(h2,h3,h4){font-size:13px;color:var(--ink2s)}
-.scr:has(.c-news) .frm:not(:has(.fl)){display:none}
 /* Yes or no: the words at the left, both answers at the right. */
 .fl:has(>.seg){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:20px;row-gap:0}
 .fl>.lb{font-weight:700;align-self:end}
@@ -1271,5 +1270,43 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile.told #workspace{bottom:204px}
 #os.told #hint{display:none}
 @media (max-height:800px){#os.mobile.told #workspace .wordmark{display:none}#os.mobile.told #workspace::before{top:0}}
-.n .dv-in{flex:none;padding:0 6px}
+.n .dv-in{flex:none;min-width:44px;padding:0 10px;justify-content:center}
+/* what a notice offers stands under its words, at their left edge */
+.n>.dv-in{grid-column:2;justify-self:start;margin-left:-10px}
+.n>.dv-in+.dv-in{grid-column:3/-1;justify-self:end}
+/* the notices of one kind of thing: its name, how many, one press that clears them; the newest in sight */
+.ng{padding:2px 0 0}
+.ng+.ng,.n+.ng,.ng+.lnk{border-top:1px solid var(--line)}
+.ngh{display:flex;align-items:center;gap:6px;min-height:44px;padding-left:28px}
+.ngt{display:inline-flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:44px;text-align:left;font-size:13px;color:var(--ink2s)}
+.ngt b{min-width:0;font-weight:680;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ng.unread .ngt b{color:var(--ink)}
+.ngn{flex:none;min-width:24px;padding:2px 7px;border-radius:11px;background:var(--fill2);color:var(--ink);font-size:12px;line-height:16px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+.ngt svg{flex:none;width:16px;height:16px;transition:transform .2s var(--ease)}
+.ngt[aria-expanded=true] svg{transform:rotate(180deg)}
+button.ngt:focus-visible,.ngc:focus-visible{outline:3px solid var(--focus);outline-offset:1px;border-radius:10px}
+.ngc{margin-right:-4px}
+.ng>.n,.ngr>.n{padding-top:2px}
+.ngr>.n{border-top:1px solid var(--line);padding-top:10px}
+/* switches (the block `switches`): a line each, its words at the left, its switch at the end */
+.tgs{display:flex;flex-direction:column;max-width:620px}
+.tg{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:16px;min-height:56px;padding:8px 0;box-shadow:inset 0 -1px 0 var(--fill2);cursor:pointer}
+.tgs>.tg:last-child{box-shadow:none}
+.tgl{font-size:16px;font-weight:650;overflow-wrap:anywhere}
+.tg>small{grid-column:1;grid-row:2;color:var(--ink2s);font-size:13.5px;line-height:18px;overflow-wrap:anywhere}
+.tgb{grid-column:2;grid-row:1/span 2;display:grid;place-items:center;min-width:52px;min-height:44px;border-radius:22px}
+.tgb:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+.tgs[aria-busy=true] .tgb{opacity:.6}
+.tgg{margin:16px 0 2px;font-size:13px;font-weight:650;color:var(--ink2s)}
+.tgs>.note{margin:6px 0 0}
+.tg-blk>.note{margin-bottom:2px}
+/* a person's row: the first letters of their name, round */
+.c-line .card>.av{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--acc-hi) 28%,var(--fill));color:var(--ink);font-size:13.5px;font-weight:700;letter-spacing:.02em}
+/* a drawn row with a picture of its state keeps it small, at its end */
+.c-line .card>.ci{grid-column:3/-1;grid-row:1/span 3;justify-self:end;width:40px;height:60px;margin:0;object-fit:contain;border-radius:calc(8px*var(--r,1))}
+.c-line .card:has(>.ci)>:not(.sg,.ci,.ct,.vh){grid-column:2}
+/* the notices of a person are marked read by being opened: their button for it is not drawn */
+.scr:has(.c-news) .blk[data-call=notifications_read]{display:none}
+.blk[data-call=notifications_clear]{margin-top:-6px}
+.blk[data-call=notifications_clear] .btn{min-height:44px}
 @media (forced-colors:active){.dv-card,.dv-row,.dv-b,.dv-codes button,.dv-code,.dv-field input,.dv-chip,#notice{border:1px solid}}

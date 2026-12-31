@@ -791,7 +791,7 @@
       });
       acts.push(notMe);
     } else if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) {
-      acts.push(takeBack(T.undo, () => SHELL.undo(e.approval)));
+      acts.push(takeBack(T.undo, () => SHELL.undo(e.approval), eventText(n)));
     }
     const clickable = !!go && !acts.length;
     const row = h(clickable ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: clickable ? 'button' : null },
@@ -810,8 +810,8 @@
   /* what of other devices and people may still be taken back: an approval of the last day, an
      invitation that waits */
   const kept = () => (SHELL.waiting ? SHELL.waiting() : { approvals: [], invitations: [] });
-  function takeBack(text, go) {
-    const b = h('button', { class: 'dv-in', type: 'button' }, text);
+  function takeBack(text, go, what) {
+    const b = h('button', { class: 'dv-in', type: 'button', 'aria-label': what ? T.undo_what.replace('{what}', what) : null }, text);
     b.addEventListener('click', async () => { b.disabled = true; if (await go()) { const row = b.closest('.n'); b.remove(); if (row) row.classList.add('past'); } else b.disabled = false; });
     return b;
   }
@@ -819,7 +819,7 @@
     const told = new Set(all.map(n => (n.event || {}).approval));
     const row = (title, text, act) => h('div', { class: 'n' }, h('span', { class: 'mk', 'aria-hidden': 'true' }), h('span', { class: 'tx' }, title, h('small', {}, text)), act);
     return [...kept().invitations.map(i => row(i.title, i.terms, takeBack(T.invite_cancel, () => SHELL.cancel(i.id)))),
-      ...kept().approvals.filter(a => a.mine && !told.has(a.id)).map(a => row(T.approved, a.line, takeBack(T.undo, () => SHELL.undo(a.id))))];
+      ...kept().approvals.filter(a => a.mine && !told.has(a.id)).map(a => row(T.approved, a.line, takeBack(T.undo, () => SHELL.undo(a.id), `${T.approved}, ${a.line}`)))];
   }
   function lineIcon(d) {
     const s = document.createElementNS(svgNS, 'svg');
@@ -830,24 +830,54 @@
   async function openBell(from) {
     const list = h('div', { class: 'nl' }, h('p', { class: 'none' }, T.loading));
     const choose = h('button', { class: 'lnk' }, T.choose_notices);
-    choose.addEventListener('click', () => { closeLayer(false); action('place:notifications', from); });
+    /* where what to be told of is chosen: with the settings of the house, for who has them; else among their own notices */
+    choose.addEventListener('click', () => {
+      closeLayer(false);
+      if (document.querySelector('#settings')?.content.querySelector('.sb[data-place="comms"]')) openSetting({ place: 'comms' }, from);
+      else action('place:notifications', from);
+    });
     const box = sheet('nts', $('#b-bell').getAttribute('aria-label'), h('div', {}, list, T.its_own ? h('p', { class: 'none' }, T.its_own) : null, choose), from, true);
     box.focus({ preventScroll: true });
-    let limit = 5;
+    /* the notices of one kind of thing are one group: its name, how many, and one press that clears them all. The
+       newest is in sight; the others open under it */
+    const groupOf = e => { const G = T.notice_groups || {}; return G[e.kind] || G.unknown || { group: 'other', name: '' }; };
+    const opened = new Set();
+    const nothing = () => { if (!list.childElementCount) list.append(h('p', { class: 'none' }, T.nothing_new)); };
+    function group(g, items) {
+      const many = items.length > 1, id = 'ng-' + g.group;
+      const rest = h('div', { class: 'ngr', id, hidden: !opened.has(g.group) }, items.slice(1, 30).map(m => notice(m, from)));
+      const name = [h('b', {}, g.name), many ? h('span', { class: 'ngn', 'aria-hidden': 'true' }, String(items.length)) : null, many ? lineIcon('m6 9 6 6 6-6') : null];
+      const title = many ? h('button', { class: 'ngt', type: 'button', 'aria-expanded': String(opened.has(g.group)), 'aria-controls': id, 'aria-label': T.notice_count.replace('{group}', g.name).replace('{count}', items.length) }, name) : h('span', { class: 'ngt' }, name);
+      if (many) title.addEventListener('click', () => {
+        const on = rest.hidden;
+        rest.hidden = !on; title.setAttribute('aria-expanded', String(on));
+        if (on) opened.add(g.group); else opened.delete(g.group);
+      });
+      const clear = h('button', { class: 'dv-in ngc', type: 'button', 'aria-label': T.notice_clear_group.replace('{group}', g.name) }, T.notice_clear);
+      const el = h('section', { class: 'ng' + (items.some(m => !m.n.read) ? ' unread' : '') }, h('div', { class: 'ngh' }, title, clear), notice(items[0], from), rest);
+      clear.addEventListener('click', async () => {
+        clear.disabled = true;
+        const r = await api('POST', '/api/v1/commands', { command: { action: 'call', id: 'notifications_clear', arguments: { group: g.group } }, fields: {} }, 20000).catch(() => null);
+        if (r && r.ok) { el.remove(); S.toast(T.notice_cleared); nothing(); const next = $('.ngc', list) || choose; next.focus(); }
+        else { clear.disabled = false; S.toast(wrong(r)); }
+      });
+      return el;
+    }
     async function load() {
-      const r = await api('GET', '/api/v1/notifications?limit=50').catch(() => null);
+      const r = await api('GET', '/api/v1/notifications?limit=200').catch(() => null);
       list.replaceChildren();
       if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
       list.append(...keptRows(all));
-      if (!all.length && !list.childElementCount) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
-      const told = matters(all);
-      told.slice(0, limit).forEach(m => list.append(notice(m, from)));
-      if (told.length > limit) {
-        const more = h('button', { class: 'lnk' }, T.show_more.replace('{count}', told.length - limit));
-        more.addEventListener('click', () => { const at = limit; limit = 50; load().then(() => { const next = $$('.n', list)[at]; if (next && next.matches('button')) next.focus(); }); });
-        list.append(more);
+      const groups = [];
+      for (const m of matters(all)) {
+        const g = groupOf(m.n.event || {});
+        let one = groups.find(x => x.g.group === g.group);
+        if (!one) groups.push(one = { g, items: [] });
+        one.items.push(m);
       }
+      list.append(...groups.map(one => group(one.g, one.items)));
+      nothing();
     }
     await load();
     seen();
@@ -1532,8 +1562,11 @@
   function row(c, ctx, open) {
     const mark = Object.hasOwn(MARKS, c.mark || '') ? c.mark : null;
     const asButton = !!mark && isMarkAction(c);
+    /* a row that leads to a person has the first letters of their name where its icon would be */
+    const person = c.target && c.target.kind === 'settings' && c.target.part === 'people' && c.target.item;
     const sign = asButton ? markCommandButton(mark, c.command, ctx, c.title)
       : mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark])
+      : person ? h('span', { class: 'sg av', 'aria-hidden': 'true' }, String(c.title || '').trim().split(/\s+/).slice(0, 2).map(w => [...w][0] || '').join('').toUpperCase())
       : c.icon ? rowIcon(c.icon) : null;
     const title = open ? h('button', { class: 'ct row-open', type: 'button' }, c.title)
       : h('strong', { class: 'ct' }, c.title);
@@ -1983,7 +2016,60 @@
       else send();
     });
     if (b.command.action !== 'open') submit.addEventListener('click', e => { if (strayed(ctx, submit, submit.what, e)) e.preventDefault(); });
-    return h('section', { class: 'blk' + (foot && !f.querySelector('.fl,.many,.err') ? ' bare' : '') }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
+    return h('section', { class: 'blk' + (foot && !f.querySelector('.fl,.many,.err') ? ' bare' : ''), 'data-call': b.command.action === 'call' ? b.command.id : null }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
+  }
+  /* ---------- a form that only turns things on and off (the block `switches`): each choice between yes and no and each
+     option of a `many` is a switch, and a change is sent at once with the others as they stand. What comes back is read
+     again where the person is; a refusal puts the switch back and says why. Any other form is drawn as a form ---------- */
+  function switches(b, ctx) {
+    const fields = b.fields || [], kind = f => (f.kind || {}).type;
+    const either = f => kind(f) === 'choice' && (f.kind.options || []).length === 2 && f.kind.options.every(o => o.value === 'yes' || o.value === 'no');
+    if (!b.command || b.command.action !== 'call' || b.command.confirm || !fields.every(f => kind(f) === 'hidden' || kind(f) === 'many' || either(f))) return form(b, ctx);
+    const all = [], box = h('div', { class: 'tgs' });
+    const read = () => Object.fromEntries(fields.map(f => [f.name, kind(f) === 'hidden' ? f.value
+      : kind(f) === 'many' ? all.filter(s => s.field === f && s.on()).map(s => s.value).join(',')
+      : all.find(s => s.field === f).on() ? 'yes' : 'no']));
+    const one = (field, value, label, hint, on) => {
+      const id = 'sw-' + Math.random().toString(36).slice(2);
+      const sw = h('button', { class: 'tgb', type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-labelledby': id, 'aria-describedby': hint ? id + '-h' : null }, h('span', { class: 'sw' }));
+      const it = { field, value, on: () => sw.getAttribute('aria-checked') === 'true' };
+      all.push(it);
+      sw.addEventListener('click', async e => {
+        e.stopPropagation();
+        if (box.getAttribute('aria-busy') === 'true') return;
+        if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
+        const was = it.on();
+        sw.setAttribute('aria-checked', String(!was));
+        box.setAttribute('aria-busy', 'true');
+        if (ctx) ctx.held = sw;
+        const r = await api('POST', '/api/v1/commands', { command: b.command, fields: read() }).catch(() => null);
+        box.removeAttribute('aria-busy');
+        if (r && r.ok && r.body) {
+          // The views under this one may show what changed: old, whenever they come back.
+          if (ctx && ctx.views && ctx.views.length) { ctx.views.forEach(v => { if (v !== topView(ctx)) v.at = 0; }); reread(ctx); }
+          return;
+        }
+        sw.setAttribute('aria-checked', String(was));
+        S.toast(S.wrong(r, ctx && ctx.name));
+      });
+      /* the whole line is the switch's target */
+      const row = h('div', { class: 'tg' }, h('span', { class: 'tgl', id }, label), hint ? h('small', { id: id + '-h' }, hint) : null, sw);
+      row.addEventListener('click', () => sw.click());
+      return row;
+    };
+    let grouped = null;
+    for (const field of fields) {
+      if (kind(field) === 'hidden') continue;
+      if (field.group && field.group !== grouped) box.append(h('h4', { class: 'tgg' }, field.group));
+      grouped = field.group || null;
+      if (kind(field) === 'many') {
+        const chosen = String(field.value || '').split(',');
+        for (const o of field.kind.options || []) box.append(one(field, o.value, o.label, null, chosen.includes(o.value)));
+        if (field.hint) box.append(h('p', { class: 'note' }, field.hint));
+      } else box.append(one(field, null, field.label, field.hint, field.value === 'yes'));
+      if (field.error) box.append(h('p', { class: 'err', role: 'alert' }, field.error));
+    }
+    return h('section', { class: 'blk tg-blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, b.error ? h('p', { class: 'err', role: 'alert' }, b.error) : null, box);
   }
   /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
   const copy = (text, then) => {
@@ -2695,8 +2781,10 @@
     const titled = out.querySelector(':scope>.h1') ? String(sc.title || '').split(' · ').pop() : null;
     const lines = guide(sc, ctx);
     if (lines) out.append(lines);
-    else for (const b of sc.blocks || []) {
-      const el = block(b, ctx, alone);
+    else for (const [i, b] of (sc.blocks || []).entries()) {
+      /* a form marked as one of switches is drawn so; the mark itself is nothing */
+      const marked = i > 0 && b && b.type === 'form' && (sc.blocks[i - 1] || {}).type === 'switches';
+      const el = marked ? switches(b, ctx) : block(b, ctx, alone);
       if (!el) continue;
       const said = titled && el.querySelector(':scope>.bh');
       if (said && said.textContent === titled) said.remove();

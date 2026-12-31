@@ -4206,8 +4206,6 @@
 "shell.notice_cleared" = "Limpo"
 "shell.notice_count" = "{group}, {count} avisos"
 "shell.undo_what" = "Desfazer: {what}"
-"switch.on" = "Ligado"
-"switch.off" = "Desligado"
 "settings.devices_count.one" = "{count} dispositivo"
 "settings.devices_count.other" = "{count} dispositivos"
 "reports.last_at" = "Último às {at}"

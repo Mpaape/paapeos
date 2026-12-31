@@ -4206,8 +4206,6 @@
 "shell.notice_cleared" = "Cleared"
 "shell.notice_count" = "{group}, {count} notices"
 "shell.undo_what" = "Undo: {what}"
-"switch.on" = "On"
-"switch.off" = "Off"
 "settings.devices_count.one" = "{count} device"
 "settings.devices_count.other" = "{count} devices"
 "reports.last_at" = "Last at {at}"
