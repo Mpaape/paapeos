@@ -239,7 +239,7 @@ async fn a_member_opens_the_films_they_were_given_and_no_others() {
     let (status, home) = page(lab, "media/titles", &ana).await;
     assert_eq!(status, 200, "{home}");
     assert!(
-        home.contains("<a class=\"nav-link\" href=\"/media/titles\">"),
+        home.contains("<a class=\"nav-link\" href=\"/media/titles\" aria-current=\"page\">"),
         "{home}"
     );
     // What was being watched, then the rows, with pictures of paapeOS.
