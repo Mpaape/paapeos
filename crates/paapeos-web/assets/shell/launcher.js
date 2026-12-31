@@ -102,6 +102,7 @@
     const tools = $('.tools', el), folder = $('.folder', el), told = $('.lp-n', el);
     let asked = false, wait = 0;
     const org = $('#organize') ? arrange(el, from) : null, organizing = () => el.classList.contains('organizing');
+    const nav = S.grid(el, () => $$('.gi, .lp-best, .lp-r', scroll), { onUp: () => field.focus({ preventScroll: true }) });
 
     /* ---------- the folder of the tools ---------- */
     /* the folder opens under the row of groups its icon is in, and its beak points at the icon */
@@ -119,6 +120,7 @@
       folder.hidden = !open;
       tools.setAttribute('aria-expanded', String(open));
       el.classList.toggle('folded', open);
+      nav.sync();
       if (!open) return;
       point();
       folder.scrollIntoView({ block: 'nearest' });
@@ -180,6 +182,7 @@
         const right = [of(T.kind_place, apps.filter(inside).slice(0, 6), row(words)), of(T.kind_machine, kind('machine', 4), row(words)), of(T.kind_pool, kind('pool', 3), row(words))];
         found.append(h('div', {}, left), h('div', {}, right));
       }
+      nav.sync();
       scroll.scrollTop = 0;
       /* told once the typing pauses, and not at each letter */
       clearTimeout(wait);
@@ -203,8 +206,7 @@
       else if (!S.phone() && e.target.matches('.lpw,.lp-top,.lp-scroll,.shelves,.lp-found,.lp-found>div')) S.closeLayer();
     });
 
-    /* ---------- the keys: the arrows go from icon to icon, a letter goes to the search, Esc steps back ---------- */
-    const reach = one => { if (one) { one.focus({ preventScroll: true }); one.scrollIntoView({ block: 'nearest' }); } };
+    /* ---------- the keys: the grid moves with the arrows, Home and End, a letter and Enter; Esc steps back ---------- */
     el.addEventListener('keydown', e => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
       /* where the menu is arranged, the keys are those of its controls, and Esc leads back to the menu */
@@ -217,24 +219,12 @@
         e.preventDefault(); e.stopPropagation();
         return;
       }
-      if (typing && e.key === 'Enter') { const best = $('.lp-best', found); if (best) { e.preventDefault(); best.click(); } return; }
-      if (/^Arrow/.test(e.key)) {
-        if (typing && e.key !== 'ArrowDown') return;
-        const all = $$('.gi, .lp-best, .lp-r', scroll).filter(one => one.offsetParent), at = document.activeElement, i = all.indexOf(at);
-        e.preventDefault();
-        if (i < 0) { reach(all[0]); return; }
-        if (e.key === 'ArrowRight') { reach(all[i + 1]); return; }
-        if (e.key === 'ArrowLeft') { reach(all[i - 1]); return; }
-        const here = at.getBoundingClientRect(), middle = here.left + here.width / 2, down = e.key === 'ArrowDown';
-        const next = all.map(one => [one, one.getBoundingClientRect()]).filter(([, r]) => (down ? r.top >= here.bottom - 8 : r.bottom <= here.top + 8));
-        if (!next.length) { if (!down) reach(field); return; }
-        const line = (down ? Math.min : Math.max)(...next.map(([, r]) => r.top));
-        const far = r => Math.abs(r.left + r.width / 2 - middle);
-        reach(next.filter(([, r]) => Math.abs(r.top - line) < 12).sort((a, b) => far(a[1]) - far(b[1]))[0][0]);
-        return;
+      if (!typing) return;
+      if (e.key === 'Enter') { const best = $('.lp-best', found); if (best) { e.preventDefault(); best.click(); } return; }
+      if (e.key === 'ArrowDown') {
+        const first = $$('.gi, .lp-best, .lp-r', scroll).find(one => one.offsetParent);
+        if (first) { e.preventDefault(); nav.reach(first); }
       }
-      /* the letter falls in the field, which has the focus by then */
-      if (!typing && e.key.length === 1 && e.key !== ' ') field.focus({ preventScroll: true });
     });
   }
 })();

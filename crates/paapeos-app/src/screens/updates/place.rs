@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 
 /// `22-bookworm` of `22-bookworm@7c400d78`: nobody reads a digest. The page
 /// of the item has it.
-fn plain(version: &str) -> &str {
+pub(super) fn plain(version: &str) -> &str {
     let short = version.split_once('@').map_or(version, |(tag, _)| tag);
     if short.starts_with("sha256:") {
         ""
@@ -45,7 +45,7 @@ pub(super) fn product_title(tx: &Texts<'_>, product: &Product<'_>) -> String {
 }
 
 /// From which version to which, in the words of a person.
-fn change(tx: &Texts<'_>, status: &ItemStatus) -> String {
+pub(super) fn change(tx: &Texts<'_>, status: &ItemStatus) -> String {
     let next = status.candidate.as_ref().map_or("", |one| &one.version);
     if let Installed::Packages(_) = status.installed.installed {
         let count = next.split(' ').next().and_then(|n| n.parse().ok());

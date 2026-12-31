@@ -57,7 +57,7 @@ fills them. A module shows data only when a provider supplies it.
 ## Network: "Do all my DNS servers agree?"
 
 - **Why:** a home usually hands out two DNS servers. A name only one of them knows works until that server is down, and then fails in a way that is hard to trace.
-- **Shows:** each DNS server and whether it answers; every app host, plus the names you list, as each server resolves it; the cluster's load balancer addresses and ingress routes.
+- **Shows:** each DNS server and whether it answers; every app host, every ingress route host, plus the names you list, as each server resolves it; the cluster's load balancer addresses and ingress routes.
 - **Needs attention:** a name a server does not know; servers that give different private addresses for the same name; a server that answers nothing (reported once, not once per name).
 - **Does not** change DNS records. Public names that rotate between addresses are not flagged.
 
@@ -69,7 +69,7 @@ fills them. A module shows data only when a provider supplies it.
 
 ## Monitoring: "What is wrong right now?"
 
-- **Shows:** firing alerts (not silenced, not inhibited), most severe first, and every health check grouped as the provider groups them, with response time.
+- **Shows:** what needs attention, grouped as in the overview (stopped first, including failed scheduled jobs), and how many health checks are in order as one number.
 - **Tells you without being looked at**, when you ask it to: an alert, a failing check or anything else that needs attention becomes a notification, an e-mail, a push or a webhook, once it is confirmed and once more when it is over ([how to](../how-to/set-up-communications.md#turn-events-into-messages)).
 - **Does not** decide when an alert fires, silence it or group it. That stays with Alertmanager.
 

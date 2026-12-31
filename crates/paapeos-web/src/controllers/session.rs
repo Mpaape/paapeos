@@ -24,7 +24,7 @@ use paapeos_app::people::Directory;
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::Principal;
 use paapeos_core::section::{Failure, FailureKind};
-use paapeos_core::session::{same_secret, SessionList};
+use paapeos_core::session::{group_sessions, same_secret, SessionList};
 use paapeos_core::Section;
 use serde::Deserialize;
 use serde_json::json;
@@ -500,9 +500,13 @@ async fn session_list(state: &Shared, caller: &Caller) -> SessionList {
             Err(problem) => Section::Failed(Failure::new(FailureKind::Unreachable, problem)),
         },
     };
+    let groups = sessions
+        .ready()
+        .map_or_else(Vec::new, |list| group_sessions(list));
     SessionList {
         persistent: state.auth.remembers(),
         sessions,
+        groups,
     }
 }
 

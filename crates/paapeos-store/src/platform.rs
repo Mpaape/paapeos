@@ -455,6 +455,17 @@ pub(crate) fn mark_read(
     Ok(changed)
 }
 
+pub(crate) fn clear(tables: &mut impl TablesMut, user: &str, ids: &[u64]) -> ProviderResult<u64> {
+    let mut removed = 0;
+    for (key, notification) in user_notifications(tables, user, usize::MAX)? {
+        if ids.contains(&notification.id) {
+            tables.remove(Table::Notifications, &key)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 pub(crate) mod contract {
     //! The behaviour every store must have, run against each of them.
@@ -622,5 +633,18 @@ pub(crate) mod contract {
             .await
             .unwrap()
             .is_empty());
+        // Cleared, they are gone for that person alone, read or not.
+        assert_eq!(store.clear("ana", &[4, 2, 99]).await.unwrap(), 2);
+        assert_eq!(store.clear("ana", &[4]).await.unwrap(), 0);
+        let left: Vec<u64> = store
+            .notifications("ana", false, 10)
+            .await
+            .unwrap()
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(left, [3]);
+        assert_eq!(store.notifications("an", false, 10).await.unwrap().len(), 3);
+        assert_eq!(store.clear("ana", &[]).await.unwrap(), 0);
     }
 }

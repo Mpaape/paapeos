@@ -3,6 +3,7 @@
 //! what passes it breaks the rim.
 
 use super::mark::{glyph, hatch, mark, Measure, State};
+use super::pieces::wrap_words;
 use super::svg::{
     arc, area, circle, dark, document, esc, f2, halo, line, lit, polar, sector, text, Anchor, Ids,
     Type, INK, NIGHT, NOW, RIM, SOFT, WARN,
@@ -23,9 +24,6 @@ const NAME: f64 = 15.0;
 const CHAR: f64 = NAME * 0.62;
 /// The most characters of a name with room on both sides.
 const LONG: usize = 26;
-/// The least characters that stay of the end of a name whose beginning is
-/// cut, which others have too.
-const TAIL: usize = 6;
 /// How far from the middle what a thing opens grows from.
 const ORIGIN: f64 = 95.0;
 const SIGNS: [Measure; 3] = [Measure::Processor, Measure::Memory, Measure::Disk];
@@ -216,7 +214,11 @@ pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &
             .collect::<Vec<_>>(),
         &others,
     );
-    let mut short = named.iter().map(|(at, _)| *at).zip(short).peekable();
+    let mut short = named
+        .iter()
+        .map(|(at, room)| (*at, *room))
+        .zip(short)
+        .peekable();
     let mut rim = String::new();
     if few && turn.alone && measures == SIGNS.len() {
         let (from, to) = Turn::span(0, count);
@@ -273,9 +275,9 @@ pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &
             }
             _ => {}
         }
-        if let Some((_, short)) = short.next_if(|(named, _)| *named == at) {
+        if let Some(((_, room), short)) = short.next_if(|((named, _), _)| *named == at) {
             let place = polar(cx, cy, turn.away(at, thing, count), middle);
-            names += &name(&short, turn, place, middle, state);
+            names += &name(&short, room, turn, place, middle, state);
         }
         if turn.chosen == Some(at) {
             let more = (gap - 1.0).max(0.0);
@@ -312,8 +314,26 @@ fn hollow((cx, cy): (f64, f64), (hub, r): (f64, f64), (from, to): (f64, f64)) ->
 }
 
 /// The name of a thing, level, outside the rim at `angle`, within the box.
-fn name(short: &str, turn: &Turn, (x, y): (f64, f64), angle: f64, state: Option<State>) -> String {
-    let wide = short.chars().count() as f64 * CHAR;
+/// A long name wraps in two lines, and a line still too wide shrinks to fit.
+fn name(
+    lines: &[String],
+    room: usize,
+    turn: &Turn,
+    (x, y): (f64, f64),
+    angle: f64,
+    state: Option<State>,
+) -> String {
+    let widest = lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(1);
+    let size = if widest > room {
+        NAME * room as f64 / widest as f64
+    } else {
+        NAME
+    };
+    let wide = widest as f64 * size * 0.62;
     let anchor = side(angle);
     let x = match anchor {
         Anchor::Start => x.min(turn.wide - 6.0 - wide),
@@ -327,7 +347,7 @@ fn name(short: &str, turn: &Turn, (x, y): (f64, f64), angle: f64, state: Option<
         _ => 5.0,
     };
     let how = Type {
-        size: NAME,
+        size,
         anchor,
         colour: if state == Some(State::Attention) {
             WARN
@@ -337,62 +357,32 @@ fn name(short: &str, turn: &Turn, (x, y): (f64, f64), angle: f64, state: Option<
         name: true,
         ..Type::default()
     };
-    text(x, y + level, short, how)
+    if lines.len() < 2 {
+        return text(x, y + level, &lines[0], how);
+    }
+    let step = size * 1.05;
+    let top = angle.to_radians().cos() > 0.0;
+    let (first, second) = if top {
+        (level - step, level)
+    } else {
+        (level, level + step)
+    };
+    text(x, y + first, &lines[0], how) + &text(x, y + second, &lines[1], how)
 }
 
-/// Each name in at most as many characters as it has room for. Where names of
-/// one beginning do not fit, the beginning is what is cut, at the same place
-/// in all of them, since what tells them apart is their end; one alone is cut
-/// at its end. No two that differ are written the same.
-pub(super) fn labels(names: &[(&str, usize)]) -> Vec<String> {
+/// Each name in at most two lines of at most as many characters as it has
+/// room for, whole and without an ellipsis. A line that still does not fit
+/// shrinks in the painter.
+pub(super) fn labels(names: &[(&str, usize)]) -> Vec<Vec<String>> {
     labels_among(names, &[])
 }
 
-/// The same among `others`, which are there and are not written: a name that
-/// begins as one of them does keeps its end as well.
-pub(super) fn labels_among(names: &[(&str, usize)], others: &[&str]) -> Vec<String> {
-    let long = |(name, room): &(&str, usize)| name.chars().count() > *room;
-    // The characters two names have in common, from the first.
-    let common = |a: &str, b: &str| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
-    let mut out: Vec<String> = names.iter().map(|(name, _)| (*name).to_string()).collect();
-    for (at, one) in names.iter().enumerate().filter(|(_, one)| long(one)) {
-        let (name, room) = *one;
-        let family = names
-            .iter()
-            .filter(|other| long(other))
-            .map(|other| other.0)
-            .chain(others.iter().copied())
-            .filter(|other| *other != name && common(name, other) >= 2)
-            .map(|other| (common(name, other), other));
-        let family: Vec<_> = family.collect();
-        out[at] = match family.iter().map(|(common, _)| *common).min() {
-            None => cut(name, room),
-            Some(shared) => {
-                let least = family
-                    .iter()
-                    .map(|(_, other)| other.chars().count())
-                    .chain([name.chars().count()])
-                    .min()
-                    .unwrap_or_default();
-                let count = name.chars().count();
-                let from = shared.min(least.saturating_sub(TAIL));
-                let from = from.max((count + 1).saturating_sub(room)).max(1);
-                format!("\u{2026}{}", name.chars().skip(from).collect::<String>())
-            }
-        };
-    }
-    // Names that differ only where they were cut: by their place in the list.
-    for at in 0..out.len() {
-        let same = |other: usize| out[other] == out[at] && names[other].0 != names[at].0;
-        if (0..out.len()).any(|other| other != at && same(other)) {
-            out[at] = format!(
-                "{} {}",
-                at + 1,
-                cut(&out[at], names[at].1.saturating_sub(2).max(2))
-            );
-        }
-    }
-    out
+/// The same among `others`, which are there and are not written.
+pub(super) fn labels_among(names: &[(&str, usize)], _others: &[&str]) -> Vec<Vec<String>> {
+    names
+        .iter()
+        .map(|(name, room)| wrap_words(name, *room))
+        .collect()
 }
 
 /// `name` in at most `most` characters, the last an ellipsis when it was cut.

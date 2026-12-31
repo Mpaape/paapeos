@@ -522,6 +522,23 @@ nothing but a title and an `action`.
 | Visual shell | The same: on a phone the button is above the bar, or above the keyboard while one is open; in a window, at the end of the first column. Pressed with a required field empty, it goes to that field. On a screen with a [`figure`](#figure) it is at the foot, or under the answer on a computer, and what it asks opens in a sheet. |
 | Text and TUI | The first line under the places, `▶ Add a bookmark`: Enter presses it, or, when it has fields, it says the `paapeos actions run` that asks the same. |
 
+### `switches`
+
+`{"type": "switches"}` and nothing more: the `form` directly after it only
+turns things on and off. Its fields are choices between `yes` and `no` and
+[`many`](#fieldkind), with hidden ones beside them; its command is a `call`
+without a question. Only the kernel builds one: what a person is told of, and
+the channels of each kind of message in Settings, Communications. A front end
+that does not know the mark draws the form as it is, with its button, and the
+same command is sent.
+
+| Front end | Drawing |
+|---|---|
+| Web | The form as it is: each choice and each option, and the button that sends them. |
+| Visual shell | One line for each choice and for each option of a `many`, its words at the left and a switch (`role="switch"`) at the end; the whole line is its target. A change is sent at once with the other fields as they stand, the view is read again where the person is, and a refusal puts the switch back and says why. No button. A form with any other field is drawn as a form. |
+| Text and TUI | The form as it is. |
+| Television | Draws no form. |
+
 ### `figure`
 
 The one picture that answers the screen's question, said as data
@@ -917,6 +934,7 @@ never writes a route.
 | `machine` | `machine: String`, `measure: String?` | One machine: its processor, memory or disk against its limit, the memory when `measure` is absent, with what fills it, or how it went ([ADR 88](../adr/0088-one-figure-a-screen.md)). Viewers. | `/infra/machines/{machine}[?measure=]` |
 | `topology` | none | The lab's topology as tables: its links and devices, the textual equivalent of the diagram. Viewers. | `/infra/topology` |
 | `network` | `tab: NetworkTab?` | The network in one place ([ADR 92](../adr/0092-one-place-each.md)), one tab of it: `map` (when absent), `machines`, `addresses`, `connection` or `alerts`. Its first block is the bar of the tabs. Viewers. | `/infra/topology`, `/infra`, `/network`, `/networking`, `/monitoring` |
+| `checks` | `group: String?` | The health checks of one group, or every one when absent; a group count in Monitoring opens it. Viewers. | `/monitoring/checks[?group=]` |
 | `code` | `tab: CodeTab?`, `q: String?` | The code in one place: the owner's active projects (`projects`, when absent) or every repository (`repositories`), filtered by `q`. Its first block is the bar of the tabs. The projects are for members, the repositories for viewers. | `/code`, `/code/repositories[?q=]` |
 | `trust` | none | Trust this house: the house's authority and the step for each system ([ADR 33](../adr/0033-certificates-and-reach.md)). Members too. | `/trust` |
 | `programs` | none | Get the applications: the program for the device that asks, by its `User-Agent`, then every one the server keeps ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)). Members too. | `/get` |

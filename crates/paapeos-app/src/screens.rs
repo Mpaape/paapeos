@@ -9,9 +9,11 @@ use crate::sign_in::{Of, SignIn};
 use crate::{Infra, Network, Overview};
 use paapeos_core::cron;
 use paapeos_core::exposure::reach::SignInState;
+use paapeos_core::exposure::{Certificates, IssuerSource};
 use paapeos_core::model::{
-    App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer, Machine, Module,
-    Principal, SignInMark, Workload, WorkloadKind, WorkloadVerb,
+    service_state, time, App, AppSource, DnsAnswer, DnsOutcome, Health, IngressRoute, Jobs,
+    LoadBalancer, Machine, Module, Principal, ServiceFacts, SignInMark, Workload, WorkloadKind,
+    WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -25,8 +27,8 @@ use paapeos_core::Section;
 use std::collections::HashMap;
 
 pub(crate) use monitoring::say_age;
-pub use monitoring::{monitoring, read_ago};
-pub use storage::storage;
+pub use monitoring::{checks_screen, monitoring, monitoring_with, read_ago};
+pub use storage::{storage, storage_with};
 
 pub mod agents;
 pub mod code;
@@ -162,14 +164,186 @@ impl Texts<'_> {
         }
     }
 
-    fn failed(&self, title: String, error: &Failure) -> Block {
+    /// A failure with the name of what stopped, its reason in the reader's
+    /// language, since when, and the program's own words for Details.
+    fn failed_named(&self, name: &str, error: &Failure) -> Block {
+        let mut detail = self.why(error);
+        if let Some(since) = error.since.as_deref() {
+            let said = self.with("failure.since", &[("at", &format::timestamp(since))]);
+            if !said.is_empty() {
+                detail.push(' ');
+                detail.push_str(&said);
+            }
+        }
         Block::Notice {
-            title,
+            title: name.to_string(),
             tone: Tone::Failed,
-            text: self.t("state.failed"),
-            detail: None,
+            text: self.with("place.off", &[("name", name)]),
+            detail: Some(detail),
             code: Some(error.message.clone()),
         }
+    }
+
+    fn named_failure(&self, error: &Failure) -> String {
+        if let Some(cause) = error.cause.as_deref().filter(|cause| !cause.is_empty()) {
+            return cause.to_string();
+        }
+        if let Some(source) = error.source() {
+            if source.eq_ignore_ascii_case("code host") {
+                return self.t("code.host");
+            }
+            return capitalize(source);
+        }
+        String::new()
+    }
+
+    fn failed(&self, title: String, error: &Failure) -> Block {
+        let name = self.named_failure(error);
+        let name = if !name.is_empty() {
+            name
+        } else if !title.is_empty() {
+            title
+        } else {
+            self.t("failure.a_service")
+        };
+        self.failed_named(&name, error)
+    }
+
+    /// A failure of the thing called `name`, unless a machine or store is
+    /// known to be the cause of it.
+    fn failed_source(&self, name: &str, error: &Failure) -> Block {
+        let name = error
+            .cause
+            .as_deref()
+            .filter(|cause| !cause.is_empty())
+            .unwrap_or(name);
+        self.failed_named(name, error)
+    }
+
+    /// One explanation for each service that did not answer, with what stops
+    /// appearing on this screen and a way to try again. Duplicated notices of
+    /// the same source or cause become one; the technical words stay in
+    /// Details.
+    pub(crate) fn settle_failures(
+        &self,
+        blocks: Vec<Block>,
+        what_key: &str,
+        again: Target,
+    ) -> Vec<Block> {
+        struct Found {
+            title: String,
+            detail: String,
+            code: Vec<String>,
+        }
+        let is_generated = |block: &Block| match block {
+            Block::Notice {
+                title,
+                tone: Tone::Failed,
+                text,
+                code: Some(_),
+                ..
+            } => *text == self.with("place.off", &[("name", title)]),
+            _ => false,
+        };
+        let has_retry = blocks.iter().any(|block| {
+            matches!(
+                block,
+                Block::Form {
+                    command: Command::Open { target },
+                    ..
+                } if **target == again
+            )
+        });
+        let mut found: Vec<Found> = Vec::new();
+        let mut first = None;
+        let mut rest = Vec::with_capacity(blocks.len());
+        for block in blocks {
+            if !is_generated(&block) {
+                rest.push(block);
+                continue;
+            }
+            let Block::Notice {
+                title,
+                detail,
+                code: Some(code),
+                ..
+            } = block
+            else {
+                unreachable!()
+            };
+            if first.is_none() {
+                first = Some(rest.len());
+            }
+            let key = title.to_lowercase();
+            let existing = found.iter_mut().find(|one| one.title.to_lowercase() == key);
+            match existing {
+                Some(one) => {
+                    if !one.code.contains(&code) {
+                        one.code.push(code);
+                    }
+                }
+                None => found.push(Found {
+                    title,
+                    detail: detail.unwrap_or_default(),
+                    code: vec![code],
+                }),
+            }
+        }
+        let Some(at) = first else {
+            return rest;
+        };
+        let mut explain = Vec::new();
+        for one in found {
+            let mut affected: Vec<String> = Vec::new();
+            for code in &one.code {
+                if let Some((source, _)) = code.split_once(": ") {
+                    let source = capitalize(source.trim());
+                    if !source.is_empty()
+                        && !source.eq_ignore_ascii_case(&one.title)
+                        && !affected
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(&source))
+                    {
+                        affected.push(source);
+                    }
+                }
+            }
+            let what = self.with("failure.what", &[("what", &self.t(what_key))]);
+            let affects = (!affected.is_empty())
+                .then(|| self.with("failure.affects", &[("names", &affected.join(", "))]));
+            let mut said = Vec::new();
+            if !one.detail.contains(&what) {
+                said.push(what);
+            }
+            if let Some(affects) = affects.filter(|line| !one.detail.contains(line)) {
+                said.push(affects);
+            }
+            if !one.detail.is_empty() {
+                said.push(one.detail);
+            }
+            explain.push(Block::Notice {
+                title: one.title.clone(),
+                tone: Tone::Failed,
+                text: self.with("place.off", &[("name", &one.title)]),
+                detail: Some(said.join(" ")),
+                code: Some(one.code.join("\n")),
+            });
+            if !has_retry {
+                explain.push(Block::Form {
+                    title: String::new(),
+                    note: None,
+                    command: Command::Open {
+                        target: Box::new(again.clone()),
+                    },
+                    fields: Vec::new(),
+                    submit: self.t("place.again"),
+                    error: None,
+                });
+            }
+        }
+        let mut out = rest;
+        out.splice(at..at, explain);
+        out
     }
 
     fn note(&self, title: String, tone: Tone, key: &str) -> Block {
@@ -228,6 +402,15 @@ impl Texts<'_> {
     }
 }
 
+/// A source's name with its first letter in capitals.
+fn capitalize(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => name.to_string(),
+    }
+}
+
 /// `https://git.example.test/path` becomes `git.example.test`.
 fn host_of(url: &str) -> &str {
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
@@ -259,31 +442,12 @@ fn used_percent(size: u64, avail: u64) -> Option<f64> {
     }
 }
 
-fn grouped(checks: &[Check]) -> Vec<(&str, Vec<&Check>)> {
-    let mut groups: Vec<(&str, Vec<&Check>)> = Vec::new();
-    for check in checks {
-        match groups.last_mut() {
-            Some((group, members)) if *group == check.group => members.push(check),
-            _ => groups.push((check.group.as_str(), vec![check])),
-        }
-    }
-    groups
-}
-
 fn robustness_health(robustness: &str) -> Health {
     match robustness {
         "healthy" => Health::Up,
         "degraded" => Health::Degraded,
         "faulted" => Health::Down,
         _ => Health::Unknown,
-    }
-}
-
-fn up_or_down(up: bool) -> Health {
-    if up {
-        Health::Up
-    } else {
-        Health::Down
     }
 }
 
@@ -341,56 +505,62 @@ fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
     })
 }
 
-fn machine_card(tx: &Texts, machine: &Machine) -> Card {
+fn machine_card(tx: &Texts, known: &machines::Known) -> Card {
+    let machine = known.monitor.as_ref();
+    let values = known.values();
+    let state = known.state();
+    let (health, label) = machines::state_words(tx, known);
+    let free = machine.filter(|_| state.health == Health::Up && !state.unmeasured);
     Card {
-        title: machine.name.clone(),
-        status: Some(tx.status(up_or_down(machine.up))),
+        title: known.name.clone(),
+        status: Some(Status { health, label }),
         meters: vec![
             Meter {
                 label: tx.t("infra.cpu"),
-                percent: machine.cpu_percent,
+                percent: values[0],
                 limit: Some(ui::PROCESSOR_LIMIT),
                 ..Meter::default()
             },
             Meter {
                 label: tx.t("infra.memory"),
-                percent: machine.memory_percent,
+                percent: values[1],
                 limit: Some(ui::MEMORY_LIMIT),
                 ..Meter::default()
             },
         ],
-        footer: Some(match (machine.root_avail_bytes, machine.root_size_bytes) {
-            (Some(avail), Some(size)) => format!(
-                "{} {} {}",
-                format::bytes(tx.lang, avail),
-                tx.t("storage.free_of"),
-                format::bytes(tx.lang, size)
-            ),
-            _ => tx.t("common.no_data"),
-        }),
+        footer: Some(
+            match free.map(|machine| (machine.root_avail_bytes, machine.root_size_bytes)) {
+                Some((Some(avail), Some(size))) => format!(
+                    "{} {} {}",
+                    format::bytes(tx.lang, avail),
+                    tx.t("storage.free_of"),
+                    format::bytes(tx.lang, size)
+                ),
+                _ => tx.t("common.no_data"),
+            },
+        ),
         ..Card::default()
     }
 }
 
-fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
-    tx.section(
-        tx.t("infra.machines"),
-        data,
-        tx.hint_for(Capability::Machines),
-        |title, machines| {
-            if machines.is_empty() {
-                return tx.empty(title);
-            }
-            Block::Cards {
-                title,
-                style: CardStyle::Panel,
-                cards: machines
-                    .iter()
-                    .map(|machine| machine_card(tx, machine))
-                    .collect(),
-            }
-        },
-    )
+fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>, known: &[machines::Known]) -> Block {
+    let title = tx.t("infra.machines");
+    if known.is_empty() && data.ready().is_none() {
+        return tx.section(
+            title,
+            data,
+            tx.hint_for(Capability::Machines),
+            |_, _| unreachable!(),
+        );
+    }
+    if known.is_empty() {
+        return tx.empty(title);
+    }
+    Block::Cards {
+        title,
+        style: CardStyle::Panel,
+        cards: known.iter().map(|known| machine_card(tx, known)).collect(),
+    }
 }
 
 /// The overview screen: a headline with the overall health, what needs
@@ -422,6 +592,22 @@ fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn overview(tx: &Texts, data: &Overview) -> Screen {
+    let now = time::now_unix();
+    let kept = machines::Kept {
+        days: HashMap::new(),
+        now,
+    };
+    let known = machines::gather(
+        data.machines.ready().map_or(&[], Vec::as_slice),
+        &[],
+        &[],
+        &kept,
+    );
+    overview_with(tx, data, &known)
+}
+
+/// [`overview`], with the machines as the whole server knows them.
+pub(crate) fn overview_with(tx: &Texts, data: &Overview, known: &[machines::Known]) -> Screen {
     let headline = if data.attention.is_empty() {
         tx.t("overview.all_good")
     } else {
@@ -434,12 +620,15 @@ pub fn overview(tx: &Texts, data: &Overview) -> Screen {
             label: tx.t("overview.checks_ok"),
         });
     }
-    if let Some(machines) = data.machines.ready() {
+    if data.machines.ready().is_some() || !known.is_empty() {
         facts.push(Fact {
             value: format!(
                 "{}/{}",
-                machines.iter().filter(|machine| machine.up).count(),
-                machines.len()
+                known
+                    .iter()
+                    .filter(|known| known.state().health == Health::Up)
+                    .count(),
+                known.len()
             ),
             label: tx.t("overview.machines_up"),
         });
@@ -466,8 +655,7 @@ pub fn overview(tx: &Texts, data: &Overview) -> Screen {
         });
     }
     blocks.extend(monitoring::on_purpose(tx, &data.on_purpose));
-    blocks.push(apps_block(tx, tx.t("nav.apps"), &data.apps));
-    blocks.push(machines_block(tx, &data.machines));
+    blocks.push(machines_block(tx, &data.machines, known));
     tx.screen(Module::Overview, blocks)
 }
 
@@ -502,6 +690,15 @@ fn dns_cell(tx: &Texts, outcome: &DnsOutcome) -> Cell {
             text: format!("{} ({reason})", tx.t("network.no_answer")),
         },
     }
+}
+
+/// Whether every server gave the same existing answer.
+fn names_agree(answers: &[DnsAnswer]) -> bool {
+    let Some(first) = answers.first() else {
+        return false;
+    };
+    matches!(first.outcome, DnsOutcome::Addresses(_))
+        && answers.iter().all(|answer| answer.outcome == first.outcome)
 }
 
 /// The network screen: what each DNS server answers for each name, load
@@ -543,24 +740,32 @@ pub fn network(tx: &Texts, data: &Network) -> Screen {
                         .map(|resolver| Column::text(resolver.name.as_str())),
                 );
                 columns.push(Column::text(tx.t("infra.state")));
+                let mut equal = 0_u64;
+                let mut rows = Vec::new();
+                for name in &dns.names {
+                    if names_agree(&name.answers) {
+                        equal += 1;
+                        continue;
+                    }
+                    let mut row = vec![Cell::text(name.name.as_str())];
+                    row.extend(
+                        name.answers
+                            .iter()
+                            .map(|answer| dns_cell(tx, &answer.outcome)),
+                    );
+                    row.push(tx.status_cell(name.health));
+                    rows.push(row);
+                }
+                if equal > 0 {
+                    let mut row = vec![Cell::text(tx.count("network.names_agree", equal))];
+                    row.extend((0..dns.resolvers.len() + 1).map(|_| Cell::Empty));
+                    rows.push(row);
+                }
                 Block::Table {
                     title: tx.t("network.names"),
                     note: Some(tx.t("network.note")),
                     columns,
-                    rows: dns
-                        .names
-                        .iter()
-                        .map(|name| {
-                            let mut row = vec![Cell::text(name.name.as_str())];
-                            row.extend(
-                                name.answers
-                                    .iter()
-                                    .map(|answer| dns_cell(tx, &answer.outcome)),
-                            );
-                            row.push(tx.status_cell(name.health));
-                            row
-                        })
-                        .collect(),
+                    rows,
                 }
             };
             vec![resolvers, names]
@@ -570,6 +775,10 @@ pub fn network(tx: &Texts, data: &Network) -> Screen {
     blocks.extend(load_balancers_block(tx, &data.load_balancers));
     blocks.extend(ingresses_block(tx, &data.ingresses));
     blocks.extend(source_failures(tx, &data.sources));
+    let again = Target::Network {
+        tab: paapeos_core::shell::launcher::NetworkTab::Addresses,
+    };
+    let blocks = tx.settle_failures(blocks, "network.off_what", again);
     tx.screen(Module::Network, blocks)
 }
 
@@ -758,6 +967,18 @@ fn workload_groups(workloads: &[Workload]) -> WorkloadGroups<'_> {
     }
 }
 
+fn workload_target(workload: &Workload) -> Option<Target> {
+    workload
+        .can(WorkloadVerb::Diagnose)
+        .then(|| workload.reference())
+        .map(|reference| Target::Workload {
+            source: reference.source,
+            scope: reference.scope,
+            name: reference.name,
+            logs: None,
+        })
+}
+
 fn workload_row(
     tx: &Texts,
     workload: &Workload,
@@ -765,10 +986,14 @@ fn workload_row(
     actions: bool,
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Vec<Cell> {
-    let page = workload
-        .can(WorkloadVerb::Diagnose)
-        .then(|| workload.reference().page_path());
-    let mut row = vec![Cell::link(workload.name.as_str(), page.as_deref())];
+    let name = match workload_target(workload) {
+        Some(target) => Cell::Open {
+            text: workload.name.clone(),
+            target,
+        },
+        None => Cell::text(workload.name.as_str()),
+    };
+    let mut row = vec![name];
     if several {
         row.push(Cell::text(workload.source.as_str()));
     }
@@ -836,9 +1061,7 @@ fn failed_workload_card(
         subtitle: Some(workload.scope.clone()),
         lines,
         status: Some(tx.status(workload.health())),
-        url: workload
-            .can(WorkloadVerb::Diagnose)
-            .then(|| workload.reference().page_path()),
+        target: workload_target(workload),
         command: (WorkloadKind::ALL.contains(&workload.kind) && restartable(workload)).then(|| {
             CardCommand {
                 label: tx.t("action.restart"),
@@ -873,9 +1096,7 @@ fn workload_app_card(
         title: app.name.to_string(),
         lines,
         status: Some(tx.status(app.health)),
-        url: only
-            .filter(|workload| workload.can(WorkloadVerb::Diagnose))
-            .map(|workload| workload.reference().page_path()),
+        target: only.and_then(workload_target),
         command: only
             .filter(|workload| WorkloadKind::ALL.contains(&workload.kind) && restartable(workload))
             .map(|workload| CardCommand {
@@ -942,36 +1163,23 @@ pub fn infra(
     kept: &machines::Kept,
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Screen {
-    let nodes = tx.section(
-        tx.t("infra.cluster_nodes"),
-        &data.nodes,
-        tx.hint_for(Capability::Cluster),
-        |title, nodes| {
-            if nodes.is_empty() {
-                return tx.empty(title);
-            }
-            Block::Table {
-                title,
-                note: None,
-                columns: vec![
-                    Column::text(tx.t("infra.name")),
-                    Column::text(tx.t("infra.roles")),
-                    Column::text(tx.t("infra.version")),
-                    Column::text(tx.t("infra.state")),
-                ],
-                rows: nodes
-                    .iter()
-                    .map(|node| {
-                        vec![
-                            Cell::text(node.name.as_str()),
-                            Cell::text(node.roles.join(", ")),
-                            Cell::text(node.version.as_str()),
-                            tx.status_cell(up_or_down(node.ready)),
-                        ]
-                    })
-                    .collect(),
-            }
-        },
+    infra_with(tx, data, kept, restartable, &[])
+}
+
+/// [`infra`], with the machines of the pool that report whether an agent
+/// hears from them.
+pub fn infra_with(
+    tx: &Texts,
+    data: &Infra,
+    kept: &machines::Kept,
+    restartable: &dyn Fn(&Workload) -> bool,
+    agents: &[machines::AgentState],
+) -> Screen {
+    let known = machines::gather(
+        data.machines.ready().map_or(&[], Vec::as_slice),
+        data.nodes.ready().map_or(&[], Vec::as_slice),
+        agents,
+        kept,
     );
     let title = tx.t("infra.workloads");
     let workloads = match &data.workloads {
@@ -992,15 +1200,28 @@ pub fn infra(
             ..Card::default()
         }],
     };
-    let mut blocks = match &data.machines {
-        Section::Ready(machines) => machines::overview(tx, machines, kept),
-        other => machines::unread(tx, other),
+    let mut blocks = if known.is_empty() && data.machines.ready().is_none() {
+        if data.machines.failure().is_some() || data.nodes.ready().is_none() {
+            machines::unread(tx, &data.machines)
+        } else {
+            machines::overview_known(tx, &known, kept)
+        }
+    } else {
+        machines::overview_known(tx, &known, kept)
     };
-    blocks.push(nodes);
+    if data.machines.ready().is_some() || !known.is_empty() {
+        if let Some(error) = data.nodes.failure() {
+            blocks.push(tx.failed(tx.t("infra.cluster_nodes"), error));
+        }
+    }
     blocks.extend(workloads);
     blocks.extend(jobs_blocks(tx, &data.jobs));
     blocks.push(map);
     blocks.extend(source_failures(tx, &data.sources));
+    let again = Target::Module {
+        module: Module::Infra,
+    };
+    let blocks = tx.settle_failures(blocks, "infra.off_what", again);
     tx.screen(Module::Infra, blocks)
 }
 
@@ -1115,13 +1336,7 @@ fn source_failures(tx: &Texts, sources: &[SourceOutcome]) -> Vec<Block> {
             let others = sources
                 .iter()
                 .any(|other| other.part == outcome.part && other.section.ready().is_some());
-            others.then(|| Block::Notice {
-                title: format!("{} · {}", outcome.source, outcome.part),
-                tone: Tone::Failed,
-                text: tx.t("state.failed"),
-                detail: None,
-                code: Some(failure.message.clone()),
-            })
+            others.then(|| tx.failed(outcome.source.clone(), failure))
         })
         .collect()
 }
@@ -1164,6 +1379,68 @@ fn service_address(status: &ServiceStatus) -> Option<&str> {
     status.found.address(own).or(own.filter(|_| !web))
 }
 
+/// How one service is shown: its one state, or that nothing checks it.
+fn service_cell(tx: &Texts, status: &ServiceStatus) -> Cell {
+    if status.on_purpose && status.health != Health::Up {
+        return Cell::Status {
+            health: Health::Unknown,
+            label: tx.t("attention.stopped"),
+        };
+    }
+    let state = service_state(ServiceFacts {
+        reading: Some(status.health),
+        check: None,
+        workload: None,
+        now: time::now_unix(),
+    });
+    if state.health != Health::Unknown {
+        return tx.status_cell(state.health);
+    }
+    match status.checked_at.as_deref() {
+        Some(at) => match time::unix(at) {
+            Some(unix) => Cell::Status {
+                health: Health::Unknown,
+                label: tx.with(
+                    "services.unknown_since",
+                    &[("time", &format::clock(&time::rfc3339(unix)))],
+                ),
+            },
+            None => tx.status_cell(Health::Unknown),
+        },
+        None => Cell::Status {
+            health: Health::Unknown,
+            label: tx.t("services.no_check"),
+        },
+    }
+}
+
+/// How a service that reports certificates stands, by what its issuer source
+/// last said.
+fn issuer_cell(tx: &Texts, source: &IssuerSource) -> Cell {
+    if let Section::Ready(view) = &source.view {
+        if view
+            .issuers
+            .iter()
+            .any(|issuer| issuer.acme.as_ref().is_some_and(|acme| acme.staging))
+        {
+            return Cell::Warning {
+                text: tx.t("security.staging"),
+            };
+        }
+    }
+    match source.health() {
+        Health::Up => Cell::Status {
+            health: Health::Up,
+            label: tx.t("security.ready"),
+        },
+        Health::Down => Cell::Status {
+            health: Health::Down,
+            label: tx.t("security.not_ready"),
+        },
+        _ => Cell::Empty,
+    }
+}
+
 /// The service map: every registered service, its adapter, the modules it
 /// feeds, whether it answers and, when a history is kept, its latest health
 /// samples (`trends`, by service id, oldest first).
@@ -1172,6 +1449,18 @@ pub fn services(
     services: &[ServiceStatus],
     trends: &HashMap<String, Vec<Health>>,
     sign_ins: &[SignIn],
+) -> Screen {
+    services_with(tx, services, trends, sign_ins, &Certificates::default())
+}
+
+/// [`services`], with the certificate sources that say how the services
+/// which report certificates stand.
+pub fn services_with(
+    tx: &Texts,
+    services: &[ServiceStatus],
+    trends: &HashMap<String, Vec<Health>>,
+    sign_ins: &[SignIn],
+    certificates: &Certificates,
 ) -> Screen {
     let mark_of = |id: &str| {
         sign_ins
@@ -1217,7 +1506,17 @@ pub fn services(
                         .map(|module| tx.t(module.text_key()))
                         .collect();
                     let mut row = vec![
-                        Cell::link(service.name.as_str(), service_address(status)),
+                        if service.is_certificate_only() {
+                            Cell::Open {
+                                text: service.name.clone(),
+                                target: Target::Settings {
+                                    part: paapeos_core::settings::SettingsPart::Certificates,
+                                    item: None,
+                                },
+                            }
+                        } else {
+                            Cell::link(service.name.as_str(), service_address(status))
+                        },
                         Cell::code(service.id.as_str()),
                         Cell::code(service.adapter.as_str()),
                         if feeds.is_empty() {
@@ -1232,13 +1531,17 @@ pub fn services(
                         } else {
                             status.found.machines.join(", ")
                         }),
-                        if status.on_purpose && status.health != Health::Up {
-                            Cell::Status {
-                                health: Health::Unknown,
-                                label: tx.t("attention.stopped"),
-                            }
+                        if service.is_certificate_only() {
+                            certificates
+                                .sources
+                                .iter()
+                                .find(|source| source.id == service.id)
+                                .map_or_else(
+                                    || service_cell(tx, status),
+                                    |source| issuer_cell(tx, source),
+                                )
                         } else {
-                            tx.status_cell(status.health)
+                            service_cell(tx, status)
                         },
                     ];
                     if marked {
@@ -1431,6 +1734,7 @@ mod tests {
                         disks: Section::NotConfigured,
                         claims: Section::NotConfigured,
                         volumes: Section::NotConfigured,
+                        backups: Section::NotConfigured,
                         sources: Vec::new(),
                         read: None,
                     },
@@ -1438,8 +1742,10 @@ mod tests {
                 monitoring(
                     tx,
                     &Monitoring {
+                        attention: Vec::new(),
                         alerts: Section::NotConfigured,
                         checks: Section::NotConfigured,
+                        check_history: Vec::new(),
                         sources: Vec::new(),
                         not_known: Vec::new(),
                         on_purpose: Vec::new(),
@@ -1685,6 +1991,99 @@ mod tests {
         assert_eq!(used_percent(0, 0), None);
     }
 
+    #[test]
+    fn network_names_show_what_differs_first_and_count_the_ones_that_agree() {
+        use paapeos_core::model::{DnsAnswer, DnsName, DnsResolver};
+        let resolver = |name: &str, address: &str| DnsResolver {
+            name: name.to_string(),
+            address: address.to_string(),
+            health: Health::Up,
+        };
+        let answer = |resolver: &str, outcome: DnsOutcome| DnsAnswer {
+            resolver: resolver.to_string(),
+            outcome,
+        };
+        let address = |address: &str| DnsOutcome::Addresses(vec![address.to_string()]);
+        let name = |name: &str, answers: Vec<DnsAnswer>, health| DnsName {
+            name: name.to_string(),
+            answers,
+            health,
+        };
+        let dns = Dns {
+            resolvers: vec![
+                resolver("Main", "192.0.2.53"),
+                resolver("Backup", "192.0.2.54"),
+            ],
+            names: vec![
+                name(
+                    "a.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.10")),
+                        answer("Backup", address("192.0.2.10")),
+                    ],
+                    Health::Up,
+                ),
+                name(
+                    "b.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.11")),
+                        answer("Backup", DnsOutcome::NotFound),
+                    ],
+                    Health::Down,
+                ),
+                name(
+                    "c.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.12")),
+                        answer("Backup", address("192.0.2.13")),
+                    ],
+                    Health::Up,
+                ),
+                name(
+                    "d.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.14")),
+                        answer("Backup", address("192.0.2.14")),
+                    ],
+                    Health::Up,
+                ),
+            ],
+        };
+        with(Lang::En, &[], |tx| {
+            let screen = network(
+                tx,
+                &Network {
+                    dns: Section::Ready(dns),
+                    load_balancers: Section::NotConfigured,
+                    ingresses: Section::NotConfigured,
+                    sources: Vec::new(),
+                    filters: Vec::new(),
+                    access: Vec::new(),
+                    firewalls: Vec::new(),
+                    read: None,
+                },
+            );
+            let table = screen
+                .blocks
+                .iter()
+                .find_map(|block| match block {
+                    Block::Table { title, rows, .. } if title == "Names" => Some(rows),
+                    _ => None,
+                })
+                .expect("the names table");
+            assert_eq!(table.len(), 3);
+            assert_eq!(table[0][0], Cell::text("b.example.org"));
+            assert_eq!(table[1][0], Cell::text("c.example.org"));
+            assert_eq!(
+                table[2][0],
+                Cell::text("2 names answer the same on every DNS server")
+            );
+            let json = serde_json::to_string(&table).unwrap();
+            assert!(!json.contains("a.example.org"), "{json}");
+            assert!(!json.contains("d.example.org"), "{json}");
+        });
+    }
+
     fn workload(scope: &str, name: &str, ready: u64, desired: u64) -> Workload {
         Workload {
             source: "cluster".to_string(),
@@ -1808,23 +2207,6 @@ mod tests {
         assert_eq!(cards[0].status.as_ref().unwrap().health, Health::Degraded);
     }
 
-    #[test]
-    fn checks_are_grouped_in_order() {
-        let check = |group: &str, name: &str| Check {
-            group: group.to_string(),
-            name: name.to_string(),
-            healthy: true,
-            response_ms: None,
-            checked_at: None,
-            every_seconds: None,
-        };
-        let checks = vec![check("a", "1"), check("a", "2"), check("b", "3")];
-        let groups = grouped(&checks);
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].1.len(), 2);
-        assert_eq!(groups[1].0, "b");
-    }
-
     fn table_titles(screen: &Screen) -> Vec<&str> {
         screen
             .blocks
@@ -1864,6 +2246,7 @@ mod tests {
                     disks: Section::Ready(Vec::new()),
                     claims: Section::Ready(vec![claim]),
                     volumes: Section::NotConfigured,
+                    backups: Section::NotConfigured,
                     sources: Vec::new(),
                     read: None,
                 },
@@ -1894,6 +2277,7 @@ mod tests {
                 last_schedule: Some("2026-01-02T03:00:00Z".to_string()),
                 last_success: None,
                 last_failure: None,
+                labels: std::collections::BTreeMap::new(),
             }],
             failed: vec![FailedJob {
                 namespace: "web".to_string(),
@@ -1952,7 +2336,30 @@ mod tests {
         });
         let titles = table_titles(&screen);
         assert!(titles.contains(&"Load balancer addresses"), "{titles:?}");
-        assert!(titles.contains(&"Ingress routes"), "a failure is shown");
+        // What failed is said once, by the name of what stopped, with what is
+        // no longer shown, a way to try again and its own words for Details.
+        let failures: Vec<_> = screen
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Notice {
+                    tone: Tone::Failed,
+                    text,
+                    detail,
+                    code,
+                    ..
+                } => Some((text.as_str(), detail.as_deref(), code.as_deref())),
+                _ => None,
+            })
+            .collect();
+        let [(text, Some(detail), Some("kubernetes: HTTP 403"))] = failures[..] else {
+            panic!("{failures:?}");
+        };
+        assert_eq!(text, "Kubernetes does not answer");
+        assert!(detail.contains("No longer shown"), "{detail}");
+        let again =
+            |block: &Block| matches!(block, Block::Form { submit, .. } if submit == "Try again");
+        assert_eq!(screen.blocks.iter().filter(|one| again(one)).count(), 1);
         let json = serde_json::to_string(&screen).unwrap();
         assert!(json.contains("waiting for an address"));
     }
@@ -1998,6 +2405,79 @@ mod tests {
         // One the catalogue does not hold is not another of the same name.
         assert_eq!(opens(Some("9")), None);
         assert_eq!(opens(None).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_workload_row_and_card_lead_to_its_place() {
+        let one = workload("web", "site", 1, 1);
+        with(Lang::En, &[], |tx| {
+            let row = workload_row(tx, &one, false, false, &|_| false);
+            let target = Target::Workload {
+                source: "cluster".into(),
+                scope: "web".into(),
+                name: "site".into(),
+                logs: None,
+            };
+            assert_eq!(
+                row[0],
+                Cell::Open {
+                    text: "site".into(),
+                    target: target.clone(),
+                }
+            );
+            let card = failed_workload_card(tx, &one, false, &|_| false);
+            assert_eq!(card.target, Some(target));
+            assert_eq!(card.url, None);
+        });
+    }
+
+    #[test]
+    fn a_certificate_service_opens_settings_and_shows_its_issuer_state() {
+        let mut service = status("certificates", None);
+        service.service.capabilities = vec![Capability::Certificates];
+        service.service.modules = vec![Module::Security];
+        let source = IssuerSource {
+            id: "certificates".into(),
+            name: "Certificates".into(),
+            view: Section::Ready(paapeos_core::exposure::certs::IssuerView {
+                issuers: vec![paapeos_core::exposure::certs::Issuer {
+                    name: "house".into(),
+                    kind: paapeos_core::exposure::certs::IssuerKind::Internal,
+                    ready: Some(true),
+                    authority: None,
+                    authority_error: None,
+                    acme: None,
+                }],
+                issued: Vec::new(),
+            }),
+        };
+        let issuers = Certificates {
+            sources: vec![source],
+            ..Certificates::default()
+        };
+        let screen = with(Lang::En, &[], |tx| {
+            services_with(tx, &[service], &HashMap::new(), &[], &issuers)
+        });
+        let Some(Block::Table { rows, .. }) = screen.blocks.first() else {
+            panic!("a table of services");
+        };
+        assert_eq!(
+            rows[0][0],
+            Cell::Open {
+                text: "CERTIFICATES".into(),
+                target: Target::Settings {
+                    part: paapeos_core::settings::SettingsPart::Certificates,
+                    item: None,
+                },
+            }
+        );
+        assert_eq!(
+            rows[0][5],
+            Cell::Status {
+                health: Health::Up,
+                label: "ready".into()
+            }
+        );
     }
 
     #[test]
@@ -2057,6 +2537,57 @@ mod tests {
             Cell::text("rack-1, rack-2"),
         );
         assert_eq!(row(films), found);
+    }
+
+    #[test]
+    fn a_cause_that_explains_several_services_is_one_notice_with_its_affected_list() {
+        use paapeos_core::section::FailureKind;
+        with(Lang::En, &[], |tx| {
+            let one = Failure::new(FailureKind::Timeout, "plex: timed out")
+                .since("2026-12-31T10:00:00Z")
+                .caused_by("nas");
+            let two = Failure::new(FailureKind::Timeout, "sonarr: timed out")
+                .since("2026-12-31T10:00:00Z")
+                .caused_by("nas");
+            let blocks = vec![
+                tx.failed_source("Plex", &one),
+                tx.failed_source("Sonarr", &two),
+            ];
+            let blocks = tx.settle_failures(
+                blocks,
+                "media.off_what",
+                Target::Module {
+                    module: Module::Media,
+                },
+            );
+            let notices: Vec<_> = blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Notice {
+                        title,
+                        tone: Tone::Failed,
+                        text,
+                        detail,
+                        code,
+                    } => Some((title, text, detail, code)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(notices.len(), 1, "{blocks:?}");
+            let (title, text, detail, code) = notices[0];
+            assert_eq!(title, "nas");
+            assert_eq!(text, "nas does not answer");
+            let detail = detail.as_deref().unwrap();
+            assert!(detail.contains("No longer shown: the films, series and downloads."));
+            assert!(detail.contains("Affects: Plex, Sonarr."), "{detail}");
+            assert!(detail.contains("No answer since"), "{detail}");
+            assert!(code.as_deref().unwrap().contains("plex: timed out"));
+            assert!(code.as_deref().unwrap().contains("sonarr: timed out"));
+            assert!(blocks.iter().any(|block| matches!(
+                block,
+                Block::Form { submit, .. } if submit == "Try again"
+            )));
+        });
     }
 
     #[test]

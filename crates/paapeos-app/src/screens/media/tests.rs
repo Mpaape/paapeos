@@ -259,6 +259,8 @@ fn what_arrives_is_what_was_asked_for_then_the_rest() {
         eta_seconds: Some(3725),
         download_bytes_per_second: Some(2_000_000),
         issue: None,
+        url: Some("https://sonarr.example.org/series/1".into()),
+        picture: Some("/api/v1/media/catalog/sonarr/picture/1?kind=poster&width=320".into()),
     };
     let mut data = nothing();
     data.downloads = vec![source(
@@ -304,14 +306,88 @@ fn what_arrives_is_what_was_asked_for_then_the_rest() {
     assert_eq!(asked.title, "2 on their way");
     assert_eq!(asked.lines[0], "Waiting · Searching");
     assert_eq!(asked.lines[1], "Line 9 · Downloading, 72%");
-    let row = &cards(&blocks)[1];
-    assert_eq!(row.title, "7 downloading");
-    assert_eq!(row.subtitle.as_deref(), Some("1.9 MB/s"));
-    assert!(
-        row.lines[1].contains("some.distro.iso · 50% · 954 MB"),
-        "{:?}",
-        row.lines
+    let (title, queue) = blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Cards {
+                title,
+                style: CardStyle::Row,
+                cards,
+            } if title == "7 downloading" => Some((title.as_str(), cards.as_slice())),
+            _ => None,
+        })
+        .expect("the download queue");
+    assert_eq!(title, "7 downloading");
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue[0].title, "line.9.2027.mkv");
+    assert_eq!(queue[0].value.as_deref(), Some("72%"));
+    assert_eq!(queue[0].meters[0].percent, Some(72.0));
+    assert_eq!(
+        queue[0].image.as_deref(),
+        Some("/api/v1/media/catalog/sonarr/picture/1?kind=poster&width=320")
     );
+    assert!(queue[0].subtitle.as_deref().unwrap().contains("1.9 MB/s"));
+    let action = queue[0].action.as_ref().unwrap();
+    assert_eq!(action.url, "https://sonarr.example.org/series/1");
+    assert_eq!(action.label, "Open in Torrents");
+}
+
+#[test]
+fn stuck_downloads_come_first_with_the_reason_and_the_technical_words_in_details() {
+    let active = Download {
+        title: "Line 9".into(),
+        progress_percent: Some(50.0),
+        state: "downloading".into(),
+        size_bytes: Some(1_000_000_000),
+        eta_seconds: Some(60),
+        download_bytes_per_second: Some(2_000_000),
+        issue: None,
+        url: None,
+        picture: None,
+    };
+    let stuck = Download {
+        title: "Other Series".into(),
+        progress_percent: Some(20.0),
+        state: "stalledDL".into(),
+        size_bytes: Some(1_000_000_000),
+        eta_seconds: None,
+        download_bytes_per_second: Some(0),
+        issue: Some("The download is stalled with no connections".into()),
+        url: None,
+        picture: None,
+    };
+    let mut data = nothing();
+    data.downloads = vec![source(
+        "Sonarr",
+        Section::Ready(Downloads {
+            transfer: None,
+            items: vec![active, stuck],
+            total: 2,
+        }),
+    )];
+    let blocks = drawn(Lang::Pt, &data, &[], None);
+    let (_, queue) = blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Cards {
+                title,
+                style: CardStyle::Row,
+                cards,
+            } if title == "2 baixando" => Some((title.as_str(), cards.as_slice())),
+            _ => None,
+        })
+        .expect("the queue");
+    assert_eq!(queue[0].title, "Other Series");
+    assert_eq!(
+        queue[0].subtitle.as_deref(),
+        Some("O download parou: sem conexões")
+    );
+    assert_eq!(
+        queue[0].lines,
+        ["The download is stalled with no connections"]
+    );
+    assert!(queue[0].status.is_some());
+    assert_eq!(queue[1].title, "Line 9");
 }
 
 #[test]
@@ -417,28 +493,24 @@ fn each_service_has_one_row_with_what_is_behind_it() {
             }],
         }),
     )];
-    let rows = cards(&drawn(Lang::Pt, &data, &[], None));
+    let blocks = drawn(Lang::Pt, &data, &[], None);
+    let rows = cards(&blocks);
     let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
     assert_eq!(
         titles,
         [
             "Filmes: 72 · Séries: 26 · audiobook: 1",
-            "38 faltando",
             "2 aguardando aprovação",
             "Alguns indexadores estão falhando.",
             "Legendas",
         ]
     );
     assert_eq!(rows[0].subtitle.as_deref(), Some("em 4 bibliotecas"));
+    assert_eq!(rows[1].target, Some(Target::MediaRequests));
+    assert_eq!(rows[2].subtitle.as_deref(), Some("3 de 4 ativos"));
+    assert_eq!(rows[2].lines.len(), 2);
     assert_eq!(
-        rows[1].lines,
-        ["Some Series · S01E02 · 4 de dezembro de 2026"]
-    );
-    assert_eq!(rows[2].target, Some(Target::MediaRequests));
-    assert_eq!(rows[3].subtitle.as_deref(), Some("3 de 4 ativos"));
-    assert_eq!(rows[3].lines.len(), 2);
-    assert_eq!(
-        rows[4].lines,
+        rows[3].lines,
         [
             "/shows/Example Show: Root folder is not accessible",
             "Example Show · 1x2 · Portuguese, English"
@@ -446,6 +518,100 @@ fn each_service_has_one_row_with_what_is_behind_it() {
     );
     let wrong = rows.iter().filter(|row| row.status.is_some()).count();
     assert_eq!(wrong, 2);
+    let missing = blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Cards {
+                style: CardStyle::Shelf,
+                title,
+                cards,
+            } if title == "1 faltando" => Some(cards),
+            _ => None,
+        })
+        .expect("the missing shelf");
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].title, "Some Series");
+    assert_eq!(missing[0].subtitle.as_deref(), Some("falta 1 episódio"));
+    assert_eq!(missing[0].meters.len(), 1);
+    assert!(missing[0].lines.is_empty());
+}
+
+#[test]
+fn the_missing_shelf_has_one_cover_per_series_or_film_and_no_episodes() {
+    let mut data = nothing();
+    data.wanted = vec![source(
+        "Series",
+        Section::Ready(Wanted {
+            items: vec![
+                WantedItem {
+                    title: "Low Tide".into(),
+                    detail: Some("S01E01 · First".into()),
+                    released: None,
+                },
+                WantedItem {
+                    title: "Low Tide".into(),
+                    detail: Some("S01E10 · Second".into()),
+                    released: None,
+                },
+                WantedItem {
+                    title: "Line 9".into(),
+                    detail: Some("S02E06 · The Sixth".into()),
+                    released: None,
+                },
+                WantedItem {
+                    title: "The Valley".into(),
+                    detail: Some("2021".into()),
+                    released: None,
+                },
+            ],
+            total: 4,
+        }),
+    )];
+    let mut known = home();
+    known.shelves[0].items[0].kind = TitleKind::Series;
+    let blocks = drawn(Lang::Pt, &data, &[], Some(&known));
+    let (title, cards) = blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Cards {
+                style: CardStyle::Shelf,
+                title,
+                cards,
+            } if title == "4 faltando" => Some((title, cards)),
+            _ => None,
+        })
+        .expect("the missing shelf");
+    assert_eq!(title, "4 faltando");
+    assert_eq!(cards.len(), 3);
+    assert_eq!(
+        cards
+            .iter()
+            .map(|card| card.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Low Tide", "Line 9", "The Valley"]
+    );
+    assert_eq!(cards[0].subtitle.as_deref(), Some("faltam 2 episódios"));
+    assert_eq!(cards[0].meters[0].percent, Some(80.0));
+    assert_eq!(
+        cards[0].target,
+        Some(Target::MediaTitle {
+            source: "films".into(),
+            item: "1".into()
+        })
+    );
+    assert_eq!(
+        cards[1].target,
+        Some(Target::MediaAsk {
+            q: Some("Line 9".into())
+        })
+    );
+    assert!(cards[0].image.is_some());
+    for card in cards {
+        assert!(card.lines.is_empty(), "{}", card.title);
+        assert_eq!(card.meters.len(), 1, "{}", card.title);
+    }
+    assert!(cards[1].image.is_none());
+    assert_eq!(cards[2].subtitle.as_deref(), Some("falta 1 filme"));
 }
 
 #[test]
@@ -461,7 +627,8 @@ fn a_server_that_does_not_answer_is_the_sentence_only_when_nothing_else_is_there
     assert_eq!(answer_of(&blocks).0, "The media server does not answer");
     let json = serde_json::to_string(&blocks).unwrap();
     assert_eq!(json.matches("timed out").count(), 1, "{json}");
-    // Something arrives: that is the screen, and the server is one of its rows.
+    // Something arrives: that is the screen, and that the server does not
+    // answer is said beside it, once.
     let followed = [Some(vec![request(
         "Line 9",
         Progress::Downloading,
@@ -469,7 +636,13 @@ fn a_server_that_does_not_answer_is_the_sentence_only_when_nothing_else_is_there
     )])];
     let blocks = drawn(Lang::En, &data, &followed, None);
     assert_eq!(answer_of(&blocks).2.as_deref(), Some("1"));
-    assert_eq!(cards(&blocks)[1].title, "Films does not answer");
+    let silent = blocks.iter().filter(|block| {
+        matches!(block, Block::Notice { tone: Tone::Failed, text, .. }
+            if text == "Films does not answer")
+    });
+    assert_eq!(silent.count(), 1);
+    let json = serde_json::to_string(&blocks).unwrap();
+    assert_eq!(json.matches("does not answer").count(), 1, "{json}");
     // Nothing is configured: how to add it, and no failure.
     let blocks = drawn(Lang::En, &nothing(), &[], None);
     assert!(matches!(

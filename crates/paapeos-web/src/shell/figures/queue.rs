@@ -2,7 +2,7 @@
 //! arc for each that offers it, lit as far as it is given out; in the middle
 //! how many jobs run, and a hollow dot for each that waits.
 
-use super::gauges::{cut, labels};
+use super::gauges::labels;
 use super::svg::{
     arc, area, circle, dark, document, halo, line, lit, polar, sector, text, Anchor, Ids, Type,
     INK, NIGHT, NOW, RIM, SOFT,
@@ -163,7 +163,7 @@ fn names(
             .collect::<Vec<_>>(),
     );
     let mut out = String::new();
-    for ((one, angle), name) in providers.iter().zip(angles).zip(short) {
+    for ((one, angle), lines) in providers.iter().zip(angles).zip(short) {
         let (x, y) = polar(cx, cy, away, *angle);
         let cos = angle.to_radians().cos();
         let anchor = side(*angle);
@@ -173,6 +173,17 @@ fn names(
             cos if cos < -0.5 => y + 11.0,
             _ => y - 1.0,
         };
+        let available = room(*angle);
+        let widest = lines
+            .iter()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(1);
+        let size = if widest as f64 * CHAR > available {
+            14.0 * available / (widest as f64 * CHAR)
+        } else {
+            14.0
+        };
         let colour = if one.accepting { INK } else { SOFT };
         let how = |size, colour, name| Type {
             size,
@@ -181,7 +192,22 @@ fn names(
             name,
             ..Type::default()
         };
-        out += &text(x, y, &name, how(14.0, colour, true));
+        let step = size * 1.05;
+        let top = cos > 0.0;
+        let note_y = if lines.len() > 1 && !top {
+            y + step + 15.0
+        } else {
+            y + 15.0
+        };
+        if lines.len() < 2 {
+            out += &text(x, y, &lines[0], how(size, colour, true));
+        } else if top {
+            out += &text(x, y - step, &lines[0], how(size, colour, true));
+            out += &text(x, y, &lines[1], how(size, colour, true));
+        } else {
+            out += &text(x, y, &lines[0], how(size, colour, true));
+            out += &text(x, y + step, &lines[1], how(size, colour, true));
+        }
         let note = match one.free {
             _ if !one.accepting => words.t("figure.closed").to_string(),
             Some(free) => words
@@ -190,12 +216,15 @@ fn names(
                 .replace("{total}", &format::number(words.lang, one.amount)),
             None => format::number(words.lang, one.amount),
         };
-        out += &text(
-            x,
-            y + 15.0,
-            &cut(&note, fits(*angle, 6.2)),
-            how(12.0, SOFT, false),
-        );
+        let note_size = {
+            let wide = note.chars().count() as f64 * 12.0 * 0.56;
+            if wide > available && wide > 0.0 {
+                12.0 * available / wide
+            } else {
+                12.0
+            }
+        };
+        out += &text(x, note_y, &note, how(note_size, SOFT, false));
     }
     out
 }
@@ -307,6 +336,34 @@ mod tests {
                 };
                 assert!(from >= -1.0 && to <= 391.0, "{count} {words}: {from} {to}");
             }
+        }
+    }
+
+    #[test]
+    fn a_long_provider_name_wraps_whole() {
+        let names = [
+            "node-800-01",
+            "node-800-02",
+            "node-800-03",
+            "node-800-04",
+            "node-800-05",
+            "node-800-06",
+            "node-800-07",
+            "node-800-08",
+        ];
+        let offers: Vec<_> = names
+            .iter()
+            .map(|name| (*name, 4.0, Some(2.0), true))
+            .collect();
+        let svg = drawn(&pool(&offers, 1, 1));
+        let picture = drawing(&svg);
+        assert!(!picture.contains('\u{2026}'), "{picture}");
+        let shown: String = picture
+            .split("</text>")
+            .filter_map(|part| part.rsplit('>').next())
+            .collect();
+        for name in names {
+            assert!(shown.contains(name), "{name}: {picture}");
         }
     }
 }

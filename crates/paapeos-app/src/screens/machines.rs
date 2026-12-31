@@ -5,14 +5,16 @@
 use super::history::full_in;
 use super::Texts;
 use paapeos_core::model::{
-    Health, Machine, Module, Workload, WorkloadKind, WorkloadMemory, WorkloadVerb,
+    machine_state, time, ClusterNode, Health, Machine, MachineFacts, MachineState, Module,
+    Workload, WorkloadKind, WorkloadMemory, WorkloadVerb,
 };
+use paapeos_core::pool::Connectivity;
 use paapeos_core::ports::Measure;
 use paapeos_core::presentation::figure::{
     Figure, Gauged, History, Measure as Choice, Part, Reading, PARTS_MAX,
 };
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
     self, Action, Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Meter, Screen,
     Status, Target, Tone,
@@ -77,6 +79,169 @@ pub struct Kept {
     pub days: HashMap<String, Day>,
     /// The reading's time, seconds since 1970, UTC.
     pub now: u64,
+}
+
+/// A machine of the pool as the machine screens see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentState {
+    /// Its name.
+    pub name: String,
+    /// Whether the server hears from its agent.
+    pub connectivity: Connectivity,
+}
+
+/// A machine once, with what every source says of it.
+#[derive(Debug, Clone)]
+pub(crate) struct Known {
+    /// The name it is known by.
+    pub name: String,
+    /// The metrics monitor's machine, when one lists it.
+    pub monitor: Option<Machine>,
+    /// The cluster's node, when one lists it.
+    pub node: Option<ClusterNode>,
+    /// The pool's agent, when it joined one.
+    pub agent: Option<Connectivity>,
+    /// Seconds since its last measurement, when one is kept.
+    pub reading_age: Option<u64>,
+    /// When the page was read, seconds since 1970, UTC.
+    pub now: u64,
+}
+
+impl Known {
+    /// What every source knows of it.
+    pub(crate) fn facts(&self) -> MachineFacts {
+        MachineFacts {
+            monitor: self.monitor.as_ref().map(Machine::reading_health),
+            node: self.node.as_ref().map(|node| node.ready),
+            agent: self.agent,
+            reading_age: self.reading_age,
+        }
+    }
+
+    /// Its one state.
+    pub(crate) fn state(&self) -> MachineState {
+        machine_state(self.facts())
+    }
+
+    /// Its measures, when it is up and measured now.
+    pub(crate) fn values(&self) -> [Option<f64>; 3] {
+        if self.state().unmeasured {
+            return [None; 3];
+        }
+        self.monitor.as_ref().map_or([None; 3], values)
+    }
+}
+
+/// Every machine once, in the order the sources list them: the monitor's,
+/// then the cluster's nodes and the pool's agents that were not among them.
+pub(crate) fn gather(
+    monitors: &[Machine],
+    nodes: &[ClusterNode],
+    agents: &[AgentState],
+    kept: &Kept,
+) -> Vec<Known> {
+    let mut out: Vec<Known> = Vec::new();
+    let at = kept.now;
+    for machine in monitors {
+        if out
+            .iter()
+            .any(|known| known.name.eq_ignore_ascii_case(&machine.name))
+        {
+            continue;
+        }
+        let node = nodes
+            .iter()
+            .find(|node| node.name.eq_ignore_ascii_case(&machine.name))
+            .cloned();
+        let agent = agents
+            .iter()
+            .find(|agent| agent.name.eq_ignore_ascii_case(&machine.name))
+            .map(|agent| agent.connectivity);
+        let reading_age = kept
+            .days
+            .get(&machine.name)
+            .and_then(|day| day.silent_for(at));
+        out.push(Known {
+            name: machine.name.clone(),
+            monitor: Some(machine.clone()),
+            node,
+            agent,
+            reading_age,
+            now: at,
+        });
+    }
+    for node in nodes {
+        if let Some(known) = out
+            .iter_mut()
+            .find(|known| known.name.eq_ignore_ascii_case(&node.name))
+        {
+            known.node = Some(node.clone());
+            continue;
+        }
+        let agent = agents
+            .iter()
+            .find(|agent| agent.name.eq_ignore_ascii_case(&node.name))
+            .map(|agent| agent.connectivity);
+        let reading_age = kept.days.get(&node.name).and_then(|day| day.silent_for(at));
+        out.push(Known {
+            name: node.name.clone(),
+            monitor: None,
+            node: Some(node.clone()),
+            agent,
+            reading_age,
+            now: at,
+        });
+    }
+    for agent in agents {
+        if let Some(known) = out
+            .iter_mut()
+            .find(|known| known.name.eq_ignore_ascii_case(&agent.name))
+        {
+            known.agent = Some(agent.connectivity);
+            continue;
+        }
+        let reading_age = kept
+            .days
+            .get(&agent.name)
+            .and_then(|day| day.silent_for(at));
+        out.push(Known {
+            name: agent.name.clone(),
+            monitor: None,
+            node: None,
+            agent: Some(agent.connectivity),
+            reading_age,
+            now: at,
+        });
+    }
+    out
+}
+
+/// The moment `age` seconds before `now`, as `HH:MM` in UTC.
+fn since_clock(now: u64, age: u64) -> String {
+    format::clock(&time::rfc3339(now.saturating_sub(age)))
+}
+
+/// How a machine's state is worded, in the reader's language.
+pub(crate) fn state_words(tx: &Texts, known: &Known) -> (Health, String) {
+    let state = known.state();
+    let label = match state.health {
+        Health::Up if state.unmeasured => match state.since {
+            Some(age) => tx.with(
+                "figure.up_unmeasured_since",
+                &[("time", &since_clock(known.now, age))],
+            ),
+            None => tx.t("figure.up_unmeasured"),
+        },
+        Health::Unknown => match state.since {
+            Some(age) => tx.with(
+                "figure.unknown_since",
+                &[("time", &since_clock(known.now, age))],
+            ),
+            None => tx.t("health.unknown"),
+        },
+        health => tx.t(health.text_key()),
+    };
+    (state.health, label)
 }
 
 impl Day {
@@ -182,14 +347,22 @@ fn worst(values: &[Option<f64>; 3]) -> Option<(usize, f64)> {
         .max_by(|a, b| near(a).total_cmp(&near(b)))
 }
 
-fn state(machine: &Machine) -> Option<Health> {
-    if !machine.up {
-        return Some(Health::Down);
+/// The state of a machine with its measures: over a limit is degraded.
+fn figure_health(known: &Known) -> Health {
+    let state = known.state();
+    if state.health != Health::Up {
+        return state.health;
     }
-    match worst(&values(machine)) {
-        None => Some(Health::Unknown),
-        Some((kind, value)) => (value > KINDS[kind].limit).then_some(Health::Degraded),
+    match worst(&known.values()) {
+        Some((kind, value)) if value > KINDS[kind].limit => Health::Degraded,
+        _ => Health::Up,
     }
+}
+
+/// The figure's mark of a machine: none when it is within its limits.
+fn state(known: &Known) -> Option<Health> {
+    let health = figure_health(known);
+    (health != Health::Up).then_some(health)
 }
 
 /// `94 %`: a value, then its unit, which a front end may write smaller.
@@ -237,14 +410,21 @@ impl Texts<'_> {
 }
 
 /// The figure of `machines`, its answer and the rows that hold the same.
+#[cfg(test)]
 pub(super) fn overview(tx: &Texts, machines: &[Machine], kept: &Kept) -> Vec<Block> {
-    let things = machines.iter().map(|machine| Gauged {
-        name: machine.name.clone(),
-        state: state(machine),
-        target: Some(leads(machine)),
+    let known = gather(machines, &[], &[], kept);
+    overview_known(tx, &known, kept)
+}
+
+/// The figure of the machines that are known from every source, each once.
+pub(super) fn overview_known(tx: &Texts, known: &[Known], kept: &Kept) -> Vec<Block> {
+    let things = known.iter().map(|known| Gauged {
+        name: known.name.clone(),
+        state: state(known),
+        target: Some(leads_known(known)),
         values: KINDS
             .iter()
-            .zip(values(machine))
+            .zip(known.values())
             .map(|(kind, value)| {
                 value.map(|percent| Reading {
                     percent,
@@ -257,12 +437,9 @@ pub(super) fn overview(tx: &Texts, machines: &[Machine], kept: &Kept) -> Vec<Blo
         measures: KINDS.iter().map(|kind| tx.t(kind.text)).collect(),
         things: things.collect(),
     };
-    let mut blocks = vec![
-        figure.block(&summary(tx, machines)),
-        answer(tx, machines, kept),
-    ];
-    if !machines.is_empty() {
-        blocks.push(rows(tx, machines, kept));
+    let mut blocks = vec![figure.block(&summary(tx, known)), answer(tx, known, kept)];
+    if !known.is_empty() {
+        blocks.push(rows(tx, known, kept));
     }
     blocks
 }
@@ -291,6 +468,7 @@ pub(super) fn unread(tx: &Texts, data: &Section<Vec<Machine>>) -> Vec<Block> {
     blocks
 }
 
+#[cfg(test)]
 fn leads(machine: &Machine) -> Target {
     Target::Machine {
         machine: machine.name.clone(),
@@ -298,23 +476,30 @@ fn leads(machine: &Machine) -> Target {
     }
 }
 
-fn summary(tx: &Texts, machines: &[Machine]) -> String {
-    let out: Vec<&str> = machines
+fn leads_known(known: &Known) -> Target {
+    Target::Machine {
+        machine: known.name.clone(),
+        measure: None,
+    }
+}
+
+fn summary(tx: &Texts, known: &[Known]) -> String {
+    let out: Vec<&str> = known
         .iter()
-        .filter(|machine| state(machine).is_some())
-        .map(|machine| machine.name.as_str())
+        .filter(|known| state(known).is_some())
+        .map(|known| known.name.as_str())
         .collect();
-    if machines.is_empty() {
+    if known.is_empty() {
         return tx.t("figure.none");
     }
     if out.is_empty() {
-        return tx.count("figure.within_all", machines.len() as u64);
+        return tx.count("figure.within_all", known.len() as u64);
     }
     tx.with(
         "figure.outside",
         &[
             ("n", &out.len().to_string()),
-            ("total", &machines.len().to_string()),
+            ("total", &known.len().to_string()),
             ("names", &out.join(", ")),
         ],
     )
@@ -322,12 +507,12 @@ fn summary(tx: &Texts, machines: &[Machine]) -> String {
 
 /// What is worst of all: one that stopped, then one past a limit, then one
 /// without a reading.
-fn answer(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
-    let count = machines.len() as u64;
+fn answer(tx: &Texts, known: &[Known], kept: &Kept) -> Block {
+    let count = known.len() as u64;
     let of = |health| {
-        machines
+        known
             .iter()
-            .filter(move |machine| state(machine) == Some(health))
+            .filter(move |known| figure_health(known) == health)
     };
     let hero = |health, facts: Vec<(String, String)>, headline, note| Block::Hero {
         eyebrow: note,
@@ -342,7 +527,9 @@ fn answer(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
         let many = of(health).count() as u64;
         let first = of(health).next()?;
         let day = kept.days.get(&first.name);
-        let since = day.and_then(|day| day.silent_for(kept.now));
+        let since = day
+            .and_then(|day| day.silent_for(kept.now))
+            .or(first.state().since);
         let note = match (since, count - many) {
             (Some(since), _) => tx.with("figure.no_reading_for", &[("time", &tx.lasting(since))]),
             (None, 0) => tx.t("figure.no_reading_now"),
@@ -362,17 +549,17 @@ fn answer(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
         let facts = vec![(many.to_string(), tx.count("figure.down", many))];
         return hero(Health::Down, facts, headline, note);
     }
-    let over = of(Health::Degraded).filter_map(|machine| {
-        let (kind, value) = worst(&values(machine))?;
-        Some((machine, kind, value))
+    let over = of(Health::Degraded).filter_map(|known| {
+        let (kind, value) = worst(&known.values())?;
+        Some((known, kind, value))
     });
-    let far = |(_, kind, value): &(&Machine, usize, f64)| value / KINDS[*kind].limit;
-    if let Some((machine, at, value)) = over.max_by(|a, b| far(a).total_cmp(&far(b))) {
+    let far = |(_, kind, value): &(&Known, usize, f64)| value / KINDS[*kind].limit;
+    if let Some((known, at, value)) = over.max_by(|a, b| far(a).total_cmp(&far(b))) {
         let kind = &KINDS[at];
         let headline = tx.with(
             "figure.over",
             &[
-                ("name", &machine.name),
+                ("name", &known.name),
                 ("measure", &tx.t(kind.text).to_lowercase()),
             ],
         );
@@ -381,7 +568,7 @@ fn answer(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
                 "figure.limit_is",
                 &[("limit", &format::percent(kind.limit))],
             )),
-            over_for(tx, kept.days.get(&machine.name), at, kept.now),
+            over_for(tx, kept.days.get(&known.name), at, kept.now),
         ];
         let facts = vec![(large(value), String::new())];
         let note = note.into_iter().flatten().collect::<Vec<_>>().join(" ");
@@ -395,6 +582,23 @@ fn answer(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
     if count == 0 {
         let (headline, note) = (tx.t("figure.none"), tx.t("figure.none_note"));
         return hero(Health::Unknown, Vec::new(), headline, note);
+    }
+    let silent = known.iter().filter(|known| known.state().unmeasured);
+    let silent = silent.count() as u64;
+    if silent > 0 {
+        // Only those that were measured are within a limit.
+        let measured = count - silent;
+        let headline = if measured > 0 {
+            "figure.within"
+        } else {
+            "figure.up_unmeasured"
+        };
+        return hero(
+            Health::Up,
+            vec![(measured.to_string(), tx.count("figure.machines", measured))],
+            tx.t(headline),
+            tx.count("figure.up_silent", silent),
+        );
     }
     hero(
         Health::Up,
@@ -412,10 +616,10 @@ fn over_for(tx: &Texts, day: Option<&Day>, kind: usize, now: u64) -> Option<Stri
 
 /// A row a machine: its bars against their limits, over where they usually
 /// are, and its memory over the last day.
-fn rows(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
+fn rows(tx: &Texts, known: &[Known], kept: &Kept) -> Block {
     let nothing = Day::default();
-    let day = |machine: &Machine| kept.days.get(&machine.name).unwrap_or(&nothing);
-    let past = machines.iter().any(|machine| day(machine).enough(MEMORY));
+    let day = |known: &Known| kept.days.get(&known.name).unwrap_or(&nothing);
+    let past = known.iter().any(|known| day(known).enough(MEMORY));
     let mut columns = vec![
         Column::text(tx.t("infra.name")),
         Column::text(tx.t("infra.state")),
@@ -428,20 +632,21 @@ fn rows(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
     columns.push(Column::number(tx.t("figure.free")));
     columns.push(Column::number(tx.t("figure.peak")));
     let row =
-        |machine: &Machine| {
-            let (day, values) = (day(machine), values(machine));
+        |known: &Known| {
+            let (day, values) = (day(known), known.values());
+            let (core_health, label) = state_words(tx, known);
+            let health = figure_health(known);
+            let label = if health == Health::Degraded && core_health == Health::Up {
+                tx.t("figure.attention")
+            } else {
+                label
+            };
             let mut row = vec![
                 Cell::Open {
-                    text: machine.name.clone(),
-                    target: leads(machine),
+                    text: known.name.clone(),
+                    target: leads_known(known),
                 },
-                match state(machine) {
-                    None => tx.status_cell(Health::Up),
-                    Some(health) => Cell::Status {
-                        health,
-                        label: tx.marked(health),
-                    },
-                },
+                Cell::Status { health, label },
             ];
             row.extend(KINDS.iter().zip(values).enumerate().map(
                 |(at, (kind, value))| match value {
@@ -468,7 +673,16 @@ fn rows(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
                     }
                 });
             }
-            row.push(match machine.root_avail_bytes.filter(|_| machine.up) {
+            let fresh = known
+                .monitor
+                .as_ref()
+                .is_some_and(|machine| machine.up && !known.state().unmeasured);
+            let free = known
+                .monitor
+                .as_ref()
+                .filter(|_| fresh)
+                .and_then(|machine| machine.root_avail_bytes);
+            row.push(match free {
                 Some(free) => Cell::text(format::bytes(tx.lang, free)),
                 None => Cell::Empty,
             });
@@ -483,7 +697,7 @@ fn rows(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
         title: tx.t("infra.machines"),
         note: None,
         columns,
-        rows: machines.iter().map(row).collect(),
+        rows: known.iter().map(row).collect(),
     }
 }
 
@@ -510,6 +724,7 @@ struct Held<'a> {
     name: &'a str,
     scope: &'a str,
     bytes: u64,
+    cpu: Option<u64>,
     share: f64,
     state: Option<Health>,
     workload: Option<&'a Workload>,
@@ -522,7 +737,10 @@ fn held<'a>(one: &One<'a>) -> Vec<Held<'a>> {
     // Of what is said twice, by two sources of one cluster, the first.
     let here: Vec<&WorkloadMemory> = all
         .iter()
-        .filter(|one| one.bytes > 0 && one.machine.eq_ignore_ascii_case(&machine.name))
+        .filter(|one| {
+            (one.bytes > 0 || one.cpu_millis.is_some())
+                && one.machine.eq_ignore_ascii_case(&machine.name)
+        })
         .collect();
     let sum = here.iter().map(|one| one.bytes).sum();
     let whole = machine.memory_total_bytes.unwrap_or(sum);
@@ -543,6 +761,7 @@ fn held<'a>(one: &One<'a>) -> Vec<Held<'a>> {
                 name: &of.name,
                 scope: &of.scope,
                 bytes: memory_of.bytes,
+                cpu: memory_of.cpu_millis,
                 share,
                 state: match workload.map(Workload::health) {
                     Some(Health::Down) => Some(Health::Down),
@@ -555,6 +774,19 @@ fn held<'a>(one: &One<'a>) -> Vec<Held<'a>> {
         .collect();
     held.sort_by_key(|one| (Reverse(one.bytes), one.scope, one.name));
     held
+}
+
+/// The three largest of `held` in memory, or in processor.
+fn largest<'a, 'b>(held: &'b [Held<'a>], processor: bool) -> Vec<&'b Held<'a>> {
+    let mut all: Vec<&Held> = held
+        .iter()
+        .filter(|one| !processor || one.cpu.is_some())
+        .collect();
+    if processor {
+        all.sort_by_key(|one| (Reverse(one.cpu.unwrap_or(0)), one.scope, one.name));
+    }
+    all.truncate(3);
+    all
 }
 
 /// The services as parts of the memory: each is the row of its place in the
@@ -600,12 +832,39 @@ pub fn machine(
     measure: Option<&str>,
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Screen {
+    machine_with(tx, one, measure, restartable, None)
+}
+
+/// [`machine`], with the state already decided from every source when known.
+pub fn machine_with(
+    tx: &Texts,
+    one: &One<'_>,
+    measure: Option<&str>,
+    restartable: &dyn Fn(&Workload) -> bool,
+    resolved: Option<MachineState>,
+) -> Screen {
     let machine = one.machine;
+    let reading_age = one.day.silent_for(one.now);
+    let state = resolved.unwrap_or_else(|| {
+        machine_state(MachineFacts {
+            monitor: Some(machine.reading_health()),
+            node: None,
+            agent: None,
+            reading_age,
+        })
+    });
+    let down = state.health == Health::Down;
+    let unmeasured = state.unmeasured;
     let at = KINDS
         .iter()
         .position(|kind| Some(kind.id) == measure)
         .unwrap_or(MEMORY);
-    let (kind, values) = (&KINDS[at], values(machine));
+    let measured = if unmeasured {
+        [None; 3]
+    } else {
+        values(machine)
+    };
+    let (kind, values) = (&KINDS[at], measured);
     let held = held(one);
     let day = one.day.of(at);
     let full = (at == DISK).then(|| full_in(one.month)).flatten();
@@ -625,7 +884,7 @@ pub fn machine(
             full_in: None,
         })
     };
-    let history = history.filter(|_| machine.up);
+    let history = history.filter(|_| !down && !unmeasured);
     let services = held.len() as u64;
     let name = tx.t(kind.text);
     let figure = Figure::Load {
@@ -633,8 +892,12 @@ pub fn machine(
         unit: "%".into(),
         percent: values[at],
         limit: Some(kind.limit),
-        before: day.first().copied().flatten().filter(|_| machine.up),
-        parts: if !machine.up {
+        before: day
+            .first()
+            .copied()
+            .flatten()
+            .filter(|_| !down && !unmeasured),
+        parts: if down {
             // The whole of it stopped.
             vec![Part {
                 name: machine.name.clone(),
@@ -643,6 +906,8 @@ pub fn machine(
                 state: Some(Health::Down),
                 target: None,
             }]
+        } else if unmeasured {
+            Vec::new()
         } else if at == MEMORY {
             parts(tx, machine, &held)
         } else {
@@ -660,7 +925,7 @@ pub fn machine(
     };
     let limit = format::percent(kind.limit);
     let (health, facts, headline, note) = match values[at] {
-        _ if !machine.up => (
+        _ if down => (
             Health::Down,
             Vec::new(),
             tx.with("figure.silent", &[("name", &machine.name)]),
@@ -669,11 +934,32 @@ pub fn machine(
                 None => tx.t("figure.no_reading_now"),
             },
         ),
+        _ if unmeasured => {
+            let note = match state.since {
+                Some(age) => tx.with(
+                    "figure.up_unmeasured_since",
+                    &[("time", &since_clock(one.now, age))],
+                ),
+                None => tx.t("figure.up_unmeasured"),
+            };
+            (
+                Health::Up,
+                Vec::new(),
+                tx.with("figure.measure_unread", &[("measure", &name)]),
+                note,
+            )
+        }
         None => (
             Health::Unknown,
             Vec::new(),
             tx.with("figure.measure_unread", &[("measure", &name)]),
-            String::new(),
+            match state.since {
+                Some(age) => tx.with(
+                    "figure.unknown_since",
+                    &[("time", &since_clock(one.now, age))],
+                ),
+                None => String::new(),
+            },
         ),
         Some(value) => {
             let over = value > kind.limit;
@@ -721,14 +1007,35 @@ pub fn machine(
     match one.memory {
         Section::Failed(error) => blocks.push(tx.failed(tx.t("figure.services"), error)),
         _ if held.is_empty() => {}
-        _ => blocks.push(Block::Cards {
-            title: tx.t("figure.services"),
-            style: CardStyle::Row,
-            cards: held
-                .iter()
-                .map(|service| card(tx, machine, (service, &held), restartable))
-                .collect(),
-        }),
+        _ => {
+            let cpu_total: u64 = held.iter().filter_map(|one| one.cpu).sum();
+            let memory_top = largest(&held, false);
+            if !memory_top.is_empty() {
+                blocks.push(Block::Cards {
+                    title: tx.t("figure.memory"),
+                    style: CardStyle::Row,
+                    cards: memory_top
+                        .iter()
+                        .map(|service| {
+                            card(tx, machine, (service, &held), false, cpu_total, restartable)
+                        })
+                        .collect(),
+                });
+            }
+            let processor_top = largest(&held, true);
+            if !processor_top.is_empty() {
+                blocks.push(Block::Cards {
+                    title: tx.t("figure.processor"),
+                    style: CardStyle::Row,
+                    cards: processor_top
+                        .iter()
+                        .map(|service| {
+                            card(tx, machine, (service, &held), true, cpu_total, restartable)
+                        })
+                        .collect(),
+                });
+            }
+        }
     }
     Screen {
         module: Module::Infra,
@@ -797,17 +1104,34 @@ fn card(
     tx: &Texts,
     machine: &Machine,
     (service, held): (&Held, &[Held]),
+    processor: bool,
+    cpu_total: u64,
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Card {
-    let value = format::bytes(tx.lang, service.bytes);
+    let cpu_text = || {
+        format!(
+            "{} {}",
+            format::processors(tx.lang, service.cpu.unwrap_or(0)),
+            tx.t("figure.cpu")
+        )
+    };
+    let value = if processor {
+        cpu_text()
+    } else {
+        format::bytes(tx.lang, service.bytes)
+    };
     // Its scope only where two are called the same.
     let twice = held.iter().filter(|one| one.name == service.name).count() > 1;
-    let mut said = match machine.memory_total_bytes {
-        Some(total) => tx.with(
-            "figure.used_memory",
-            &[("used", &value), ("total", &format::bytes(tx.lang, total))],
-        ),
-        None => String::new(),
+    let mut said = if processor {
+        tx.with("figure.used_processor", &[("used", &cpu_text())])
+    } else {
+        match machine.memory_total_bytes {
+            Some(total) => tx.with(
+                "figure.used_memory",
+                &[("used", &value), ("total", &format::bytes(tx.lang, total))],
+            ),
+            None => String::new(),
+        }
     };
     let named = [("name", service.name)];
     let command = service
@@ -820,6 +1144,28 @@ fn card(
     if command.is_some() {
         said = format!("{said} {}", tx.with("figure.restart_cost", &named));
     }
+    let meter = if processor {
+        #[allow(clippy::cast_precision_loss)]
+        let percent = match (machine.cpu_percent, cpu_total) {
+            (Some(machine_percent), total) if total > 0 => {
+                Some(machine_percent * service.cpu.unwrap_or(0) as f64 / total as f64)
+            }
+            _ => None,
+        };
+        Meter {
+            label: tx.t(KINDS[PROCESSOR].text),
+            percent,
+            limit: Some(KINDS[PROCESSOR].limit),
+            ..Meter::default()
+        }
+    } else {
+        Meter {
+            label: tx.t(KINDS[MEMORY].text),
+            percent: Some(service.share * 100.0),
+            limit: Some(KINDS[MEMORY].limit),
+            ..Meter::default()
+        }
+    };
     Card {
         title: service.name.to_string(),
         subtitle: twice.then(|| service.scope.to_string()),
@@ -831,19 +1177,23 @@ fn card(
             health,
             label: tx.marked(health),
         }),
-        meters: vec![Meter {
-            label: tx.t(KINDS[MEMORY].text),
-            percent: Some(service.share * 100.0),
-            limit: Some(KINDS[MEMORY].limit),
-            ..Meter::default()
-        }],
+        meters: vec![meter],
         value: Some(value),
         action: service
             .workload
             .filter(|workload| workload.can(WorkloadVerb::Diagnose))
-            .map(|workload| Action {
-                label: tx.t("figure.details"),
-                url: workload.reference().page_path(),
+            .map(|workload| {
+                let reference = workload.reference();
+                Action {
+                    label: tx.t("figure.details"),
+                    url: reference.page_path(),
+                    target: Some(Target::Workload {
+                        source: reference.source,
+                        scope: reference.scope,
+                        name: reference.name,
+                        logs: None,
+                    }),
+                }
             }),
         command,
         ..Card::default()

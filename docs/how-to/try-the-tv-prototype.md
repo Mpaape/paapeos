@@ -300,8 +300,7 @@ television. Some versions of the application accept the command and play
 nothing: then the screen says that the film **did not start**, with what to
 choose in the application and **Open** to go back to it; the phone or the
 assistant that asked for it says so too. When the player refuses at once, the
-application is not opened and the screen says so, with **Back to the title**
-and, where it can, **Watch in paapeOS**.
+application is not opened and the screen says so, with **Back to the title**.
 
 You may have to do this once, in the media server's application:
 
@@ -321,15 +320,15 @@ again.
 The server keeps this for ten minutes: back after a whole film, paapeOS is on
 the page the film was chosen from.
 
-The player inside paapeOS is used when there is no application for this
-kind of television (a browser, for instance), when it is not installed, or
+The player inside paapeOS is used by itself when there is no application for
+this kind of television (a browser, for instance), when it is not installed, or
 when the television refuses to open it; the screen says which once the film
-plays. **Watch in paapeOS** chooses it at any time, and a title begun before
-goes on at the point reached. It needs the house at an HTTPS
-address and a player of the television's own or a browser's, so an Android
-television does not offer it, and it does not play a Jellyfin's files, so for
-those titles nothing offers it. Where a film plays in neither, one sentence
-says what to do, as installing the application.
+plays. It is not offered as a choice: a title begun before goes on at the point
+reached when it plays there. It needs the house at an HTTPS address and a
+player of the television's own or a browser's, so an Android television does
+not play it, and it does not play a Jellyfin's files, so for those titles
+nothing plays it. Where a film plays in neither, one sentence says what to do,
+as installing the application.
 
 Seen on a real Samsung television (Tizen 8.0, December 2026): the application
 opens by the identifier the server gives and appears as a player about six

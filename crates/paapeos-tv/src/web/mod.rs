@@ -5,6 +5,7 @@
 //! the return key leads is [`crate::nav`], what a screen becomes is
 //! [`crate::page`] and [`crate::draw`].
 
+mod attention;
 mod consoles;
 mod detail;
 mod failure;

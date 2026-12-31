@@ -439,7 +439,28 @@ pub(crate) async fn app(
             done(ctx, &json_of(&app), line)
         }
         AppCommand::Screen { id, widget } => {
-            let screen = client.app_screen(id, widget).await?;
+            let widget = match widget {
+                Some(widget) => widget.clone(),
+                None => {
+                    let list = client.installed_apps().await?;
+                    let app = list
+                        .apps
+                        .iter()
+                        .find(|app| app.manifest.app.id.as_str() == id.as_str())
+                        .ok_or_else(|| {
+                            CliError::Usage(format!("no installed app called {id:?}"))
+                        })?;
+                    app.manifest
+                        .app
+                        .places
+                        .first()
+                        .map(|place| place.as_str().to_string())
+                        .ok_or_else(|| {
+                            CliError::Usage(format!("the app {id:?} has no screens of its own"))
+                        })?
+                }
+            };
+            let screen = client.app_screen(id, &widget).await?;
             if ctx.json {
                 return ctx.json_value(&json_of(&screen));
             }
@@ -630,6 +651,31 @@ pub(crate) async fn sections(
             "cli.menu.state",
         ];
         blocks.push(table(ctx, "cli.menu.title", &heads, rows));
+    }
+    if let Some(list) = client
+        .installed_apps()
+        .await
+        .ok()
+        .filter(|list| !list.apps.is_empty())
+    {
+        let rows = list
+            .apps
+            .iter()
+            .map(|app| {
+                let info = &app.manifest.app;
+                vec![
+                    Cell::code(info.id.as_str()),
+                    Cell::text(info.names.pick(&info.name, lang)),
+                    Cell::text(info.section.as_str()),
+                ]
+            })
+            .collect();
+        blocks.push(table(
+            ctx,
+            "cli.app.title",
+            &["cli.app.id", "cli.app.name", "cli.app.section"],
+            rows,
+        ));
     }
     draw(ctx, blocks)
 }
@@ -834,6 +880,29 @@ pub(crate) async fn notifications(
                 .texts
                 .fill("cli.notifications.marked", &[("count", &count)]);
             done(ctx, &json_of(&marked), line)
+        }
+        NotificationsCommand::Clear { group } => {
+            let options = crate::actions::RunOptions {
+                files: &[],
+                dry_run: false,
+                key: None,
+                yes: false,
+                wait: false,
+            };
+            let arguments = match group {
+                Some(group) => json!({ "group": group }),
+                None => json!({}),
+            }
+            .to_string();
+            crate::actions::call(
+                client,
+                "notifications_clear",
+                &[],
+                Some(&arguments),
+                &options,
+                ctx,
+            )
+            .await
         }
         NotificationsCommand::Subscriptions => {
             let subscriptions = client.subscriptions().await?;

@@ -16,6 +16,8 @@ pub enum Tui {
     /// A tab per declared section, after the modules' tabs: what the
     /// section shows first, then its apps.
     Section,
+    /// A tab of an installed app, which opens its first screen.
+    App,
     /// A conversation, a deck or a review, opened with Enter over its tab,
     /// and what its screen's buttons do.
     Opened,
@@ -59,8 +61,8 @@ const ACTS_ON_THE_POOL: &str =
 /// Why a route has no command: only a machine's agent calls it.
 const AGENT: &str = "called by paapeos-agent, with the machine's own credential";
 
-/// Why apps are a command only.
-const APPS: &str = "the interface draws the modules; apps are managed with the command, which asks first where it is destructive";
+/// Why managing apps is a command only.
+const APPS: &str = "the interface lists installed apps and draws their screens; installing and managing them is the command, which asks first where it is destructive";
 /// Why what a person sends an app, and its pictures, are not in the interface.
 const APP_BYTES: &str = "a terminal draws no images and says their words; paapeos actions run --file sends an app a file";
 /// Why events are a command only.
@@ -141,7 +143,7 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
-    entry("GET", "/infra", "infra", Tui::Module("infra")),
+    entry("GET", "/infra", "machines", Tui::Module("infra")),
     entry("GET", "/infra/machines/{name}", "open", Tui::Opened),
     entry(
         "GET",
@@ -150,7 +152,7 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap(WORKLOAD),
     ),
     entry("GET", "/storage", "storage", Tui::Module("storage")),
-    entry("GET", "/network", "dns", Tui::Module("network")),
+    entry("GET", "/network", "addresses", Tui::Module("network")),
     entry("GET", "/security", "security", Tui::Module("security")),
     entry(
         "GET",
@@ -169,7 +171,7 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "GET",
         "/networking",
-        "networking",
+        "network",
         Tui::Module("networking"),
     ),
     entry(
@@ -224,9 +226,10 @@ pub const ROUTES: &[Entry] = &[
         "monitoring",
         Tui::Module("monitoring"),
     ),
+    entry("GET", "/monitoring/checks", "open", Tui::Opened),
     entry("GET", "/ml", "ml", Tui::Module("ml")),
     entry("GET", "/vault", "vault", Tui::Module("vault")),
-    entry("GET", "/services", "services", Tui::Module("services")),
+    entry("GET", "/services", "tools", Tui::Module("services")),
     entry("GET", "/pool", "pool", Tui::Module("pool")),
     entry("GET", "/pool/enrol", "pool enroll", Tui::Gap(ACTS_ON_THE_POOL)),
     entry("GET", "/pool/phone", "--", Tui::Gap("open it on the phone")),
@@ -743,9 +746,9 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/agents", "agents", Tui::Module("agents")),
     entry("GET", "/api/v1/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/api/v1/ui/infra/topology", "topology", Tui::Gap("paapeos topology")),
-    entry("GET", "/api/v1/infra", "infra", Tui::Module("infra")),
+    entry("GET", "/api/v1/infra", "machines", Tui::Module("infra")),
     entry("GET", "/api/v1/storage", "storage", Tui::Module("storage")),
-    entry("GET", "/api/v1/network", "dns", Tui::Module("network")),
+    entry("GET", "/api/v1/network", "addresses", Tui::Module("network")),
     entry("GET", "/api/v1/security", "security", Tui::Module("security")),
     entry(
         "GET",
@@ -757,7 +760,7 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "GET",
         "/api/v1/networking",
-        "networking",
+        "network",
         Tui::Module("networking"),
     ),
     entry(
@@ -771,7 +774,7 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "GET",
         "/api/v1/services",
-        "services",
+        "tools",
         Tui::Module("services"),
     ),
     entry(
@@ -818,12 +821,7 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("JSON for programs: paapeos sections <id> --data; the section's tab draws its screen"),
     ),
     entry("GET", "/api/v1/sections/{id}/screen", "sections", Tui::Section),
-    entry(
-        "GET",
-        "/api/v1/apps/installed",
-        "app list",
-        Tui::Gap(APPS),
-    ),
+    entry("GET", "/api/v1/apps/installed", "app list", Tui::App),
     entry(
         "POST",
         "/api/v1/apps/installed",
@@ -864,7 +862,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/apps/installed/{id}/screens/{widget}",
         "app screen",
-        Tui::Gap(APPS),
+        Tui::App,
     ),
     entry(
         "GET",

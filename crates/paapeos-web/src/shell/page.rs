@@ -9,14 +9,16 @@ use super::dials::{icon, sheet};
 use super::dock;
 use super::figures::{ring, sign};
 use super::glasses::{self, Playing};
-use super::home::{Home, Item, Open, Stand, TOOLS};
+use super::home::{Home, Item, Open, Stand, NETWORK, TOOLS};
 use super::icons::{self, line, tile, tile_of};
 use super::launcher;
-use super::state::{sentences, state_of};
+use super::state::{ring_states, sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::{Attention, Overview};
-use paapeos_core::model::{Health, Module};
+use paapeos_core::exposure::{Certificates, IssuerSource};
+use paapeos_core::model::{Health, Module, ScheduledJob};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
@@ -45,6 +47,8 @@ pub(crate) struct PageInput<'a> {
     pub attention: &'a [Attention],
     /// The overview, for who reads the lab.
     pub overview: Option<&'a Overview>,
+    /// The cluster's scheduled jobs, for who reads the lab.
+    pub jobs: &'a [ScheduledJob],
     /// What plays now, for who is shown the media.
     pub playing: Option<&'a Playing>,
     /// The theme drawn by day (for the motion and the base).
@@ -98,6 +102,8 @@ pub(crate) struct PageInput<'a> {
     pub prefs: serde_json::Value,
     /// The service registry, with health.
     pub services: &'a [ServiceStatus],
+    /// What the certificate sources last said.
+    pub certificates: &'a Certificates,
     /// The sections, to name where a service's data shows.
     pub sections: &'a SectionCatalog,
     /// The person's own themes, as `(id, name)`.
@@ -128,6 +134,14 @@ impl<'a> Tx<'a> {
     pub(super) fn new(i18n: &'a I18n, lang: Lang) -> Tx<'a> {
         Tx { i18n, lang }
     }
+
+    pub(super) fn i18n(&self) -> &'a I18n {
+        self.i18n
+    }
+
+    pub(super) fn lang(&self) -> Lang {
+        self.lang
+    }
 }
 
 impl Tx<'_> {
@@ -147,7 +161,8 @@ pub(super) fn href(open: &Open) -> (String, bool) {
         Open::Url(url) | Open::Site { url, .. } => (url.clone(), true),
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
-        Open::Page(path) => ((*path).to_string(), false),
+        Open::Devices => ("/sessions".to_string(), false),
+        Open::Approve => ("/device".to_string(), false),
         Open::AppScreen { app, screen } => (format!("/apps/{app}/screens/{screen}"), false),
         Open::Network(tab) => (
             crate::routes::network_path(*tab)
@@ -204,7 +219,8 @@ pub(super) fn opens(open: &Open) -> String {
         Open::Service(id) => format!("service:{id}"),
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
-        Open::Page(_) => "page".to_string(),
+        Open::Devices => "devices".to_string(),
+        Open::Approve => "approve".to_string(),
         Open::AppScreen { app, screen } => format!("app:{app}/{screen}"),
         Open::Network(tab) => format!("network:{}", tab.slug()),
         Open::Folder(id) => format!("folder:{id}"),
@@ -234,6 +250,27 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
         Some(Health::Down) => format!(", {}", tx.t("shell.stopped")),
         Some(Health::Degraded) => format!(", {}", tx.t("shell.attention")),
         _ => String::new(),
+    }
+}
+
+/// How one source of certificates stands, in a word.
+fn certificate_state(tx: &Tx<'_>, source: Option<&IssuerSource>) -> (Health, String) {
+    let Some(source) = source else {
+        return (Health::Unknown, tx.t("services.not_known"));
+    };
+    if let paapeos_core::Section::Ready(view) = &source.view {
+        if view
+            .issuers
+            .iter()
+            .any(|issuer| issuer.acme.as_ref().is_some_and(|acme| acme.staging))
+        {
+            return (Health::Degraded, tx.t("security.staging"));
+        }
+    }
+    match source.health() {
+        Health::Up => (Health::Up, tx.t("security.ready")),
+        Health::Down => (Health::Down, tx.t("security.not_ready")),
+        _ => (Health::Unknown, tx.t("services.not_known")),
     }
 }
 
@@ -423,6 +460,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("restarting", "shell.restarting"),
         ("is_stopped", "shell.is_stopped"),
         ("stopped_when", "shell.stopped_when"),
+        ("since_when", "attention.since_when"),
+        ("when_unknown", "attention.when_unknown"),
         ("open_anyway", "shell.open_anyway"),
         ("signed_out", "failure.sign_in.title"),
         ("sign_in", "auth.sign_in"),
@@ -432,8 +471,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("see_apps", "shell.see_apps"),
         ("kind_machine", "shell.kind.machine"),
         ("kind_pool", "shell.kind.pool"),
+        ("kind_job", "shell.kind.job"),
         ("stopped", "shell.stopped"),
         ("needs", "shell.attention"),
+        ("cause", "attention.cause"),
+        ("show_internal", "networking.show_internal"),
         ("solved", "figure.solved"),
         ("no_centre", "shell.no_centre"),
         ("close", "shell.close"),
@@ -513,6 +555,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),
+        ("notice_clear", "shell.notice_clear"),
+        ("notice_clear_group", "shell.notice_clear_group"),
+        ("notice_cleared", "shell.notice_cleared"),
+        ("notice_count", "shell.notice_count"),
+        ("undo_what", "shell.undo_what"),
         ("today", "shell.today"),
         ("yesterday", "shell.yesterday"),
         ("task_finished", "shell.task_finished"),
@@ -579,7 +626,6 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("first_single", "first.single"),
         ("first_another", "first.add_another"),
         ("first_add", "first.add"),
-        ("first_app", "first.app"),
         ("first_download", "first.download"),
         ("approved", "undo.approved"),
         ("undo", "undo.button"),
@@ -590,9 +636,42 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("from", "notices.from"),
         ("admitted_detail", "device.admitted_detail"),
         ("admitted_detail_no_from", "device.admitted_detail_no_from"),
+        ("sessions_title", "sessions.title"),
+        ("sessions_lead", "sessions.lead"),
+        ("sessions_who", "sessions.who"),
+        ("sessions_last_used", "sessions.last_used"),
+        ("sessions_expires", "sessions.expires"),
+        ("sessions_revoke", "sessions.revoke"),
+        ("sessions_revoke_failed", "sessions.revoke_failed"),
+        ("sessions_this", "sessions.this_device"),
+        ("sessions_unknown", "sessions.unknown_device"),
+        ("sessions_none", "sessions.none"),
+        ("sessions_no_store", "sessions.no_store"),
+        ("sign_out", "shell.sign_out"),
+        ("password_create", "password.create"),
+        ("password_change", "password.change"),
+        ("password_current", "password.current"),
+        ("password_created", "password.told.created"),
+        ("password_changed", "password.told.changed"),
+        ("password_unavailable", "password.unavailable"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
+    texts.insert(
+        "password_new_rule".into(),
+        serde_json::Value::String(
+            tx.t("password.new_rule")
+                .replace("{count}", &paapeos_app::passwords::SHORTEST.to_string()),
+        ),
+    );
+    texts.insert(
+        "first_app".into(),
+        serde_json::Value::String(
+            tx.t("first.app")
+                .replace("{app}", &tx.t("client.app"))
+                .replace("{device}", &tx.t("programs.platform.android-arm64")),
+        ),
+    );
     let signs = crate::render::CURRENCIES.map(|code| (code, tx.t(&format!("currency.{code}"))));
     texts.insert("currency".into(), json!(BTreeMap::from(signs)));
     let ask = |q: &str, hint: &str, yes: &str| json!([tx.t(q), tx.t(hint), tx.t(yes)]);
@@ -654,6 +733,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         (state.to_string(), serde_json::Value::String(words))
     });
     texts.insert("requests".into(), requests.into_iter().collect());
+    // The group each notice is read and cleared in, by its event's name.
+    let grouped =
+        |group: &str| json!({ "group": group, "name": tx.t(&format!("notices.group.{group}")) });
+    let mut groups: serde_json::Map<String, serde_json::Value> =
+        paapeos_core::events::NOTICE_GROUP_OF
+            .iter()
+            .map(|(kind, group)| ((*kind).to_string(), grouped(group)))
+            .collect();
+    groups.insert("unknown".into(), grouped("other"));
+    texts.insert("notice_groups".into(), serde_json::Value::Object(groups));
     let week = paapeos_core::presentation::days::SHORT_DAYS.map(|key| tx.t(key));
     texts.insert("week".into(), json!(week));
     if input.its_own {
@@ -708,12 +797,13 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         actions.push(json!({ "id": "place:enrolment_form", "icon": "plus", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
         actions.push(json!({ "id": "place:task_form", "icon": "server", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
     }
-    if input.centre {
-        actions.push(json!({ "id": "place:notifications", "icon": "bell", "name": tx.t("shell.notifications"), "words": "notifications notices told choose subscribe" }));
+    if input.centre || input.person.is_some() {
+        actions.push(json!({ "id": "place:notifications", "icon": "bell", "name": tx.t("shell.notifications"), "words": tx.t("shell.search_words.notifications") }));
     }
     if input.outbox {
-        actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
+        actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": tx.t("shell.search_words.outbox") }));
     }
+    let jobs: Vec<serde_json::Value> = input.jobs.iter().map(|job| job_entry(&tx, job)).collect();
     let data = json!({
         "lang": input.lang.code(),
         "texts": texts,
@@ -723,6 +813,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "logos": input.lab.then(super::icons::logos).unwrap_or_default(),
         "reading": reading(input.i18n, input.lang),
         "actions": actions,
+        "jobs": jobs,
         "kept": input.kept,
         "centre": input.centre,
         "lab": input.lab,
@@ -739,6 +830,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "files": texts_under(input.i18n, input.lang, "explorer."),
         "hidden": home.hidden.iter().map(|i| home.items[*i].key.as_str()).collect::<Vec<_>>(),
         "prefs": input.prefs,
+        "password": input.password,
     });
     // Safe inside <script type="application/json">: nothing can close it.
     let data = data
@@ -753,6 +845,13 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     let glasses = glasses::all(&tx, home, input.overview, input.playing);
     let hint = tx.t("shell.first_hint");
     let watched = home.watched();
+    let states = ring_states(&watched, input.attention, input.overview.is_some());
+    let needs = input.attention.len();
+    let needs_text = (needs > 0).then(|| tx.count("figure.state_attention", needs));
+    let health_label = match &needs_text {
+        Some(text) => format!("{health_label}, {text}"),
+        None => health_label,
+    };
     html! {
         (DOCTYPE)
         html lang=(input.lang.code()) {
@@ -782,9 +881,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             body {
                 div id="os" class="desktop" data-motion=(motion) data-health=(health) data-moon[input.moon] data-home=(if pages.is_empty() { "glasses" } else { "groups" }) {
                     div id="wall" aria-hidden="true" {}
-                    (bar(&tx, input, health, &health_label, input.playing))
+                    (bar(&tx, input, health, &health_label, input.playing, needs_text.as_deref()))
                     div id="offline" role="status" hidden {}
-                    (Html::from_already_escaped(ring(&watched, &state_of(input.i18n, input.lang, &watched))))
+                    (Html::from_already_escaped(ring(&states, &state_of(input.i18n, input.lang, &states))))
                     main id="workspace" aria-label=(tx.t("shell.home")) {
                         h1 class="wordmark" { "paape" span { "OS" } }
                         button class="finder v" data-sys="search" data-ask=(tx.t("shell.search_placeholder")) aria-haspopup="dialog" {
@@ -846,27 +945,44 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                     template id="health" { (sentences(input)) }
                     (sheet(home))
                     template id="menu" {
-                        div role="menu" {
-                            button role="menuitem" data-act="edit" { span { (tx.t("shell.edit_home")) } (line("pen")) }
-                            button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
-                            button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
-                            a role="menuitem" href="/overview" { span { (tx.t("shell.classic")) } (line("arrow")) }
-                            a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
-                            a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
-                            @if let Some(has) = input.password {
-                                @if !input.bearer {
-                                    a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
-                                }
-                                @if has || input.two_steps.is_some() {
-                                    a role="menuitem" href="/second-factor" { span { (tx.t("second.title")) } (line("arrow")) }
+                        @let show_devices = input.person.is_some() || input.devices.is_some();
+                        @let show_approve = input.devices.is_some();
+                        @let show_password = input.password.is_some() && !input.bearer;
+                        @let show_out = input.csrf.is_some();
+                        @let client = client_links(input);
+                        @let show_client = client.iter().any(|one| one.1 != CLIENT_SIGN_OUT);
+                        div role="menu" aria-label=(tx.t("shell.menu")) {
+                            div class="mgrp" role="group" aria-labelledby="menu-appearance" {
+                                h3 class="mh" id="menu-appearance" { (tx.t("shell.menu_group.appearance")) }
+                                button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
+                                button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
+                            }
+                            @if show_devices || show_approve || show_password {
+                                div class="mgrp" role="group" aria-labelledby="menu-account" {
+                                    h3 class="mh" id="menu-account" { (tx.t("shell.menu_group.account")) }
+                                    @if show_devices {
+                                        button role="menuitem" data-act="devices" { span { (tx.t("sessions.title")) } (line("chev")) }
+                                    }
+                                    @if show_approve {
+                                        button role="menuitem" data-act="approve" { span { (tx.t("device.approve_title")) } (line("chev")) }
+                                    }
+                                    @if show_password {
+                                        @if let Some(has) = input.password {
+                                            button role="menuitem" data-act="password" { span { (tx.t(password_key(has))) } (line("chev")) }
+                                        }
+                                    }
                                 }
                             }
-                            @if input.csrf.is_some() {
-                                a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
-                            }
-                            // Signing out is the person's: it is in the control centre.
-                            @for (path, key, icon) in client_links(input).into_iter().filter(|one| one.1 != CLIENT_SIGN_OUT) {
-                                a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
+                            @if show_out || show_client {
+                                div class="mgrp" role="group" aria-labelledby="menu-exit" {
+                                    h3 class="mh" id="menu-exit" { (tx.t("shell.menu_group.exit")) }
+                                    @if show_out {
+                                        button role="menuitem" data-act="sign-out" { span { (tx.t("shell.sign_out")) } (line("out")) }
+                                    }
+                                    @for (path, key, icon) in client.into_iter().filter(|one| one.1 != CLIENT_SIGN_OUT) {
+                                        a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -911,11 +1027,19 @@ pub(super) fn client_links(
 
 /// The section a module's data shows in, by name: the network for each of its
 /// parts.
-fn section_name(sections: &SectionCatalog, module: Module, lang: Lang) -> Option<(&str, &str)> {
+fn section_name<'a>(input: &PageInput<'a>, module: Module) -> Option<(&'a str, &'a str)> {
+    let sections: &'a SectionCatalog = input.sections;
     let of = |module| sections.all().iter().find(|s| s.module == Some(module));
-    let part = NetworkTab::of(module).and_then(|_| of(Module::Network));
-    part.or_else(|| of(module))
-        .map(|s| (s.id.as_str(), s.names.get(lang.code())))
+    if let Some(network) = NetworkTab::of(module).and_then(|_| of(Module::Network)) {
+        // The section is called by its own tab, and the place by its name.
+        let place = input.home.items.iter().find(|item| item.key == NETWORK);
+        let name = place.map_or_else(
+            || network.names.get(input.lang.code()),
+            |place| place.name.as_str(),
+        );
+        return Some((network.id.as_str(), name));
+    }
+    of(module).map(|s| (s.id.as_str(), s.names.get(input.lang.code())))
 }
 
 /// `section`, with the tab of it that shows `module`, when it has them.
@@ -939,7 +1063,6 @@ const MACHINES: &str = "|";
 /// and its sheet still is.
 #[allow(clippy::too_many_lines)]
 fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
-    let lang = input.lang;
     let mut functions: Vec<(&str, &str, &str)> = Vec::new();
     for section in input
         .sections
@@ -954,7 +1077,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             .services
             .iter()
             .any(|s| s.service.modules.contains(&module));
-        let Some((id, name)) = section_name(input.sections, module, lang).filter(|_| used) else {
+        let Some((id, name)) = section_name(input, module).filter(|_| used) else {
             continue;
         };
         if !functions.iter().any(|f| f.0 == id) {
@@ -971,20 +1094,37 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         found.or_else(|| word.map(str::to_string))
     };
     let state = |health: Health| tx.t(&format!("shell.state.{}", health_word(Some(health))));
+    let issuer = |id: &str| {
+        input
+            .certificates
+            .sources
+            .iter()
+            .find(|source| source.id == id)
+    };
+    let shown = |status: &ServiceStatus| -> (Health, String) {
+        if status.service.is_certificate_only() {
+            certificate_state(tx, issuer(&status.service.id))
+        } else {
+            (status.health, state(status.health))
+        }
+    };
     let mut sorted: Vec<&ServiceStatus> = input.services.iter().collect();
     sorted.sort_by_key(|s| s.service.name.to_lowercase());
     let tool = |status: &&&'_ ServiceStatus| {
         let mut own = input.home.items.iter().filter(|item| item.is_tool());
         own.find(|item| super::home::is_service(item, &status.service.id))
     };
-    let tools: Vec<(&&ServiceStatus, &Item)> = sorted
+    let tools: Vec<(&&ServiceStatus, Option<&Item>)> = sorted
         .iter()
-        .filter_map(|status| Some((status, tool(&status)?)))
+        .filter_map(|status| {
+            let item = tool(&status);
+            (item.is_some() || status.service.is_certificate_only()).then_some((status, item))
+        })
         .collect();
     let of_link = |item: &'_ Item| {
         let id = item.section.as_deref().unwrap_or_default();
         let module = input.sections.get(id).and_then(|section| section.module);
-        let whole = module.and_then(|module| section_name(input.sections, module, lang));
+        let whole = module.and_then(|module| section_name(input, module));
         whole.map_or(id, |(id, _)| id).to_string()
     };
     let links = || {
@@ -1048,12 +1188,16 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     div class="svg" {
                         @for (status, item) in &tools {
                             @let info = &status.service;
-                            @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
-                            @let mark = super::home::worst(std::iter::once(status.health));
-                            button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[runs_on(&item.key, info.runs_on.as_deref())]
-                                aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
-                                (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(status.health)) } (place(&item.key)) }
+                            @let item = *item;
+                            @let name = item.map_or(info.name.as_str(), |item| item.name.as_str());
+                            @let key = item.map_or_else(|| format!("svc:{}", super::home::slug(&info.id)), |item| item.key.clone());
+                            @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input, *m).map(|s| s.0)).collect();
+                            @let (mark_health, mark_state) = shown(status);
+                            @let mark = super::home::worst(std::iter::once(mark_health));
+                            button class="sv" data-svc=(info.id) data-key=(key) data-name=(name) data-f=(fs.join(" ")) data-m=[runs_on(&key, info.runs_on.as_deref())]
+                                aria-pressed="false" aria-label=(format!("{}{}", name, state_label(tx, mark))) {
+                                (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), name)) (badge(mark))
+                                span class="svt" { b { (name) } small { (mark_state) } (place(&key)) }
                             }
                         }
                         @for item in links() {
@@ -1078,16 +1222,22 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             @let info = &status.service;
             // As it is called among the others, when two have one name.
             @let item = input.home.items.iter().find(|item| super::home::is_service(item, &info.id));
+            @let (mark_health, mark_state) = shown(status);
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
                     (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), item.map_or(&info.name, |item| &item.name)))
                     div {
                         h3 class="h1" { (item.map_or(&info.name, |item| &item.name)) }
-                        p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
+                        p class={ "est est-" (health_word(Some(mark_health))) } { i {} (mark_state) }
                     }
                 }
                 @let address = status.found.address(info.url.as_deref());
-                @if let Some(url) = address {
+                @if info.is_certificate_only() {
+                    div class="acts" {
+                        a class="btn acc" href="/settings/certificates" data-open="settings:certificates"
+                            data-name=(item.map_or(&info.name, |item| &item.name)) { (tx.t("settings.part.certificates")) }
+                    }
+                } @else if let Some(url) = address {
                     div class="acts" {
                         @let stopped = (status.health == Health::Down).then(|| item.map_or_else(String::new, |item| since(input.home, &item.key)));
                         a class="btn acc" href=(url) target="_blank" rel="noopener noreferrer"
@@ -1113,7 +1263,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         div { dt { (tx.t("shell.runs_on")) } dd { (word) } }
                     }
                 }
-                @let shows: Vec<(Module, String)> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| (*m, tab_of(tx, *m, s.1)))).collect();
+                @let shows: Vec<(Module, String)> = info.modules.iter().filter_map(|m| section_name(input, *m).map(|s| (*m, tab_of(tx, *m, s.1)))).collect();
                 @if !shows.is_empty() {
                     h4 class="sdh" { (tx.t("shell.shows_in")) }
                     div class="lig" {
@@ -1138,6 +1288,40 @@ fn category_glyph(category: &str) -> &'static str {
         "about" => "overview",
         _ => "settings",
     }
+}
+
+/// One scheduled job as the search shows it, with its state and last run.
+fn job_entry(tx: &Tx<'_>, job: &ScheduledJob) -> serde_json::Value {
+    let state = if job.suspended {
+        tx.t("jobs.suspended")
+    } else if job.active > 0 {
+        tx.t("jobs.running")
+    } else {
+        match job.health() {
+            Health::Up => tx.t("jobs.state.up"),
+            Health::Down => tx.t("jobs.state.down"),
+            _ => tx.t("jobs.state.unknown"),
+        }
+    };
+    let last = job
+        .last_schedule
+        .as_deref()
+        .map(format::timestamp)
+        .unwrap_or_else(|| tx.t("jobs.never"));
+    let where_ = format!("{} · {state} · {last}", job.namespace);
+    json!({
+        "name": job.name.clone(),
+        "namespace": job.namespace.clone(),
+        "state": state,
+        "where": where_,
+        "words": format!(
+            "{} {} {} {}",
+            tx.t("shell.job_words"),
+            job.name,
+            job.namespace,
+            tx.t("jobs.scheduled")
+        ),
+    })
 }
 
 /// The glyph of one part of the server's settings.
@@ -1235,8 +1419,16 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         ("none", "shell.motion.none"),
     ];
     let part_button = |part: paapeos_core::settings::SettingsPart| {
+        // What a person looks for it by, besides its name.
+        let words = match part {
+            paapeos_core::settings::SettingsPart::Certificates => {
+                "certificate certificates certificado certificados ssl tls cert-manager".to_string()
+            }
+            paapeos_core::settings::SettingsPart::Comms => tx.t("shell.search_words.comms"),
+            _ => String::new(),
+        };
         html! {
-            button class="sb" data-place=(part.slug()) aria-current="false" {
+            button class="sb" data-place=(part.slug()) data-words=[(!words.is_empty()).then_some(words.as_str())] aria-current="false" {
                 (tile(&icons::Icon::Glyph(part_glyph(part).into())))
                 span { (tx.t(&format!("settings.part.{}", part.slug()))) }
             }
@@ -1262,6 +1454,18 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         ("shell.settings_group.system", Vec::new()),
         ("shell.settings_group.network", Vec::new()),
     ];
+    // The system menu that holds them is not on a phone's bar: both stand in
+    // Settings as places of their own, on a phone and on a computer.
+    if input.person.is_some() || input.devices.is_some() {
+        groups[0].1.push(html! {
+            button class="sb" data-act="devices" aria-current="false" { (tile(&icons::Icon::Glyph("interface".into()))) span { (tx.t("sessions.title")) } }
+        });
+    }
+    if input.devices.is_some() {
+        groups[0].1.push(html! {
+            button class="sb" data-act="approve" aria-current="false" { (tile(&icons::Icon::Glyph("security".into()))) span { (tx.t("device.approve_title")) } }
+        });
+    }
     if input.server_settings {
         use paapeos_core::settings::SettingsPart;
         for part in SettingsPart::ALL {
@@ -1296,13 +1500,23 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     section data-pane="account" hidden {
                         h2 class="h1" { (input.person.unwrap_or(&tx.t("shell.account"))) }
                         div class="acts" {
-                            a class="btn" href="/sessions" { (tx.t("sessions.title")) }
+                            @if input.person.is_some() || input.devices.is_some() {
+                                button class="btn" type="button" data-act="devices" { (tx.t("sessions.title")) }
+                            }
+                            @if input.password.is_some() && !input.bearer {
+                                button class="btn" type="button" data-act="password" { (tx.t(password_key(input.password == Some(true)))) }
+                            }
                             // Where the offer after signing in says it is
                             // found later (ADR 90).
                             @if input.two_steps.is_some() {
                                 a class="btn" href="/second-factor" { (tx.t("second.title")) }
                             }
-                            a class="btn" href="/device" { (tx.t("device.approve_title")) }
+                            @if input.devices.is_some() {
+                                button class="btn" type="button" data-act="approve" { (tx.t("device.approve_title")) }
+                            }
+                            @if input.csrf.is_some() {
+                                a class="btn" href="/credentials" { (tx.t("credentials.title")) }
+                            }
                             @if let Some(csrf) = input.csrf {
                                 form method="post" action="/logout" {
                                     input type="hidden" name="csrf" value=(csrf);

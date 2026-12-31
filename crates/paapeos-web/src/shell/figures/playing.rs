@@ -5,7 +5,7 @@
 //! Under a cover lies the sign of a film, for when its picture does not come:
 //! its name stands beside it or under it already.
 
-use super::pieces::{button, fitted, length, picture, plane, slab, within, Leads};
+use super::pieces::{button, length, picture, plane, slab, within, wrap_words, Leads};
 use super::svg::{area, circle, line, sized, text, Anchor, Ids, Type, INK, NIGHT, NOW, RIM, SOFT};
 use super::{Frame, Words};
 use paapeos_core::presentation::figure::{Arriving, Figure};
@@ -112,7 +112,13 @@ fn cells(arriving: &[&Arriving], staged: bool, wide: bool) -> (Vec<Slab>, f64) {
     #[expect(clippy::cast_precision_loss, reason = "at most four")]
     let own = ((w + gap) / covers.max(1) as f64 - gap).min(most);
     // On a telephone a name longer than its cover goes on in a second line.
-    let long = |one: &&Arriving| one.picture.is_some() && length(&one.title, NAME) > own;
+    let long = |one: &&Arriving| {
+        one.picture.is_some() && {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let most = (own / (NAME * 0.56)).max(2.0) as usize;
+            wrap_words(&one.title, most).len() > 1
+        }
+    };
     let second = !wide && arriving.iter().any(long);
     let tall = own * 1.5 + 44.0 + if second { NAME * 1.3 } else { 0.0 };
     // Those without one stand under them, or beside them on a computer.
@@ -192,8 +198,14 @@ fn stage(ids: &mut Ids, figure: &Figure, place: Slab, words: &Words) -> String {
         ..Type::default()
     };
     if let Some(device) = device {
-        let device = fitted(device, w * 0.6, size);
-        let wide = length(&device, size) + 48.0;
+        let room = w * 0.6;
+        let wide = length(device, size);
+        let size = if wide > room && wide > 0.0 {
+            size * room / wide
+        } else {
+            size
+        };
+        let wide = length(device, size) + 48.0;
         let chip = (x + 14.0, y + 14.0, wide, size + 18.0);
         out += &plane(chip, chip.3 / 2.0, NIGHT, r#"fill-opacity=".66""#);
         let middle = chip.1 + chip.3 / 2.0;
@@ -213,7 +225,7 @@ fn stage(ids: &mut Ids, figure: &Figure, place: Slab, words: &Words) -> String {
         out += &text(
             chip.0 + 35.0,
             middle + size * 0.35,
-            &device,
+            device,
             said(Anchor::Start),
         );
     }
@@ -261,17 +273,23 @@ fn time(minutes: f64) -> String {
 }
 
 /// The place of the stage without its picture: a plane with the name of the
-/// title in the middle, cut to what a line holds.
+/// title in the middle, on two lines when one does not hold it.
 fn named(title: &str, place: Slab, round: f64, size: f64) -> String {
     let (x, y, w, h) = place;
     let room = w - if w > 300.0 { 60.0 } else { 16.0 };
+    let (lines, size) = fit_lines(title, room, size);
     let how = Type {
         size,
         name: true,
         ..Type::default()
     };
-    let line = fitted(title, room, size);
-    plane(place, round, DARK, "") + &text(x + w / 2.0, y + h / 2.0 + size * 0.3, &line, how)
+    let step = size * 1.08;
+    let first = y + h / 2.0 - if lines.len() > 1 { step / 2.0 } else { 0.0 } + size * 0.3;
+    let mut out = plane(place, round, DARK, "");
+    for (at, line) in lines.iter().enumerate() {
+        out += &text(x + w / 2.0, first + at as f64 * step, line, how);
+    }
+    out
 }
 
 /// The same for a cover, whose name stands beside it or under it: the sign of
@@ -288,29 +306,22 @@ fn signed(place: Slab, round: f64) -> String {
     plane(place, round, DARK, "") + &line(&sign, SOFT, 1.6, how)
 }
 
-/// What of `words` stands on a line of `room` at `size`, which ends at a
-/// space, and what is left of them: nothing when they fit, or are one word.
-fn first_line(words: &str, room: f64, size: f64) -> (&str, &str) {
-    if length(words, size) <= room {
-        return (words, "");
-    }
-    // A room of a few hundred units.
+/// `words` whole, in one or two lines that fit `room`, with the size that
+/// makes the widest line fit when even two do not.
+fn fit_lines(words: &str, room: f64, size: f64) -> (Vec<String>, f64) {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let most = (room / (size * 0.56)).max(2.0) as usize;
-    let head: String = words.chars().take(most + 1).collect();
-    match head.rfind(' ') {
-        Some(at) if at > 0 => (&words[..at], words[at..].trim_start()),
-        _ => (words, ""),
-    }
-}
-
-/// `words` on two lines when one does not hold them: the second is cut to
-/// what fits.
-fn two_lines(words: &str, room: f64, size: f64) -> (String, Option<String>) {
-    match first_line(words, room, size) {
-        (whole, "") => (fitted(whole, room, size), None),
-        (first, rest) => (first.to_string(), Some(fitted(rest, room, size))),
-    }
+    let lines = wrap_words(words, most);
+    let widest = lines
+        .iter()
+        .map(|line| length(line, size))
+        .fold(0.0, f64::max);
+    let size = if widest > room && widest > 0.0 {
+        size * room / widest
+    } else {
+        size
+    };
+    (lines, size)
 }
 
 /// One that arrives as its cover, with its bar on it and its name under it.
@@ -341,15 +352,12 @@ fn cover(ids: &mut Ids, one: &Arriving, (x, y, w, _): Slab) -> String {
         ..Type::default()
     };
     let mut foot = y + tall + size * 1.5;
-    let (first, second) = if small {
-        two_lines(&one.title, w, size)
-    } else {
-        (fitted(&one.title, w, size), None)
-    };
-    out += &text(x, foot, &first, how(size, INK, true));
-    if let Some(second) = second {
-        foot += size * 1.3;
-        out += &text(x, foot, &second, how(size, INK, true));
+    let (lines, size) = fit_lines(&one.title, w, size);
+    for (at, line) in lines.iter().enumerate() {
+        if at > 0 {
+            foot += size * 1.3;
+        }
+        out += &text(x, foot, line, how(size, INK, true));
     }
     if let Some(far) = far(one) {
         out += &text(x, foot + size * 1.35, &far, how(size - 1.0, SOFT, false));
@@ -368,13 +376,22 @@ fn beside(ids: &mut Ids, one: &Arriving, (x, y, w, h): Slab) -> String {
         from += 70.0;
     }
     let (room, middle) = (x + w - from, y + h / 2.0);
+    let (lines, size) = fit_lines(&one.title, room, 14.5);
     let name = Type {
-        size: 14.5,
+        size,
         anchor: Anchor::Start,
         name: true,
         ..Type::default()
     };
-    out += &text(from, middle - 4.0, &fitted(&one.title, room, 14.5), name);
+    let step = size * 1.05;
+    let first = if lines.len() > 1 {
+        middle - size * 0.75
+    } else {
+        middle - 4.0
+    };
+    for (at, line) in lines.iter().enumerate() {
+        out += &text(from, first + at as f64 * step, line, name);
+    }
     if let Some(far) = far(one) {
         let how = Type {
             size: 13.0,
@@ -465,26 +482,46 @@ mod tests {
             assert_eq!(covers, 3, "{frame:?}: {drawn}");
             assert_eq!(drawn.matches("l6 3.5l-6 3.5z").count(), 2, "{frame:?}");
         }
-        // A name the stage does not hold is cut, on one line.
+        // A name the stage does not hold wraps in two lines, whole.
         let long = "Viagem ao centro da Terra e de volta pelo mesmo caminho";
         let stage = named(long, (22.0, 4.0, 346.0, 206.0), 20.0, 21.0);
-        assert_eq!(stage.matches("</text>").count(), 1, "{stage}");
-        assert!(stage.contains("\u{2026}</text>"), "{stage}");
+        assert_eq!(stage.matches("</text>").count(), 2, "{stage}");
+        assert!(!stage.contains('\u{2026}'), "{stage}");
+        let shown: Vec<&str> = stage
+            .split("</text>")
+            .filter_map(|part| part.rsplit('>').next())
+            .collect();
+        assert_eq!(
+            shown.join(" ").split_whitespace().collect::<Vec<_>>(),
+            long.split_whitespace().collect::<Vec<_>>(),
+            "{stage}"
+        );
     }
 
     #[test]
     fn a_name_longer_than_its_cover_goes_on_in_a_second_line() {
-        assert_eq!(two_lines("Sal", 100.0, NAME), ("Sal".into(), None));
-        let (first, second) = two_lines("A Requested Series", 100.0, NAME);
+        let (lines, size) = fit_lines("Sal", 100.0, NAME);
+        assert_eq!(lines, ["Sal"]);
+        assert_eq!(size, NAME);
+        let (lines, _) = fit_lines("A Requested Series", 100.0, NAME);
+        assert_eq!(lines, ["A Requested", "Series"]);
+        // One word that no line holds is broken in two, never cut.
+        let (lines, size) = fit_lines("Supercalifragilistic", 100.0, NAME);
+        assert_eq!(lines, ["Supercalif", "ragilistic"]);
+        assert_eq!(size, NAME);
+        let (lines, _) = fit_lines("Viagem ao centro da Terra e de volta", 100.0, NAME);
         assert_eq!(
-            (first.as_str(), second.as_deref()),
-            ("A Requested", Some("Series"))
+            lines
+                .iter()
+                .flat_map(|line| line.split_whitespace())
+                .collect::<Vec<_>>(),
+            ["Viagem", "ao", "centro", "da", "Terra", "e", "de", "volta"]
         );
-        // One word that no line holds is cut, as before.
-        let (first, second) = two_lines("Supercalifragilistic", 100.0, NAME);
-        assert!(first.ends_with('\u{2026}') && second.is_none(), "{first}");
-        let (_, second) = two_lines("Viagem ao centro da Terra e de volta", 100.0, NAME);
-        assert!(second.is_some_and(|rest| rest.ends_with('\u{2026}')));
+        assert!(!lines.iter().any(|line| line.contains('\u{2026}')));
+        // A narrow cover shrinks what its two lines cannot hold whole.
+        let (lines, size) = fit_lines("Movimento", 30.0, NAME);
+        assert_eq!(lines.concat(), "Movimento");
+        assert!(size < NAME && !lines.iter().any(|line| line.contains('\u{2026}')));
 
         let one = |title: &str| json!({ "title": title, "share": 0.4, "picture": "/api/v1/media/picture/2" });
         let with = |titles: [&str; 2]| {
@@ -522,6 +559,20 @@ mod tests {
             &words(),
         );
         assert!(wide.contains("A Requested Series</text>"), "{wide}");
+    }
+
+    #[test]
+    fn no_title_is_cut_with_an_ellipsis() {
+        let one = |title: &str| json!({ "title": title, "share": 0.4, "picture": "/api/v1/media/picture/2" });
+        let figure = figure(json!({
+            "kind": "playing", "title": "Movimento da casa longa",
+            "picture": "/api/v1/media/picture/1",
+            "arriving": [one("A Requested Series"), one("Movimento"), one("Outro filme muito longo")]
+        }));
+        for frame in [Frame::Phone, Frame::Wide] {
+            let drawn = paint(&figure, frame, &words());
+            assert!(!drawn.contains('\u{2026}'), "{frame:?}: {drawn}");
+        }
     }
 
     #[test]

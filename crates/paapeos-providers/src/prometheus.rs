@@ -8,7 +8,9 @@
 
 use crate::http::{base, bearer, json};
 use async_trait::async_trait;
-use paapeos_core::model::{time, Bandwidth, BandwidthInterface, Disk, Filesystem, Machine, Pool};
+use paapeos_core::model::{
+    time, Bandwidth, BandwidthInterface, Disk, Filesystem, Jobs, Machine, Pool, ScheduledJob,
+};
 use paapeos_core::ports::{BandwidthProvider, MachineProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
@@ -34,6 +36,9 @@ const FS_FILTER: &str = r#"{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nsfs|
 const BANDWIDTH_RECEIVE: &str = r#"rate(node_network_receive_bytes_total{device!="lo"}[5m])"#;
 const BANDWIDTH_TRANSMIT: &str = r#"rate(node_network_transmit_bytes_total{device!="lo"}[5m])"#;
 const BANDWIDTH_UP: &str = r#"node_network_up{device!="lo"}"#;
+/// When each Kubernetes `CronJob` last finished a run well, in seconds since
+/// 1970, from `kube-state-metrics`.
+const CRONJOB_SUCCESS: &str = "kube_cronjob_status_last_successful_time";
 
 /// What `FS_FILTER` asks Prometheus for, for the adapter that reads a
 /// `node_exporter` itself.
@@ -144,6 +149,10 @@ impl MachineProvider for Prometheus {
     async fn disks(&self) -> ProviderResult<Vec<Disk>> {
         let (names, samples) = futures::try_join!(self.query(NAMES), self.query(DISKS))?;
         Ok(build_disks(&names, &samples))
+    }
+
+    async fn jobs(&self) -> ProviderResult<Jobs> {
+        Ok(build_jobs(&self.query(CRONJOB_SUCCESS).await?))
     }
 }
 
@@ -454,6 +463,50 @@ pub fn parse_vector(body: &Value) -> ProviderResult<Vec<Sample>> {
         }
     }
     Ok(samples)
+}
+
+/// The scheduled jobs from the last successful time each `CronJob` reports.
+pub fn build_jobs(samples: &[Sample]) -> Jobs {
+    let mut scheduled: Vec<ScheduledJob> = samples
+        .iter()
+        .filter_map(|sample| {
+            let name = sample.label("cronjob");
+            if name.is_empty() {
+                return None;
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let at = sample.value.is_finite().then(|| {
+                if sample.value < 0.0 {
+                    0
+                } else {
+                    sample.value.round() as u64
+                }
+            })?;
+            let labels = sample
+                .labels
+                .iter()
+                .filter(|(key, _)| key.as_str() != "__name__")
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            Some(ScheduledJob {
+                namespace: sample.label("namespace").to_string(),
+                name: name.to_string(),
+                schedule: String::new(),
+                suspended: false,
+                active: 0,
+                last_schedule: None,
+                last_success: Some(time::rfc3339(at)),
+                last_failure: None,
+                labels,
+            })
+        })
+        .collect();
+    scheduled.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
+    scheduled.dedup_by(|a, b| a.namespace == b.namespace && a.name == b.name);
+    Jobs {
+        scheduled,
+        failed: Vec::new(),
+    }
 }
 
 /// The value of an instance; `NaN` and infinities (a division by zero in a
@@ -797,6 +850,36 @@ mod tests {
         assert_eq!(
             filesystems[1].size_bytes, 1050,
             "free space plus 100 + 50 of data"
+        );
+    }
+
+    #[test]
+    fn cronjob_successes_give_the_last_success_time() {
+        let samples = vec![
+            sample(
+                &[
+                    ("__name__", CRONJOB_SUCCESS),
+                    ("namespace", "db"),
+                    ("cronjob", "db-backup"),
+                    ("app", "backup"),
+                ],
+                1_798_761_600.0,
+            ),
+            sample(
+                &[("namespace", "web"), ("cronjob", "cleanup")],
+                1_798_761_660.0,
+            ),
+        ];
+        let jobs = build_jobs(&samples);
+        assert_eq!(jobs.scheduled.len(), 2);
+        assert_eq!(jobs.scheduled[0].name, "db-backup");
+        assert_eq!(
+            jobs.scheduled[0].last_success.as_deref(),
+            Some("2027-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            jobs.scheduled[0].labels.get("app").map(String::as_str),
+            Some("backup")
         );
     }
 

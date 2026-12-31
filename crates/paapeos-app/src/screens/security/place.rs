@@ -5,7 +5,7 @@
 use super::super::states::{rows, Answer};
 use super::{concern_row, in_cluster, unknown_text, Texts};
 use paapeos_core::exposure::certs::{Constraint, ServedState};
-use paapeos_core::exposure::reach::{Finding, Reach, ServiceReach, Status, Unknown};
+use paapeos_core::exposure::reach::{Finding, OpenRoute, Reach, ServiceReach, Status, Unknown};
 use paapeos_core::exposure::{Concern, InsideOnly, View};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::figure::{Extent, Figure, Reached};
@@ -64,6 +64,19 @@ fn dot(service: &ServiceReach) -> Reached {
         declared: service.findings.is_empty(),
         measured: service.status() != Status::NotKnown,
         target: Some(goes(service)),
+    }
+}
+
+/// A public address that leads to no service of the registry: it answers on
+/// the internet, and has a beam when nobody declared it.
+fn open_dot(route: &OpenRoute) -> Reached {
+    Reached {
+        name: route.host.clone(),
+        reach: Extent::Outside,
+        within: (!route.declared).then_some(Extent::Network),
+        declared: route.declared,
+        measured: true,
+        target: None,
     }
 }
 
@@ -182,6 +195,8 @@ enum Matter {
     Front,
     /// It is reached from further than declared.
     Beyond,
+    /// A public address leads nowhere declared.
+    Open,
     /// An address answers with a certificate a browser refuses.
     Served,
     /// A certificate ended, or was not renewed.
@@ -203,6 +218,7 @@ impl Matter {
                 Finding::PublishedBeyond { .. } | Finding::Ended { .. } => Matter::Beyond,
                 _ => return None,
             },
+            Concern::Open { .. } => Matter::Open,
             _ => return None,
         })
     }
@@ -214,6 +230,7 @@ impl Matter {
             Matter::Password => "security.brief.password",
             Matter::Front => "security.brief.front",
             Matter::Beyond => "security.brief.beyond",
+            Matter::Open => "security.brief.open",
             Matter::Served | Matter::Issued => return None,
         })
     }
@@ -225,6 +242,7 @@ impl Matter {
             Matter::Password => "security.brief.password_many",
             Matter::Front => "security.brief.front_many",
             Matter::Beyond => "security.brief.beyond_many",
+            Matter::Open => "security.brief.open_many",
             Matter::Served => "security.brief.served_many",
             Matter::Issued => "security.brief.issued_many",
         }
@@ -245,6 +263,7 @@ fn how_many(view: &View, of: Matter) -> usize {
         ),
         Concern::SignIn { name, .. } | Concern::Issued { name, .. } => Some(name.as_str()),
         Concern::Served { address, .. } => Some(address.as_str()),
+        Concern::Open { host, .. } => Some(host.as_str()),
         _ => None,
     });
     names.collect::<std::collections::BTreeSet<_>>().len()
@@ -321,18 +340,30 @@ fn in_cluster_row(tx: &Texts<'_>, one: &InsideOnly) -> Card {
 
 /// The figure in words: how many are as declared, and how many are not.
 fn in_words(tx: &Texts<'_>, view: &View) -> String {
-    let count = |status, key: &str| {
-        let of = view.reach.services.iter();
-        let mut count = of.filter(|one| one.status() == status).count();
-        if status == Status::NotKnown {
-            count += not_judged(view).count();
-        }
-        (count > 0).then(|| tx.count(key, count as u64))
+    let of = |status| {
+        view.reach
+            .services
+            .iter()
+            .filter(move |one| one.status() == status)
+            .count()
     };
+    let open = |declared| {
+        view.open
+            .iter()
+            .filter(move |one| one.declared == declared)
+            .count()
+    };
+    let count = |n: usize, key: &str| (n > 0).then(|| tx.count(key, n as u64));
     let all = [
-        count(Status::Look, "security.count_look"),
-        count(Status::NotKnown, "security.count_unknown"),
-        count(Status::AsDeclared, "security.count_declared"),
+        count(of(Status::Look) + open(false), "security.count_look"),
+        count(
+            of(Status::NotKnown) + not_judged(view).count(),
+            "security.count_unknown",
+        ),
+        count(
+            of(Status::AsDeclared) + open(true),
+            "security.count_declared",
+        ),
     ];
     all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
@@ -375,7 +406,7 @@ fn answer(tx: &Texts<'_>, view: &View) -> (Answer, Vec<Block>) {
         };
         return (answer, Vec::new());
     }
-    let count = view.reach.services.len();
+    let count = view.reach.services.len() + view.open.iter().filter(|one| one.declared).count();
     let answer = Answer {
         number: Some((count.to_string(), tx.t("security.fact_as_declared"))),
         sentence: tx.t("security.headline_clear"),
@@ -404,10 +435,14 @@ pub fn overview_read(tx: &Texts<'_>, view: &View, ago: Option<u64>) -> Screen {
     };
     let services = &view.reach.services;
     let figure = Figure::Reach {
-        things: services.iter().map(dot).collect(),
+        things: services
+            .iter()
+            .map(dot)
+            .chain(view.open.iter().map(open_dot))
+            .collect(),
         refused: Vec::new(),
     };
-    let nothing = services.is_empty() && view.concerns.is_empty();
+    let nothing = services.is_empty() && view.concerns.is_empty() && view.open.is_empty();
     let mut blocks = if nothing && not_judged(view).next().is_none() {
         let sentence = tx.t("security.headline_nothing");
         let mut blocks = tx.hollow(figure, sentence, aged(tx.t("security.none_note")));
@@ -469,7 +504,16 @@ pub fn overview_read(tx: &Texts<'_>, view: &View, ago: Option<u64>) -> Screen {
         target: Some(goes(one)),
         ..Card::default()
     });
-    let declared: Vec<Card> = declared.collect();
+    let open_declared = view.open.iter().filter(|one| one.declared).map(|one| Card {
+        title: one.host.clone(),
+        subtitle: Some(
+            tx.t("security.served_by")
+                .replace("{service}", &one.service),
+        ),
+        value: Some(zone(tx, Reach::Internet)),
+        ..Card::default()
+    });
+    let declared: Vec<Card> = declared.chain(open_declared).collect();
     let count = tx.count("security.count_declared", declared.len() as u64);
     blocks.extend(rows(count, declared));
     // Of less weight: nothing on the network reaches these.

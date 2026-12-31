@@ -206,6 +206,121 @@ impl Route {
     }
 }
 
+/// The lowest priority at which a message of `kind` reaches `channel` by
+/// `routes`; `None` when no route carries that kind there.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::comms::{carried_from, MessageKind, Priority, Route};
+///
+/// let routes = vec![Route {
+///     kinds: vec![MessageKind::Alert],
+///     min_priority: Priority::High,
+///     channels: vec!["mail".into()],
+///     digest: false,
+/// }];
+/// assert_eq!(carried_from(&routes, MessageKind::Alert, "mail"), Some(Priority::High));
+/// assert_eq!(carried_from(&routes, MessageKind::Notice, "mail"), None);
+/// assert_eq!(carried_from(&routes, MessageKind::Alert, "phone"), None);
+/// ```
+#[must_use]
+pub fn carried_from(routes: &[Route], kind: MessageKind, channel: &str) -> Option<Priority> {
+    routes
+        .iter()
+        .filter(|route| route.kinds.is_empty() || route.kinds.contains(&kind))
+        .filter(|route| route.channels.iter().any(|one| one == channel))
+        .map(|route| route.min_priority)
+        .min()
+}
+
+/// `routes` with messages of `kind` turned on or off for `channel`, and
+/// nothing else changed: every other kind and every other channel goes
+/// where it went, at the priority and with the digest it had.
+///
+/// Turning on adds the channel to a route of that kind alone that takes
+/// every priority at once, or adds such a route. Turning off takes the
+/// channel out of every route that carries the kind there; a route that
+/// carries more than that is split in two, so the rest stays as it was.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::comms::{carried_from, switched, MessageKind, Priority, Route};
+///
+/// let every = vec![Route {
+///     kinds: Vec::new(),
+///     min_priority: Priority::Low,
+///     channels: vec!["mail".into(), "phone".into()],
+///     digest: false,
+/// }];
+/// let quiet = switched(&every, MessageKind::Digest, "phone", false);
+/// assert_eq!(carried_from(&quiet, MessageKind::Digest, "phone"), None);
+/// assert_eq!(carried_from(&quiet, MessageKind::Digest, "mail"), Some(Priority::Low));
+/// assert_eq!(carried_from(&quiet, MessageKind::Alert, "phone"), Some(Priority::Low));
+/// let back = switched(&quiet, MessageKind::Digest, "phone", true);
+/// assert_eq!(carried_from(&back, MessageKind::Digest, "phone"), Some(Priority::Low));
+/// ```
+#[must_use]
+pub fn switched(routes: &[Route], kind: MessageKind, channel: &str, on: bool) -> Vec<Route> {
+    let carries = |route: &Route| {
+        (route.kinds.is_empty() || route.kinds.contains(&kind))
+            && route.channels.iter().any(|one| one == channel)
+    };
+    if on {
+        let mut next = routes.to_vec();
+        if carried_from(routes, kind, channel) == Some(Priority::Low) {
+            return next;
+        }
+        let plain = |route: &Route| {
+            route.kinds == [kind] && route.min_priority == Priority::Low && !route.digest
+        };
+        match next.iter_mut().find(|route| plain(route)) {
+            Some(route) => route.channels.push(channel.to_string()),
+            None => next.push(Route {
+                kinds: vec![kind],
+                min_priority: Priority::Low,
+                channels: vec![channel.to_string()],
+                digest: false,
+            }),
+        }
+        return next;
+    }
+    let mut next = Vec::with_capacity(routes.len() + 1);
+    for route in routes {
+        if !carries(route) {
+            next.push(route.clone());
+            continue;
+        }
+        let kinds: Vec<MessageKind> = if route.kinds.is_empty() {
+            MessageKind::ALL.to_vec()
+        } else {
+            route.kinds.clone()
+        };
+        let others: Vec<MessageKind> = kinds.into_iter().filter(|one| *one != kind).collect();
+        if !others.is_empty() {
+            next.push(Route {
+                kinds: others,
+                ..route.clone()
+            });
+        }
+        let rest: Vec<String> = route
+            .channels
+            .iter()
+            .filter(|one| *one != channel)
+            .cloned()
+            .collect();
+        if !rest.is_empty() {
+            next.push(Route {
+                kinds: vec![kind],
+                channels: rest,
+                ..route.clone()
+            });
+        }
+    }
+    next
+}
+
 /// Where one message goes: a channel, and whether it waits for the digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Routed {
@@ -679,6 +794,90 @@ mod tests {
 
     fn parse(raw: &str) -> CommsSettings {
         toml::from_str(raw).unwrap()
+    }
+
+    fn route(kinds: &[MessageKind], from: Priority, channels: &[&str], digest: bool) -> Route {
+        Route {
+            kinds: kinds.to_vec(),
+            min_priority: from,
+            channels: channels.iter().map(|one| (*one).to_string()).collect(),
+            digest,
+        }
+    }
+
+    /// Where every kind goes on every channel, to compare two lists of routes.
+    fn table(routes: &[Route]) -> Vec<(MessageKind, &'static str, Option<Priority>)> {
+        let mut all = Vec::new();
+        for kind in MessageKind::ALL {
+            for channel in ["mail", "phone", "hook"] {
+                all.push((kind, channel, carried_from(routes, kind, channel)));
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn a_switch_changes_one_kind_on_one_channel_and_nothing_else() {
+        let routes = vec![
+            route(&[], Priority::Low, &["mail", "phone"], false),
+            route(&[MessageKind::Alert], Priority::High, &["hook"], true),
+        ];
+        let before = table(&routes);
+        let off = switched(&routes, MessageKind::Notice, "phone", false);
+        for (was, is) in before.iter().zip(table(&off)) {
+            if (was.0, was.1) == (MessageKind::Notice, "phone") {
+                assert_eq!(is.2, None);
+            } else {
+                assert_eq!(*was, is);
+            }
+        }
+        // What was collected into the digest still is.
+        assert!(off.iter().any(|one| one.digest && one.channels == ["hook"]));
+        let on = switched(&off, MessageKind::Notice, "phone", true);
+        assert_eq!(table(&on), before);
+        // Asked twice, it is done once.
+        assert_eq!(switched(&on, MessageKind::Notice, "phone", true), on);
+        assert_eq!(switched(&off, MessageKind::Notice, "phone", false), off);
+    }
+
+    #[test]
+    fn the_last_channel_of_a_kind_leaves_no_empty_route() {
+        let routes = vec![route(
+            &[MessageKind::Digest],
+            Priority::Low,
+            &["mail"],
+            false,
+        )];
+        assert!(switched(&routes, MessageKind::Digest, "mail", false).is_empty());
+        let on = switched(&[], MessageKind::Alert, "mail", true);
+        assert_eq!(
+            on,
+            [route(
+                &[MessageKind::Alert],
+                Priority::Low,
+                &["mail"],
+                false
+            )]
+        );
+        // A second channel of the same kind joins the route that is there.
+        let two = switched(&on, MessageKind::Alert, "phone", true);
+        assert_eq!(two.len(), 1);
+        assert_eq!(two[0].channels, ["mail", "phone"]);
+    }
+
+    #[test]
+    fn turning_on_what_only_high_priority_reached_takes_every_priority() {
+        let routes = vec![route(
+            &[MessageKind::Alert],
+            Priority::High,
+            &["mail"],
+            false,
+        )];
+        let on = switched(&routes, MessageKind::Alert, "mail", true);
+        assert_eq!(
+            carried_from(&on, MessageKind::Alert, "mail"),
+            Some(Priority::Low)
+        );
     }
 
     #[test]

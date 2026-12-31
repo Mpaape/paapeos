@@ -4,7 +4,7 @@ Every kind of service paapeOS can read, what it reads, and the keys each one acc
 
 Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`, `runs_on`, `category`, `place` and `health_path` (see [the configuration reference](configuration.md#services)). The tables below say, per adapter, whether `url` and `token_file` are used, and which `[services.options]` keys exist. An option an adapter does not know is an error that names the service.
 
-In some adapters `url` is an API or metrics endpoint, not a page for people: `node-list`, `kubernetes`, `docker`, `libvirt`, `openai`, `github`, `oci`, `nuget`, `matrix`, `folder`, `smb`, `headscale`, `tailscale`, `cert-manager`, `certificate-files`, `acme`, `newpipe`, `traefik`, `caddy` and `cloudflared`. Their icon opens their page in paapeOS, and `url` is asked only to know whether they answer.
+In some adapters `url` is an API or metrics endpoint, not a page for people: `node-list`, `kubernetes`, `docker`, `libvirt`, `openai`, `github`, `oci`, `nuget`, `matrix`, `folder`, `smb`, `headscale`, `tailscale`, `cert-manager`, `certificate-files`, `acme`, `newpipe`, `traefik`, `caddy` and `cloudflared`. Their icon opens their page in paapeOS, and `url` is asked only to know whether they answer. A service that only reports certificates has no icon of its own in the tools: it stands in Settings, Certificates, with its issuers' state.
 
 ## Summary
 
@@ -102,9 +102,10 @@ Machines and filesystems from `node_exporter`, current interface throughput, and
 | Bandwidth | `rate(node_network_receive_bytes_total{device!="lo"}[5m])`, `rate(node_network_transmit_bytes_total{device!="lo"}[5m])` and `node_network_up{device!="lo"}`; bytes per second per machine and interface, with a total only when all reported interfaces have that rate and their sum fits |
 | Pools | `node_zfs_zpool_state` (`node_exporter`, ZFS collector) or `zfs_pool_health`, `zfs_pool_size_bytes`, `zfs_pool_free_bytes` (`zfs_exporter`) |
 | Disks | `smartctl_device`, `smartctl_device_smart_status`, `smartctl_device_temperature`, `smartctl_device_capacity_bytes`, `smartctl_device_power_on_seconds`, `smartctl_device_attribute` (`smartctl_exporter`), or `smartmon_*` (the `smartmon` text-file collector), with `node_textfile_mtime_seconds` of its file: a report older than two hours says its age |
+| Backups | `kube_cronjob_status_last_successful_time` (`kube-state-metrics`), when it is there: the last successful run of each backup CronJob |
 | Without them | No pool or disk metric: the Storage screen leaves those blocks out |
 
-A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated sectors (degraded), appear under "needs attention" on the overview. Pending sectors, which the disk could not read once and will try again, are said on the line of the disk with since when they are that many; they need attention only while their number grew within the last day, or on a machine whose pool is not `online`.
+A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated sectors (degraded), appear under "needs attention" on the overview. A disk above 50 °C is marked on the Storage screen, above 55 °C it needs attention, and above 60 °C it is a failure. Pending sectors, which the disk could not read once and will try again, are said on the line of the disk with since when they are that many; they need attention only while their number grew within the last day, or on a machine whose pool is not `online`.
 
 ## truenas
 
@@ -590,8 +591,8 @@ The two share the same v3 API. `token_file` holds the API key (Settings → Gene
 
 | | |
 |---|---|
-| Downloads | `GET /api/v3/queue?page=1&pageSize=50` with the series and episode (Sonarr) or the film (Radarr). `totalRecords` gives the total; an item the server flags (`trackedDownloadStatus` other than `ok`) is shown with its message |
-| Missing | `GET /api/v3/wanted/missing?page=1&pageSize=20&monitored=true`: monitored episodes or films not on disk, with the total |
+| Downloads | `GET /api/v3/queue?page=1&pageSize=50` with the series and episode (Sonarr) or the film (Radarr), one line for each series or film. `totalRecords` gives the total; an item the server flags (`trackedDownloadStatus` other than `ok`) is shown with its message, and the poster comes from `/api/v3/mediacover/{id}/poster-{width}.jpg` |
+| Missing | `GET /api/v3/wanted/missing?page=1&pageSize=200&monitored=true`: monitored episodes or films not on disk, read page after page up to 10 pages, with the total |
 | Versions | Sonarr v3 and v4; Radarr v4 and v5 (the missing list needs a Radarr with `/api/v3/wanted/missing`; an older one shows that block as failed) |
 
 ## qbittorrent

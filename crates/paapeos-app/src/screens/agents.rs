@@ -6,7 +6,7 @@ use super::states::rows;
 use super::{Texts, AGENTS_HINT};
 use paapeos_core::model::{Agent, Health, Module};
 use paapeos_core::presentation::figure::{Figure, Worker, WORKERS_MAX};
-use paapeos_core::presentation::ui::{Block, Card, Fact, Screen};
+use paapeos_core::presentation::ui::{Block, Card, Fact, Screen, Target};
 use paapeos_core::Section;
 
 /// How the workload of `agent` is, in words: `1 of 1 up`. A count that says
@@ -49,11 +49,16 @@ fn value(tx: &Texts, agent: &Agent) -> String {
 /// Where an agent's card leads: the detail of its workload inside paapeOS,
 /// when the workload is known. Its `url` is asked only to know whether it
 /// answers, and is never a page a person opens.
-fn detail(agent: &Agent) -> Option<String> {
-    agent
-        .workload
-        .as_ref()
-        .map(|workload| workload.reference().page_path())
+fn detail(agent: &Agent) -> Option<Target> {
+    agent.workload.as_ref().map(|workload| {
+        let reference = workload.reference();
+        Target::Workload {
+            source: reference.source,
+            scope: reference.scope,
+            name: reference.name,
+            logs: None,
+        }
+    })
 }
 
 /// The agents screen: every declared AI agent and whether it answers.
@@ -116,7 +121,7 @@ fn known(tx: &Texts, agents: &[Agent]) -> Vec<Block> {
         subtitle: (!agent.role.is_empty()).then(|| agent.role.clone()),
         value: Some(value(tx, agent)),
         status: (agent.health != Health::Up).then(|| tx.status(agent.health)),
-        url: detail(agent),
+        target: detail(agent),
         ..Card::default()
     };
     let title = tx.count("agents.count", agents.len() as u64);
@@ -294,9 +299,17 @@ mod tests {
             .unwrap();
         assert_eq!(cards.len(), 3);
         for card in &cards[..2] {
-            assert_eq!(card.url.as_deref(), Some("/workloads/cluster/ai/memory"));
+            assert_eq!(
+                card.target,
+                Some(Target::Workload {
+                    source: "cluster".into(),
+                    scope: "ai".into(),
+                    name: "memory".into(),
+                    logs: None,
+                })
+            );
         }
-        assert_eq!(cards[2].url, None);
+        assert_eq!(cards[2].target, None);
         let workers = screen
             .blocks
             .iter()

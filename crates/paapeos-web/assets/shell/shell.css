@@ -51,8 +51,14 @@ template{display:none}
 /* the server does not answer: nothing on it is a present state */
 #os.quiet #ring .l{stroke:#b4bfe6;stroke-width:1.5;stroke-dasharray:3 4}
 #os.quiet #ring .desenho>path:not(.l,[stroke-dasharray]){display:none}
-/* the ring is the state of the home; over a window the bar says it */
-#os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health{display:none}
+/* the ring is the state of the home; over a window the bar says it, and on the home the count beside it when something needs a person */
+#os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health:not(.with-text){display:none}
+#os #b-health.with-text{width:auto;padding:0 10px 0 6px;display:flex;align-items:center;gap:5px}
+#os #b-health .bh-t{font-size:12.5px;font-weight:650;white-space:nowrap}
+#os.mobile #b-health.with-text{padding:0 8px;gap:4px}
+#bar:has(~#wins>.mapp) #b-health .bh-t,#bar:has(~#wins>.win:not([hidden])) #b-health .bh-t{display:none}
+#bar:has(~#wins>.mapp) #b-health.with-text,#bar:has(~#wins>.win:not([hidden])) #b-health.with-text{width:32px;padding:0}
+#os.mobile #bar:has(~#wins>.mapp) #b-health.with-text{width:44px;padding:0}
 #dials{position:absolute}
 .hg{width:18px;height:18px}
 .hg .ho{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
@@ -122,7 +128,7 @@ template{display:none}
 .g-updates{--g1:#55ecc0;--g2:#0a9a78}.g-vault{--g1:#ffe066;--g2:#d6920a}
 .g-infra{--g1:#a7b4c0;--g2:#5a6672}.g-monitoring{--g1:#ffcb5c;--g2:#d9820a}.g-networking{--g1:#6fc0ff;--g2:#2560d0}.g-services{--g1:#6cc7ff;--g2:#2a86d8}
 .g-overview{--g1:#6fdab0;--g2:#14866a}.g-smart-home{--g1:#ffb36b;--g2:#d96a0a}.g-news{--g1:#ff9e7a;--g2:#c2452f}.g-studio{--g1:#ff9ad5;--g2:#c2378f}
-.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}.g-app,.g-neutral,.g-group{--g1:#9aa7b3;--g2:#5a6672}
+.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}.g-play{--g1:#b98cff;--g2:#6b3be0}.g-app,.g-neutral,.g-group{--g1:#9aa7b3;--g2:#5a6672}
 /* the two controls of the dock are clear glass, in the ink of what they stand on */
 .ic:is(.g-launcher,.g-search) svg{width:58%;height:58%;filter:none}
 .ic:is(.g-launcher,.g-search){background:linear-gradient(180deg,rgb(255 255 255/.24),rgb(255 255 255/.07))}
@@ -157,7 +163,7 @@ template{display:none}
 #os.mobile .pop .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .gi{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;width:100%;min-height:44px;padding:8px 0 4px;border-radius:var(--r1);position:relative}
 .gi .ic{--s:48px}
-.gi .nm{width:100%;max-width:100%;color:var(--ink);text-align:center;text-shadow:none;font-size:13px;line-height:16px;font-stretch:80%}
+.gi .nm{width:100%;max-width:100%;color:var(--ink);text-align:center;text-shadow:none;font-size:13px;line-height:16px;font-stretch:80%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .gi .nm.long{font-size:12.5px;font-stretch:66%}
 #os.desktop .gi:hover{background:var(--hover)}
 .gi .bdg{right:auto;left:calc(50% + 9px);top:2px}
@@ -189,7 +195,7 @@ template{display:none}
 @keyframes lay-top{from{transform:translateY(-100%)}}
 
 .seg{display:inline-flex;padding:3px;border-radius:calc(15px*var(--r,1));background:var(--fill)}
-.seg button{min-height:44px;padding:0 15px;border-radius:calc(12px*var(--r,1));font-weight:650;font-size:13.5px}
+.seg button{min-height:44px;min-width:44px;padding:0 15px;border-radius:calc(12px*var(--r,1));font-weight:650;font-size:13.5px}
 .seg button[aria-pressed="true"]{background:rgb(var(--surf));box-shadow:0 1px 4px rgba(8,28,36,.22)}
 
 /* search: a drawn sign, a name, where it is, and a value against its limit */
@@ -236,9 +242,12 @@ template{display:none}
 .day24 .d-degraded{top:4.5px;height:7px;background:repeating-linear-gradient(45deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}
 .day24 .d-unknown{top:7px;height:2px;background:repeating-linear-gradient(90deg,var(--ink2s) 0 5px,transparent 5px 9px)}
 .day24 u{position:absolute;right:-1px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--acc-hi)}
-.hl{display:flex;align-items:flex-start;gap:8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
+.hl{display:flex;flex-wrap:wrap;align-items:flex-start;gap:0 8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
 .hl svg{flex:none;width:20px;height:20px;margin-top:1px}.hl b{flex:1;min-width:0;overflow-wrap:anywhere}
+.hl time{margin-left:auto;font-weight:400}
 .menu{position:absolute;top:46px;left:8px;min-width:240px;padding:6px;border-radius:calc(18px*var(--r,1));animation:drop .18s var(--ease)}
+.menu .mgrp+.mgrp{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.menu .mh{padding:4px 12px 2px;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2s)}
 .menu [role="menuitem"]{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:44px;padding:0 12px;border-radius:calc(10px*var(--r,1));font-size:14px}
 .menu [role="menuitem"]:hover,.menu [role="menuitem"]:focus-visible{background:var(--sel)}
 .menu svg{width:15px;height:15px}
@@ -275,6 +284,8 @@ template{display:none}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
+/* a name and its value: a long value, such as a fingerprint, is read whole */
+.tw td:nth-child(2):last-child code{overflow-wrap:anywhere}
 /* A row of choices, such as the four grades of a card: one row of buttons, never wider than the window. */
 .tw.btns{overflow:visible}.btns table{table-layout:fixed}.btns :is(th,td){padding:4px 3px;border:0}.btns .btn{width:100%;min-height:48px;padding:4px 3px;font-size:12px;line-height:1.2;white-space:normal;text-align:center;overflow-wrap:anywhere}
 /* On a phone a table with a state column puts the name and the state together on the first line and the rest below; any other wide table scrolls sideways, fading at the edge that hides columns. */
@@ -365,6 +376,11 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .chart-key span{color:var(--ink)}
 .chart-times{display:flex;justify-content:space-between;gap:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+/* A cause with its affected services spans the row. */
+.cards .card.cause{grid-column:1/-1}
+details.fold>summary{cursor:pointer;font-weight:650;min-height:44px;display:flex;align-items:center;gap:8px}
+details.fold>summary::before{content:"+";width:1em;color:var(--ink2s);font-family:ui-monospace,monospace}
+details.fold[open]>summary::before{content:"\2212"}
 .card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;border-radius:calc(16px*var(--r,1));background:var(--fill);text-align:left;min-height:44px;width:100%}
 /* An application that stopped is told by its shape as well as its state. */
 .c-panel .card:has(.p-down){border-radius:0;clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,0 100%)}
@@ -575,7 +591,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 /* The news of one person (ADR 63): a line each, marked when it is new, as in
    the bell. What is new is marked as read by being shown. */
 .c-news{display:flex;flex-direction:column;gap:0}
-.c-news .card{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-content:center;column-gap:14px;row-gap:2px;min-height:64px;padding:12px 4px;border-radius:0;background:none;box-shadow:none;border-bottom:1px solid var(--fill)}
+.c-news .card{display:grid;grid-template-columns:18px minmax(0,1fr) auto auto;align-content:center;column-gap:14px;row-gap:2px;min-height:64px;padding:12px 4px;border-radius:0;background:none;box-shadow:none;border-bottom:1px solid var(--fill)}
 .c-news .card>*{grid-column:2;min-width:0;overflow-wrap:anywhere}
 .c-news .ct{font-size:16px;font-weight:400}
 .c-news .card:has(.pill) .ct{font-weight:700}
@@ -584,9 +600,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-news .pill i{flex:none;margin:0 5px;background:var(--acc-hi)}
 .c-news .pill.p-degraded i{width:18px;height:18px;margin:0;border-radius:0;background:none}
 .c-news .pill.p-degraded i::before{content:"⚠\FE0E";display:block;font:18px/18px system-ui;text-align:center;color:var(--warn)}
-.c-news button.card::after{content:"";grid-column:3;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
+.c-news button.card::after{content:"";grid-column:4;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
 .blk:has(>.c-news)>:is(h2,h3,h4){font-size:13px;color:var(--ink2s)}
-.scr:has(.c-news) .frm:not(:has(.fl)){display:none}
 /* Yes or no: the words at the left, both answers at the right. */
 .fl:has(>.seg){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:20px;row-gap:0}
 .fl>.lb{font-weight:700;align-self:end}
@@ -761,7 +776,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .pflow>.blk:first-child{margin-top:8px}
 .pflow>.blk.bare{display:none}
 .pbar{display:flex;gap:24px}
-.pbar button{min-height:44px;font-weight:650;color:var(--ink2s);box-shadow:none}
+.pbar button{min-height:44px;min-width:44px;font-weight:650;color:var(--ink2s);box-shadow:none}
 .pbar button[aria-current]{color:var(--ink);box-shadow:inset 0 -3px var(--acc)}
 .pf{position:sticky;bottom:0;z-index:2;margin-top:auto;padding-bottom:env(safe-area-inset-bottom)}
 /* on a computer the button stands on the glass itself; on a telephone it covers what scrolls under it */
@@ -935,6 +950,10 @@ button.card:hover,a.card:hover{background:var(--sel)}
 #os.mobile .cfg[data-view="list"] .pane{display:none}
 #os.mobile .cfg[data-view="page"] .side{display:none}
 #os.mobile .cfg .pane{padding:0 0 12px}
+/* a part with nothing in it yet fills the screen: its way back is at the foot, as in every other */
+#os.mobile .cfg:has(>.pane>.fr){min-height:100%}
+#os.mobile .cfg>.pane:has(>.fr){display:flex;flex-direction:column;padding:0}
+#os.mobile .cfg>.pane>.fr{flex:1;min-height:0}
 #os.mobile .cfg .pane .h1,#os.mobile .cfg .pane .scr>.h1{position:static;width:auto;height:auto;margin:6px 0 14px;overflow:visible;clip-path:none;white-space:normal;font-size:24px;line-height:32px;font-weight:760}
 .fld{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;flex-wrap:wrap}
 .fld>span:first-child,.fld>label{font-weight:600}
@@ -996,7 +1015,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .fl.cc input[type=color]{flex:none;width:52px}
 
 /* ---------- edit mode: at rest nothing of this shows ---------- */
-.bt{height:44px;display:flex;align-items:center;gap:7px;padding:0 12px;border-radius:calc(11px*var(--r,1));font-weight:700}
+.bt{height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 12px;border-radius:calc(11px*var(--r,1));font-weight:700}
+#os.mobile :is(.bb,.wc,.bt,.btn,.lnk,.mainb,.pbar button,.tps button){touch-action:manipulation}
 .bt svg{width:16px;height:16px}
 #b-done i{width:20px;height:20px;border-radius:50%;background:var(--acc);color:var(--on-acc);display:grid;place-items:center}
 #b-done i svg{width:12px;height:12px}
@@ -1059,7 +1079,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .mapp .fig.k-map{flex:none;order:2}.mapp .fr:has(.k-map) .resp{padding-top:8px}
 .mapp .fr:has(.k-map)>.pe{order:3;position:sticky;bottom:0;background:linear-gradient(transparent,rgb(var(--v)/.97) 34%)}
 .win .fig.k-map{overflow:auto;scrollbar-width:thin}
-.cab .h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cab .h{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
 #os .cab .pbar{height:auto;gap:16px;align-items:baseline;overflow-x:auto;scrollbar-width:none;background:none;box-shadow:none}
 #os .cab .pbar button{flex:none;padding:0;font-size:16px;line-height:44px;white-space:nowrap}
 #os .cab .pbar [aria-current]{font-size:24px;font-weight:760;letter-spacing:-.022em;background:none;box-shadow:none}
@@ -1079,7 +1099,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .lst:not(:last-child){flex:none;width:var(--ctl);justify-content:center;padding:0}.lst:not(:last-child) svg{display:none}
 .lst:not(:last-child) span{width:20px;height:14px;font-size:0;background:linear-gradient(var(--ink),var(--ink)) 0 0/20px 2px,linear-gradient(var(--ink),var(--ink)) 0 6px/14px 2px,linear-gradient(var(--ink),var(--ink)) 0 12px/17px 2px;background-repeat:no-repeat}
 .pe .pact{flex:1;min-width:0;padding:0}
-.pe .mainb{flex:1;min-width:0;padding:0 16px;border-radius:var(--r1);font-stretch:96%;white-space:nowrap}
+.pe .mainb{flex:1;min-width:44px;padding:0 16px;border-radius:var(--r1);font-stretch:96%;white-space:normal;line-height:1.15;text-align:center}
 .pe .confirm{position:absolute;left:var(--edge);right:var(--edge);bottom:calc(100% - 4px);background:rgb(var(--surf));box-shadow:inset 0 2px var(--acc-hi)}
 /* What moves (ADR 88): the thing touched grows into the figure it opens, and the figure goes back into it. A part of a
    figure (data-vt) grows from its own place, --ox and --oy. After a reading what flows runs three times, and stops. */
@@ -1109,7 +1129,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* a row that is drawn: name, mark, value, and its measures the full width under them */
 .rw{display:block;width:100%;min-height:48px;padding:12px 0 10px;color:var(--ink);text-align:left;box-shadow:inset 0 -1px var(--fill2)}
 .rl{display:flex;align-items:center;gap:8px;min-height:22px;margin-bottom:8px}
-.rl b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px;line-height:22px;font-weight:680}
+.rl b{white-space:normal;overflow-wrap:anywhere;font-size:17px;line-height:22px;font-weight:680}
 .rl em{flex:none;max-width:60%;margin-left:auto;padding-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2s);font-size:15px;font-style:normal;font-variant-numeric:tabular-nums}
 .rl svg{flex:none;width:20px;height:20px}.rl .sg{fill:none;stroke:var(--ink2s);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .rl .mkbtn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin:-11px -4px -11px -12px;border-radius:50%;color:var(--ink2s)}
@@ -1128,7 +1148,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .ract{margin-top:16px}.ract>.btn{width:100%;min-height:var(--ctl);border-radius:var(--r1);background:var(--acc);color:var(--on-acc);font-size:17px;font-weight:700}
 /* the measures of one machine: a tape each, the chosen one under the cyan edge */
 .tps{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:10px;margin-top:14px;pointer-events:auto}
-.tps button{height:56px;padding:11px 1px 0;border-top:2px solid transparent;color:var(--ink2s);text-align:left;font-size:12.5px;line-height:18px;font-weight:560;font-stretch:76%;white-space:nowrap}
+.tps button{height:56px;min-width:44px;min-height:44px;padding:11px 1px 0;border-top:2px solid transparent;color:var(--ink2s);text-align:left;font-size:12.5px;line-height:18px;font-weight:560;font-stretch:76%;white-space:nowrap}
 .tps [aria-checked=true]{color:var(--ink);font-weight:700;border-color:var(--acc-hi)}
 .tps .bar{display:block;width:100%;height:5px;margin-bottom:12px;overflow:visible;border-radius:0}
 .tps .bar i{background:var(--ink)}.tps .bar .ov{background:repeating-linear-gradient(135deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}
@@ -1264,5 +1284,57 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile.told #workspace{bottom:204px}
 #os.told #hint{display:none}
 @media (max-height:800px){#os.mobile.told #workspace .wordmark{display:none}#os.mobile.told #workspace::before{top:0}}
-.n .dv-in{flex:none;padding:0 6px}
+.n .dv-in{flex:none;min-width:44px;padding:0 10px;justify-content:center}
+/* what a notice offers stands under its words, at their left edge */
+.n>.dv-in{grid-column:2;justify-self:start;margin-left:-10px}
+.n>.dv-in+.dv-in{grid-column:3/-1;justify-self:end}
+/* the notices of one kind of thing: its name, how many, one press that clears them; the newest in sight */
+.ng{padding:2px 0 0}
+.ng+.ng,.n+.ng,.ng+.lnk{border-top:1px solid var(--line)}
+.ngh{display:flex;align-items:center;gap:6px;min-height:44px;padding-left:28px}
+.ngt{display:inline-flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:44px;text-align:left;font-size:13px;color:var(--ink2s)}
+.ngt b{min-width:0;font-weight:680;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ng.unread .ngt b{color:var(--ink)}
+.ngn{flex:none;min-width:24px;padding:2px 7px;border-radius:11px;background:var(--fill2);color:var(--ink);font-size:12px;line-height:16px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+.ngt svg{flex:none;width:16px;height:16px;transition:transform .2s var(--ease)}
+.ngt[aria-expanded=true] svg{transform:rotate(180deg)}
+button.ngt:focus-visible,.ngc:focus-visible{outline:3px solid var(--focus);outline-offset:1px;border-radius:10px}
+.ngc{margin-right:-4px}
+.ng>.n,.ngr>.n{padding-top:2px}
+.ngr>.n{border-top:1px solid var(--line);padding-top:10px}
+/* a line of news says when at its end, and what it offers stands beside it */
+.c-news .card>time.cl{grid-column:3;grid-row:1;justify-self:end;padding-left:8px;font-size:13px;line-height:22px;color:var(--ink2s);white-space:nowrap}
+.c-news .card>.cf{font-size:13px;color:var(--ink2s)}
+/* on a phone the words keep the width, and the moment stands under them */
+#os.mobile .c-news .card>time.cl{grid-column:2;grid-row:auto;justify-self:start;padding-left:0;line-height:18px}
+.c-news .cw{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;border-bottom:1px solid var(--fill)}
+.c-news .cw>.card{border-bottom:0}
+.c-news .cw>.btn{min-height:44px}
+/* a drawn row keeps what it offers on one line under it */
+.c-line .cw{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:0 8px;box-shadow:inset 0 -1px 0 var(--fill2)}
+.c-line .cw>.cw{display:contents}
+.c-line .cw .card{flex:1 1 100%;box-shadow:none}
+.c-line .cw :is(.btn,.lnk,.cacts){min-height:44px;margin-bottom:8px}
+.c-line .cw>.lnk,.c-line .cw>.cw>.lnk{display:inline-flex;align-items:center;padding:0 6px}
+/* switches (the block `switches`): a line each, its words at the left, its switch at the end */
+.tgs{display:flex;flex-direction:column;max-width:620px}
+.tg{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:16px;min-height:56px;padding:8px 0;box-shadow:inset 0 -1px 0 var(--fill2);cursor:pointer}
+.tgs>.tg:last-child{box-shadow:none}
+.tgl{font-size:16px;font-weight:650;overflow-wrap:anywhere}
+.tg>small{grid-column:1;grid-row:2;color:var(--ink2s);font-size:13.5px;line-height:18px;overflow-wrap:anywhere}
+.tgb{grid-column:2;grid-row:1/span 2;display:grid;place-items:center;min-width:52px;min-height:44px;border-radius:22px}
+.tgb:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+.tgs[aria-busy=true] .tgb{opacity:.6}
+.tgg{margin:16px 0 2px;font-size:13px;font-weight:650;color:var(--ink2s)}
+.tgs>.note{margin:6px 0 0}
+.tg-blk>.note{margin-bottom:2px}
+/* a person's row: the first letters of their name, round */
+.c-line .card>.av{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--acc-hi) 28%,var(--fill));color:var(--ink);font-size:13.5px;font-weight:700;letter-spacing:.02em}
+/* a drawn row with a picture of its state keeps it small, at its end */
+.c-line .card>.ci.st{grid-column:3/-1;grid-row:1/span 3;justify-self:end;width:40px;height:60px;margin:0;object-fit:contain;border-radius:calc(8px*var(--r,1))}
+.c-line .card:has(>.ci.st)>:not(.sg,.ci,.ct,.vh){grid-column:2}
+/* the notices of a person are marked read by being opened: their button for it is not drawn */
+.scr:has(.c-news) .blk[data-call=notifications_read]{display:none}
+.blk[data-call=notifications_clear]{margin-top:-6px}
+.blk[data-call=notifications_clear] .btn{min-height:44px}
 @media (forced-colors:active){.dv-card,.dv-row,.dv-b,.dv-codes button,.dv-code,.dv-field input,.dv-chip,#notice{border:1px solid}}

@@ -435,7 +435,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
 | `GET` | `/infra/machines/{name}` | page | read | One machine against its limits, and what fills its memory (?measure=processor, memory or disk) |
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
-| `GET` | `/storage` | page | read | Filesystems and replicated volumes |
+| `GET` | `/storage` | page | read | Filesystems, disks, replicated volumes and backups with their last copy |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
 | `GET` | `/networking` | page | read | Ports, bandwidth, speed tests and network health checks |
 | `GET` | `/security` | page | read | Who may reach each service, what publishes it, and the server's certificates (ADR 33) |
@@ -459,7 +459,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/updates/items/{*item}` | page | read | One item of updates: what changes, the vulnerabilities it fixes, its history and the actions |
 | `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
 | `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
-| `GET` | `/monitoring` | page | read | Firing alerts and health checks |
+| `GET` | `/monitoring` | page | read | The last 24 hours with its failures, what needs attention, and how many health checks are in order |
+| `GET` | `/monitoring/checks` | page | read | The health checks of one group (`?group=`), opened from its count |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
@@ -608,13 +609,13 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |
 | `GET` | `/api/v1/ui/infra/topology` | api | read | Topology as translated tables |
 | `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
-| `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
+| `GET` | `/api/v1/storage` | api | read | Filesystems, pools, disks, volumes and backups with their last copy |
 | `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |
 | `GET` | `/api/v1/networking` | api | read | Probed ports and health checks, interface throughput and speed test results |
 | `GET` | `/api/v1/security` | api | read | Every service's declared and seen reach, the server's certificates, what to look at |
 | `GET` | `/api/v1/security/services/{id}` | api | read | One service's reach: declared, seen, routes, findings, what is not known |
 | `GET` | `/api/v1/trust` | api | public | The server's authority, public data only: subject, SHA-256 fingerprint, end, PEM |
-| `GET` | `/api/v1/monitoring` | api | read | Firing alerts and health checks |
+| `GET` | `/api/v1/monitoring` | api | read | What needs attention and how many health checks are in order |
 | `GET` | `/api/v1/ml` | api | read | Model sources and their models |
 | `GET` | `/api/v1/vault` | api | read | Vault status; never secrets |
 | `GET` | `/api/v1/services` | api | read | Registered services: adapter, capabilities, modules fed, where each runs, `url` and whether it is a page (`url_is_page`), health |
@@ -1032,14 +1033,17 @@ seconds, or waits for one.
 - `sources` includes provider outcomes and errors from collection.
   A failed provider can leave the graph incomplete.
 
-`GET /api/v1/ui/infra/topology` returns the corresponding translated screen.
-Both endpoints and the page accept `?view=physical`, `logical`, `compute`,
-`applications` or `storage`. Omit the parameter for all layers.
+`GET /api/v1/ui/infra/topology` returns the corresponding translated screen, a
+page of its connections at a time with `?page=` (counted from 1).
+Both endpoints accept `?view=physical`, `logical`, `compute`, `applications`
+or `storage`; the API returns all layers when the parameter is omitted.
+The page opens on the physical view and accepts `?view=all` for every layer.
 They follow the same access rules as Infra.
 
 The page `/infra/topology` accepts `?node=<encoded name>` to focus on a
-device and its neighbours. An unknown name returns 404. Set `svg=true`
-to download that view as SVG. An empty map returns 204 for the download.
+device and its neighbours and `?page=` for its connections table. An unknown
+name returns 404. Set `svg=true` to download that view as SVG. An empty map
+returns 204 for the download.
 
 ## Authentication
 
@@ -1351,7 +1355,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `files_new_folder`, `files_rename`, `files_move`, `files_copy`, `files_copy_stop`, `files_trash`, `files_restore`, `files_erase`, `files_upload_open`, `files_upload_part`, `files_upload_finish`, `files_upload_cancel`,
 `study_new_deck`, `study_add`, `study_update_card`, `study_review`,
 `study_delete_deck`, `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `reports_solve`, `attention_stop`, `attention_resume`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `attention_stop`, `attention_resume`, `notifications_read`, `notifications_choose`, `notifications_choose_app`, `notifications_clear` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted. An app's
 action [for members](app-manifest.md#actions-of-the-household) is listed only to
@@ -1999,7 +2003,8 @@ Each module of the API (`/api/v1/overview`, `/api/v1/storage`...) has `read`:
 A reading older than its period is not of now, and a screen says how old it is.
 An app, an agent and a service have `checked_at`; a check has `checked_at` and,
 when its runs say it, `every_seconds`; a disk has `read_at` when its report is
-read from a file. In the overview and in monitoring:
+read from a file. In the overview and in monitoring (which serves the same
+grouped attention list as `attention`):
 
 | Field | What |
 |---|---|

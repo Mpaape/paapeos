@@ -208,6 +208,15 @@ pub enum Edit {
         /// What it becomes; `None` removes it.
         route: Option<Route>,
     },
+    /// The channels one kind of message goes to: the routes
+    /// (`comms.routes`) are rewritten so that nothing else changes.
+    RouteSwitch {
+        /// The kind of message.
+        kind: paapeos_core::comms::MessageKind,
+        /// The channels it goes to, by their names in `[comms.channels]`;
+        /// every other one is turned off for it.
+        channels: Vec<String>,
+    },
     /// The interface everyone starts from.
     Interface {
         /// The default language.
@@ -334,12 +343,8 @@ impl LinkKind {
     }
 }
 
-/// The routes of `merged` with one added, replaced or removed.
-fn edited_routes(
-    merged: &toml::Table,
-    index: Option<usize>,
-    route: Option<Route>,
-) -> Result<Vec<Route>, SettingsError> {
+/// The routes of `merged`; refused while `[comms]` is off in the file.
+fn routes_of(merged: &toml::Table) -> Result<Vec<Route>, SettingsError> {
     let comms = merged.get("comms").and_then(toml::Value::as_table);
     let on = comms
         .and_then(|comms| comms.get("enabled"))
@@ -349,13 +354,22 @@ fn edited_routes(
             "there is nothing to route: [comms] enabled = false in the file".into(),
         ));
     }
-    let mut routes: Vec<Route> = match comms.and_then(|comms| comms.get("routes")) {
+    match comms.and_then(|comms| comms.get("routes")) {
         Some(list) => list
             .clone()
             .try_into()
-            .map_err(|error| SettingsError::Invalid(format!("comms.routes: {error}")))?,
-        None => Vec::new(),
-    };
+            .map_err(|error| SettingsError::Invalid(format!("comms.routes: {error}"))),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The routes of `merged` with one added, replaced or removed.
+fn edited_routes(
+    merged: &toml::Table,
+    index: Option<usize>,
+    route: Option<Route>,
+) -> Result<Vec<Route>, SettingsError> {
+    let mut routes = routes_of(merged)?;
     let at = match index {
         Some(number) if number == 0 || number > routes.len() => {
             return Err(SettingsError::NotFound(format!("no route number {number}")))
@@ -1323,6 +1337,36 @@ impl Settings {
             }
             Edit::Routes { index, route } => {
                 next.routes = Some(edited_routes(merged, index, route)?);
+            }
+            Edit::RouteSwitch { kind, channels } => {
+                let mut routes = routes_of(merged)?;
+                let known: Vec<String> = merged
+                    .get("comms")
+                    .and_then(toml::Value::as_table)
+                    .and_then(|comms| comms.get("channels"))
+                    .and_then(toml::Value::as_table)
+                    .map(|channels| channels.keys().cloned().collect())
+                    .unwrap_or_default();
+                if let Some(other) = channels.iter().find(|one| !known.contains(one)) {
+                    return Err(SettingsError::Refused(Refusal {
+                        field: "channels".into(),
+                        message: format!(
+                            "\"{}\" is not a channel of [comms.channels]",
+                            other.escape_default()
+                        ),
+                    }));
+                }
+                for channel in &known {
+                    // What already goes there, at whatever priority, stays as
+                    // it is: only what is turned on or off is rewritten.
+                    let on = channels.contains(channel);
+                    let carried =
+                        paapeos_core::comms::carried_from(&routes, kind, channel).is_some();
+                    if on != carried {
+                        routes = paapeos_core::comms::switched(&routes, kind, channel, on);
+                    }
+                }
+                next.routes = Some(routes);
             }
             Edit::Interface {
                 default_lang,

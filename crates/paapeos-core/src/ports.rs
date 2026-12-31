@@ -193,6 +193,18 @@ pub trait MachineProvider: Send + Sync {
             "disks are not supported".to_string(),
         ))
     }
+
+    /// The scheduled jobs and their last success, when the metrics say.
+    ///
+    /// # Errors
+    ///
+    /// As [`MachineProvider::machines`]; [`ProviderError::Unsupported`] by
+    /// default, which the use cases show as "not configured".
+    async fn jobs(&self) -> ProviderResult<Jobs> {
+        Err(ProviderError::Unsupported(
+            "scheduled jobs are not supported".to_string(),
+        ))
+    }
 }
 
 /// Alerts that are firing.
@@ -647,6 +659,23 @@ pub trait DownloadProvider: Send + Sync {
     /// download client, which knows no titles, follows none.
     fn follows(&self) -> &'static [crate::media_requests::Kind] {
         &[]
+    }
+
+    /// A poster of the title `item` in the source, at one of
+    /// [`crate::media_catalog::PICTURE_WIDTHS`], when the source has one.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source has no such picture or cannot be
+    /// asked.
+    async fn download_picture(
+        &self,
+        _item: &str,
+        _width: u32,
+    ) -> ProviderResult<crate::media_catalog::Picture> {
+        Err(ProviderError::Unsupported(
+            "download pictures unavailable".into(),
+        ))
     }
 }
 
@@ -2027,6 +2056,14 @@ pub trait NotificationStore: Send + Sync {
     ///
     /// When the store cannot be written.
     async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64>;
+
+    /// Removes the notifications of `user` whose ids are among `ids`; the
+    /// events they tell of stay in the log. Returns how many were removed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn clear(&self, user: &str, ids: &[u64]) -> ProviderResult<u64>;
 }
 
 /// Who a call of the core to an app is made for, and how it is told

@@ -576,15 +576,15 @@
       if (e.target.closest('.fx-edit')) return;
       const { id } = el.dataset, one = F.entryOf(el);
       F.at = id;
-      if (one.root) { if (phone() || e.pointerType === 'touch') enter(one); else { focusItem(one, true); marks(); } return; }
+      /* On a computer a click opens what was clicked; the box on hover, or Ctrl and Shift with a click, selects. */
       if (e.target.closest('.fx-ck') && !phone()) toggle(id);
       else if (phone() || e.pointerType === 'touch') { if (F.picking || F.sel.size) toggle(id); else if (F.place.kind === 'trash') toggle(id); else enter(one); }
       else if (e.ctrlKey || e.metaKey) toggle(id);
       else if (e.shiftKey) through(id);
-      else { choose([id]); F.anchor = id; }
+      else if (F.place.kind === 'trash') { choose([id]); F.anchor = id; }
+      else { focusItem(one, true); enter(one); return; }
       focusItem(one, true);
     });
-    scroll.addEventListener('dblclick', e => { const el = e.target.closest('[data-id]'); if (el && !phone() && !e.target.closest('.fx-ck,.fx-edit,button') && !e.ctrlKey && !e.shiftKey) enter(F.entryOf(el)); });
     /* a long press chooses, as on any phone */
     scroll.addEventListener('pointerdown', e => {
       long = false;

@@ -56,9 +56,10 @@ impl Service {
                 .into_iter()
                 .map(move |repository| entry(source, repository, self.limit))
         });
-        ProjectsView {
+        let view = ProjectsView {
             projects: join_all(reads).await,
-        }
+        };
+        self.explained(view).await
     }
 
     /// The project `id` (`service/owner/name`), for `asker`; `None` when
@@ -79,7 +80,13 @@ impl Service {
             .repositories()
             .into_iter()
             .find(|own| *own == wanted.repository)?;
-        Some(entry(source, repository, self.limit).await)
+        let entry = entry(source, repository, self.limit).await;
+        let mut view = self
+            .explained(ProjectsView {
+                projects: vec![entry],
+            })
+            .await;
+        view.projects.pop()
     }
 
     /// The screen of the project `id`, for the asker of `tx` (the place

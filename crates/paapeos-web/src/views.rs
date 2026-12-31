@@ -8,6 +8,7 @@
 use crate::auth::{Auth, Caller, ProviderSession};
 use crate::icons::{icon, module as module_icon};
 use crate::prefs::{Prefs, Theme};
+use crate::shell::icons::{tile_of, Icon};
 use crate::shell::Look;
 use maud::{html, Html, DOCTYPE};
 use paapeos_app::device_login::SERVER;
@@ -18,9 +19,11 @@ use paapeos_core::people::Own;
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::Block;
-use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
+use paapeos_core::sections::SectionCatalog;
 use paapeos_core::session::{group_sessions, left_behind, SessionKind, SessionList};
-use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
+use paapeos_core::shell::launcher::{area_of_section, Area, CodeTab, NetworkTab};
+use paapeos_core::shell::menu::{arrange, Entry, Part};
+use paapeos_core::shell::prefs::Menu as Kept;
 use paapeos_core::Section;
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -142,6 +145,8 @@ tokio::task_local! {
     pub(crate) static ASKED: Asked;
     /// The theme of whoever reads it, set there too.
     pub(crate) static LOOK: Look;
+    /// The menu arrangement of whoever reads the page, set there too.
+    pub(crate) static MENU: Kept;
 }
 
 /// The page being drawn; empty outside a page's request.
@@ -276,6 +281,41 @@ fn within_network(module: Module) -> bool {
     module != Module::Network && NetworkTab::of(module).is_some()
 }
 
+/// The icon of a module's link: its section's, else the module's own drawing.
+fn section_icon(cx: &Ctx, module: Module) -> Icon {
+    let section = cx
+        .sections
+        .all()
+        .iter()
+        .find(|section| section.module == Some(module));
+    Icon::Glyph(
+        section
+            .map(|section| section.icon.as_str().to_string())
+            .unwrap_or_else(|| module.slug().to_string()),
+    )
+}
+
+/// A place of the classic menu, as the core's menu rule arranges it.
+struct NavPlace {
+    href: String,
+    name: String,
+    icon: Icon,
+    current: bool,
+    module: Option<Module>,
+}
+
+impl NavPlace {
+    fn link(&self) -> Html {
+        html! {
+            a class="nav-link" href=(self.href)
+                aria-current=[self.current.then_some("page")] {
+                (tile_of(&self.icon, &self.name))
+                span { (self.name) }
+            }
+        }
+    }
+}
+
 fn nav_link(cx: &Ctx, module: Module) -> Html {
     let active = cx.active.map(|active| {
         if within_network(active) {
@@ -289,46 +329,132 @@ fn nav_link(cx: &Ctx, module: Module) -> Html {
     } else {
         crate::routes::page_path(module)
     };
+    let name = cx.t(module.text_key());
+    let icon = section_icon(cx, module);
     html! {
         a class="nav-link" href=(path)
             aria-current=[(Some(module) == active).then_some("page")] {
-            (module_icon(module))
-            span { (cx.t(module.text_key())) }
+            (tile_of(&icon, name))
+            span { (name) }
         }
     }
 }
 
-/// The link of a section: a built-in module's page, or `/sections/{id}`.
-fn section_link(cx: &Ctx, section: &SectionDeclaration) -> Html {
-    match section.module {
-        Some(module) => nav_link(cx, module),
-        None => html! {
-            a class="nav-link" href=(format!("/sections/{}", section.id)) {
-                (icon(section.icon.as_str()))
-                span { (section.names.get(cx.lang.code())) }
+/// The menu of the classic pages: the same groups and the same order as the
+/// shell, from the rule and the person's arrangement in the core.
+fn menu_parts(cx: &Ctx) -> Vec<Part<NavPlace>> {
+    let shown = cx.sections.shown_to(cx.caller.principal.as_ref());
+    let network = shown
+        .iter()
+        .any(|section| section.module == Some(Module::Network));
+    let code = shown
+        .iter()
+        .any(|section| section.module == Some(Module::Code));
+    let active = cx.active.map(|active| {
+        if within_network(active) {
+            Module::Network
+        } else {
+            active
+        }
+    });
+    let path = asked().path;
+    let path = path.split('?').next().unwrap_or_default();
+    let mut entries: Vec<Entry<NavPlace>> = shown
+        .iter()
+        .filter(|section| !(network && section.module.is_some_and(within_network)))
+        .filter(|section| !(code && section.id.as_str() == "projects"))
+        .map(|section| {
+            let module = section.module;
+            let name = match module {
+                Some(Module::Network) => cx.t("nav.network").to_string(),
+                _ => section.names.get(cx.lang.code()).to_string(),
+            };
+            let key = match module {
+                Some(Module::Network) => "sys:network".to_string(),
+                Some(module) => format!("m:{}", module.slug()),
+                None => format!("s:{}", section.id),
+            };
+            let href = match module {
+                Some(Module::Network) => crate::routes::network_path(NetworkTab::Map)
+                    .unwrap_or("/network")
+                    .to_string(),
+                Some(module) => crate::routes::page_path(module).to_string(),
+                None => format!("/sections/{}", section.id),
+            };
+            let current = match module {
+                Some(Module::Network) => active == Some(Module::Network),
+                Some(module) => active == Some(module),
+                None => path == format!("/sections/{}", section.id),
+            };
+            Entry {
+                key,
+                area: area_of_section(section),
+                what: NavPlace {
+                    href,
+                    name,
+                    icon: Icon::Glyph(section.icon.as_str().to_string()),
+                    current,
+                    module,
+                },
             }
-        },
+        })
+        .collect();
+    if cx.requests {
+        entries.push(Entry {
+            key: "sys:requests".to_string(),
+            area: Area::Media,
+            what: NavPlace {
+                href: "/media/requests".to_string(),
+                name: cx.t("requests.title").to_string(),
+                icon: Icon::Glyph("requests".to_string()),
+                current: path.starts_with("/media/requests"),
+                module: None,
+            },
+        });
     }
+    if cx.titles {
+        entries.push(Entry {
+            key: "sys:titles".to_string(),
+            area: Area::Media,
+            what: NavPlace {
+                href: "/media/titles".to_string(),
+                name: cx.t("titles.title").to_string(),
+                icon: Icon::Glyph("titles".to_string()),
+                current: path == "/media/titles" || path.starts_with("/media/titles/"),
+                module: None,
+            },
+        });
+    }
+    let kept = MENU.try_with(Clone::clone).unwrap_or_default();
+    arrange(entries, &kept)
 }
 
-/// The ways to the requests and to films and series, for whoever browses
-/// them: a member, too, who is not shown the media module.
-fn titles_link(cx: &Ctx) -> Html {
+/// One group of the classic menu, folded without script. A group whose
+/// places are all turned off, or all on the phone's own tab bar, is not drawn.
+fn menu_group(cx: &Ctx, part: &Part<NavPlace>, open: bool, skip_primary: bool) -> Html {
+    let slots: Vec<_> = part
+        .slots
+        .iter()
+        .filter(|slot| slot.on)
+        .filter(|slot| {
+            !(skip_primary
+                && slot
+                    .what
+                    .module
+                    .is_some_and(|module| PRIMARY.contains(&module)))
+        })
+        .collect();
+    if slots.is_empty() {
+        return html! {};
+    }
+    let key = format!("shell.area.{}", part.area);
+    let name = cx.i18n.t(cx.lang, &key);
+    let current = slots.iter().any(|slot| slot.what.current);
     html! {
-        @if cx.requests {
-            li {
-                a class="nav-link" href="/media/requests" {
-                    (icon("download"))
-                    span { (cx.t("requests.title")) }
-                }
-            }
-        }
-        @if cx.titles {
-            li {
-                a class="nav-link" href="/media/titles" {
-                    (icon("play"))
-                    span { (cx.t("titles.title")) }
-                }
+        details class="nav-group" open[open || current] {
+            summary { (name) }
+            ul class="nav-list" {
+                @for slot in slots { li { (slot.what.link()) } }
             }
         }
     }
@@ -462,27 +588,15 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
     let more_active = cx
         .active
         .is_some_and(|active| !PRIMARY.contains(&active) && !within_network(active));
-    let shown = cx.sections.shown_to(cx.caller.principal.as_ref());
-    let network = shown
-        .iter()
-        .any(|section| section.module == Some(Module::Network));
-    let code = shown
-        .iter()
-        .any(|section| section.module == Some(Module::Code));
-    let entries: Vec<_> = shown
-        .iter()
-        .filter(|section| !(network && section.module.is_some_and(within_network)))
-        .filter(|section| !(code && section.id.as_str() == "projects"))
-        .collect();
+    let menu = menu_parts(cx);
     let content = html! {
         a class="skip" href="#main" { (cx.t("a11y.skip")) }
         header class="topbar" { (brand(cx)) }
         div class="shell" {
             nav class="rail" aria-label=(cx.t("nav.label")) {
                 (brand(cx))
-                ul class="nav-list" {
-                    @for section in &entries { li { (section_link(cx, section)) } }
-                    (titles_link(cx))
+                div class="rail-nav" {
+                    @for part in &menu { (menu_group(cx, part, false, false)) }
                 }
                 div class="rail-foot" {
                     (preferences(cx, true))
@@ -532,13 +646,8 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
                             span class="when-open" { (icon("close")) span { (cx.t("nav.close")) } }
                         }
                         div class="sheet" {
-                            ul class="sheet-grid" aria-label=(cx.t("nav.label")) {
-                                @for section in &entries {
-                                    @if !section.module.is_some_and(|module| PRIMARY.contains(&module)) {
-                                        li { (section_link(cx, section)) }
-                                    }
-                                }
-                                (titles_link(cx))
+                            div class="sheet-nav" {
+                                @for part in &menu { (menu_group(cx, part, false, true)) }
                             }
                             (preferences(cx, true))
                             (account(cx))
@@ -1549,31 +1658,9 @@ pub(crate) fn hue_class(name: &str) -> String {
     format!("hue-{}", hue / 15)
 }
 
-pub(crate) fn monogram(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_alphanumeric())
-        .take(2)
-        .enumerate()
-        .map(|(index, c)| {
-            if index == 0 {
-                c.to_uppercase().collect::<String>()
-            } else {
-                c.to_lowercase().collect::<String>()
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn monograms_use_the_first_two_letters() {
-        assert_eq!(monogram("grafana"), "Gr");
-        assert_eq!(monogram("git.example.test"), "Gi");
-        assert_eq!(monogram("Q"), "Q");
-    }
 
     #[test]
     fn hues_are_stable_and_one_of_24() {

@@ -12,8 +12,8 @@ use paapeos_core::exposure::enforce::{
     ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, ReachEnforcer, Refusal, Target,
 };
 use paapeos_core::exposure::reach::{
-    compare, signs_in, Declaration, DeclareRequest, Finding, Observations, Published, Reach, Route,
-    ServiceReach, SignInState, Subject, Unknown,
+    compare, open_routes, signs_in, Declaration, DeclareRequest, Finding, Observations, Published,
+    Reach, Route, ServiceReach, SignInState, Subject, Unknown,
 };
 use paapeos_core::exposure::{
     concerns, Certificates, Concern, InsideOnly, IssuerSource, Settings, View,
@@ -332,6 +332,11 @@ impl Service {
         self.issuers_at().await.1
     }
 
+    /// What the certificate sources last said, reused for 30 seconds.
+    pub async fn certificate_issuers(&self) -> Arc<Certificates> {
+        self.issuers().await
+    }
+
     /// The same, with when it was read.
     pub(crate) async fn issuers_at(&self) -> (Instant, Arc<Certificates>) {
         self.security
@@ -419,13 +424,11 @@ impl Service {
         let now = time::now_unix();
         let house = self.security.settings.house();
         let known = declarations.is_ok();
-        let mut reach = compare(
-            &house,
-            &self.subjects(),
-            &declarations.unwrap_or_default(),
-            &observed,
-            now,
-        );
+        let declarations = declarations.unwrap_or_default();
+        let subjects = self.subjects();
+        let mut reach = compare(&house, &subjects, &declarations, &observed, now);
+        let mut open = open_routes(&house, &subjects, &declarations, &observed, now);
+        open.retain(|one| !self.withholds_host(&one.host));
         if !known {
             // What is declared is not known: nothing is drawn as safe.
             for service in &mut reach.services {
@@ -469,6 +472,15 @@ impl Service {
                 })
             })
             .collect();
+        all.extend(
+            open.iter()
+                .filter(|one| !one.declared)
+                .map(|one| Concern::Open {
+                    host: one.host.clone(),
+                    service: one.service.clone(),
+                    via: one.via.clone(),
+                }),
+        );
         all.extend(concerns(&reach, &certificates, now));
         let concerns = all;
         View {
@@ -478,6 +490,7 @@ impl Service {
             certificates,
             concerns,
             inside,
+            open,
         }
     }
 

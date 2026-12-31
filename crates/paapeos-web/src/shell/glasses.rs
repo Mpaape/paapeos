@@ -10,7 +10,7 @@ use super::page::{href, opens, Tx};
 use crate::auth::Caller;
 use crate::Shared;
 use maud::{html, Html};
-use paapeos_core::api::Overview;
+use paapeos_core::api::{AttentionKind, Overview};
 use paapeos_core::model::{Module, Playback};
 use paapeos_core::Section;
 
@@ -90,7 +90,8 @@ pub(super) async fn playing(state: &Shared, caller: &Caller) -> Option<Playing> 
 /// The machines: how many answer, and what is worst among them, in the words
 /// of their own screen.
 fn machines(tx: &Tx<'_>, home: &Home, overview: Option<&Overview>) -> Option<Glass> {
-    let Section::Ready(all) = &overview?.machines else {
+    let overview = overview?;
+    let Section::Ready(all) = &overview.machines else {
         return None;
     };
     if all.is_empty() {
@@ -102,6 +103,13 @@ fn machines(tx: &Tx<'_>, home: &Home, overview: Option<&Overview>) -> Option<Gla
         .find(|item| item.open == Open::Module(Module::Infra))?;
     let up = all.iter().filter(|machine| machine.up).count();
     let told = home.numbers.get(&item.key);
+    let machine_line = paapeos_core::attention::lines(&overview.attention)
+        .into_iter()
+        .find(|line| line.kind == AttentionKind::Machine);
+    let note = machine_line
+        .map(|line| line.text(tx.i18n(), tx.lang()))
+        .or_else(|| told.map(|told| told.headline.clone()))
+        .unwrap_or_default();
     Some(Glass {
         key: item.key.clone(),
         name: item.name.clone(),
@@ -109,7 +117,7 @@ fn machines(tx: &Tx<'_>, home: &Home, overview: Option<&Overview>) -> Option<Gla
         label: tx.t("shell.kind.machine"),
         value: up.to_string(),
         of: tx.t("glass.of").replace("{all}", &all.len().to_string()),
-        note: told.map_or_else(String::new, |told| told.headline.clone()),
+        note,
         dial: home.dials.contains_key(&item.key).then(|| item.key.clone()),
         icon: item.icon.clone(),
     })
@@ -257,5 +265,69 @@ mod tests {
             ("A series", Some("TV"), 1)
         );
         assert_eq!(first(vec![one("A song", None, "")]).unwrap().place, None);
+    }
+
+    #[test]
+    fn a_machine_problem_is_not_within_the_limit() {
+        use paapeos_core::api::Attention;
+        use paapeos_core::model::{Health, Machine};
+        use paapeos_core::presentation::i18n::{I18n, Lang};
+        let i18n = I18n::load().unwrap();
+        let tx = Tx::new(&i18n, Lang::Pt);
+        let mut home = Home::default();
+        home.items.push(Item {
+            key: "m:infra".into(),
+            name: "Máquinas".into(),
+            icon: Icon::Glyph("server".into()),
+            section: None,
+            health: Some(Health::Down),
+            open: Open::Module(Module::Infra),
+            words: Vec::new(),
+            stand: crate::shell::home::Stand::On(paapeos_core::shell::launcher::Shelf::System),
+        });
+        home.numbers.insert(
+            "m:infra".into(),
+            Number {
+                value: "1".into(),
+                label: String::new(),
+                headline: "Dentro do limite".into(),
+            },
+        );
+        let overview = Overview {
+            health: Health::Down,
+            attention: vec![Attention {
+                kind: AttentionKind::Machine,
+                severity: Health::Down,
+                title: "nas".into(),
+                detail: String::new(),
+                module: Module::Infra,
+                suggestion: None,
+                source: None,
+                id: String::new(),
+                since: None,
+                known_until: None,
+                told_by: Vec::new(),
+                affects: Vec::new(),
+                symptoms: Vec::new(),
+            }],
+            checks: Section::NotConfigured,
+            machines: Section::Ready(vec![Machine {
+                name: "nas".into(),
+                instance: "192.0.2.10:9100".into(),
+                up: false,
+                cpu_percent: None,
+                memory_percent: None,
+                memory_total_bytes: None,
+                root_avail_bytes: None,
+                root_size_bytes: None,
+            }]),
+            apps: Section::NotConfigured,
+            sources: Vec::new(),
+            on_purpose: Vec::new(),
+            read: None,
+        };
+        let glass = machines(&tx, &home, Some(&overview)).unwrap();
+        assert_ne!(glass.note, "Dentro do limite");
+        assert_eq!(glass.note, "nas está fora do ar");
     }
 }

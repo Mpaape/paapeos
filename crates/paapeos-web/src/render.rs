@@ -3,10 +3,10 @@
 //! adapter or module needs no change here.
 
 use crate::figure_view::figured;
-use crate::icons::{icon, module as module_icon};
+use crate::icons::icon;
 use crate::routes::target_path;
 use crate::views::{
-    asked, hue_class, layout, meter, monogram, page_head_icon, sparkline, still, usage_bar, Ctx,
+    asked, hue_class, layout, meter, page_head_icon, sparkline, still, usage_bar, Ctx,
 };
 use axum::extract::Query;
 use axum::http::Uri;
@@ -489,14 +489,26 @@ fn covered(cx: &Ctx, card: &Card) -> Html {
 }
 
 fn poster(card: &Card) -> Html {
+    // An app keeps its logo, the same one the shell draws, instead of letters.
+    let icon = card.own_image().is_none().then(|| {
+        let icon = crate::shell::icons::for_name(&card.title);
+        crate::shell::icons::tile_of(&icon, &card.title)
+    });
     let inner = html! {
-        span class="poster-mono" aria-hidden="true" { (monogram(&card.title)) }
+        @if let Some(icon) = icon { (icon) }
         (art(card, "poster-art"))
         @if let Some(eyebrow) = &card.eyebrow { span class="poster-kind" { (eyebrow) } }
         span class="poster-name" { (card.title) }
         @if let Some(subtitle) = &card.subtitle { span class="poster-host" { (subtitle) } }
         @if let Some(status) = &card.status { (status_pill(status.health, &status.label)) }
         @for line in &card.lines { span class="poster-line" { (line) } }
+        @if !card.meters.is_empty() {
+            div class="poster-meters" {
+                @for item in &card.meters {
+                    (crate::views::progress(&item.label, item.percent))
+                }
+            }
+        }
     };
     let art = if card.own_image().is_some() {
         " has-art"
@@ -634,15 +646,18 @@ fn asked_of(cx: &Ctx, card: &Card, with_command: bool) -> Html {
 /// it stand its buttons, which are no part of the link.
 fn alert(cx: &Ctx, card: &Card) -> Html {
     if card.command.is_none() && card.more.is_empty() {
-        return alert_card(card);
+        return alert_card(cx, card);
     }
     html! {
-        div class="with-acts" { (alert_card(card)) div class="acts" { (asked_of(cx, card, true)) } }
+        div class="with-acts" { (alert_card(cx, card)) div class="acts" { (asked_of(cx, card, true)) } }
     }
 }
 
-fn alert_card(card: &Card) -> Html {
+fn alert_card(cx: &Ctx, card: &Card) -> Html {
     let class = match &card.status {
+        Some(status) if card.eyebrow.as_deref() == Some(cx.t("attention.cause")) => {
+            format!("card attention {} cause", status.health.slug())
+        }
         Some(status) => format!("card attention {}", status.health.slug()),
         None => "card attention".to_string(),
     };
@@ -707,7 +722,16 @@ fn notice(
                 div class="state-body" {
                     p class=[strong.then_some("state-title")] { (text) }
                     @if let Some(detail) = detail { p { (detail) } }
-                    @if let Some(code) = code { (copyable(cx, code)) }
+                    @if let Some(code) = code {
+                        @if tone == Tone::Failed {
+                            details class="fold" {
+                                summary { (cx.t("failure.do.details")) }
+                                (copyable(cx, code))
+                            }
+                        } @else {
+                            (copyable(cx, code))
+                        }
+                    }
                 }
             }
         }
@@ -747,40 +771,52 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     .any(|row| matches!(row.get(at), Some(Cell::Status { .. })))
                     .then_some(at)
             });
-            html! {
-                section class="shelf" {
-                    (heading(title))
-                    @if let Some(note) = note { p class="note" { (note) } }
-                    div class="table-wrap" {
-                        table class=(if choices {
-                            "stack choices"
-                        } else if state.is_some() {
-                            "stack state"
-                        } else {
-                            "stack"
-                        }) {
-                            thead { tr {
-                                @for column in columns {
-                                    th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
-                                }
-                            } }
-                            tbody {
-                                @for row in rows {
-                                    tr {
-                                        @for (index, item) in row.iter().enumerate() {
-                                            @let label = columns.get(index).map(|column| column.label.as_str());
-                                            @let subject = row.first().and_then(cell_text);
-                                            @if index == 0 {
-                                                th scope="row" { (cell(cx, item, None)) }
-                                            } @else {
-                                                td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric), state == Some(index))]
-                                                    data-label=[label] { (cell(cx, item, subject)) }
-                                            }
+            let drawn = html! {
+                @if let Some(note) = note { p class="note" { (note) } }
+                div class="table-wrap" {
+                    table class=(if choices {
+                        "stack choices"
+                    } else if state.is_some() {
+                        "stack state"
+                    } else {
+                        "stack"
+                    }) {
+                        thead { tr {
+                            @for column in columns {
+                                th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
+                            }
+                        } }
+                        tbody {
+                            @for row in rows {
+                                tr {
+                                    @for (index, item) in row.iter().enumerate() {
+                                        @let label = columns.get(index).map(|column| column.label.as_str());
+                                        @let subject = row.first().and_then(cell_text);
+                                        @if index == 0 {
+                                            th scope="row" { (cell(cx, item, None)) }
+                                        } @else {
+                                            td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric), state == Some(index))]
+                                                data-label=[label] { (cell(cx, item, subject)) }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            };
+            if title == cx.t("networking.show_internal") {
+                html! {
+                    details class="fold" {
+                        summary { (title) }
+                        (drawn)
+                    }
+                }
+            } else {
+                html! {
+                    section class="shelf" {
+                        (heading(title))
+                        (drawn)
                     }
                 }
             }
@@ -1729,13 +1765,36 @@ fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Html {
     }
 }
 
+/// The icon of a screen: its section's, the same the shell draws, else the
+/// module's; a bell for the notifications.
+fn screen_icon(cx: &Ctx, screen: &Screen) -> Html {
+    if screen.module == Module::Overview && screen.title == cx.t("shell.notifications") {
+        return icon("bell");
+    }
+    let lang = cx.lang.code();
+    let section = cx
+        .sections
+        .all()
+        .iter()
+        .find(|section| {
+            section.module == Some(screen.module) && section.names.get(lang) == screen.title
+        })
+        .or_else(|| {
+            cx.active
+                .and_then(|module| cx.sections.all().iter().find(|s| s.module == Some(module)))
+        });
+    let (glyph, name) = match section {
+        Some(section) => (
+            section.icon.as_str().to_string(),
+            section.names.get(lang).to_string(),
+        ),
+        None => (screen.module.slug().to_string(), screen.title.clone()),
+    };
+    crate::shell::icons::tile_of(&crate::shell::icons::Icon::Glyph(glyph), &name)
+}
+
 fn body(cx: &Ctx, screen: &Screen) -> Html {
-    let head_icon =
-        if screen.module == Module::Overview && screen.title == cx.t("shell.notifications") {
-            icon("bell")
-        } else {
-            module_icon(screen.module)
-        };
+    let head_icon = screen_icon(cx, screen);
     if let Some((head, rest)) = figured(&cx.words(), &screen.blocks) {
         return html! {
             (page_head_icon(&screen.title, Some(head_icon)))
@@ -2363,6 +2422,11 @@ mod tests {
         .into_string();
         assert!(html.contains("role=\"alert\""));
         assert!(!html.contains("<h2>"));
+        assert!(
+            html.contains("<details class=\"fold\"><summary>Details</summary>"),
+            "{html}"
+        );
+        assert!(html.contains("timed out"), "{html}");
     }
 
     #[test]
@@ -2506,18 +2570,26 @@ mod tests {
             (poster(&item).into_string(), panel)
         };
         let hue = hue_class("Tetris");
+        let icon = crate::shell::icons::tile_of(&crate::shell::icons::for_name("Tetris"), "Tetris")
+            .into_string();
         let bare = (
             format!(
-                "<div class=\"poster {hue}\"><span class=\"poster-mono\" aria-hidden=\"true\">{}</span>\
-                 <span class=\"poster-name\">Tetris</span></div>",
-                monogram("Tetris")
+                "<div class=\"poster {hue}\">{icon}<span class=\"poster-name\">Tetris</span></div>"
             ),
             "<article class=\"card\"><header class=\"card-head\"><h3>Tetris</h3></header></article>"
                 .to_string(),
         );
+        assert!(!bare.0.contains("poster-mono"));
         assert_eq!(draw(None), bare);
         assert_eq!(draw(Some("https://example.org/a.png")), bare);
         assert_eq!(draw(Some("//example.org/a.png")), bare);
+        let known = Card {
+            title: "Plex".to_string(),
+            ..Card::default()
+        };
+        let html = poster(&known).into_string();
+        assert!(html.contains("/shell/logos/plex.svg"), "{html}");
+        assert!(!html.contains(">P<"), "{html}");
         let (poster, panel) = draw(Some("/api/v1/games/games/7/cover"));
         let image = |class: &str| {
             format!(
@@ -2527,7 +2599,9 @@ mod tests {
         };
         assert_eq!(
             poster,
+            // The picture stands in the place of the icon, not over it.
             bare.0
+                .replace(&icon, "")
                 .replace(&format!("poster {hue}"), &format!("poster {hue} has-art"))
                 .replace(
                     "<span class=\"poster-name\"",

@@ -7,12 +7,15 @@ use super::machines::DISK_LIMIT;
 use super::states::{rows, said, Answer};
 use super::{read_ago, robustness_health, source_failures, Texts};
 use paapeos_core::api::Storage;
-use paapeos_core::model::{time, Disk, Filesystem, Health, Module, Pool, Volume, VolumeClaim};
+use paapeos_core::model::{
+    time, Backup, Disk, Filesystem, Health, Module, Pool, Volume, VolumeClaim,
+};
 use paapeos_core::presentation::figure::{self, Device, DeviceGroup, Figure, Stored, POOLS_MAX};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::i18n::TextKey;
-use paapeos_core::presentation::ui::{Card, Meter, Screen, Target};
-use paapeos_core::service::Capability;
+use paapeos_core::presentation::ui::{
+    Action, Block, Card, CardStyle, Meter, Screen, Status, Target,
+};
+use paapeos_core::service::{is_backup_page, Capability, ServiceInfo};
 use paapeos_core::Section;
 
 /// Something that holds files: a pool, or a file system outside one.
@@ -139,10 +142,15 @@ fn shown<'a, 'b>(rooms: &'b [Room<'a>]) -> Vec<&'b Room<'a>> {
 /// line of the disk, unless they grow or a pool of its machine is not well.
 /// One whose report is old is not known to be in order.
 fn state(disk: &Disk, rooms: &[Room], now: u64) -> Health {
-    match disk.health() {
+    let health = match disk.health() {
         Health::Up if disk.old(now).is_some() => Health::Unknown,
         Health::Up if by_its_pool(disk, rooms) => Health::Degraded,
         health => health,
+    };
+    if disk.temperature_high() {
+        health.worst(Health::Degraded)
+    } else {
+        health
     }
 }
 
@@ -230,20 +238,27 @@ fn worst(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Option<(String
     let disk = |health| {
         let one = disks
             .iter()
-            .find(|disk| state(disk, rooms, now) == health)?;
+            .filter(|disk| state(disk, rooms, now) == health)
+            .min_by_key(|disk| !disk.temperature_high())?;
         let key = match health {
+            Health::Down if one.temperature_failed() => "storage.disk_hot",
             Health::Down => "storage.disk_failed",
+            _ if one.temperature_high() => "storage.disk_hot",
             _ if one.reallocated_sectors.unwrap_or(0) > 0 => "storage.disk_worn",
             _ if one.pending_grew() => "storage.disk_pending",
             _ => "storage.disk_pool",
         };
         let number = |count: Option<u64>| count.unwrap_or(0).to_string();
+        let temperature = one
+            .temperature_celsius
+            .map_or_else(String::new, |celsius| format!("{celsius:.0}"));
         let text = tx
             .t(key)
             .replace("{count}", &number(one.pending_sectors))
             .replace("{before}", &number(one.pending_before))
             .replace("{disk}", &disk_name(tx, one))
-            .replace("{machine}", &one.machine);
+            .replace("{machine}", &one.machine)
+            .replace("{temp}", &temperature);
         // A verdict of an old report says so.
         let text = match one.old(now) {
             Some(age) => format!("{text}. {}", read_ago(tx.i18n, tx.lang, age)),
@@ -392,12 +407,14 @@ fn disk_rows(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Vec<Card> 
                 &other.model,
                 other.capacity_bytes,
                 state(other, rooms, now),
+                heat(other),
                 sectors(other),
             ) == (
                 &disk.machine,
                 &disk.model,
                 disk.capacity_bytes,
                 state(disk, rooms, now),
+                heat(disk),
                 sectors(disk),
             )
         };
@@ -414,6 +431,19 @@ fn disk_rows(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Vec<Card> 
 fn sectors(disk: &Disk) -> (u64, u64) {
     let (replaced, pending) = (disk.reallocated_sectors, disk.pending_sectors);
     (replaced.unwrap_or(0), pending.unwrap_or(0))
+}
+
+/// How hot a disk is: normal, marked, asking for attention or failed.
+fn heat(disk: &Disk) -> u8 {
+    if disk.temperature_failed() {
+        3
+    } else if disk.temperature_needs_attention() {
+        2
+    } else if disk.temperature_high() {
+        1
+    } else {
+        0
+    }
 }
 
 /// What the sectors of `disk` are, in words: how many it replaced, and how
@@ -460,6 +490,7 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
         .iter()
         .filter_map(|disk| disk.temperature_celsius)
         .max_by(f64::total_cmp);
+    let hot = group.iter().any(|disk| disk.temperature_high());
     let hours = group.iter().filter_map(|disk| disk.power_on_hours).max();
     let mut says = vec![first.machine.clone()];
     match health {
@@ -467,7 +498,9 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
         Health::Unknown if first.old(now).is_none() => {
             says.push(tx.count("storage.no_state", count));
         }
-        Health::Down => says.push(tx.t("storage.smart_failed")),
+        Health::Down if first.smart_passed == Some(false) => {
+            says.push(tx.t("storage.smart_failed"));
+        }
         _ => {}
     }
     // Disks that say the same number each have it.
@@ -478,14 +511,19 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
         let hours = hours.to_string();
         tx.t("storage.on_for").replace("{hours}", &hours)
     }));
-    let label = tx.t(match health {
-        Health::Unknown => "figure.no_reading",
-        _ => "figure.attention",
-    });
+    let label = if hot {
+        tx.t("storage.hot")
+    } else {
+        tx.t(match health {
+            Health::Unknown => "figure.no_reading",
+            _ => "figure.attention",
+        })
+    };
     Card {
         title,
         subtitle: Some(says.join(" · ")),
-        value: (health == Health::Up && sectors(first).1 == 0).then(|| tx.t("storage.in_order")),
+        value: (health == Health::Up && !hot && sectors(first).1 == 0)
+            .then(|| tx.t("storage.in_order")),
         status: said(health, label),
         // Which they are, one step behind.
         lines: group
@@ -497,6 +535,52 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
             .collect(),
         ..Card::default()
     }
+}
+
+fn internal_name(name: &str) -> bool {
+    name.starts_with("pvc-")
+}
+
+fn claim_title(tx: &Texts, name: &str) -> String {
+    if internal_name(name) {
+        tx.t("storage.claim_unnamed")
+    } else {
+        name.to_string()
+    }
+}
+
+fn phase_words(tx: &Texts, phase: &str) -> String {
+    let key = match phase.to_ascii_lowercase().as_str() {
+        "bound" => "storage.phase.bound",
+        "pending" => "storage.phase.pending",
+        "lost" => "storage.phase.lost",
+        "available" => "storage.phase.available",
+        "released" => "storage.phase.released",
+        "failed" => "storage.phase.failed",
+        _ => "storage.phase.unknown",
+    };
+    tx.t(key)
+}
+
+fn volume_state_words(tx: &Texts, state: &str) -> String {
+    let key = match state.to_ascii_lowercase().as_str() {
+        "attached" => "storage.volume_state.attached",
+        "detached" => "storage.volume_state.detached",
+        "creating" => "storage.volume_state.creating",
+        "deleting" => "storage.volume_state.deleting",
+        _ => "storage.volume_state.unknown",
+    };
+    tx.t(key)
+}
+
+fn robustness_words(tx: &Texts, robustness: &str) -> String {
+    let key = match robustness.to_ascii_lowercase().as_str() {
+        "healthy" => "storage.robustness.healthy",
+        "degraded" => "storage.robustness.degraded",
+        "faulted" => "storage.robustness.faulted",
+        _ => "storage.robustness.unknown",
+    };
+    tx.t(key)
 }
 
 /// What the cluster keeps: how much of it is in use and whole, and each that
@@ -525,11 +609,14 @@ fn cluster_rows(tx: &Texts, claims: &[VolumeClaim], volumes: &[Volume]) -> Vec<C
         claims
             .iter()
             .filter(|claim| claim.health() != Health::Up)
-            .map(|claim| Card {
-                title: claim.name.clone(),
-                subtitle: Some(format!("{} · {}", claim.namespace, claim.phase)),
-                status: said(claim.health(), claim.phase.clone()),
-                ..Card::default()
+            .map(|claim| {
+                let phase = phase_words(tx, &claim.phase);
+                Card {
+                    title: claim_title(tx, &claim.name),
+                    subtitle: Some(format!("{} · {phase}", claim.namespace)),
+                    status: said(claim.health(), phase.clone()),
+                    ..Card::default()
+                }
             }),
     );
     cards.extend(
@@ -538,12 +625,24 @@ fn cluster_rows(tx: &Texts, claims: &[VolumeClaim], volumes: &[Volume]) -> Vec<C
             .filter(|volume| !whole(volume))
             .map(|volume| {
                 let health = robustness_health(&volume.robustness);
-                let scope = volume.namespace.iter();
-                let says = scope.chain([&volume.state, &volume.robustness]);
+                let state = volume_state_words(tx, &volume.state);
+                let robustness = robustness_words(tx, &volume.robustness);
+                let says: Vec<String> = volume
+                    .namespace
+                    .iter()
+                    .cloned()
+                    .chain([state, robustness.clone()])
+                    .collect();
+                let title = volume
+                    .claim
+                    .as_deref()
+                    .filter(|claim| !internal_name(claim))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| tx.t("storage.volume_unnamed"));
                 Card {
-                    title: volume.claim.as_deref().unwrap_or(&volume.name).to_string(),
-                    subtitle: Some(says.map(String::as_str).collect::<Vec<_>>().join(" · ")),
-                    status: said(health, tx.t(health.text_key())),
+                    title,
+                    subtitle: Some(says.join(" · ")),
+                    status: said(health, robustness),
                     ..Card::default()
                 }
             }),
@@ -555,9 +654,75 @@ fn ready<T>(data: &Section<Vec<T>>) -> &[T] {
     data.ready().map_or(&[], Vec::as_slice)
 }
 
+/// One backup: when it last finished well, and a warning when that is late.
+fn backup_card(tx: &Texts, backup: &Backup, now: u64) -> Card {
+    let at = backup
+        .last_success
+        .as_deref()
+        .map(|at| match time::unix(at) {
+            Some(unix) => format::timestamp(&time::rfc3339(unix)),
+            None => format::timestamp(at),
+        });
+    let last = at.as_deref().map_or_else(
+        || tx.t("storage.backup_none"),
+        |at| tx.with("storage.backup_last", &[("at", at)]),
+    );
+    let since = backup
+        .last_success
+        .as_deref()
+        .and_then(time::unix)
+        .map(|at| tx.lasting(now.saturating_sub(at)));
+    let late = backup.late(now);
+    Card {
+        title: backup.name.clone(),
+        subtitle: backup.namespace.clone(),
+        lines: vec![last],
+        value: since,
+        status: late.then(|| Status {
+            health: Health::Degraded,
+            label: tx.t("storage.backup_late"),
+        }),
+        ..Card::default()
+    }
+}
+
+/// The backups block: every backup job that copies data, and the way to the
+/// backup program when one is registered.
+fn backup_block(tx: &Texts, data: &Storage, services: &[ServiceInfo], now: u64) -> Option<Block> {
+    let mut cards: Vec<Card> = ready(&data.backups)
+        .iter()
+        .map(|backup| backup_card(tx, backup, now))
+        .collect();
+    for service in services.iter().filter(|service| is_backup_page(service)) {
+        let Some(url) = service.url.as_deref() else {
+            continue;
+        };
+        let label = tx.with("storage.open_backup", &[("name", &service.name)]);
+        cards.push(Card {
+            title: service.name.clone(),
+            action: Some(Action {
+                label,
+                url: url.to_string(),
+                target: None,
+            }),
+            ..Card::default()
+        });
+    }
+    (!cards.is_empty()).then(|| Block::Cards {
+        title: tx.t("storage.backups"),
+        style: CardStyle::Panel,
+        cards,
+    })
+}
+
 /// The storage screen: the figure with its answer, then every volume, every
 /// disk and what the cluster keeps.
 pub fn storage(tx: &Texts, data: &Storage) -> Screen {
+    storage_with(tx, data, &[])
+}
+
+/// [`storage`], with the registered services that the backups block links to.
+pub fn storage_with(tx: &Texts, data: &Storage, services: &[ServiceInfo]) -> Screen {
     let (filesystems, disks) = (ready(&data.filesystems), ready(&data.disks));
     let rooms = all_rooms(ready(&data.pools), filesystems);
     let now = time::now_unix();
@@ -593,6 +758,9 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
     blocks.extend(rows(volumes, cards));
     let count = tx.count("figure.disks", disks.len() as u64);
     blocks.extend(rows(count, disk_rows(tx, &rooms, disks, now)));
+    if let Some(backups) = backup_block(tx, data, services, now) {
+        blocks.push(backups);
+    }
     let cards = cluster_rows(tx, ready(&data.claims), ready(&data.volumes));
     blocks.extend(rows(tx.t("storage.cluster"), cards));
 
@@ -606,6 +774,7 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
         ("storage.disks", data.disks.failure()),
         ("storage.claims", data.claims.failure()),
         ("storage.volumes", data.volumes.failure()),
+        ("storage.backups", data.backups.failure()),
     ] {
         let said = failure.filter(|error| Some(*error) != data.filesystems.failure());
         blocks.extend(said.map(|error| tx.failed(tx.t(title), error)));
@@ -619,6 +788,10 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
         }
     }
     blocks.extend(source_failures(tx, &data.sources));
+    let again = Target::Module {
+        module: Module::Storage,
+    };
+    let blocks = tx.settle_failures(blocks, "storage.off_what", again);
     tx.screen(Module::Storage, blocks)
 }
 

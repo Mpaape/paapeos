@@ -660,7 +660,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. The machine is [found by itself](../explanation/visual-shell.md#where-a-service-runs): when this names another one, Settings > Services says so. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
-| `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, any other service among the tools. At the host of an installed app's entry in [`[forward_auth.apps]`](#forward_auth) it says where that app stands. |
+| `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, a service that only reports certificates in Settings, Certificates, any other service among the tools. At the host of an installed app's entry in [`[forward_auth.apps]`](#forward_auth) it says where that app stands. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
 | `options` | table | no | `[services.options]`: settings only that adapter understands. An unknown option is an error. |
 
@@ -865,7 +865,7 @@ notes and service URLs.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `names` | list of strings | `[]` | Names to resolve besides the hosts of the apps. |
+| `names` | list of strings | `[]` | Names to resolve besides the hosts of the apps and the ingress routes. |
 | `check_app_hosts` | boolean | `true` | Resolve the host of every app on every DNS server. |
 | `remote_access` | boolean | `false` | Whether operators may let new devices in through a way in from outside (`headscale`, `wg-easy`; `tailscale` is read only and never lets one in). A new device can reach the lab from outside, so every enrolment is refused until this is `true`. Taking a device out is always allowed. A device's key is shown once and never stored, logged or audited ([ADR 28](../adr/0028-network-services.md)). |
 | `query_log` | boolean | `false` | Whether operators may read what each device asked a DNS filter for (`GET /api/v1/network/filters/{id}/queries`, `paapeos net queries`). It shows what people browse: off by default, and even when on it never reaches `/context.md`, the MCP tools, the server's log or the audit log ([ADR 28](../adr/0028-network-services.md)). |

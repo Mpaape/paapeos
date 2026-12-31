@@ -805,7 +805,7 @@ async fn whoever_asked_is_told_how_it_ends_and_others_what_they_chose() {
             "href=\"/notifications\"",
             "href=\"/media/title/cinema/77\"",
             "A Film is available.",
-            "Notification topics",
+            "What to be told of",
         ],
     );
     assert!(!own.contains("approved with a code"), "{own}");

@@ -292,6 +292,14 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
         Target::Network { tab } => network_path(*tab).map(str::to_string),
+        Target::Checks { group } => {
+            let asked: Vec<String> = group
+                .iter()
+                .filter(|group| !group.is_empty())
+                .map(|group| format!("group={}", query_value(group)))
+                .collect();
+            Some(with_query("/monitoring/checks", &asked))
+        }
         Target::Code { tab, q } => {
             let path = code_path(*tab)?;
             let pairs = q
@@ -311,6 +319,24 @@ pub fn target_path(target: &Target) -> Option<String> {
                 .collect::<Vec<_>>();
             with_query(&path, &asked)
         }),
+        Target::Workload {
+            source,
+            scope,
+            name,
+            logs,
+        } => {
+            let workload =
+                paapeos_core::model::WorkloadRef::new(source.clone(), scope.clone(), name.clone());
+            workload.is_valid().then(|| {
+                let path = workload.page_path();
+                let asked = logs
+                    .filter(|logs| *logs > 0)
+                    .map(|logs| format!("logs={logs}"))
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                with_query(&path, &asked)
+            })
+        }
         Target::Project { project } => project
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
@@ -941,6 +967,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Firing alerts and health checks",
             || get(pages::monitoring),
+        ),
+        route(
+            "GET",
+            "/monitoring/checks",
+            Page,
+            "The health checks of one group",
+            || get(pages::monitoring_checks),
         ),
         route("GET", "/ml", Page, "Models served and published", || {
             get(pages::machine_learning)
@@ -3182,7 +3215,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/logos/{file}",
             System,
-            "A logo of the dashboard-icons collection (Apache-2.0), for the shell",
+            "A logo of the dashboard-icons collection (Apache-2.0), for the shell and the pages",
             || get(shell::logo),
         ),
         // Answered outside the layers of the other routes (`crate::router`).

@@ -12,11 +12,11 @@
 //! machine pool's bodies are in [`pool`].
 
 use crate::model::{
-    Agent, Alert, App, Bandwidth, Check, ClusterNode, Disk, DnsName, DnsResolver, Downloads,
-    Filesystem, Health, Indexers, IngressRoute, Jobs, Library, LoadBalancer, LostAlert, Machine,
-    Model, Module, NetHealthStatus, OnPurpose, Playback, Pool, PortStatus, Repository, Requests,
-    SpeedTestResult, SpeedTestStatus, SpeedTests, Subtitles, VaultStatus, Volume, VolumeClaim,
-    Wanted, Workload,
+    Agent, Alert, App, Backup, Bandwidth, Check, ClusterNode, Disk, DnsName, DnsResolver,
+    Downloads, Filesystem, Health, HealthSample, Indexers, IngressRoute, Jobs, Library,
+    LoadBalancer, LostAlert, Machine, Model, Module, NetHealthStatus, OnPurpose, Playback, Pool,
+    PortStatus, Repository, Requests, SpeedTestResult, SpeedTestStatus, SpeedTests, Subtitles,
+    VaultStatus, Volume, VolumeClaim, Wanted, Workload,
 };
 use crate::read_at::ReadAt;
 use crate::section::SourceOutcome;
@@ -126,6 +126,13 @@ pub struct Attention {
     /// for it, the service that saw it too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub told_by: Vec<String>,
+    /// What a common cause affects, such as the services on a machine or a
+    /// store whose failure explains them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affects: Vec<String>,
+    /// The symptoms of one problem shown together in its one card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symptoms: Vec<String>,
 }
 
 /// Nothing yet, of a kind nobody knows: what an item that says less leaves
@@ -144,6 +151,8 @@ impl Default for Attention {
             since: None,
             known_until: None,
             told_by: Vec::new(),
+            affects: Vec::new(),
+            symptoms: Vec::new(),
         }
     }
 }
@@ -311,6 +320,9 @@ pub struct Storage {
     pub claims: Section<Vec<VolumeClaim>>,
     /// Replicated volumes, such as Longhorn's.
     pub volumes: Section<Vec<Volume>>,
+    /// The scheduled jobs that copy data, with their last success.
+    #[serde(default)]
+    pub backups: Section<Vec<Backup>>,
     /// How each source answered, when the parts above join several
     /// services; one failing source does not hide the others (ADR 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -320,13 +332,32 @@ pub struct Storage {
     pub read: Option<ReadAt>,
 }
 
+/// The health of a check over the last day, oldest sample first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckHistory {
+    /// The check's group.
+    pub group: String,
+    /// The check's name.
+    pub name: String,
+    /// Its samples, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<HealthSample>,
+}
+
 /// The monitoring module: firing alerts and health checks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Monitoring {
+    /// What needs a person, grouped as in the overview (ADR 63): alerts,
+    /// checks, machines, stores, jobs and the rest, stopped first.
+    #[serde(default)]
+    pub attention: Vec<Attention>,
     /// Firing alerts, most severe first.
     pub alerts: Section<Vec<Alert>>,
     /// Health checks, failing first.
     pub checks: Section<Vec<Check>>,
+    /// What is kept of each check's health over the last day, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub check_history: Vec<CheckHistory>,
     /// How each source answered, when the parts above join several
     /// services; one failing source does not hide the others (ADR 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

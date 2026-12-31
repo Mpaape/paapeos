@@ -255,11 +255,29 @@ async fn sections(client: &Client, lang: Lang) -> Result<Vec<(String, String)>, 
     Ok(named.collect())
 }
 
+/// The installed apps that have screens of their own, as id, name and the
+/// first screen of each.
+async fn apps(client: &Client, lang: Lang) -> Result<Vec<(String, String, String)>, String> {
+    let list = client.installed_apps().await.map_err(|e| e.to_string())?;
+    Ok(list
+        .apps
+        .into_iter()
+        .filter(|app| app.enabled())
+        .filter_map(|app| {
+            let info = &app.manifest.app;
+            let screen = info.places.first()?.as_str().to_string();
+            let name = info.names.pick(&info.name, lang.code()).to_string();
+            Some((info.id.as_str().to_string(), name, screen))
+        })
+        .collect())
+}
+
 /// Loads what a view shows, as the message that carries it.
 async fn fetch(
     client: &Client,
     view: View,
     section: Option<String>,
+    app: Option<(String, String)>,
     place: Option<paapeos_core::presentation::ui::Target>,
 ) -> Msg {
     match view {
@@ -273,6 +291,13 @@ async fn fetch(
             match section {
                 Some(id) => client.section_screen(&id).await.map(|opened| opened.screen),
                 None => Err(ClientError::NotFound("no such section".into())),
+            },
+        ),
+        View::App(index) => Msg::AppScreen(
+            index,
+            match app {
+                Some((id, screen)) => client.app_screen(&id, &screen).await,
+                None => Err(ClientError::NotFound("no such app".into())),
             },
         ),
         View::Module(module) => Msg::Screen(module, client.screen(module).await),
@@ -309,6 +334,12 @@ async fn event_loop(
     mut keeping: Keeping,
 ) -> Result<(), CliError> {
     let (sender, mut receiver) = unbounded_channel::<Msg>();
+    {
+        let (client, sender) = (client.clone(), sender.clone());
+        tokio::spawn(async move {
+            let _ = sender.send(Msg::Version(client.version().await));
+        });
+    }
     let stop = Arc::new(AtomicBool::new(false));
     // The terminal answers on the input the keys come from.
     let picker = options.color.then(picture::picker).flatten();
@@ -347,16 +378,20 @@ async fn event_loop(
                 Effect::Load(view) => {
                     let (client, sender) = (client.clone(), sender.clone());
                     let section = app.section_id(view);
+                    let installed = app.app_of(view);
                     let place = app.opened_target(view);
                     tokio::spawn(async move {
-                        let _ = sender.send(fetch(&client, view, section, place).await);
+                        let _ = sender.send(fetch(&client, view, section, installed, place).await);
                     });
                 }
                 Effect::Glance(view) => {
                     let (client, sender) = (client.clone(), sender.clone());
                     let (turns, section) = (turns.clone(), app.section_id(view));
+                    let installed = app.app_of(view);
                     tokio::spawn(async move {
-                        let message = turns.wait(fetch(&client, view, section, None)).await;
+                        let message = turns
+                            .wait(fetch(&client, view, section, installed, None))
+                            .await;
                         let _ = sender.send(message);
                     });
                 }
@@ -372,6 +407,7 @@ async fn event_loop(
                     let lang = app.texts.lang();
                     tokio::spawn(async move {
                         let _ = sender.send(Msg::Sections(sections(&client, lang).await));
+                        let _ = sender.send(Msg::Apps(apps(&client, lang).await));
                         // Then the person's menu, which orders the tabs; a
                         // server from before it leaves them as they are.
                         if let Ok(menu) = client.menu().await {

@@ -72,7 +72,7 @@
 .lpw .gi .ic{--s:72px;transition:transform .22s var(--spring)}
 /* what a program beside the media does for a person, under its name */
 .lpw .gi .does{margin-top:-6px;font-size:12px;line-height:14px;color:var(--ink2s)}
-.lpw .gi .nm{font-size:14.5px;line-height:18px;font-weight:650;font-stretch:100%;text-shadow:0 1px 6px rgb(var(--shade)/.7)}
+.lpw .gi .nm{max-width:100%;font-size:14.5px;line-height:18px;font-weight:650;font-stretch:100%;text-align:center;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;text-shadow:0 1px 6px rgb(var(--shade)/.7)}
 .lpw .gi .nm.long{font-size:14px;font-stretch:84%}
 #os[data-base="light"] .lpw .gi .nm{text-shadow:none}
 #os.desktop .lpw .gi:hover{background:none}#os.desktop .lpw .gi:hover .ic:not(.pack>.ic){transform:translateY(-4px) scale(1.05)}
@@ -101,7 +101,7 @@
 .fams section>div{display:flex;flex-wrap:wrap;padding:0 5px}
 .lpw .gi.lpm{width:77px;gap:6px;padding:8px 1px 6px;border-radius:18px}
 .lpw .gi.lpm .ic{--s:52px}
-.lpw .gi.lpm .nm{min-height:28px;font-size:12.5px;line-height:14px;font-weight:620;font-stretch:92%;white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-shadow:none}
+.lpw .gi.lpm .nm{min-height:28px;font-size:12.5px;line-height:14px;font-weight:620;font-stretch:92%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;display:block;text-shadow:none}
 .lpw .gi.lpm .nm.long{font-stretch:74%}
 .lpw .gi.lpm .bdg{left:calc(50% + 13px);top:3px;width:20px;height:20px}
 /* the rest steps back while it is open */
@@ -154,7 +154,7 @@
 #os.mobile .lpw .shelf>.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
 #os.mobile .lpw .gi{gap:7px;padding:9px 2px 8px;border-radius:22px}
 #os.mobile .lpw .gi:not(.lpm) .ic:not(.pack>.ic){--s:62px}
-#os.mobile .lpw .gi .nm{font-size:12.5px;line-height:15px;white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+#os.mobile .lpw .gi .nm{font-size:12.5px;line-height:15px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;display:block}
 #os.mobile .lpw .gi .nm.long{font-stretch:78%}
 @media (max-width:379px){#os.mobile .lpw .gi .nm.long{font-stretch:64%}#os.mobile .folder-h .lnk{order:4;margin-left:-6px}}
 #os.mobile .lpw .gi .bdg{left:calc(50% + 15px);top:3px;width:22px;height:22px}
@@ -190,7 +190,7 @@
 .org-row{display:flex;align-items:center;gap:8px;min-height:54px;padding:5px 6px 5px 8px}
 .org-row+.org-row{box-shadow:0 -1px rgb(var(--edge-l)/.08)}
 .org-row .ic{--s:40px;margin-right:4px}
-.org-row b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:20px;font-weight:650}
+.org-row b{flex:1;min-width:0;overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;font-size:15px;line-height:20px;font-weight:650}
 .org-row b.long{font-stretch:84%}
 .org-row[data-off] :is(.ic,b,.org-to){opacity:.42}
 .org :is([data-step],[data-move]){flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:12px}

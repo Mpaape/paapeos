@@ -181,9 +181,9 @@ fn filters_by(tx: &Texts, filters: &[FilterView], acts: &dyn Fn(&str) -> bool) -
                         row.push(Cell::Empty);
                     }
                 }
-                Section::Failed(error) => {
+                Section::Failed(_) => {
                     row.push(Cell::Warning {
-                        text: error.message.clone(),
+                        text: tx.t("place.off").replace("{name}", &filter.name),
                     });
                     row.extend([Cell::Empty, Cell::Empty]);
                     if may_act {
@@ -405,6 +405,10 @@ pub fn filter(tx: &Texts, detail: &FilterDetail, may_act: bool) -> Screen {
     if may_act {
         blocks.extend(forms(tx, &detail.id));
     }
+    let again = Target::NetworkFilter {
+        source: detail.id.clone(),
+    };
+    let blocks = tx.settle_failures(blocks, "network.off_what", again);
     Screen {
         module: Module::Network,
         title: detail.name.clone(),

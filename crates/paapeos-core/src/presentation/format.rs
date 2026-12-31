@@ -134,6 +134,35 @@ pub fn timestamp(rfc3339: &str) -> String {
     }
 }
 
+/// The hour and minute of an RFC 3339 timestamp, in UTC, as `HH:MM`.
+///
+/// Text that is not a timestamp is returned as it is.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::clock;
+///
+/// assert_eq!(clock("2026-12-30T00:32:00Z"), "00:32");
+/// assert_eq!(clock("yesterday"), "yesterday");
+/// ```
+#[must_use]
+pub fn clock(rfc3339: &str) -> String {
+    match rfc3339.get(11..16) {
+        Some(time)
+            if time.len() == 5
+                && time.as_bytes()[2] == b':'
+                && time
+                    .bytes()
+                    .enumerate()
+                    .all(|(at, byte)| at == 2 || byte.is_ascii_digit()) =>
+        {
+            time.to_string()
+        }
+        _ => rfc3339.to_string(),
+    }
+}
+
 /// Thousandths of a processor as processors, with at most one decimal
 /// (rounded down, so free capacity is never overstated), in `lang`.
 ///
@@ -350,6 +379,8 @@ mod tests {
             "2026-12-13 03:20 UTC"
         );
         assert_eq!(timestamp("garbage"), "garbage");
+        assert_eq!(clock("2026-12-13T03:20:59.625Z"), "03:20");
+        assert_eq!(clock("garbage"), "garbage");
     }
 
     #[test]

@@ -192,6 +192,30 @@ pub(crate) async fn monitoring(
     show(&state, &headers, &caller, Module::Monitoring).await
 }
 
+/// Query of the list a group of health checks opens.
+#[derive(serde::Deserialize)]
+pub(crate) struct ChecksQuery {
+    #[serde(default)]
+    group: Option<String>,
+}
+
+/// `GET /monitoring/checks?group=`: the health checks of one group.
+pub(crate) async fn monitoring_checks(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<ChecksQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Monitoring));
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
+    let screen = state
+        .service
+        .check_list_screen(&tx, query.group.as_deref())
+        .await;
+    page(render::screen(&cx, &screen)).into_response()
+}
+
 pub(crate) async fn machine_learning(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -301,16 +325,33 @@ pub(crate) async fn place_screen(
             ),
         });
     }
+    if let Target::Workload {
+        source,
+        scope,
+        name,
+        logs,
+    } = target
+    {
+        let workload =
+            paapeos_core::model::WorkloadRef::new(source.clone(), scope.clone(), name.clone());
+        return Some(
+            crate::controllers::workloads::screen_of(state, caller, tx, &workload, *logs).await,
+        );
+    }
     if let Target::Topology = target {
-        let map = state.service.topology(&state.config).await;
-        return Some((
-            StatusCode::OK,
-            paapeos_app::screens::topology::screen(tx, &map, false),
-        ));
+        // The old address leads to the same map the shell draws.
+        let place = state
+            .service
+            .network_place(NetworkTab::Map, &state.config, tx);
+        return Some((StatusCode::OK, Box::pin(place).await));
     }
     if let Target::Network { tab } = target {
         let place = state.service.network_place(*tab, &state.config, tx);
         return Some((StatusCode::OK, Box::pin(place).await));
+    }
+    if let Target::Checks { group } = target {
+        let screen = state.service.check_list_screen(tx, group.as_deref()).await;
+        return Some((StatusCode::OK, screen));
     }
     if let Target::Code { tab, q } = target {
         return state

@@ -56,7 +56,7 @@ every read tool, and another checks that this table lists each of them.
 | `network` | Network | Each DNS server and how it resolves every name that matters. |
 | `networking` | Networking | Probed TCP ports and network health checks with latency, interface throughput per machine and interface, and the latest speed test results. |
 | `security` | Security | Who may reach each service against what is published, each finding, and the server's certificates (ADR 33). |
-| `monitoring` | Monitoring | Alerts firing now and every health check. |
+| `monitoring` | Monitoring | What needs attention now and how many health checks are in order. |
 | `media` | Media | Media libraries, playback, downloads, missing items, requests, indexers and subtitles. |
 | `code` | Code | Repositories on the code host. |
 | `machine_learning` | Machine learning | Models served and published, and what each hub is downloading. |
@@ -186,6 +186,7 @@ to members.
 | `notifications_read` | Mark notifications read | `POST /api/v1/notifications/read`: `id`, or every one. Any person; only the caller's own. |
 | `notifications_choose` | Choose what to be told of | `PUT /api/v1/notifications/subscriptions`, topic by topic: `media`, `attention`, `health`, `tasks`, `apps`, `actions`, each `yes` or `no`; one left out stays as it is, and so do the topics of apps. Any person, only their own, and only topics whose events they may read. |
 | `notifications_choose_app` | Choose what an app may tell you | `app`, and `news` and `mine`, each `yes` or `no`: what the installed app tells everybody who may see it, and [what it tells the caller alone](app-manifest.md#a-notice-for-one-user). One left out stays as it is. Any person, only their own, and only what the app offers them. |
+| `notifications_clear` | Clear notifications | `group`, one of `asking`, `access`, `account`, `upkeep`, `services`, `network`, `tasks`, `media`, `messages`, `app_news`, `apps`, `actions`, `other`: the caller's notifications of that group are removed, or every one when it is left out. What happened stays in the event log. Any person; only the caller's own. |
 | `comms_send` | Send a message | `POST /api/v1/comms/send`: `kind`, `priority`, `recipient` (`{"user": ...}` or `{"address": ...}`), `subject`, `text`, `html`, `dedup_key`. |
 | `comms_test` | Send a test message | `POST /api/v1/comms/test`: `channel`, `recipient`. |
 | `comms_retry` | Send a delivery again | `POST /api/v1/comms/outbox/{id}/retry`: `id`. |
@@ -251,6 +252,7 @@ to members.
 | `settings_network_set` | Change the network settings | `resolvers` (`[{name, address}]`), `names`, `measure` (whether the [network measures itself](../how-to/measure-the-network.md)), `version`. |
 | `settings_comms_route_set` | Add or change a route | `index` (from 1; left out, adds), `kinds`, `min_priority`, `channels`, `digest`, `version`. The route is replaced whole. Needs `[comms] enabled`. |
 | `settings_comms_route_remove` | Remove a route | `index`, `version`. |
+| `settings_comms_switch` | Choose the channels of a kind of message | `kind` (`alert`, `notice`, `transactional`, `digest`), `channels` (a list, or names separated by commas; left out, none), `version`. The routes are rewritten so that every other kind goes where it went. |
 | `settings_interface_set` | Change the interface | `default_lang`, `theme`, `shell`, `sections` (`{id: {order, hidden}}`), `version`. |
 | `settings_reset` | Back to the file's value | `key`, `version`. |
 | `settings_restore` | Go back to an earlier version | `to`, `version`. |

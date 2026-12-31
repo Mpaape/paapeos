@@ -16,9 +16,10 @@ use paapeos_core::exposure::certs::{Issued, IssuedState, ENDS_SOON};
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::exposure::Certificates;
 use paapeos_core::model::{
-    time, Agent, Alert, App, AppSource, Check, Disk, DnsOutcome, Health, Jobs, LostAlert, Machine,
-    Module, Pool,
+    machine_state, time, Agent, Alert, App, AppSource, Check, ClusterNode, Disk, DnsOutcome,
+    Health, Jobs, LostAlert, Machine, MachineFacts, Module, Pool,
 };
+use paapeos_core::pool::Connectivity;
 use paapeos_core::ports::{Measure, MeasureKey};
 use paapeos_core::section::SourceOutcome;
 use paapeos_core::service::ServiceInfo;
@@ -74,6 +75,9 @@ pub(crate) struct Looked {
     /// The alerts and the checks of the same reading: what is over leaves
     /// the overview and the monitoring together.
     pub monitoring: paapeos_core::api::Monitoring,
+    /// The machines once, with what every source of the same reading says of
+    /// each.
+    pub machines: Vec<crate::screens::machines::Known>,
 }
 
 /// The share of `size` that `free` leaves in use, from 0 to 100.
@@ -301,6 +305,10 @@ impl<'a> List<'a> {
             let why = section.error().unwrap_or(error).to_string();
             self.failing.entry(source.clone()).or_insert(why);
         }
+        let source = match failed.as_slice() {
+            [(only, _)] => Some(only.clone()),
+            _ => None,
+        };
         self.items.push(Attention {
             kind: AttentionKind::Provider,
             severity: Health::Degraded,
@@ -308,10 +316,12 @@ impl<'a> List<'a> {
             detail: error.to_string(),
             module,
             suggestion: None,
-            source: match failed.as_slice() {
-                [(only, _)] => Some(only.clone()),
-                _ => None,
-            },
+            // Of one source alone, it is that service that stopped.
+            id: source
+                .as_ref()
+                .map(|source| format!("service:{source}"))
+                .unwrap_or_default(),
+            source,
             ..Attention::default()
         });
     }
@@ -331,6 +341,10 @@ impl<'a> List<'a> {
                 .entry((*source).to_string())
                 .or_insert_with(|| error.to_string());
         }
+        let source = match sources.as_slice() {
+            [only] => Some((*only).to_string()),
+            _ => None,
+        };
         self.items.push(Attention {
             kind: AttentionKind::Provider,
             severity: Health::Degraded,
@@ -338,10 +352,11 @@ impl<'a> List<'a> {
             detail: error.to_string(),
             module: Module::Apps,
             suggestion: None,
-            source: match sources.as_slice() {
-                [only] => Some((*only).to_string()),
-                _ => None,
-            },
+            id: source
+                .as_ref()
+                .map(|source| format!("service:{source}"))
+                .unwrap_or_default(),
+            source,
             ..Attention::default()
         });
     }
@@ -452,10 +467,34 @@ impl<'a> List<'a> {
         }));
     }
 
-    pub fn machines(&mut self, asked: &Asked<Vec<Machine>>, at: Instant) {
+    /// The machines that are down, with what the cluster and the pool know of
+    /// each: a machine that is up in the cluster or through its agent is not
+    /// down because its measures are missing.
+    pub fn machines_with(
+        &mut self,
+        asked: &Asked<Vec<Machine>>,
+        nodes: &[ClusterNode],
+        agents: &[(String, Connectivity)],
+        at: Instant,
+    ) {
         self.parts_of("machines", asked, at);
         for (source, machines) in asked {
-            for machine in machines.ready().into_iter().flatten().filter(|m| !m.up) {
+            for machine in machines.ready().into_iter().flatten() {
+                let facts = MachineFacts {
+                    monitor: Some(machine.reading_health()),
+                    node: nodes
+                        .iter()
+                        .find(|node| node.name.eq_ignore_ascii_case(&machine.name))
+                        .map(|node| node.ready),
+                    agent: agents
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(&machine.name))
+                        .map(|(_, connectivity)| *connectivity),
+                    reading_age: None,
+                };
+                if machine_state(facts).health != Health::Down {
+                    continue;
+                }
                 self.add(
                     Attention {
                         kind: AttentionKind::Machine,
@@ -788,20 +827,32 @@ impl<'a> List<'a> {
             let storage = self.storage_of("disks", source, disks, machines, at);
             for disk in disks.ready().into_iter().flatten() {
                 let model = disk.model.clone().unwrap_or_default();
+                let detail = match disk.temperature_celsius {
+                    Some(celsius) if disk.temperature_high() => {
+                        format!("{model} · {celsius:.0} °C")
+                    }
+                    _ => model,
+                };
                 let (health, known_until) = match (disk.health(), disk.old(now)) {
                     (Health::Down | Health::Degraded, Some(_)) => {
                         (Health::Unknown, disk.read_at.clone())
                     }
                     (health, _) => (health, None),
                 };
-                self.stored(&storage, &disk.machine, &disk.device, health, model.clone());
+                self.stored(
+                    &storage,
+                    &disk.machine,
+                    &disk.device,
+                    health,
+                    detail.clone(),
+                );
                 if let Some(known_until) = known_until {
                     let title = format!("{} · {}", disk.machine, disk.device);
                     self.items.push(Attention {
                         kind: AttentionKind::Storage,
                         id: Known::stored(&title).id,
                         title,
-                        detail: model,
+                        detail,
                         module: Module::Storage,
                         source: Some(source.clone()),
                         known_until: Some(known_until),

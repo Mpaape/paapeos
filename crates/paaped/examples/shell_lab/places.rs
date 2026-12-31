@@ -47,6 +47,13 @@ url = "http://queue.apps.svc:3000"
 category = "work"
 
 [[services]]
+id = "scanner"
+name = "Scanner"
+adapter = "web"
+url = "http://192.0.2.30:8081"
+category = "work"
+
+[[services]]
 id = "copies"
 name = "Copies"
 adapter = "web"

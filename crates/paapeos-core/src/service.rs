@@ -347,6 +347,15 @@ pub struct ServiceInfo {
     pub health_url: Option<String>,
 }
 
+impl ServiceInfo {
+    /// Whether it only reports the house's certificates: its place is
+    /// Settings, Certificates.
+    #[must_use]
+    pub fn is_certificate_only(&self) -> bool {
+        matches!(self.capabilities.as_slice(), [Capability::Certificates])
+    }
+}
+
 /// Whether a service read from an older server has a page at its address.
 fn url_is_page_default() -> bool {
     true
@@ -453,6 +462,41 @@ pub struct AdapterInfo {
     /// Whether the product itself tells people apart.
     #[serde(default)]
     pub accounts: Accounts,
+}
+
+/// Whether a name, label or address says it is about backups, in the
+/// languages the owner may write it in.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::service::says_backup;
+///
+/// assert!(says_backup("NightlyBackups"));
+/// assert!(says_backup("offsite-copies"));
+/// assert!(says_backup("Cópias"));
+/// // A name that only begins with the word is another thing.
+/// assert!(!says_backup("Copyshop"));
+/// ```
+#[must_use]
+pub fn says_backup(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("backup")
+        || lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| ["copia", "cópia", "copias", "cópias", "copy", "copies"].contains(&word))
+}
+
+/// Whether `service` is a program whose icon opens a backup page and not a
+/// panel of its own: a web address whose id, name or adapter says backup.
+#[must_use]
+pub fn is_backup_page(service: &ServiceInfo) -> bool {
+    service
+        .url
+        .as_deref()
+        .is_some_and(crate::config::is_http_url)
+        && service.url_is_page
+        && (says_backup(&service.id) || says_backup(&service.name) || says_backup(&service.adapter))
 }
 
 /// The modules fed by a set of capabilities, each once, in a stable order.

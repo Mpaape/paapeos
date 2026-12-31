@@ -3,12 +3,13 @@
 //!
 //! Both servers share the same API shape: `GET /api/v3/queue` for what is
 //! being fetched and `GET /api/v3/wanted/missing` for what is monitored and
-//! not on disk. Only the first page of each is read, with the totals from
-//! `totalRecords`; the queue that follows requests is read whole, up to
-//! five pages of it.
+//! not on disk. The queue of missing items is read a page at a time, with the
+//! totals from `totalRecords`; the queue that follows requests is read whole,
+//! up to five pages of it.
 
-use crate::http::{base, expect, json, secret, text};
+use crate::http::{base, capped_body, expect, json, secret, send, text};
 use async_trait::async_trait;
+use paapeos_core::media_catalog::{picture_path, Picture, PictureKind, PICTURE_MAX};
 use paapeos_core::media_requests::{Fetching, Kind};
 use paapeos_core::model::{Download, Downloads, Wanted, WantedItem};
 use paapeos_core::ports::{DownloadProvider, ProviderError, ProviderResult, WantedProvider};
@@ -23,8 +24,9 @@ const QUEUE_PAGE: &str = "50";
 const FOLLOWED_PAGE: &str = "200";
 /// How many such pages are read. A longer queue is an error.
 const FOLLOWED_PAGES: u8 = 5;
-/// Items read from the missing list.
-const MISSING_PAGE: &str = "20";
+/// Items read at a time from the missing list, and the most pages read.
+const MISSING_PAGE: &str = "200";
+const MISSING_PAGES: u8 = 10;
 
 /// Which of the two servers it is: they differ in what a record embeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,7 @@ pub struct Arr {
     name: String,
     flavour: Flavour,
     key_file: PathBuf,
+    source_id: Option<String>,
 }
 
 impl Arr {
@@ -83,7 +86,39 @@ impl Arr {
             name: name.unwrap_or(flavour.default_name()).to_string(),
             flavour,
             key_file,
+            source_id: None,
         }
+    }
+
+    /// The service id paapeOS knows this server by.
+    #[must_use]
+    pub fn with_source_id(mut self, source: &str) -> Arr {
+        self.source_id = Some(source.to_string());
+        self
+    }
+
+    /// A poster of `item` from the server's own media cover endpoint.
+    async fn picture(&self, item: &str, width: u32) -> ProviderResult<Picture> {
+        let missing = || ProviderError::NotFound("no such picture".into());
+        if item.is_empty() || item.len() > 32 || !item.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(missing());
+        }
+        let key = secret(&self.key_file, "API key").await?;
+        let size = if width >= 480 { "500" } else { "250" };
+        let url = format!("{}/api/v3/mediacover/{item}/poster-{size}.jpg", self.url);
+        let request = self.client.get(url).header("X-Api-Key", key);
+        let response = send(request, self.flavour.label()).await?;
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|header| header.to_str().ok())
+            .and_then(paapeos_core::media_catalog::picture_type)
+            .ok_or_else(|| ProviderError::Invalid("sonarr: not a picture".into()))?;
+        let bytes = capped_body(response, self.flavour.label(), PICTURE_MAX).await?;
+        Ok(Picture {
+            content_type: content_type.to_owned(),
+            bytes,
+        })
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> ProviderResult<Value> {
@@ -108,7 +143,16 @@ impl DownloadProvider for Arr {
         let body = self
             .get("/api/v3/queue", &[("page", "1"), ("pageSize", QUEUE_PAGE)])
             .await?;
-        parse_queue(&body, self.flavour.label())
+        parse_queue_with(
+            &body,
+            self.flavour,
+            self.flavour.label(),
+            Some((&self.url, self.source_id.as_deref())),
+        )
+    }
+
+    async fn download_picture(&self, item: &str, width: u32) -> ProviderResult<Picture> {
+        self.picture(item, width).await
     }
 
     async fn fetching(&self) -> ProviderResult<Vec<Fetching>> {
@@ -149,17 +193,39 @@ impl WantedProvider for Arr {
     }
 
     async fn wanted(&self) -> ProviderResult<Wanted> {
-        let body = self
-            .get(
-                "/api/v3/wanted/missing",
-                &[
-                    ("page", "1"),
-                    ("pageSize", MISSING_PAGE),
-                    ("monitored", "true"),
-                    ("sortDirection", "descending"),
-                ],
-            )
-            .await?;
+        let mut whole = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        let mut total = 0;
+        for page in 1..=MISSING_PAGES {
+            let number = page.to_string();
+            let body = self
+                .get(
+                    "/api/v3/wanted/missing",
+                    &[
+                        ("page", &number),
+                        ("pageSize", MISSING_PAGE),
+                        ("monitored", "true"),
+                    ],
+                )
+                .await?;
+            let (read, all) = records(&body, self.flavour.label())?;
+            total = all;
+            let before = whole.len();
+            for item in read {
+                let key = item
+                    .get("id")
+                    .map_or_else(|| item.to_string(), Value::to_string);
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key);
+                whole.push(item.clone());
+            }
+            if whole.len() as u64 >= total || whole.len() == before || read.is_empty() {
+                break;
+            }
+        }
+        let body = json!({ "records": whole, "totalRecords": total });
         parse_missing(&body, self.flavour.label())
     }
 }
@@ -208,54 +274,191 @@ fn records<'a>(body: &'a Value, provider: &str) -> ProviderResult<(&'a Vec<Value
     Ok((items, total))
 }
 
-/// Reads `GET /api/v3/queue`.
+/// Reads `GET /api/v3/queue`, one item for each series or film.
 ///
 /// # Errors
 ///
 /// [`ProviderError::Invalid`]
 /// when the body has no `records` list.
 pub fn parse_queue(body: &Value, provider: &str) -> ProviderResult<Downloads> {
+    let flavour = if provider == "radarr" {
+        Flavour::Radarr
+    } else {
+        Flavour::Sonarr
+    };
+    parse_queue_with(body, flavour, provider, None)
+}
+
+struct QueueTitle {
+    title: String,
+    item: Option<String>,
+    slug: Option<String>,
+    size: Option<(u64, u64)>,
+    eta: Option<u64>,
+    speed: Option<u64>,
+    state: Option<String>,
+    issue: Option<String>,
+}
+
+fn safe_slug(slug: &str) -> Option<&str> {
+    (!slug.is_empty()
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
+    .then_some(slug)
+}
+
+fn parse_queue_with(
+    body: &Value,
+    flavour: Flavour,
+    provider: &str,
+    link: Option<(&str, Option<&str>)>,
+) -> ProviderResult<Downloads> {
     let (records, total) = records(body, provider)?;
-    let items = records
-        .iter()
-        .filter_map(|item| {
-            let title = match (text(item, "/series/title"), text(item, "/movie/title")) {
-                (Some(series), _) => match item.get("episode").and_then(episode) {
-                    Some(episode) => format!("{series} · {episode}"),
-                    None => series,
-                },
-                (None, Some(movie)) => movie,
-                (None, None) => text(item, "/title")?,
-            };
-            let size = whole(item.get("size"));
-            let left = whole(item.get("sizeleft"));
+    let mut titles: Vec<(String, QueueTitle)> = Vec::new();
+    for item in records {
+        let series_id = item
+            .get("seriesId")
+            .and_then(Value::as_u64)
+            .or_else(|| item.pointer("/series/id").and_then(Value::as_u64));
+        let movie_id = item
+            .get("movieId")
+            .and_then(Value::as_u64)
+            .or_else(|| item.pointer("/movie/id").and_then(Value::as_u64));
+        let release = text(item, "/title");
+        let (key, item_id, slug, title) = if let Some(id) = series_id {
+            let title = text(item, "/series/title").or(release).unwrap_or_default();
+            (
+                format!("series:{id}"),
+                Some(id.to_string()),
+                text(item, "/series/titleSlug"),
+                title,
+            )
+        } else if let Some(id) = movie_id {
+            let title = text(item, "/movie/title").or(release).unwrap_or_default();
+            (
+                format!("movie:{id}"),
+                Some(id.to_string()),
+                text(item, "/movie/titleSlug"),
+                title,
+            )
+        } else {
+            let title = text(item, "/series/title")
+                .or_else(|| text(item, "/movie/title"))
+                .or(release)
+                .unwrap_or_default();
+            (format!("title:{title}"), None, None, title)
+        };
+        if title.is_empty() {
+            continue;
+        }
+        let index = match titles
+            .iter()
+            .position(|(known, _)| known.as_str() == key.as_str())
+        {
+            Some(index) => index,
+            None => {
+                titles.push((
+                    key,
+                    QueueTitle {
+                        title,
+                        item: item_id,
+                        slug,
+                        size: Some((0, 0)),
+                        eta: None,
+                        speed: None,
+                        state: None,
+                        issue: None,
+                    },
+                ));
+                titles.len() - 1
+            }
+        };
+        let known = &mut titles[index].1;
+        let size = whole(item.get("size"));
+        let left = whole(item.get("sizeleft"));
+        known.size = known.size.and_then(|(total_size, total_left)| {
+            let (size, left) = (size?, left?);
+            Some((
+                total_size.saturating_add(size),
+                total_left.saturating_add(left.min(size)),
+            ))
+        });
+        let eta = text(item, "/timeleft").and_then(|t| parse_time_left(&t));
+        known.eta = known.eta.max(eta);
+        let rate = whole(item.get("dlspeed")).or_else(|| {
+            left.zip(eta)
+                .filter(|(_, eta)| *eta > 0)
+                .map(|(left, eta)| left / eta)
+        });
+        if let Some(rate) = rate {
+            known.speed = Some(known.speed.unwrap_or(0).saturating_add(rate));
+        }
+        let state = text(item, "/trackedDownloadState")
+            .or_else(|| text(item, "/status"))
+            .unwrap_or_default();
+        let troubled = !matches!(
+            text(item, "/trackedDownloadStatus").as_deref(),
+            None | Some("ok")
+        );
+        let issue = text(item, "/errorMessage")
+            .or_else(|| text(item, "/statusMessages/0/messages/0"))
+            .or_else(|| text(item, "/statusMessages/0/title"))
+            .or_else(|| text(item, "/trackedDownloadStatus"))
+            .filter(|_| troubled);
+        if let Some(issue) = issue {
+            if known.issue.is_none() {
+                known.issue = Some(issue);
+                known.state = Some(state);
+            }
+        } else if known.state.is_none() {
+            known.state = Some(state);
+        }
+    }
+    let items = titles
+        .into_iter()
+        .map(|(_, title)| {
             #[allow(clippy::cast_precision_loss)]
-            let progress_percent = match (size, left) {
-                (Some(size), Some(left)) if size > 0 => {
+            let progress_percent = match title.size {
+                Some((size, left)) if size > 0 => {
                     Some((size.saturating_sub(left) as f64 / size as f64 * 100.0).clamp(0.0, 100.0))
                 }
                 _ => None,
             };
-            let troubled = !matches!(
-                text(item, "/trackedDownloadStatus").as_deref(),
-                None | Some("ok")
-            );
-            let issue = text(item, "/errorMessage")
-                .or_else(|| text(item, "/statusMessages/0/messages/0"))
-                .or_else(|| text(item, "/statusMessages/0/title"))
-                .or_else(|| text(item, "/trackedDownloadStatus"))
-                .filter(|_| troubled);
-            Some(Download {
-                title,
+            let speed = title.speed.or_else(|| {
+                let (_, left) = title.size?;
+                let eta = title.eta.filter(|eta| *eta > 0)?;
+                Some(left / eta)
+            });
+            let (url, picture) = match link {
+                Some((base, source)) => {
+                    let id = title.item.as_deref();
+                    let page = match flavour {
+                        Flavour::Sonarr => safe_slug(title.slug.as_deref().unwrap_or_default())
+                            .or(id)
+                            .map(|one| format!("{base}/series/{one}")),
+                        Flavour::Radarr => safe_slug(title.slug.as_deref().unwrap_or_default())
+                            .or(id)
+                            .map(|one| format!("{base}/movie/{one}")),
+                    };
+                    let picture = source.zip(id).and_then(|(source, id)| {
+                        picture_path(source, id, PictureKind::Poster, 320)
+                    });
+                    (Some(page.unwrap_or_else(|| base.to_string())), picture)
+                }
+                None => (None, None),
+            };
+            Download {
+                title: title.title,
                 progress_percent,
-                state: text(item, "/trackedDownloadState")
-                    .or_else(|| text(item, "/status"))
-                    .unwrap_or_default(),
-                size_bytes: size,
-                eta_seconds: text(item, "/timeleft").and_then(|t| parse_time_left(&t)),
-                download_bytes_per_second: None,
-                issue,
-            })
+                state: title.state.unwrap_or_default(),
+                size_bytes: title.size.map(|(size, _)| size),
+                eta_seconds: title.eta,
+                download_bytes_per_second: speed,
+                issue: title.issue,
+                url,
+                picture,
+            }
         })
         .collect();
     Ok(Downloads {
@@ -428,24 +631,66 @@ mod tests {
     }
 
     #[test]
-    fn a_series_queue_names_the_episode() {
+    fn a_series_queue_names_the_series() {
         let queue = parse_queue(&fixture("sonarr-queue"), "sonarr").unwrap();
         assert_eq!(queue.total, 3);
         assert_eq!(queue.items.len(), 2);
         let first = &queue.items[0];
-        assert_eq!(first.title, "Some Series · S02E05 · The Fifth");
+        assert_eq!(first.title, "Some Series");
         assert_eq!(first.state, "downloading");
         assert_eq!(first.size_bytes, Some(1_000_000_000));
         assert_eq!(first.progress_percent, Some(75.0));
         assert_eq!(first.eta_seconds, Some(754));
+        assert_eq!(first.download_bytes_per_second, Some(331_564));
         assert_eq!(first.health(), Health::Up);
         let stuck = &queue.items[1];
+        assert_eq!(stuck.title, "Other Series");
         assert_eq!(stuck.state, "importPending");
         assert_eq!(
             stuck.issue.as_deref(),
             Some("No files found are eligible for import")
         );
         assert_eq!(stuck.health(), Health::Degraded);
+    }
+
+    #[test]
+    fn the_entries_of_one_title_are_one_line_with_its_cover_and_page() {
+        let record = |left: u64, eta: &str| {
+            json!({
+                "seriesId": 12,
+                "series": { "title": "Some Series", "titleSlug": "some-series" },
+                "size": 1000,
+                "sizeleft": left,
+                "timeleft": eta,
+                "trackedDownloadStatus": "ok",
+                "trackedDownloadState": "downloading"
+            })
+        };
+        let body = json!({
+            "totalRecords": 2,
+            "records": [record(500, "00:00:10"), record(250, "00:00:05")]
+        });
+        let queue = parse_queue_with(
+            &body,
+            Flavour::Sonarr,
+            "sonarr",
+            Some(("https://sonarr.example.org", Some("series-manager"))),
+        )
+        .unwrap();
+        assert_eq!(queue.items.len(), 1);
+        let item = &queue.items[0];
+        assert_eq!(item.title, "Some Series");
+        assert_eq!(item.size_bytes, Some(2000));
+        assert_eq!(item.progress_percent, Some(62.5));
+        assert_eq!(item.eta_seconds, Some(10));
+        assert_eq!(
+            item.url.as_deref(),
+            Some("https://sonarr.example.org/series/some-series")
+        );
+        assert_eq!(
+            item.picture.as_deref(),
+            Some("/api/v1/media/catalog/series-manager/picture/12?kind=poster&width=320")
+        );
     }
 
     #[test]

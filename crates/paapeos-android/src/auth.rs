@@ -685,6 +685,7 @@ mod tests {
         let list = SessionList {
             persistent: true,
             sessions: Section::Ready(vec![session("other", false), session("own", true)]),
+            groups: Vec::new(),
         };
         let event = AuditEvent {
             id: String::new(),

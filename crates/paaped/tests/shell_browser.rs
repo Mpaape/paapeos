@@ -909,8 +909,28 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "[...document.querySelectorAll('#dock .di')].filter(d => !(d.getAttribute('aria-label') || '').trim()).length",
     );
     assert_eq!(unnamed, 0, "{size}: a dock icon has no name");
+    let named_visibly = browser.eval(
+        "[...document.querySelectorAll('#dock .di')].filter(d => getComputedStyle(d).display !== 'none').every(d => { \
+           const label = (d.getAttribute('aria-label') || '').trim(); \
+           return [...d.querySelectorAll('.nm,.tip')].some(n => { const s = getComputedStyle(n), r = n.getBoundingClientRect(), text = n.textContent.trim(); \
+             return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0 && text !== '' && label.includes(text); }); })",
+    );
+    if phone {
+        assert_eq!(
+            named_visibly, true,
+            "{size}: a dock icon has no visible name"
+        );
+    }
     let rail = browser.eval("document.querySelectorAll('#dock [data-group]').length");
     assert_eq!(rail, 0, "{size}: the dock repeats the groups");
+    let small_bar = browser.eval(
+        "[...document.querySelectorAll('#bar .bb, #b-bell')].filter(b => b.offsetParent !== null && getComputedStyle(b).visibility !== 'hidden') \
+           .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+    );
+    assert_eq!(
+        small_bar, 0,
+        "{size}: a control of the bar is smaller than 44 px"
+    );
     if !phone {
         browser.hover("All apps in the dock", "#dock [data-sys='launcher']");
         browser.wait_for(
@@ -918,6 +938,13 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             "(document.querySelector('body > .tip') || {}).textContent === document.querySelector('#dock [data-sys=\"launcher\"]').getAttribute('aria-label')",
         );
         shot(browser, "1-dock-tooltip");
+        if browser.eval("!!document.querySelector('#dock .di[data-key]')") == true {
+            browser.hover("a dock icon", "#dock .di[data-key]");
+            browser.wait_for(
+                "the tooltip of a dock icon",
+                "(() => { const d = document.querySelector('#dock .di[data-key]'), t = (document.querySelector('body > .tip') || {}).textContent || ''; return t !== '' && d.getAttribute('aria-label').includes(t); })()",
+            );
+        }
         browser.hover("the wallpaper", "#bar");
     }
 
@@ -953,6 +980,15 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "[...document.querySelectorAll('#wins .wc')].some(b => !b.hidden && b.offsetParent !== null)",
     );
     assert_eq!(back, true, "{size}: the window has no way out");
+    browser.wait_for("the window at rest", AT_REST);
+    let small_win = browser.eval(
+        "[...document.querySelectorAll('#wins .wc, #wins .bk, #wins .cab .bk')].filter(b => b.offsetParent !== null && getComputedStyle(b).visibility !== 'hidden') \
+           .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+    );
+    assert_eq!(
+        small_win, 0,
+        "{size}: a control of the window is smaller than 44 px"
+    );
     shot(browser, "3-window");
     browser.nothing_went_wrong(&format!("{size}: a module's window"));
 
@@ -998,7 +1034,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
                    [...side.querySelectorAll('.sdh')].map(h => h.textContent)]; })()"
             ),
             serde_json::json!([
-                13,
+                15,
                 true,
                 true,
                 true,
@@ -1011,7 +1047,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         browser.wait_for("Settings", &active("appearance"));
         assert_eq!(
             browser.eval(
-                "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none' && document.querySelectorAll('#wins .cfg .side .sb').length === 13"
+                "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none' && document.querySelectorAll('#wins .cfg .side .sb').length === 15"
             ),
             true,
             "{size}: the menu of Settings beside Appearance"
@@ -1170,17 +1206,23 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             );
             assert_eq!(
                 browser.eval(&marked),
-                serde_json::json!(["page", true, 13, true]),
+                serde_json::json!(["page", true, 15, true]),
                 "{size}: the menu of Settings beside {part}"
             );
             assert_eq!(
                 browser.eval(
                     "(() => { const mark = document.querySelector('#wins .on .tb').firstElementChild.getBoundingClientRect(); \
-                     const first = document.querySelector('#wins .cfg .side .sdh').getBoundingClientRect(); \
-                     return first.top >= mark.bottom || first.left >= mark.right; })()"
+                     const side = document.querySelector('#wins .cfg .side'), room = side.getBoundingClientRect(); \
+                     const first = side.querySelector('.sdh').getBoundingClientRect(), on = side.querySelector('[aria-current=true]').getBoundingClientRect(); \
+                     const inside = getComputedStyle(side).overflowY === 'auto'; \
+                     const top = inside ? Math.max(room.top, first.top) : first.top; \
+                     return [top >= mark.bottom || first.left >= mark.right, on.top >= room.top - 1 && on.bottom <= room.bottom + 1, \
+                       room.bottom <= document.querySelector('#wins .on').getBoundingClientRect().bottom, \
+                       document.querySelector('#wins .on .wb').scrollTop]; })()"
                 ),
-                true,
-                "{size}: the mark of the window covers no menu in {part}"
+                serde_json::json!([true, true, true, 0]),
+                "{size}: the menu of Settings beside {part}: under the mark of the window, \
+                 with the chosen part in sight, inside the window, and the part from its title"
             );
         }
         shot(browser, &format!("6-settings-{part}"));
@@ -1257,6 +1299,16 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             1,
             "{size}: {module} opened a window of its own"
         );
+        // A window opens from nine tenths of its size: measured when it stands.
+        browser.wait_for("the window at rest", AT_REST);
+        let small_tab = browser.eval(
+            "[...document.querySelectorAll('#wins .netw .pbar button')].filter(b => b.offsetParent !== null) \
+               .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+        );
+        assert_eq!(
+            small_tab, 0,
+            "{size}: a tab of the network is smaller than 44 px"
+        );
     }
     browser.click("the map", "#wins .netw .pbar button:first-child");
     browser.wait_for(
@@ -1323,6 +1375,21 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
+    let clipped = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .gi .nm')].filter(n => { const s = getComputedStyle(n); \
+           return s.textOverflow === 'ellipsis' || n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1; }).length",
+    );
+    assert_eq!(clipped, 0, "{size}: a name is cut in the menu");
+    let long_names = browser.eval(
+        "(() => { const ns = [...document.querySelectorAll('#layers .lpw .gi .nm')]; if (ns.length < 2) return false; \
+           const was = ns.map(n => n.textContent); ns[0].textContent = 'Sonarr (animes)'; ns[1].textContent = 'Armazenamento'; \
+           const ok = ns.slice(0, 2).every(n => n.scrollWidth <= n.clientWidth + 1 && !getComputedStyle(n).textOverflow.includes('ellipsis') && !getComputedStyle(n).overflow.includes('hidden')); \
+           was.forEach((t, i) => { ns[i].textContent = t; }); return ok; })()",
+    );
+    assert_eq!(
+        long_names, true,
+        "{size}: a long name does not fit in the menu"
+    );
     shot(browser, "11-all-apps");
     let shelves = browser.eval(
         "Object.fromEntries([...document.querySelectorAll('#layers .lpw .shelf')].map(s => [s.dataset.area, [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key)]))",
@@ -2556,10 +2623,14 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     walk_as_a_program(browser, base, token);
 }
 
-/// From the bell's foot to the place of one's notifications, on a phone too:
-/// each subject with both its answers in sight, and what is pressed is kept.
+/// From the bell's foot to the switches of what to be told of, in Settings, on
+/// a phone too: each subject has its switch, and what is pressed is kept at
+/// once. The place of the notices has the news first and the same switches.
 fn walk_choices(browser: &mut Browser, base: &str) {
-    for (phone, topic) in [(false, "attention"), (true, "media")] {
+    for (phone, topic, name) in [
+        (false, "attention", "Maintenance"),
+        (true, "media", "Films and series"),
+    ] {
         let (width, height) = if phone { (390, 844) } else { (1440, 900) };
         browser.emulate(width, height, phone, true);
         clear_windows(browser);
@@ -2571,41 +2642,42 @@ fn walk_choices(browser: &mut Browser, base: &str) {
             "document.querySelector('#layers .nl .n') && document.querySelector('#layers .nts>div>.lnk')",
         );
         browser.click("choosing what to be told", "#layers .nts>div>.lnk");
-        browser.wait_for(
-            "the news and the choices",
-            "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
+        // The switch of the subject, by the name that stands beside it.
+        let switch = format!(
+            "[...document.querySelectorAll('#wins .wb .tgb')].find(b => document.getElementById(b.getAttribute('aria-labelledby'))?.textContent === '{name}')"
         );
+        browser.wait_for(
+            "the choices in Settings",
+            &format!("document.querySelector('#wins .cfg .tgs') && {switch}"),
+        );
+        browser.wait_for("the window at rest", AT_REST);
         browser.shot(if phone {
             "blocks-choices-phone"
         } else {
             "blocks-choices"
         });
         assert_eq!(
-            browser.eval("[...document.querySelectorAll('#wins .frm .seg')].every(s => s.querySelectorAll('input[type=radio]').length === 2 && s.querySelectorAll(':checked').length === 1)"),
+            browser.eval("[...document.querySelectorAll('#wins .tgb')].every(b => b.getAttribute('role') === 'switch' && ['true', 'false'].includes(b.getAttribute('aria-checked')) \
+                 && document.getElementById(b.getAttribute('aria-labelledby')).textContent.trim() !== '' && b.getBoundingClientRect().height >= 43.5)"),
             true,
-            "a subject without its two answers"
+            "a subject without its switch, its name or room for a finger"
         );
-        // What is shown is read already, so nothing asks to mark it.
+        // What is pressed is sent as it is: there is nothing to save.
         assert_eq!(
             browser.eval(
-                "[...document.querySelectorAll('#wins .btn')].filter(b => b.offsetParent).length"
+                "document.querySelectorAll('#wins .blk:has(.tgs) button[type=submit]').length"
             ),
-            1,
-            "a button beside the one that saves"
+            0,
+            "a button that saves beside the switches"
         );
-        browser.click(
-            "the answer yes",
-            &format!("#wins .frm .seg input[name='{topic}'][value='yes']"),
+        assert_eq!(
+            browser.eval(&format!("{switch}.getAttribute('aria-checked')")),
+            "false",
+            "{topic}"
         );
-        browser.shot(if phone {
-            "blocks-chosen-phone"
-        } else {
-            "blocks-chosen"
-        });
-        browser.click(
-            "saving the choices",
-            "#wins .frm:has(.seg) button[type='submit']",
-        );
+        browser.eval(&format!(
+            "(b => {{ b.scrollIntoView({{ block: 'center' }}); b.click(); }})({switch})"
+        ));
         eventually("the choice kept", || {
             let kept = ask(
                 browser,
@@ -2615,6 +2687,47 @@ fn walk_choices(browser: &mut Browser, base: &str) {
             );
             let kept = kept["topics"].as_array()?.clone();
             (kept.contains(&topic.into()) && kept.contains(&"tasks".into())).then_some(())
+        });
+        browser.shot(if phone {
+            "blocks-chosen-phone"
+        } else {
+            "blocks-chosen"
+        });
+        // The place of the notices: the news, then the same choices as kept.
+        clear_windows(browser);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        // Looked at in the bell, what is new is read.
+        browser.click("the bell", "#b-bell");
+        browser.wait_for("the notices", "document.querySelector('#layers .nl .n')");
+        eventually("what was shown is read", || {
+            let new = "/api/v1/notifications?unread=true&limit=1";
+            let left = ask(browser, "GET", new, "undefined");
+            left["notifications"].as_array()?.is_empty().then_some(())
+        });
+        browser.key("Escape", 27, 0);
+        open_window(browser, "place:notifications");
+        browser.wait_for(
+            "the news and the choices",
+            &format!(
+                "document.querySelector('#wins .c-news .card .ct') && {switch}?.getAttribute('aria-checked') === 'true'"
+            ),
+        );
+        assert_eq!(
+            browser.eval("!!(document.querySelector('#wins .c-news').compareDocumentPosition(document.querySelector('#wins .tgs')) & Node.DOCUMENT_POSITION_FOLLOWING)"),
+            true,
+            "the choices before the news"
+        );
+        // What is shown is read already, so nothing asks to mark it.
+        assert_eq!(
+            browser.eval("[...document.querySelectorAll('#wins .btn')].filter(b => b.textContent.trim() === 'Mark all as read').length"),
+            0,
+            "a button to mark what was read"
+        );
+        browser.shot(if phone {
+            "blocks-news-phone"
+        } else {
+            "blocks-news"
         });
         browser.nothing_went_wrong("choosing what to be told");
     }
@@ -3528,7 +3641,22 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
             walk(&mut browser, &lab.url, &name, phone);
         }
     }
+}
+
+/// What stands inside the windows: the blocks, an app's screens, the ways
+/// back, the forms and the figures, with a mouse and with a finger.
+#[test]
+fn what_the_windows_hold_answers_to_a_mouse_and_to_a_finger() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let app = bookmarks();
+    let lab = Lab::start(Some(&app.authority));
+    let mut browser = Browser::start(&chromium);
     browser.emulate(1440, 900, false, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    arrange_by_hand(&mut browser, &lab.url);
     walk_blocks(&mut browser, &lab.url, &lab.token);
     walk_chart(&mut browser, &lab.url, &lab.token, &app);
 
@@ -3943,8 +4071,8 @@ fn walk_home(browser: &mut Browser, base: &str) {
     browser.shot("home-1440");
     holds(
         browser,
-        "the ring is the home's one indicator",
-        "document.querySelector('#ring').getClientRects().length && !document.querySelector('#b-health').offsetParent",
+        "the ring and the count of what needs a person are visible on the home",
+        "document.querySelector('#ring').getClientRects().length && document.querySelector('#b-health').offsetParent && document.querySelector('#b-health .bh-t')?.textContent.length > 0",
     );
     // The ring's middle is the moon's: the picture covers the screen.
     let round_the_moon = "(r => { const s = Math.max(innerWidth / 1672, innerHeight / 941); \
@@ -4403,12 +4531,12 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     browser.enter();
     browser.wait_for(
         "the place in the same window",
-        "document.querySelectorAll('#wins>*').length === 1 && !document.querySelector('.fw') && document.querySelector('#wins table')",
+        "document.querySelectorAll('#wins>*').length === 1 && document.querySelector('#wins .fr .cab .h')?.textContent === 'Mapa' && document.querySelector('#wins .fr .resp').textContent.includes('máquinas respondem') && document.activeElement.matches('.fr .cab .h')",
     );
     browser.key("Escape", 27, 0);
     browser.wait_for(
         "the figure again, and the focus on its part",
-        "document.activeElement.getAttribute('aria-label') === 'fotos'",
+        "document.activeElement.getAttribute('aria-label') === 'fotos' && document.querySelector('#wins .fr .cab .h').textContent === 'Monitoramento'",
     );
 
     // One stop of Tab; the arrows go from part to part, and Enter follows one.
@@ -4820,6 +4948,18 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.enter();
     one_machine(browser, "gama", 8);
     browser.shot("390-machine");
+    let small_tapes = browser.eval(
+        "[...document.querySelectorAll('.fr .tps button')].filter(b => b.offsetParent !== null) \
+           .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
+    );
+    assert_eq!(small_tapes, 0, "a tape of a machine is smaller than 44 px");
+    assert_eq!(
+        browser.eval(
+            "[...document.querySelectorAll('.fr .fig svg text')].some(t => t.textContent.includes('\u{2026}'))"
+        ),
+        false,
+        "a name of a machine is cut"
+    );
     assert_eq!(
         browser.eval(answer),
         serde_json::json!([
@@ -4982,6 +5122,15 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     one_machine(browser, "gama", 13);
     browser.shot("1440-machine");
     assert_eq!(
+        browser.eval(
+            "(() => { const bs = [...document.querySelectorAll('.fr .tps button')].filter(b => b.offsetParent !== null); \
+               return [bs.length > 0, bs.every(b => { const r = b.getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; }), \
+                 [...document.querySelectorAll('.fr .fig svg text')].every(t => !t.textContent.includes('\u{2026}'))]; })()"
+        ),
+        serde_json::json!([true, true, true]),
+        "the tapes and names of a machine on a computer"
+    );
+    assert_eq!(
         browser.eval("[document.querySelector('.fr .fig>svg').getAttribute('viewBox'), document.querySelector('.fr .alvos [tabindex=\"0\"]').dataset.open, document.querySelector('.fr .lst').offsetParent !== null]"),
         serde_json::json!(["0 0 824 680", "machine:gama", true])
     );
@@ -5137,10 +5286,10 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
                      document.querySelectorAll('#wins .card time').length] })()",
         );
         assert_eq!(said, serde_json::json!([false, true, true, 2]), "{size}");
-        // The check that stopped running a day ago is neither well nor ill.
+        // What is in order is one number, not a row for every check.
         browser.wait_for(
-            "the check nobody ran",
-            "[...document.querySelectorAll('#wins tr')].some(row => row.textContent.includes('copies') && row.textContent.includes('Não se sabe há'))",
+            "the checks in order counted",
+            "document.querySelector('#wins .wb').textContent.includes('1 de 3 verificações de saúde em ordem.')",
         );
         clear_windows(&mut browser);
         browser.open(&format!("{}/shell", lab.url));
@@ -5171,14 +5320,26 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
         "the menu closed",
         "!document.querySelector('#layers .menu')",
     );
+    // The button is in sight on the alert, and is told by what the alert says:
+    // measured when the window that opened over the home stands.
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(
+        browser.eval(
+            "(b => { b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); \
+               return [r.height >= 43.5, b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))]; }) \
+             (document.querySelector(\"#wins .cw .btn[aria-label='Parado de propósito Verificação wiki falhando']\"))",
+        ),
+        serde_json::json!([true, true]),
+        "the stop of the alert is in reach"
+    );
     browser.click(
         "the button on the alert",
-        "#wins .cw .btn[aria-label='Parado de propósito wiki']",
+        "#wins .cw .btn[aria-label='Parado de propósito Verificação wiki falhando']",
     );
     browser.click("yes", "#wins .confirm .acc");
     browser.wait_for(
         "the alert among what was stopped",
-        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
+        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito Verificação wiki falhando']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
     );
     let bars = browser.eval("document.querySelectorAll('#wins .pbar').length");
     assert_eq!(bars, 1, "read again, the window has its tabs once");
@@ -5192,7 +5353,7 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
     );
     browser.wait_for(
         "the alert again",
-        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\")",
+        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito Verificação wiki falhando']\")",
     );
     browser.nothing_went_wrong("the aged day");
     browser.leave();
@@ -5602,6 +5763,66 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         1
     );
     browser.shot(&step("files-1-places").replace(": ", "-"));
+    if !phone {
+        // On a computer one click opens a folder or a file; Ctrl, Shift and
+        // the box on hover select.
+        browser.click("my files", ".fx-scroll [data-id='my-files:']");
+        browser.wait_for(
+            "my files open",
+            "window.paapeosShell.files?.place.source === 'my-files' && window.paapeosShell.files.place.path === '' && window.paapeosShell.files.state === 'ready'",
+        );
+        browser.click(
+            "the documents folder",
+            ".fx-scroll [data-id='my-files:documents']",
+        );
+        browser.wait_for(
+            "documents open",
+            "window.paapeosShell.files?.place.source === 'my-files' && window.paapeosShell.files.place.path === 'documents' && window.paapeosShell.files.state === 'ready'",
+        );
+        let shopping = ".fx-scroll [data-id='my-files:documents/shopping.txt']";
+        let shopping_box = format!("{shopping} .fx-ck");
+        browser.hover("a file", shopping);
+        browser.wait_for(
+            "the box of a file",
+            &format!(
+                "parseFloat(getComputedStyle(document.querySelector({shopping_box:?})).opacity) > 0"
+            ),
+        );
+        browser.eval(&format!("document.querySelector({shopping_box:?}).click()"));
+        browser.wait_for(
+            "the file selected by its box",
+            "window.paapeosShell.files.sel.has('my-files:documents/shopping.txt') && !document.querySelector('.fx-see')",
+        );
+        browser.eval(&format!("document.querySelector({shopping_box:?}).click()"));
+        browser.wait_for(
+            "the selection cleared",
+            "window.paapeosShell.files.sel.size === 0 && !document.querySelector('.fx-see')",
+        );
+        browser.eval(&format!(
+            "document.querySelector({shopping:?}).dispatchEvent(new MouseEvent('click', {{ bubbles: true, ctrlKey: true }}))"
+        ));
+        browser.wait_for(
+            "the file selected with Ctrl",
+            "window.paapeosShell.files.sel.has('my-files:documents/shopping.txt') && !document.querySelector('.fx-see')",
+        );
+        browser.eval(
+            "document.querySelector('.fx-scroll [data-id=\"my-files:documents/notes.md\"]').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))",
+        );
+        browser.wait_for(
+            "the range selected with Shift",
+            "window.paapeosShell.files.sel.size === 2 && !document.querySelector('.fx-see')",
+        );
+        browser.click("the file", shopping);
+        browser.wait_for(
+            "the file opened with one click",
+            "document.querySelector('.fx-see .fx-text') && document.querySelectorAll('.fx-see .fx-text li').length === 3",
+        );
+        browser.key("Escape", 27, 0);
+        browser.wait_for(
+            "back in the folder",
+            "!document.querySelector('.fx-see') && document.querySelector('.fx-scroll [data-id]')",
+        );
+    }
 
     // Where they are only read, no button writes.
     open(browser, "shelf", "");
@@ -5614,6 +5835,14 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     open(browser, "my-files", "documents");
     browser.wait_for("its files", &item("notes.md"));
     assert_ne!(browser.eval(writes), serde_json::json!([]), "{size}");
+    let small_targets = browser.eval(
+        "[...document.querySelectorAll('.fxw .fx-place, .fxw .glass-tree__row, .fxw .fx-scroll [data-id]')] \
+           .filter(e => e.offsetParent !== null).filter(e => e.getBoundingClientRect().height < 43.5).length",
+    );
+    assert_eq!(
+        small_targets, 0,
+        "{size}: a place or a name is smaller than 44 px"
+    );
     let unnamed = browser.eval(
         "[...document.querySelectorAll('.fxw button, .fxw input, .fxw [role=option], .fxw [role=treeitem]')].filter(one => (one.getAttribute('aria-label') || one.textContent).trim() === '').map(one => one.outerHTML.slice(0, 90))",
     );
@@ -5857,12 +6086,12 @@ fn walk_desk(browser: &mut Browser, base: &str) {
     assert!((1..=4).contains(&glasses.len()), "{glasses:?}");
     assert!(glasses.iter().flatten().all(|one| *one), "{glasses:?}");
     // Nothing is told twice: no group, no icon of a place, one search beside
-    // the dock's, one state, and what plays only on its glass.
+    // the dock's, the state with its count, and what plays only on its glass.
     assert_eq!(
         browser.eval(
             "[document.querySelectorAll('#pages [data-group]').length, ...['#everyday', '#b-search', '#b-health', '.isl'].map(q => document.querySelector(q)).map(e => !!e && e.getClientRects().length > 0)]"
         ),
-        serde_json::json!([0, false, false, false, false])
+        serde_json::json!([0, false, false, true, false])
     );
     // The dock has the places of every day, in the order of the menu.
     let same = browser.eval(
@@ -6258,9 +6487,12 @@ fn transparency_reaches_every_piece_of_the_shell() {
     let check = |selectors: &[&str], opaque: serde_json::Value, clear: serde_json::Value| {
         for (i, sel) in selectors.iter().enumerate() {
             assert_ne!(opaque[i][0], clear[i][0], "{sel}: the tint does not change");
+            // Its own blur, or the lens that has the blur in it: the shell
+            // gives a piece its lens a moment after it is drawn.
+            let behind = clear[i][1].as_str().unwrap_or_default();
             assert!(
-                clear[i][1].as_str().unwrap_or_default().contains("blur("),
-                "{sel}: no blur behind it in crystal"
+                behind.contains("blur(") || behind.contains("#lens-"),
+                "{sel}: no blur behind it in crystal: {behind}"
             );
         }
     };
@@ -6491,8 +6723,8 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
         browser.wait_for("a list", "document.querySelector('#wins .svg.as-list')");
         browser.shot(&format!("{size}-places-list"));
         let said = browser.eval(
-            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:copies', 'web:charts'] \
-               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent]))",
+            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:scanner', 'svc:copies', 'web:charts'] \
+               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent ?? null]))",
         );
         assert_eq!(
             said,
@@ -6500,12 +6732,24 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
                 "svc:wiki": "node-1, node-2 \u{b7} wiki.homelab.example",
                 "svc:board": "node-3 \u{b7} board.homelab.example",
                 "svc:queue": "node-2",
-                "svc:copies": "backup-1 \u{b7} 192.0.2.30:8080",
+                "svc:scanner": "backup-1 \u{b7} 192.0.2.30:8081",
+                // The program of the copies is no tool: Storage has it.
+                "svc:copies": null,
                 "web:charts": "node-2 \u{b7} charts.homelab.example",
             }),
             "{size}"
         );
         assert_eq!(sticking_out(browser), "", "{size}");
+        let stored = ask(
+            browser,
+            "POST",
+            "/api/v1/ui/open",
+            r#"{ kind: 'module', module: 'storage' }"#,
+        );
+        assert!(
+            stored.to_string().contains("http://192.0.2.30:8080"),
+            "{size}: Storage leads to the program of the copies: {stored}"
+        );
         for (id, opens) in [
             ("wiki", Some("https://wiki.homelab.example")),
             ("queue", None),
@@ -8390,7 +8634,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     let leads = other.eval(
         "JSON.parse(document.querySelector('#shell-data').textContent).actions \
            .filter(a => a.id === 'password').map(a => a.name).join() + ' / ' \
-         + (document.querySelector('#menu').content.querySelector('a[href=\"/password\"]')?.textContent || '')",
+         + (document.querySelector('#menu').content.querySelector('[data-act=\"password\"]')?.textContent || '')",
     );
     assert_eq!(leads, "Criar senha / Criar senha");
     home.wait_for(

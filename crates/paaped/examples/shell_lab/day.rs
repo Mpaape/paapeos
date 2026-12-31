@@ -1,5 +1,5 @@
 //! The day the figures are drawn with (ADR 88), with `PAAPEOS_LAB_DAY` set:
-//! five machines instead of the lab's own, gama past the limit of its memory,
+//! five machines instead of the lab's own, the last one in the pool, gama past the limit of its memory,
 //! and eight services on it, the largest the one that fills it. `calm` is the
 //! ordinary day, `stopped` the one where delta does not answer, and `alike`
 //! the busy one of machines that are called almost the same. On the `aged` one
@@ -51,6 +51,13 @@ fn named(day: &str, machine: &Machine) -> &'static str {
         ("alike", _) => "node-alder-03",
         (_, name) => name,
     }
+}
+
+/// What this computer is called in the pool on that day: one of the five, as
+/// its metrics and its agent name it.
+pub fn own_name() -> Option<&'static str> {
+    let day = asked()?;
+    MACHINES.last().map(|machine| named(&day, machine))
 }
 
 fn use_of(day: &str, machine: &Machine) -> [f64; 3] {
@@ -222,9 +229,12 @@ pub fn cluster(day: &str, path: &str) -> Option<Reply> {
     let owner = |kind: &str, name: &str| json!([{ "kind": kind, "name": name, "uid": format!("uid-{name}"), "controller": true }]);
     Some(match path {
         "/api/v1/nodes" => {
-            let nodes = MACHINES
-                .iter()
-                .map(|machine| node(named(day, machine), "worker", true));
+            // A machine that stopped answers its cluster no more than its
+            // monitor.
+            let nodes = MACHINES.iter().map(|machine| {
+                let ready = !(day == "stopped" && machine.1 == "delta");
+                node(named(day, machine), "worker", ready)
+            });
             list("NodeList", &nodes.collect())
         }
         "/apis/apps/v1/deployments" => list(

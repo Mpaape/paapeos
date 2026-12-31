@@ -8,9 +8,10 @@ use paapeos_core::config::{
 };
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{
-    time, Agent, App, AppSource, AuditEvent, AuditOutcome, DnsAnswer, DnsName, DnsOutcome,
-    DnsResolver, Health, HealthSample, Module, NetHealthStatus, PortStatus, Principal,
-    ProbeOutcome, Workload, WorkloadKind, WorkloadRef,
+    service_state, time, Agent, App, AppSource, AuditEvent, AuditOutcome, Backup, Check, DnsAnswer,
+    DnsName, DnsOutcome, DnsResolver, Health, HealthSample, IngressRoute, Jobs, Machine, Module,
+    NetHealthStatus, PortStatus, Principal, ProbeOutcome, ServiceFacts, Workload, WorkloadKind,
+    WorkloadRef,
 };
 use paapeos_core::ports::{
     AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
@@ -44,6 +45,7 @@ pub mod device_login;
 pub mod device_notices;
 pub mod domains;
 pub mod events;
+mod explain;
 pub mod files;
 pub mod forward_auth;
 pub mod games;
@@ -102,9 +104,9 @@ pub use paapeos_core::ports::Providers;
 /// The aggregates each use case returns. They are defined in
 /// [`paapeos_core::api`], so a client reads them without this crate.
 pub use paapeos_core::api::{
-    Attention, AttentionKind, BuiltinSpeedTest, CheckSummary, Code, CodeHost, Dns, Infra,
-    MachineLearning, Media, MediaServer, MediaSource, ModelSource, Monitoring, NetSource, Network,
-    Networking, Overview, Snapshot, Storage, Vault,
+    Attention, AttentionKind, BuiltinSpeedTest, CheckHistory, CheckSummary, Code, CodeHost, Dns,
+    Infra, MachineLearning, Media, MediaServer, MediaSource, ModelSource, Monitoring, NetSource,
+    Network, Networking, Overview, Snapshot, Storage, Vault,
 };
 
 /// How long the result of probing the apps and agents is reused. Probing sends
@@ -700,6 +702,91 @@ async fn all_workloads(
         },
     )
     .await
+}
+
+/// The scheduled jobs that copy data, as the Storage screen shows them. A job
+/// with its name or a label saying backup, and the machine it names when a
+/// label or its name says one.
+fn backups_of(jobs: &Jobs, machines: &[String]) -> Vec<Backup> {
+    let mut backups: Vec<Backup> = Vec::new();
+    for job in jobs.scheduled.iter().filter(|job| job.is_backup()) {
+        let name = job.machine(machines).unwrap_or_else(|| job.name.clone());
+        let next = Backup {
+            name,
+            namespace: (!job.namespace.is_empty()).then(|| job.namespace.clone()),
+            last_success: job.last_success.clone(),
+            every_seconds: job.every_seconds(),
+            suspended: job.suspended,
+        };
+        let same = backups.iter_mut().find(|one| {
+            one.name.eq_ignore_ascii_case(&next.name) && one.namespace == next.namespace
+        });
+        match same {
+            Some(one) => {
+                if next.last_success.as_deref() > one.last_success.as_deref() {
+                    one.last_success = next.last_success;
+                }
+                one.every_seconds = one.every_seconds.or(next.every_seconds);
+                one.suspended = one.suspended && next.suspended;
+            }
+            None => backups.push(next),
+        }
+    }
+    backups.sort_by(|a, b| a.name.cmp(&b.name).then(a.namespace.cmp(&b.namespace)));
+    backups
+}
+
+/// A name as people write it: letters and digits, lowercase.
+fn folded_name(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The adapter of a program known by its page alone: it names no product.
+const PAGE_ADAPTER: &str = "web";
+
+/// How well `candidate` names `service`, one of `all`: its id, its name, or
+/// its adapter when no other service has the same one.
+fn service_name_rank(
+    all: &[ServiceInfo],
+    service: &ServiceInfo,
+    candidate: &str,
+    offset: u8,
+) -> Option<u8> {
+    let candidate = folded_name(candidate);
+    if candidate.is_empty() {
+        return None;
+    }
+    let alike = all.iter().filter(|one| one.adapter == service.adapter);
+    let own_adapter = service.adapter != PAGE_ADAPTER && alike.count() < 2;
+    let adapter = if own_adapter {
+        service.adapter.as_str()
+    } else {
+        ""
+    };
+    for (at, own) in [service.id.as_str(), &service.name, adapter]
+        .into_iter()
+        .enumerate()
+    {
+        if !own.is_empty() && folded_name(own) == candidate {
+            return u8::try_from(at).ok().map(|at| offset + at);
+        }
+    }
+    None
+}
+
+/// How well a check of monitoring names `service`: its name, then its group.
+fn check_rank(all: &[ServiceInfo], service: &ServiceInfo, check: &Check) -> Option<u8> {
+    service_name_rank(all, service, &check.name, 0)
+        .or_else(|| service_name_rank(all, service, &check.group, 10))
+}
+
+/// How well a workload names `service`: its name, then its scope.
+fn workload_rank(all: &[ServiceInfo], service: &ServiceInfo, workload: &Workload) -> Option<u8> {
+    service_name_rank(all, service, &workload.name, 0)
+        .or_else(|| service_name_rank(all, service, &workload.scope, 10))
 }
 
 impl Service {
@@ -1526,7 +1613,32 @@ impl Service {
         let Some((history, retention)) = history else {
             return Ok(0);
         };
-        history.record(unix, &samples).await?;
+        let checks: Vec<Check> = match looked.as_ref().map(|looked| &looked.monitoring.checks) {
+            Some(Section::Ready(checks)) => checks.clone(),
+            Some(_) => Vec::new(),
+            None => {
+                let (checks, _) = joined(&self.providers.checks, "checks", self.limit, |source| {
+                    source.checks()
+                })
+                .await;
+                checks.ready().cloned().unwrap_or_default()
+            }
+        };
+        let mut recorded = samples.clone();
+        for check in &checks {
+            let health = if check.old(unix).is_some() {
+                Health::Unknown
+            } else if check.healthy {
+                Health::Up
+            } else {
+                Health::Down
+            };
+            recorded.push((
+                screens::history::check_history_id(&check.group, &check.name),
+                health,
+            ));
+        }
+        history.record(unix, &recorded).await?;
         history
             .prune(unix.saturating_sub(retention.as_secs()))
             .await?;
@@ -1643,12 +1755,15 @@ impl Service {
 
     /// The overview module, reused for a few seconds so that every reader shares one load.
     pub async fn overview(&self) -> Overview {
-        let cache = &self.caches.overview;
-        let (read, looked) = cache.read(|| self.load_overview()).await;
+        let (read, looked) = self.overview_looked().await;
         Overview {
             read,
             ..looked.overview
         }
+    }
+
+    async fn overview_looked(&self) -> (Option<ReadAt>, attention::Looked) {
+        self.caches.overview.read(|| self.load_overview()).await
     }
 
     async fn load_overview(&self) -> attention::Looked {
@@ -1656,6 +1771,7 @@ impl Service {
         let limit = self.limit;
         let (
             machines,
+            nodes,
             alerts,
             checks,
             (apps_at, probed),
@@ -1667,8 +1783,10 @@ impl Service {
             (workloads_at, workloads, workload_parts),
             (issuers_at, issuers),
             (sign_ins_at, sign_ins),
+            pool_agents,
         ) = tokio::join!(
             asked(&p.machines, limit, |m| m.machines()),
+            asked(&p.cluster, limit, |c| c.nodes()),
             asked(&p.alerts, limit, |a| a.alerts()),
             asked(&p.checks, limit, |c| c.checks()),
             self.apps_cache.get_at(PROBE_TTL, || self.probe_apps()),
@@ -1680,8 +1798,23 @@ impl Service {
             self.unhealthy_workloads(),
             self.issuers_at(),
             self.sign_ins_at(),
+            self.pool_agents(),
         );
         let (at, now) = (Instant::now(), time::now_unix());
+        let (mut joined_machines, mut sources) = join("machines", machines.clone());
+        told_once::machines(&mut joined_machines);
+        let (joined_nodes, from_nodes) = join("nodes", nodes.clone());
+        let kept = self.kept_of(&joined_machines).await;
+        let agent_pairs: Vec<(String, paapeos_core::pool::Connectivity)> = pool_agents
+            .iter()
+            .map(|agent| (agent.name.clone(), agent.connectivity))
+            .collect();
+        let known_machines = crate::screens::machines::gather(
+            joined_machines.ready().map_or(&[], Vec::as_slice),
+            joined_nodes.ready().map_or(&[], Vec::as_slice),
+            &pool_agents,
+            &kept,
+        );
         let apps = probed.apps;
         let disks = self.with_counts(disks, now).await;
         let marks = self.marks(now).await;
@@ -1694,8 +1827,6 @@ impl Service {
             self.access.rule(&link).is_some()
         };
 
-        let (mut joined_machines, mut sources) = join("machines", machines.clone());
-        told_once::machines(&mut joined_machines);
         let (joined_checks, from_checks) = join("checks", checks.clone());
         let known = alerts::Known {
             services: &self.services,
@@ -1713,6 +1844,7 @@ impl Service {
         watched.extend(from_checks.iter().cloned());
         sources.extend(from_alerts);
         sources.extend(from_checks);
+        sources.extend(from_nodes);
         sources.extend(join("jobs", jobs.clone()).1);
         sources.extend(join("pools", pools.clone()).1);
         sources.extend(join("disks", disks.clone()).1);
@@ -1728,7 +1860,12 @@ impl Service {
         list.failed_apps(&apps, p.cluster.iter().map(|one| one.source.as_str()));
         list.alerts(&alerts, at);
         list.lost(&lost);
-        list.machines(&machines, at);
+        list.machines_with(
+            &machines,
+            joined_nodes.ready().map_or(&[], Vec::as_slice),
+            &agent_pairs,
+            at,
+        );
         list.checks(&checks, now, at);
         list.apps(&apps, probed.discovered, discoverer, apps_at, ruled);
         list.partial_failures(&sources, |part| match part {
@@ -1756,6 +1893,23 @@ impl Service {
             parts,
             ..
         } = list;
+        // One service has one name, whichever its check, alert or app called
+        // it; the other names stay listed as its symptoms.
+        for item in &mut attention {
+            let Some(id) = item.id.strip_prefix("service:") else {
+                continue;
+            };
+            let Some(service) = self.services.iter().find(|service| service.id == id) else {
+                continue;
+            };
+            if service.name.is_empty() || service.name == item.title {
+                continue;
+            }
+            let old = std::mem::replace(&mut item.title, service.name.clone());
+            if !old.is_empty() && !item.symptoms.contains(&old) {
+                item.symptoms.push(old);
+            }
+        }
         let whole = sources.iter().all(|one| one.section.failure().is_none());
         self.marks_seen(&attention, whole, now).await;
         // What was stopped on purpose is shown apart and told to nobody; what
@@ -1771,13 +1925,49 @@ impl Service {
             }
         }
         told_once::attention(&mut attention);
+        let mut homes: Vec<(String, String)> = Vec::new();
+        let clues = self.last_whereabouts();
+        let machines = joined_machines.ready().map_or(&[][..], Vec::as_slice);
+        for service in &self.services {
+            let machine = service
+                .runs_on
+                .as_deref()
+                .filter(|word| {
+                    machines.iter().any(|machine| {
+                        machine.name.eq_ignore_ascii_case(word)
+                            || machine.instance.eq_ignore_ascii_case(word)
+                    })
+                })
+                .map(str::to_string)
+                .or_else(|| {
+                    let door = self.door_of_service(&service.id);
+                    clues.service(service, door).machines.into_iter().next()
+                })
+                .or_else(|| service.runs_on.clone());
+            if let Some(machine) = machine {
+                homes.push((format!("service:{}", service.id), machine.clone()));
+                homes.push((service.id.clone(), machine.clone()));
+                homes.push((service.name.clone(), machine));
+            }
+        }
+        for app in apps.ready().into_iter().flatten() {
+            let door = self.door_of_link(app);
+            if let Some(machine) = clues.at(Some(&app.url), door).machines.into_iter().next() {
+                homes.push((format!("service:{}", app.name), machine.clone()));
+                homes.push((format!("app:{}", app.name), machine.clone()));
+                homes.push((app.name.clone(), machine));
+            }
+        }
+        let mut attention = paapeos_core::attention::group(attention, &homes);
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
             .fold(Health::Up, |worst, item| worst.worst(item.severity));
         let mut monitoring = Monitoring {
+            attention: attention.clone(),
             alerts: joined_alerts,
             checks: joined_checks.clone(),
+            check_history: Vec::new(),
             sources: watched,
             not_known: lost
                 .into_iter()
@@ -1800,12 +1990,43 @@ impl Service {
         if let Section::Ready(alerts) = &mut monitoring.alerts {
             alerts.retain(|alert| !marks.iter().any(|mark| mark.id == alert.id));
         }
+        let overview_machines = match &joined_machines {
+            Section::Failed(error) => Section::Failed(error.clone()),
+            Section::NotConfigured if known_machines.is_empty() => Section::NotConfigured,
+            _ => Section::Ready(
+                known_machines
+                    .iter()
+                    .map(|known| {
+                        let state = known.state();
+                        let mut machine = known.monitor.clone().unwrap_or_else(|| Machine {
+                            name: known.name.clone(),
+                            instance: known.name.clone(),
+                            up: false,
+                            cpu_percent: None,
+                            memory_percent: None,
+                            memory_total_bytes: None,
+                            root_avail_bytes: None,
+                            root_size_bytes: None,
+                        });
+                        machine.up = state.health == Health::Up;
+                        if state.unmeasured || state.health != Health::Up {
+                            machine.cpu_percent = None;
+                            machine.memory_percent = None;
+                            machine.memory_total_bytes = None;
+                            machine.root_avail_bytes = None;
+                            machine.root_size_bytes = None;
+                        }
+                        machine
+                    })
+                    .collect(),
+            ),
+        };
         attention::Looked {
             overview: Overview {
                 health,
                 attention,
                 checks,
-                machines: joined_machines,
+                machines: overview_machines,
                 apps,
                 sources,
                 on_purpose: marks,
@@ -1815,6 +2036,7 @@ impl Service {
             found: Arc::new(found),
             parts: Arc::new(parts),
             measured: Arc::new(measured),
+            machines: known_machines,
         }
     }
 
@@ -1898,6 +2120,7 @@ impl Service {
     pub async fn networking(&self) -> Networking {
         let cache = &self.caches.networking;
         let (read, networking) = cache.read(|| self.load_networking()).await;
+        let networking = self.explained(networking).await;
         Networking { read, ..networking }
     }
 
@@ -1995,22 +2218,21 @@ impl Service {
     pub async fn network(&self) -> Network {
         let cache = &self.caches.network;
         let (read, network) = cache.read(|| self.load_network()).await;
+        let network = self.explained(network).await;
         Network { read, ..network }
     }
 
     async fn load_network(&self) -> Network {
         let cluster = &self.providers.cluster;
-        let (dns, (load_balancers, mut sources), (ingresses, from_ingresses)) = tokio::join!(
-            self.dns_cache.get(|| self.compare_dns()),
-            joined(cluster, "load_balancers", self.limit, |c| c
-                .load_balancers()),
-            joined(cluster, "ingresses", self.limit, |c| async move {
-                let mut routes = c.ingresses().await?;
-                routes.retain_mut(|route| self.tells_hosts(&mut route.hosts));
-                Ok(routes)
+        let ((load_balancers, mut sources), (ingresses, from_ingresses)) = tokio::join!(
+            joined(cluster, "load_balancers", self.limit, |c| {
+                c.load_balancers()
             }),
+            self.load_ingresses(),
         );
         sources.extend(from_ingresses);
+        let hosts = ingress_names(&ingresses);
+        let dns = self.dns_cache.get(|| self.compare_dns_with(&hosts)).await;
         Network {
             dns,
             load_balancers,
@@ -2023,8 +2245,30 @@ impl Service {
         }
     }
 
+    /// The HTTP routes into the cluster, without the hosts this caller is not told.
+    async fn load_ingresses(&self) -> (Section<Vec<IngressRoute>>, Vec<SourceOutcome>) {
+        let cluster = &self.providers.cluster;
+        joined(cluster, "ingresses", self.limit, |c| async move {
+            let mut routes = c.ingresses().await?;
+            routes.retain_mut(|route| self.tells_hosts(&mut route.hosts));
+            Ok(routes)
+        })
+        .await
+    }
+
     /// Asks every configured DNS server for every name that matters.
     async fn compare_dns(&self) -> Section<Dns> {
+        if self.providers.dns.is_none() || self.network.resolvers.is_empty() {
+            return Section::NotConfigured;
+        }
+        let (ingresses, _) = self.load_ingresses().await;
+        let hosts = ingress_names(&ingresses);
+        self.compare_dns_with(&hosts).await
+    }
+
+    /// Asks every configured DNS server for every name: the configured ones,
+    /// the hosts of the ingress routes and the hosts of the apps.
+    async fn compare_dns_with(&self, ingress_hosts: &[String]) -> Section<Dns> {
         let Some(client) = &self.providers.dns else {
             return Section::NotConfigured;
         };
@@ -2032,6 +2276,7 @@ impl Service {
             return Section::NotConfigured;
         }
         let mut names: Vec<String> = self.network.names.clone();
+        names.extend(ingress_hosts.iter().cloned());
         if self.network.check_app_hosts {
             let apps = self.listed_apps().await;
             for app in apps.ready().into_iter().flatten() {
@@ -2155,7 +2400,15 @@ impl Service {
     pub async fn infra(&self) -> Infra {
         let cache = &self.caches.infra;
         let (read, infra) = cache.read(|| self.load_infra()).await;
+        let infra = self.explained(infra).await;
         Infra { read, ..infra }
+    }
+
+    /// The infra module as read, before the history and the registry explain
+    /// what failed, so that explaining does not read it again.
+    pub(crate) async fn uncaused_infra(&self) -> Infra {
+        let cache = &self.caches.infra;
+        cache.read(|| self.load_infra()).await.1
     }
 
     async fn load_infra(&self) -> Infra {
@@ -2190,26 +2443,42 @@ impl Service {
     pub async fn storage(&self) -> Storage {
         let cache = &self.caches.storage;
         let (read, storage) = cache.read(|| self.load_storage()).await;
+        let storage = self.explained(storage).await;
         Storage { read, ..storage }
+    }
+
+    /// The storage module as read, before the history and the registry explain
+    /// what failed, so that explaining does not read it again.
+    pub(crate) async fn uncaused_storage(&self) -> Storage {
+        let cache = &self.caches.storage;
+        cache.read(|| self.load_storage()).await.1
     }
 
     async fn load_storage(&self) -> Storage {
         let p = &self.providers;
         let limit = self.limit;
+        let now = time::now_unix();
         let (
             (mut filesystems, mut sources),
             (mut pools, from_pools),
             (mut disks, from_disks),
             (claims, from_claims),
             (volumes, from_volumes),
+            cluster_jobs,
+            machine_jobs,
         ) = tokio::join!(
             joined(&p.machines, "filesystems", limit, |m| m.filesystems()),
             joined(&p.machines, "pools", limit, |m| m.pools()),
             joined(&p.machines, "disks", limit, |m| m.disks()),
             joined(&p.cluster, "claims", limit, |c| c.claims()),
             joined(&p.volumes, "volumes", limit, |v| v.volumes()),
+            asked(&p.cluster, limit, |c| c.jobs()),
+            asked(&p.machines, limit, |m| m.jobs()),
         );
-        for more in [from_pools, from_disks, from_claims, from_volumes] {
+        let mut job_asks = cluster_jobs;
+        job_asks.extend(machine_jobs);
+        let (jobs, from_jobs) = join("jobs", job_asks);
+        for more in [from_pools, from_disks, from_claims, from_volumes, from_jobs] {
             sources.extend(more);
         }
         told_once::filesystems(&mut filesystems);
@@ -2217,14 +2486,50 @@ impl Service {
         told_once::disks(&mut disks);
         if let Section::Ready(disks) = &mut disks {
             let store = self.state_store.as_deref();
-            self.sectors.mark(disks, store, time::now_unix()).await;
+            self.sectors.mark(disks, store, now).await;
         }
+        let backups = match jobs {
+            Section::Ready(jobs) => {
+                let mut machines: Vec<String> = Vec::new();
+                for machine in filesystems
+                    .ready()
+                    .into_iter()
+                    .flatten()
+                    .map(|fs| fs.machine.as_str())
+                    .chain(
+                        pools
+                            .ready()
+                            .into_iter()
+                            .flatten()
+                            .map(|pool| pool.machine.as_str()),
+                    )
+                    .chain(
+                        disks
+                            .ready()
+                            .into_iter()
+                            .flatten()
+                            .map(|disk| disk.machine.as_str()),
+                    )
+                {
+                    if !machines
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(machine))
+                    {
+                        machines.push(machine.to_string());
+                    }
+                }
+                Section::Ready(backups_of(&jobs, &machines))
+            }
+            Section::Failed(error) => Section::Failed(error),
+            Section::NotConfigured => Section::NotConfigured,
+        };
         Storage {
             filesystems,
             pools,
             disks,
             claims,
             volumes,
+            backups,
             sources,
             read: None,
         }
@@ -2235,10 +2540,59 @@ impl Service {
     pub async fn monitoring(&self) -> Monitoring {
         let cache = &self.caches.overview;
         let (read, looked) = cache.read(|| self.load_overview()).await;
-        Monitoring {
-            read,
+        let monitoring = Monitoring {
+            read: None,
             ..looked.monitoring
-        }
+        };
+        let mut monitoring = self.explained(monitoring).await;
+        self.with_check_history(&mut monitoring).await;
+        Monitoring { read, ..monitoring }
+    }
+
+    /// Reads the health kept over the last day of each check, oldest first.
+    async fn with_check_history(&self, monitoring: &mut Monitoring) {
+        let Some(history) = self
+            .health_history
+            .as_ref()
+            .filter(|_| self.retention.is_some())
+        else {
+            return;
+        };
+        let Section::Ready(checks) = &monitoring.checks else {
+            return;
+        };
+        let limit = self.limit;
+        let reads = checks.iter().map(|check| {
+            let history = history.clone();
+            let group = check.group.clone();
+            let name = check.name.clone();
+            async move {
+                let id = screens::history::check_history_id(&group, &name);
+                let mut samples =
+                    match tokio::time::timeout(limit, history.history(&id, DAY_SAMPLES)).await {
+                        Ok(Ok(samples)) => samples,
+                        Ok(Err(error)) => {
+                            tracing::warn!(%error, "the health of a check cannot be read");
+                            Vec::new()
+                        }
+                        Err(_) => Vec::new(),
+                    };
+                if samples.is_empty() {
+                    return None;
+                }
+                samples.reverse();
+                Some(CheckHistory {
+                    group,
+                    name,
+                    samples,
+                })
+            }
+        });
+        monitoring.check_history = bounded(reads, PARALLEL)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
     }
 
     /// The disks of each source with since when their pending sectors are
@@ -2261,6 +2615,7 @@ impl Service {
     pub async fn machine_learning(&self) -> MachineLearning {
         let cache = &self.caches.machine_learning;
         let (read, models) = cache.read(|| self.load_machine_learning()).await;
+        let models = self.explained(models).await;
         MachineLearning { read, ..models }
     }
 
@@ -2349,7 +2704,10 @@ impl Service {
     /// The screen of `module` from its own data, without installed apps.
     async fn module_screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
         match module {
-            Module::Overview => screens::overview(tx, &self.overview().await),
+            Module::Overview => {
+                let (_, looked) = self.overview_looked().await;
+                screens::overview_with(tx, &looked.overview, &looked.machines)
+            }
             Module::Apps => screens::apps(tx, &self.apps().await),
             Module::Media => {
                 let titles = self.has_titles(tx.asker);
@@ -2391,11 +2749,34 @@ impl Service {
             Module::Agents => screens::agents::agents(tx, &self.agents().await),
             Module::Infra => {
                 let restartable = |workload: &Workload| self.restarts(tx.caller, workload);
-                let infra = self.infra().await;
+                let (infra, agents) = tokio::join!(self.infra(), self.pool_agents());
                 let kept = self.kept_of(&infra.machines).await;
-                screens::infra(tx, &infra, &kept, &restartable)
+                screens::infra_with(tx, &infra, &kept, &restartable, &agents)
             }
-            Module::Storage => screens::storage(tx, &self.storage().await),
+            Module::Storage => {
+                let mut programs = self.registry().to_vec();
+                for app in &self.declared_apps {
+                    let known = programs.iter().any(|service| {
+                        service.name.eq_ignore_ascii_case(&app.name)
+                            || service.url.as_deref() == Some(app.url.as_str())
+                    });
+                    if !known {
+                        programs.push(ServiceInfo {
+                            id: app.name.to_lowercase().replace(' ', "-"),
+                            name: app.name.clone(),
+                            adapter: "web".into(),
+                            capabilities: Vec::new(),
+                            modules: Vec::new(),
+                            url: Some(app.url.clone()),
+                            url_is_page: true,
+                            runs_on: None,
+                            place: app.place,
+                            health_url: None,
+                        });
+                    }
+                }
+                screens::storage_with(tx, &self.storage().await, &programs)
+            }
             Module::Network => {
                 let data = self.network().await;
                 let mut screen = screens::network(tx, &data);
@@ -2411,7 +2792,10 @@ impl Service {
                     alone,
                 ));
                 blocks.append(&mut screen.blocks);
-                screen.blocks = blocks;
+                let again = paapeos_core::presentation::ui::Target::Network {
+                    tab: paapeos_core::shell::launcher::NetworkTab::Addresses,
+                };
+                screen.blocks = tx.settle_failures(blocks, "network.off_what", again);
                 screen
             }
             Module::Security => {
@@ -2419,7 +2803,40 @@ impl Service {
                 screens::security::overview_read(tx, &view, ago)
             }
             Module::Networking => screens::networking::screen(tx, &self.networking().await),
-            Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
+            Module::Monitoring => {
+                let mut programs = self.registry().to_vec();
+                for app in self.declared_apps.iter().filter(|app| {
+                    matches!(
+                        app.category.trim().to_lowercase().as_str(),
+                        "monitoring" | "monitoreo" | "monitoramento"
+                    )
+                }) {
+                    let url = app.url.trim_end_matches('/');
+                    if let Some(known) = programs.iter_mut().find(|one| {
+                        one.url.as_deref().map(|own| own.trim_end_matches('/')) == Some(url)
+                    }) {
+                        if known.capabilities.is_empty()
+                            && !known.modules.contains(&Module::Monitoring)
+                        {
+                            known.modules.push(Module::Monitoring);
+                        }
+                    } else {
+                        programs.push(ServiceInfo {
+                            id: app.name.to_lowercase(),
+                            name: app.name.clone(),
+                            adapter: "web".into(),
+                            capabilities: Vec::new(),
+                            modules: vec![Module::Monitoring],
+                            url: Some(app.url.clone()),
+                            url_is_page: true,
+                            runs_on: None,
+                            place: app.place,
+                            health_url: None,
+                        });
+                    }
+                }
+                screens::monitoring_with(tx, &self.monitoring().await, &programs)
+            }
             Module::Ml => screens::models::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => {
                 let (vault, kept, services) =
@@ -2437,7 +2854,14 @@ impl Service {
             Module::Services => {
                 let services = self.services().await;
                 let trends = self.trends(&services).await;
-                screens::services(tx, &services, &trends, &self.sign_ins().await)
+                let certificates = self.certificate_issuers().await;
+                screens::services_with(
+                    tx,
+                    &services,
+                    &trends,
+                    &self.sign_ins().await,
+                    &certificates,
+                )
             }
         }
     }
@@ -2446,6 +2870,12 @@ impl Service {
     #[must_use]
     pub fn registry(&self) -> &[ServiceInfo] {
         &self.services
+    }
+
+    /// The health checks of `group` (every one when absent), for the list a
+    /// count opens.
+    pub async fn check_list_screen(&self, tx: &screens::Texts<'_>, group: Option<&str>) -> Screen {
+        screens::checks_screen(tx, &self.monitoring().await, group)
     }
 
     /// The service map: every registered service, whether it answers, the
@@ -2503,36 +2933,70 @@ impl Service {
         if let Some(read) = self.viewed_statuses() {
             return read.await;
         }
-        let probes = self.services.iter().map(|service| async move {
-            // A source of files answers when its root lists: it has no page
-            // to ask for, whatever its address (`smb://`, or none).
-            let files = self
-                .providers
-                .files
+        let (checks, workloads) = tokio::join!(
+            joined(&self.providers.checks, "checks", self.limit, |c| c.checks()),
+            all_workloads(&self.providers, self.limit),
+        );
+        let checks = checks.0.ready().map_or(&[][..], Vec::as_slice);
+        let workloads = workloads.0.ready().map_or(&[][..], Vec::as_slice);
+        let now = time::now_unix();
+        let probes = self.services.iter().map(|service| {
+            let check = checks
                 .iter()
-                .find(|source| source.service == service.id);
-            let health = match (files, &service.health_url, &self.providers.prober) {
-                (Some(source), _, _) => {
-                    let root = paapeos_core::files::RelPath::root();
-                    let listed = source.library.list(&root, 0, 1);
-                    match tokio::time::timeout(self.limit, listed).await {
-                        Ok(Ok(_)) => Health::Up,
-                        _ => Health::Down,
+                .filter_map(|check| Some((check_rank(&self.services, service, check)?, check)))
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, check)| check);
+            let workload = workloads
+                .iter()
+                .filter_map(|workload| {
+                    Some((workload_rank(&self.services, service, workload)?, workload))
+                })
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, workload)| workload);
+            async move {
+                // A source of files answers when its root lists: it has no page
+                // to ask for, whatever its address (`smb://`, or none).
+                let files = self
+                    .providers
+                    .files
+                    .iter()
+                    .find(|source| source.service == service.id);
+                let reading = match (files, &service.health_url, &self.providers.prober) {
+                    (Some(source), _, _) => {
+                        let root = paapeos_core::files::RelPath::root();
+                        let listed = source.library.list(&root, 0, 1);
+                        Some(match tokio::time::timeout(self.limit, listed).await {
+                            Ok(Ok(_)) => Health::Up,
+                            _ => Health::Down,
+                        })
                     }
+                    (None, Some(url), Some(prober)) => Some(
+                        tokio::time::timeout(self.limit, prober.probe(url))
+                            .await
+                            .unwrap_or(Health::Down),
+                    ),
+                    _ => None,
+                };
+                let state = service_state(ServiceFacts {
+                    reading,
+                    check,
+                    workload,
+                    now,
+                });
+                let checked_at = if check.is_some() {
+                    state.checked_at.clone()
+                } else if reading.is_some() {
+                    Some(time::rfc3339(now))
+                } else {
+                    None
+                };
+                ServiceStatus {
+                    service: service.clone(),
+                    health: state.health,
+                    found: Default::default(),
+                    checked_at,
+                    on_purpose: false,
                 }
-                (None, Some(url), Some(prober)) => {
-                    tokio::time::timeout(self.limit, prober.probe(url))
-                        .await
-                        .unwrap_or(Health::Down)
-                }
-                _ => Health::Unknown,
-            };
-            ServiceStatus {
-                service: service.clone(),
-                health,
-                found: Default::default(),
-                checked_at: Some(time::rfc3339(time::now_unix())),
-                on_purpose: false,
             }
         });
         bounded(probes, PARALLEL).await
@@ -2584,6 +3048,7 @@ impl Service {
     /// The code module, reused for a few seconds so that every reader shares one load.
     pub async fn code(&self) -> Code {
         let (read, code) = self.caches.code.read(|| self.load_code()).await;
+        let code = self.explained(code).await;
         Code { read, ..code }
     }
 
@@ -2602,6 +3067,7 @@ impl Service {
     /// The media module, reused for a few seconds so that every reader shares one load.
     pub async fn media(&self) -> Media {
         let (read, media) = self.caches.media.read(|| self.load_media()).await;
+        let media = self.explained(media).await;
         Media { read, ..media }
     }
 
@@ -2720,6 +3186,17 @@ fn find_workload(workloads: Option<&[Workload]>, reference: &str) -> Option<Work
                 && workload.name == name
         })
         .cloned()
+}
+
+/// The host names of the cluster's HTTP routes.
+fn ingress_names(ingresses: &Section<Vec<IngressRoute>>) -> Vec<String> {
+    ingresses
+        .ready()
+        .into_iter()
+        .flatten()
+        .flat_map(|route| route.hosts.iter().cloned())
+        .filter(|host| !host.trim().is_empty())
+        .collect()
 }
 
 /// The host of `url` when it is a name a DNS server can be asked about.
@@ -3953,6 +4430,40 @@ mod tests {
         assert_eq!(source, "metrics");
     }
 
+    #[test]
+    fn a_check_speaks_of_the_service_it_names_and_of_no_other_with_its_adapter() {
+        let of = |id: &str, adapter: &str| ServiceInfo {
+            adapter: adapter.into(),
+            ..info(id, None)
+        };
+        let check = |name: &str| Check {
+            group: "apps".into(),
+            name: name.into(),
+            healthy: true,
+            response_ms: None,
+            checked_at: None,
+            every_seconds: None,
+        };
+        let all = [
+            of("wiki", "web"),
+            of("films", "library"),
+            of("songs", "library"),
+            of("names", "resolver"),
+        ];
+        let named = |name: &str| -> Vec<&str> {
+            let named = all
+                .iter()
+                .filter(|one| check_rank(&all, one, &check(name)).is_some());
+            named.map(|one| one.id.as_str()).collect()
+        };
+        assert_eq!(named("Wiki"), ["wiki"]);
+        // A check called as the adapter of many, or as that of any page, is
+        // of none of them; as that of one alone, it is of that one.
+        assert_eq!(named("web"), [""; 0]);
+        assert_eq!(named("library"), [""; 0]);
+        assert_eq!(named("resolver"), ["names"]);
+    }
+
     #[tokio::test]
     async fn the_outage_of_a_sampled_service_is_told_as_its_health_alone() {
         let failing = || {
@@ -3982,11 +4493,19 @@ mod tests {
                 sample_now(&service).await;
             }
             let shown = service.overview().await.attention;
-            assert_eq!(shown.len(), 2, "the list still shows both: {shown:?}");
-            published(&store).await
+            let (of_it, others): (Vec<_>, Vec<_>) =
+                shown.into_iter().partition(|one| one.title == "metrics");
+            let [card] = &of_it[..] else {
+                panic!("one card for the service: {of_it:?} {others:?}");
+            };
+            assert!(card.symptoms.contains(&"machines".to_string()), "{card:?}");
+            let others: Vec<String> = others.into_iter().map(|one| one.title).collect();
+            (others, published(&store).await)
         };
+        let (others, events) = told(info("metrics", Some(url)), app.clone()).await;
+        assert_eq!(others, [""; 0]);
         assert_eq!(
-            told(info("metrics", Some(url)), app.clone()).await,
+            events,
             [EventKind::HealthChanged {
                 subject: "metrics".into(),
                 from: Health::Unknown,
@@ -4000,8 +4519,9 @@ mod tests {
             url: "https://wiki.example.org".into(),
             category: "docs".into(),
         };
-        let mut whats: Vec<(AttentionKind, Option<String>)> = told(info("metrics", None), other)
-            .await
+        let (others, events) = told(info("metrics", None), other).await;
+        assert_eq!(others, ["Wiki"]);
+        let mut whats: Vec<(AttentionKind, Option<String>)> = events
             .into_iter()
             .map(|kind| match kind {
                 EventKind::AttentionChanged { what, source, .. } => (what, source),
@@ -4114,6 +4634,24 @@ mod tests {
         assert!(service.overview().await.attention.is_empty());
     }
 
+    struct IngressCluster(Vec<IngressRoute>);
+
+    #[async_trait]
+    impl ClusterProvider for IngressCluster {
+        async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
+            Ok(Vec::new())
+        }
+        async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
+            Ok(Vec::new())
+        }
+        async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
+            Ok(Vec::new())
+        }
+        async fn ingresses(&self) -> ProviderResult<Vec<IngressRoute>> {
+            Ok(self.0.clone())
+        }
+    }
+
     /// Answers from a table of (server, name) to address; anything else is not found.
     struct FixedDns(Vec<(&'static str, &'static str, &'static str)>);
 
@@ -4190,6 +4728,57 @@ mod tests {
             .find(|item| item.kind == AttentionKind::Dns)
             .expect("the missing name is reported");
         assert_eq!(item.title, "wiki.home.test");
+        assert_eq!(item.detail, "Backup");
+    }
+
+    #[tokio::test]
+    async fn every_ingress_host_is_compared_on_all_dns_servers() {
+        let providers = Providers {
+            dns: Some(Arc::new(FixedDns(vec![
+                ("192.0.2.1", "git.example.org", "192.0.2.10"),
+                ("192.0.2.2", "git.example.org", "192.0.2.10"),
+                ("192.0.2.1", "vault.example.org", "192.0.2.11"),
+            ]))),
+            cluster: vec![Sourced::new(
+                "cluster",
+                Arc::new(IngressCluster(vec![IngressRoute {
+                    namespace: "web".to_string(),
+                    name: "router".to_string(),
+                    class: None,
+                    hosts: vec![
+                        "git.example.org".to_string(),
+                        "vault.example.org".to_string(),
+                    ],
+                    tls: false,
+                    addresses: Vec::new(),
+                }])),
+            )],
+            ..Providers::default()
+        };
+        let service = Service::new(providers, Vec::new(), Duration::from_millis(50)).with_network(
+            network(&[], &[("Main", "192.0.2.1"), ("Backup", "192.0.2.2")]),
+        );
+        let network = service.network().await;
+        let dns = network.dns.ready().expect("dns is configured");
+        let names: Vec<(&str, Health)> = dns
+            .names
+            .iter()
+            .map(|name| (name.name.as_str(), name.health))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("git.example.org", Health::Up),
+                ("vault.example.org", Health::Down),
+            ]
+        );
+        let overview = service.overview().await;
+        let item = overview
+            .attention
+            .iter()
+            .find(|item| item.kind == AttentionKind::Dns)
+            .expect("the missing ingress host is reported");
+        assert_eq!(item.title, "vault.example.org");
         assert_eq!(item.detail, "Backup");
     }
 
@@ -4334,6 +4923,7 @@ mod tests {
                     last_schedule: None,
                     last_success: Some(success.to_string()),
                     last_failure: failure.map(str::to_string),
+                    labels: std::collections::BTreeMap::new(),
                 }
             };
             Ok(Jobs {
@@ -4405,7 +4995,10 @@ mod tests {
 
     #[tokio::test]
     async fn failing_jobs_and_storage_need_attention() {
-        let overview = lab().overview().await;
+        let service = lab();
+        let overview = service.overview().await;
+        let monitoring = service.monitoring().await;
+        assert_eq!(monitoring.attention.len(), overview.attention.len());
         let titles: Vec<(AttentionKind, &str, Health)> = overview
             .attention
             .iter()
@@ -4416,6 +5009,54 @@ mod tests {
         assert!(!titles.iter().any(|(_, title, _)| *title == "db/vacuum"));
         assert!(titles.contains(&(AttentionKind::Storage, "nas · tank", Health::Degraded)));
         assert!(titles.contains(&(AttentionKind::Storage, "nas · sdb", Health::Down)));
+        assert_eq!(overview.health, Health::Down);
+        assert!(monitoring
+            .attention
+            .iter()
+            .any(|item| item.kind == AttentionKind::Job && item.title == "db/backup"));
+    }
+
+    #[tokio::test]
+    async fn disks_above_fifty_five_ask_for_attention_and_above_sixty_fail() {
+        let source = Arc::new(Disks::default());
+        let disk = |device: &str, celsius: f64| Disk {
+            machine: "nas".to_string(),
+            device: device.to_string(),
+            model: Some("Disk 8TB".to_string()),
+            smart_passed: Some(true),
+            temperature_celsius: Some(celsius),
+            ..Disk::default()
+        };
+        *source.0.lock().unwrap() = Some(vec![
+            disk("sdb", 52.0),
+            disk("sdc", 56.0),
+            disk("sdd", 61.0),
+        ]);
+        *source.1.lock().unwrap() = vec![machine("nas", true)];
+        let providers = Providers {
+            machines: vec![Sourced::new("metrics", source)],
+            ..Providers::default()
+        };
+        let service = Service::new(providers, Vec::new(), Duration::from_millis(200));
+        let overview = service.overview().await;
+        let items: Vec<_> = overview
+            .attention
+            .iter()
+            .filter(|item| item.kind == AttentionKind::Storage)
+            .collect();
+        assert_eq!(items.len(), 2, "a marked disk asks for nothing yet");
+        let sdc = items
+            .iter()
+            .find(|item| item.title == "nas · sdc")
+            .expect("the disk above 55 is listed");
+        assert_eq!(sdc.severity, Health::Degraded);
+        assert_eq!(sdc.detail, "Disk 8TB · 56 °C");
+        let sdd = items
+            .iter()
+            .find(|item| item.title == "nas · sdd")
+            .expect("the disk above 60 is listed");
+        assert_eq!(sdd.severity, Health::Down);
+        assert_eq!(sdd.detail, "Disk 8TB · 61 °C");
         assert_eq!(overview.health, Health::Down);
     }
 

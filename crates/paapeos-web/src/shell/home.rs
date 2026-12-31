@@ -31,7 +31,7 @@ use paapeos_core::api::Attention;
 use paapeos_core::apps::{AppState, InstalledApp};
 use paapeos_core::model::{App, AppSource, Audience, Health, Module, Principal};
 use paapeos_core::sections::SectionCatalog;
-use paapeos_core::service::{Capability, ServiceStatus};
+use paapeos_core::service::{is_backup_page, says_backup, Capability, ServiceStatus};
 use paapeos_core::shell::launcher::{is_folder, of_section, Does, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
 use paapeos_core::whereabouts::{short, Found};
@@ -59,8 +59,10 @@ pub(crate) enum Open {
     Services,
     /// Settings.
     Settings,
-    /// A page of this site outside the shell, in this same tab.
-    Page(&'static str),
+    /// The person's devices, in a window of the shell.
+    Devices,
+    /// Approving a device, in a window of the shell.
+    Approve,
     /// The first screen of an installed app's own, in a window (ADR 87).
     AppScreen {
         /// The app's id.
@@ -661,7 +663,12 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                 .filter(|place| *place == Shelf::Hidden || !of_app)
         };
         let place = info.place.or_else(|| same.iter().find_map(of_link));
-        if place == Some(Shelf::Hidden) {
+        if place == Some(Shelf::Hidden) || is_backup_page(info) {
+            continue;
+        }
+        // A service that only reports certificates lives in Settings,
+        // Certificates; it is no icon of its own in the tools.
+        if info.is_certificate_only() {
             continue;
         }
         let folder = is_folder(&info.capabilities);
@@ -749,6 +756,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         if service
             || installed
             || twice
+            || says_backup(&app.name)
+            || says_backup(&app.category)
             || at
                 .as_ref()
                 .is_some_and(|at| sites.iter().any(|one| one.is(at)))
@@ -822,19 +831,19 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     });
     // On a phone the system menu is not on the bar: whoever approves a new
     // device or takes one off finds them here, whatever their role.
-    for (key, name, icon, page, words) in [
+    for (key, name, icon, open, words) in [
         (
             "sys:devices",
             src.own_names.2,
             "interface",
-            "/sessions",
+            Open::Devices,
             "devices sessions sign out dispositivos sesiones sessões",
         ),
         (
             "sys:approve",
             src.own_names.3,
             "security",
-            "/device",
+            Open::Approve,
             "approve code sign in device aprobar aprovar código dispositivo",
         ),
     ] {
@@ -844,7 +853,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             icon: icons::Icon::Glyph(icon.into()),
             section: None,
             health: None,
-            open: Open::Page(page),
+            open,
             words: vec![words.into()],
             stand: Stand::Within(src.own_names.1.to_string()),
         });

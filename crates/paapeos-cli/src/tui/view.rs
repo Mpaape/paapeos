@@ -132,9 +132,14 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
     } else {
         draw_screen(frame, app, theme, area, look);
     }
-    if let Some((text, role)) = &app.status {
+    let notice = app
+        .status
+        .as_ref()
+        .map(|(text, role)| (text.as_str(), *role))
+        .or_else(|| app.outdated.as_deref().map(|text| (text, Role::Warn)));
+    if let Some((text, role)) = notice {
         let row = Rect::new(2, area.bottom() - 2, area.width - 3, 1);
-        let line = Line::styled(truncate(text, usize::from(row.width)), theme.role(*role));
+        let line = Line::styled(truncate(text, usize::from(row.width)), theme.role(role));
         frame.buffer_mut().set_style(row, theme.base());
         frame.render_widget(ratatui::widgets::Clear, row);
         frame.buffer_mut().set_style(row, theme.base());

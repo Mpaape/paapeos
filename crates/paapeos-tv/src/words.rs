@@ -236,7 +236,6 @@ table! {
     already_in_library: "Already in library", "Ya está en la biblioteca", "Já está na biblioteca";
     partially_available: "Partially available", "Disponible en parte", "Disponível em parte";
     it_is_not_known_whether_the: "It is not known whether the request arrived. Search for the title again before asking.", "No se sabe si el pedido llegó. Busca el título otra vez antes de pedirlo.", "Não se sabe se o pedido chegou. Busque o título de novo antes de pedir.";
-    watch_in_paapeos: "▶  Watch in paapeOS", "▶  Ver en paapeOS", "▶  Assistir no paapeOS";
     back_to_the_title: "Back to the title", "Volver al título", "Voltar ao título";
     return_cancels_and_stays_in_paapeos: "Return cancels and stays in paapeOS", "Volver cancela y se queda en paapeOS", "Voltar cancela e fica no paapeOS";
     getting_the_film_ready: "Getting the film ready…", "Preparando la película…", "Preparando o filme…";

@@ -343,6 +343,7 @@ impl App {
                 tab,
                 Tab::Studio
                     | Tab::Settings
+                    | Tab::App(_)
                     | Tab::Module(Module::Overview | Module::Apps | Module::Services)
             );
             let view = tab.view();

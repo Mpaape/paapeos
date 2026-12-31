@@ -3,6 +3,7 @@
 pub mod access;
 pub mod api;
 pub mod apps;
+pub mod attention;
 pub mod comms;
 pub mod config;
 pub mod consoles;

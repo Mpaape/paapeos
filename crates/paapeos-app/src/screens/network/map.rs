@@ -756,9 +756,13 @@ pub fn screen(tx: &Texts<'_>, src: &Sources<'_>) -> Screen {
     }
     for source in &src.topology.sources {
         if let Some(error) = source.section.failure() {
-            blocks.push(tx.failed(format!("{} \u{b7} {}", source.source, source.part), error));
+            blocks.push(tx.failed(source.source.clone(), error));
         }
     }
+    let again = Target::Network {
+        tab: paapeos_core::shell::launcher::NetworkTab::Map,
+    };
+    let blocks = tx.settle_failures(blocks, "topology.off_what", again);
     Screen {
         module: Module::Infra,
         title: tx.t("map.title"),

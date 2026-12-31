@@ -48,7 +48,7 @@ impl TextKey for Module {
             Module::Media => "nav.media",
             Module::Code => "nav.code",
             Module::Agents => "nav.agents",
-            Module::Network => "nav.network",
+            Module::Network => "nav.addresses",
             Module::Security => "nav.security",
             Module::Networking => "nav.networking",
             Module::Infra => "nav.infra",

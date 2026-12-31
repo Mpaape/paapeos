@@ -151,6 +151,57 @@ pub(super) fn fitted(words: &str, room: f64, size: f64) -> String {
     super::gauges::cut(words, most)
 }
 
+/// `words` in at most two lines of at most `room` characters each, whole and
+/// without an ellipsis. A break falls where there is one, nearer the middle;
+/// one word longer than a line is broken where it has to be.
+pub(super) fn wrap_words(words: &str, room: usize) -> Vec<String> {
+    let room = room.max(2);
+    let chars: Vec<char> = words.chars().collect();
+    let total = chars.len();
+    if total <= room {
+        return vec![words.to_string()];
+    }
+    let (low, high) = if total <= 2 * room {
+        (total.saturating_sub(room).max(1), room.min(total - 1))
+    } else {
+        (1, total - 1)
+    };
+    let target = total.div_ceil(2);
+    let allowed = (total / 6).max(1);
+    let mut best: Option<(usize, usize)> = None;
+    for (at, c) in chars.iter().take(total.saturating_sub(1)).enumerate() {
+        let split = if *c == ' ' {
+            at
+        } else if matches!(c, '-' | '_' | '/' | '.' | '·' | ':' | ',') {
+            at + 1
+        } else {
+            continue;
+        };
+        if split < low || split > high {
+            continue;
+        }
+        let distance = split.abs_diff(target);
+        // Where both lines hold their part, a break between words is better
+        // than an even one.
+        if distance > allowed && total > 2 * room {
+            continue;
+        }
+        if best.is_none_or(|(_, was)| distance < was) {
+            best = Some((split, distance));
+        }
+    }
+    let split = best.map_or_else(|| target.clamp(low, high), |(split, _)| split);
+    let first: String = chars[..split].iter().collect();
+    let second: String = chars[split..].iter().collect();
+    let first = first.trim_end();
+    let second = second.trim_start();
+    if first.is_empty() || second.is_empty() {
+        vec![words.to_string()]
+    } else {
+        vec![first.to_string(), second.to_string()]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

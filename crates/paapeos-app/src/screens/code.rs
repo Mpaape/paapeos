@@ -35,13 +35,27 @@ fn short(name: &str) -> &str {
 
 /// The code screen: the repositories of every code host, as of `now`.
 pub fn code(tx: &Texts, data: &Code, now: u64) -> Screen {
-    repositories(tx, data, now, "")
+    let blocks = blocks(tx, data, now, "");
+    let again = Target::Module {
+        module: Module::Code,
+    };
+    tx.screen(
+        Module::Code,
+        tx.settle_failures(blocks, "code.off_what", again),
+    )
 }
 
 /// The repositories of every code host, filtered by `q` when it is not
 /// empty, as of `now`.
 pub fn repositories(tx: &Texts, data: &Code, now: u64, q: &str) -> Screen {
-    tx.screen(Module::Code, blocks(tx, data, now, q))
+    let blocks = blocks(tx, data, now, q);
+    let again = Target::Module {
+        module: Module::Code,
+    };
+    tx.screen(
+        Module::Code,
+        tx.settle_failures(blocks, "code.off_what", again),
+    )
 }
 
 /// The filter of the whole list of repositories.
@@ -94,12 +108,21 @@ fn blocks(tx: &Texts, data: &Code, now: u64, q: &str) -> Vec<Block> {
         .filter_map(|host| Some((host.name.as_str(), host.repositories.failure()?)));
     let failed: Vec<_> = failed.collect();
     if let (Some((_, failure)), true) = (failed.first(), failed.len() == data.hosts.len()) {
-        return tx.silent(
+        let first = failed[0].1;
+        let mut blocks = tx.silent(
             bare(),
             (tx.t("code.off"), None),
             failure,
             Some(Module::Code),
         );
+        for (name, failure) in failed.iter().skip(1) {
+            // The same failure, told by the generic notice above, is not
+            // repeated for every host.
+            if *failure != first {
+                blocks.push(tx.failed_source(name, failure));
+            }
+        }
+        return blocks;
     }
     let all: Vec<Seen> = data
         .hosts
@@ -117,14 +140,14 @@ fn blocks(tx: &Texts, data: &Code, now: u64, q: &str) -> Vec<Block> {
             })
         })
         .collect();
-    let silent: Vec<Card> = failed
+    let silent: Vec<Block> = failed
         .iter()
-        .map(|(name, failure)| tx.silent_row(name, failure))
+        .map(|(name, failure)| tx.failed_source(name, failure))
         .collect();
     if all.is_empty() {
         let mut blocks = vec![search(tx, q)];
         blocks.extend(tx.nothing(bare(), tx.t("code.empty"), String::new(), false));
-        blocks.extend(rows(String::new(), silent));
+        blocks.extend(silent);
         return blocks;
     }
     let needle = q.trim().to_lowercase();
@@ -141,12 +164,12 @@ fn blocks(tx: &Texts, data: &Code, now: u64, q: &str) -> Vec<Block> {
     if seen.is_empty() {
         let mut blocks = vec![search(tx, q)];
         blocks.extend(tx.nothing(bare(), tx.t("code.none_match"), String::new(), false));
-        blocks.extend(rows(String::new(), silent));
+        blocks.extend(silent);
         return blocks;
     }
     let mut blocks = vec![figure(tx, &seen, now), answer(tx, &seen, data.hosts.len())];
     blocks.push(search(tx, q));
-    blocks.extend(rows(String::new(), silent));
+    blocks.extend(silent);
     blocks.extend(groups(tx, &seen));
     blocks
 }
@@ -269,6 +292,7 @@ fn row(tx: &Texts, one: &Seen) -> Card {
     let action = url.as_ref().map(|url| Action {
         label: tx.t("code.open_in").replace("{host}", host),
         url: url.clone(),
+        target: None,
     });
     Card {
         title: repository.full_name.clone(),

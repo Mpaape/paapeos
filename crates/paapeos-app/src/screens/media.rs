@@ -8,12 +8,16 @@ use super::states::rows;
 use super::titles::{self, left_minutes, poster, still_of};
 use super::Texts;
 use crate::Media;
-use paapeos_core::media_catalog::{HomeShelfKind, MediaHome, Title, TitleKind};
+use paapeos_core::media_catalog::{
+    picture_path, HomeShelfKind, MediaHome, PictureKind, Title, TitleKind,
+};
 use paapeos_core::media_requests::{Followed, Progress};
-use paapeos_core::model::{Health, Module, Playback};
+use paapeos_core::model::{Download, Health, Module, Playback};
 use paapeos_core::presentation::figure::{Arriving, Figure, ARRIVING_MAX};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Fact, Mark, Screen, Status, Target};
+use paapeos_core::presentation::ui::{
+    Action, Block, Card, CardStyle, Fact, Mark, Meter, Screen, Status, Target,
+};
 use paapeos_core::section::Failure;
 use paapeos_core::service::Capability;
 
@@ -49,7 +53,12 @@ struct Stage<'a> {
 /// The media screen: what plays, what arrives, and what each of the services
 /// has to say, once.
 pub fn media(tx: &Texts, shown: &Shown) -> Screen {
-    tx.screen(Module::Media, blocks(tx, shown))
+    let blocks = blocks(tx, shown);
+    let again = Target::Module {
+        module: Module::Media,
+    };
+    let blocks = tx.settle_failures(blocks, "media.off_what", again);
+    tx.screen(Module::Media, blocks)
 }
 
 fn bare() -> Figure {
@@ -91,7 +100,7 @@ fn blocks(tx: &Texts, shown: &Shown) -> Vec<Block> {
             let said = (tx.t("media.off"), others.then(|| tx.t("media.off_note")));
             let mut blocks = tx.silent(bare(), said, failure, Some(Module::Media));
             // Said in its row too, among the others: once is enough.
-            blocks.extend(rows(String::new(), told(tx, shown, false)));
+            blocks.extend(told(tx, shown, false));
             blocks.extend(lately(tx, shown.home));
             return blocks;
         }
@@ -104,7 +113,7 @@ fn blocks(tx: &Texts, shown: &Shown) -> Vec<Block> {
     if shown.requests {
         blocks.extend(tx.goes(tx.t("requests.title"), Target::MediaRequests));
     }
-    blocks.extend(rows(String::new(), told(tx, shown, true)));
+    blocks.extend(told(tx, shown, true));
     blocks.extend(lately(tx, shown.home));
     blocks
 }
@@ -338,16 +347,28 @@ fn lately(tx: &Texts, home: Option<&MediaHome>) -> Option<Block> {
 
 /// One row each for what the services say, and none for what is in order and
 /// asks for nothing. `servers`: also for a media server that does not answer.
-fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Card> {
+fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Block> {
     let media = shown.media;
+    let mut blocks: Vec<Block> = Vec::new();
     let mut cards: Vec<Card> = Vec::new();
     cards.extend(libraries(tx, shown));
     cards.extend(underway(tx, shown));
-    cards.extend(downloads(tx, media));
-    cards.extend(missing(tx, media));
+    if let Some(row) = rows(String::new(), cards) {
+        blocks.push(row);
+    }
+    if let Some(queue) = downloads(tx, media) {
+        blocks.push(queue);
+    }
+    if let Some(shelf) = missing(tx, shown.home, media) {
+        blocks.push(shelf);
+    }
+    let mut cards: Vec<Card> = Vec::new();
     cards.extend(asked(tx, media));
     cards.extend(indexers(tx, media));
     cards.extend(subtitles(tx, media));
+    if let Some(row) = rows(String::new(), cards) {
+        blocks.push(row);
+    }
     let mut silent: Vec<(&str, &Failure)> = Vec::new();
     if servers {
         let failed = media.servers.iter().filter_map(|server| {
@@ -370,10 +391,10 @@ fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Card> {
     for (name, failure) in silent {
         if !names.contains(&name) {
             names.push(name);
-            cards.push(tx.silent_row(name, failure));
+            blocks.push(tx.failed_source(name, failure));
         }
     }
-    cards
+    blocks
 }
 
 /// `72 films · 26 series · 1 anime`, in how many libraries.
@@ -432,50 +453,100 @@ fn libraries(tx: &Texts, shown: &Shown) -> Option<Card> {
     })
 }
 
-/// How many download, and behind the row each of them, with what is wrong.
-fn downloads(tx: &Texts, media: &Media) -> Option<Card> {
+/// How many are arriving, one row for each series or film, the stuck first.
+fn downloads(tx: &Texts, media: &Media) -> Option<Block> {
     let all: Vec<_> = media
         .downloads
         .iter()
-        .filter_map(|source| source.data.ready())
+        .filter_map(|source| source.data.ready().map(|data| (source.name.as_str(), data)))
         .collect();
-    let items: Vec<_> = all.iter().flat_map(|downloads| &downloads.items).collect();
-    let total: u64 = all.iter().map(|downloads| downloads.total).sum();
+    let mut items: Vec<(&str, &Download)> = all
+        .iter()
+        .flat_map(|(source, downloads)| downloads.items.iter().map(move |item| (*source, item)))
+        .collect();
+    let total: u64 = all.iter().map(|(_, downloads)| downloads.total).sum();
     let total = total.max(items.len() as u64);
     if total == 0 {
         return None;
     }
-    let line = |item: &&paapeos_core::model::Download| {
-        let said = [
-            Some(item.title.clone()),
-            item.progress_percent.map(format::percent),
-            item.size_bytes.map(|size| format::bytes(tx.lang, size)),
-            item.download_bytes_per_second
-                .map(|rate| super::speed(tx, rate)),
-            item.eta_seconds.map(|eta| tx.lasting(eta)),
-            item.issue.clone(),
-        ];
-        said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-    };
-    let rate: u64 = all
+    items.sort_by_key(|(_, item)| item.issue.is_none());
+    let cards = items
         .iter()
-        .filter_map(|downloads| downloads.transfer)
-        .map(|transfer| transfer.download_bytes_per_second)
-        .sum();
-    let wrong = items.iter().filter(|item| item.issue.is_some()).count() as u64;
-    let said = [
-        (rate > 0).then(|| super::speed(tx, rate)),
-        (wrong > 0).then(|| tx.count("media.with_issue", wrong)),
-    ];
-    let said: Vec<String> = said.into_iter().flatten().collect();
-    Some(Card {
+        .take(LINES)
+        .copied()
+        .map(|(source, item)| download(tx, source, item))
+        .collect();
+    Some(Block::Cards {
         title: tx.count("media.downloading", total),
-        subtitle: (!said.is_empty()).then(|| said.join(" · ")),
-        lines: items.iter().take(LINES).map(line).collect(),
-        mark: (wrong == 0).then_some(Mark::Active),
-        status: (wrong > 0).then(|| attention(tx)),
-        ..Card::default()
+        style: CardStyle::Row,
+        cards,
     })
+}
+
+/// What is wrong with one download, in words.
+fn download_reason(tx: &Texts, issue: &str, state: &str) -> String {
+    let issue = issue.to_lowercase();
+    let state = state.to_lowercase();
+    let key = if issue.contains("stalled") {
+        "media.reason.stalled"
+    } else if issue.contains("import") || issue.contains("eligible") || state.contains("import") {
+        "media.reason.import"
+    } else if issue.contains("missing") {
+        "media.reason.missing_files"
+    } else if issue.contains("fail") || issue.contains("error") || issue.contains("client") {
+        "media.reason.failed"
+    } else {
+        "media.reason.other"
+    };
+    tx.t(key)
+}
+
+fn download(tx: &Texts, source: &str, item: &Download) -> Card {
+    let reason = item
+        .issue
+        .as_deref()
+        .map(|issue| download_reason(tx, issue, &item.state));
+    let speed = item
+        .download_bytes_per_second
+        .map(|rate| super::speed(tx, rate));
+    let left = item.eta_seconds.map(|eta| tx.lasting(eta));
+    let subtitle = match &reason {
+        Some(reason) => Some(reason.clone()),
+        None => {
+            let said: Vec<String> = [speed, left].into_iter().flatten().collect();
+            (!said.is_empty()).then(|| said.join(" · "))
+        }
+    };
+    let action = item
+        .url
+        .as_ref()
+        .filter(|_| !source.is_empty())
+        .map(|url| Action {
+            label: tx.t("media.open_in").replace("{program}", source),
+            url: url.clone(),
+            target: None,
+        });
+    Card {
+        title: item.title.clone(),
+        subtitle,
+        image: item.picture.clone(),
+        value: item.progress_percent.map(format::percent),
+        mark: item.issue.is_none().then_some(Mark::Active),
+        status: item.issue.is_some().then(|| attention(tx)),
+        meters: item
+            .progress_percent
+            .map(|percent| Meter {
+                label: tx.t("media.progress"),
+                percent: Some(percent),
+                ..Meter::default()
+            })
+            .into_iter()
+            .collect(),
+        lines: item.issue.clone().into_iter().collect(),
+        url: item.url.clone(),
+        action,
+        ..Card::default()
+    }
 }
 
 fn attention(tx: &Texts) -> Status {
@@ -485,31 +556,165 @@ fn attention(tx: &Texts) -> Status {
     }
 }
 
-/// How many are missing, and behind the row which.
-fn missing(tx: &Texts, media: &Media) -> Option<Card> {
-    let all: Vec<_> = media
-        .wanted
+/// One series or film of the missing shelf, with all its missing episodes
+/// counted together.
+struct Missing {
+    title: String,
+    series: bool,
+    count: u64,
+    /// The highest episode number missing in each season, by season.
+    last: Vec<(u32, u32)>,
+}
+
+/// The season and episode of `S02E06 · Title` (a missing episode).
+fn season_episode(detail: &str) -> Option<(u32, u32)> {
+    let bytes = detail.as_bytes();
+    if bytes.first() != Some(&b'S') {
+        return None;
+    }
+    let digits = |at: usize| -> Option<(u32, usize)> {
+        let end = bytes[at..]
+            .iter()
+            .position(|b| !b.is_ascii_digit())
+            .map_or(bytes.len(), |n| at + n);
+        if end == at {
+            return None;
+        }
+        let value = detail.get(at..end)?.parse::<u32>().ok()?;
+        Some((value, end))
+    };
+    let (season, at) = digits(1)?;
+    if bytes.get(at) != Some(&b'E') {
+        return None;
+    }
+    let (episode, _) = digits(at + 1)?;
+    Some((season, episode))
+}
+
+/// The matching title in films and series, for its cover and its page.
+fn known_title<'a>(
+    home: Option<&'a MediaHome>,
+    title: &str,
+    series: bool,
+) -> Option<(&'a str, &'a Title)> {
+    let kind = if series {
+        TitleKind::Series
+    } else {
+        TitleKind::Film
+    };
+    let name = title.trim().to_lowercase();
+    home?
+        .shelves
         .iter()
-        .filter_map(|source| source.data.ready())
-        .collect();
-    let total: u64 = all.iter().map(|wanted| wanted.total).sum();
+        .flat_map(|shelf| {
+            shelf
+                .items
+                .iter()
+                .map(move |item| (shelf.source.as_str(), item))
+        })
+        .find(|(_, item)| item.kind == kind && item.title.trim().to_lowercase() == name)
+}
+
+/// The missing series and films as one shelf of covers: one card for each,
+/// with how many are missing and how much has already arrived. Its episodes
+/// are not listed here; opening the title shows them.
+fn missing(tx: &Texts, home: Option<&MediaHome>, media: &Media) -> Option<Block> {
+    let mut groups: Vec<Missing> = Vec::new();
+    for wanted in media.wanted.iter().filter_map(|source| source.data.ready()) {
+        for item in &wanted.items {
+            let episode = item.detail.as_deref().and_then(season_episode);
+            let series = episode.is_some();
+            let key = item.title.trim().to_lowercase();
+            let at = groups.iter().position(|group| {
+                group.series == series && group.title.trim().to_lowercase() == key
+            });
+            let group = match at {
+                Some(at) => {
+                    groups[at].count += 1;
+                    &mut groups[at]
+                }
+                None => {
+                    groups.push(Missing {
+                        title: item.title.clone(),
+                        series,
+                        count: 1,
+                        last: Vec::new(),
+                    });
+                    groups.last_mut().expect("the group just pushed")
+                }
+            };
+            if let Some((season, episode)) = episode {
+                if let Some(at) = group.last.iter().position(|(one, _)| *one == season) {
+                    let last = &mut group.last[at].1;
+                    *last = (*last).max(episode);
+                } else {
+                    group.last.push((season, episode));
+                }
+            }
+        }
+    }
+    let total: u64 = groups.iter().map(|group| group.count).sum();
     if total == 0 {
         return None;
     }
-    let line = |item: &paapeos_core::model::WantedItem| {
-        let released = item
-            .released
-            .as_deref()
-            .and_then(|at| at.get(..10))
-            .and_then(|day| format::day(tx.lang, day));
-        let said = [Some(item.title.clone()), item.detail.clone(), released];
-        said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-    };
-    let items = all.iter().flat_map(|wanted| &wanted.items);
-    Some(Card {
+    let cards = groups
+        .iter()
+        .map(|group| {
+            let found = known_title(home, &group.title, group.series);
+            let image = found.and_then(|(source, title)| {
+                title
+                    .pictures
+                    .contains(&PictureKind::Poster)
+                    .then(|| picture_path(source, &title.id, PictureKind::Poster, 320))
+                    .flatten()
+            });
+            let missing = if group.series {
+                tx.count("media.missing_episodes", group.count)
+            } else {
+                tx.count("media.missing_films", group.count)
+            };
+            let total: u64 = (if group.series {
+                group.last.iter().map(|(_, last)| u64::from(*last)).sum()
+            } else {
+                group.count
+            })
+            .max(group.count);
+            let have = total.saturating_sub(group.count);
+            #[allow(clippy::cast_precision_loss)]
+            let percent = if total > 0 {
+                have as f64 * 100.0 / total as f64
+            } else {
+                0.0
+            };
+            Card {
+                title: group.title.clone(),
+                subtitle: Some(missing),
+                image,
+                target: Some(match found {
+                    Some((source, title)) => Target::MediaTitle {
+                        source: source.to_string(),
+                        item: title.id.clone(),
+                    },
+                    None => Target::MediaAsk {
+                        q: Some(group.title.clone()),
+                    },
+                }),
+                meters: vec![Meter {
+                    label: tx
+                        .t("media.arrived")
+                        .replace("{have}", &have.to_string())
+                        .replace("{total}", &total.to_string()),
+                    percent: Some(percent),
+                    ..Meter::default()
+                }],
+                ..Card::default()
+            }
+        })
+        .collect();
+    Some(Block::Cards {
         title: tx.count("media.wanted", total),
-        lines: items.take(LINES).map(line).collect(),
-        ..Card::default()
+        style: CardStyle::Shelf,
+        cards,
     })
 }
 

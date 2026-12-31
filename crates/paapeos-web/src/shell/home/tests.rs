@@ -354,12 +354,13 @@ fn the_network_is_one_place_and_its_parts_are_found() {
         ("Rede", &Open::Network(NetworkTab::Map))
     );
     // Each of the four from before is a tab: in the search, beside its place.
+    // It is still found by its old name, which is a word of the search now.
     for (key, name, word) in [
         ("sys:topology", "Mapa", "topologia"),
-        ("m:infra", "Máquinas", "Infraestrutura"),
+        ("m:infra", "Máquinas", "infraestrutura"),
         ("m:network", "Endereços", "dns"),
-        ("m:networking", "Conexão", "Conectividade"),
-        ("m:monitoring", "Alertas", "Monitoramento"),
+        ("m:networking", "Conexão", "conectividade"),
+        ("m:monitoring", "Alertas", "monitoramento"),
     ] {
         let tab = item(&built, key).unwrap();
         assert_eq!(tab.name, name);
@@ -551,6 +552,16 @@ fn a_service_whose_address_is_no_page_opens_its_page_here() {
         built.located["svc:models"].address.as_deref(),
         Some("models.example.org")
     );
+}
+
+/// A service that only reports certificates stands in Settings, not in the
+/// folder of the tools.
+#[test]
+fn a_service_that_only_reports_certificates_is_no_tool() {
+    let mut certificates = service("certificates", "certificate-files", Module::Security, None);
+    certificates.service.capabilities = vec![Capability::Certificates];
+    let built = home(&[certificates], &[], &Arrangement::default());
+    assert!(item(&built, "svc:certificates").is_none());
 }
 
 /// What a service answers this server at may be an address of a cluster alone:

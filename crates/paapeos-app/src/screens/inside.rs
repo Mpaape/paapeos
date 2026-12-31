@@ -26,6 +26,7 @@ pub(super) fn site(name: &str, label: String, url: &str) -> [Block; 2] {
         action: Some(Action {
             label,
             url: url.to_string(),
+            target: None,
         }),
         ..Card::default()
     };

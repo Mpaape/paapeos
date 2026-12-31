@@ -8,6 +8,9 @@
 //! `_ms`); sizes are whole bytes in `u64`, percentages are `f64` from 0 to
 //! 100. Timestamps are RFC 3339 text, as the providers give them.
 
+use crate::presentation::ui::{
+    DISK_TEMPERATURE_ATTENTION, DISK_TEMPERATURE_FAILURE, DISK_TEMPERATURE_MARK,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -199,6 +202,121 @@ pub struct Machine {
     pub root_size_bytes: Option<u64>,
 }
 
+impl Machine {
+    /// What its metrics reading says: `Up` when it was read with measures,
+    /// `Down` when it was listed without a scrape, and `Unknown` when it
+    /// answered without any measure.
+    #[must_use]
+    pub fn reading_health(&self) -> Health {
+        if !self.up {
+            return Health::Down;
+        }
+        let finite = |value: Option<f64>| value.is_some_and(f64::is_finite);
+        let disk = self
+            .root_size_bytes
+            .is_some_and(|size| size > 0)
+            .then_some(self.root_avail_bytes)
+            .flatten()
+            .is_some();
+        if finite(self.cpu_percent) || finite(self.memory_percent) || disk {
+            Health::Up
+        } else {
+            Health::Unknown
+        }
+    }
+}
+
+/// How old the last reading of a machine may be and still count as now.
+pub const MACHINE_READING_STANDS: u64 = 15 * 60;
+
+/// What every source says about one machine, to decide its state once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineFacts {
+    /// What the metrics monitor says: `Some(Health::Up)` for a fresh reading,
+    /// `Some(Health::Down)` when it lists the machine without a reading,
+    /// `Some(Health::Unknown)` when it answered without measures, and `None`
+    /// when no monitor lists it.
+    pub monitor: Option<Health>,
+    /// What the cluster says of its node: `Some(true)` when ready,
+    /// `Some(false)` when not ready, and `None` when no cluster lists it.
+    pub node: Option<bool>,
+    /// How the agent of the pool reaches it, when it joined one.
+    pub agent: Option<crate::pool::Connectivity>,
+    /// Seconds since the last measurement was taken, when one is kept.
+    pub reading_age: Option<u64>,
+}
+
+/// The one state of a machine, wherever it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MachineState {
+    /// How the machine is doing.
+    pub health: Health,
+    /// It is up, and its measures are missing or too old.
+    pub unmeasured: bool,
+    /// Seconds since the last reading, when that is what is missing.
+    pub since: Option<u64>,
+}
+
+/// Decides the state of a machine from what every source knows of it.
+///
+/// A reading that is missing says nothing against a machine that the cluster
+/// or its agent says is up: it is then up, with its measures missing. One
+/// that no source says is up, and one that a source says is down, is down;
+/// one that only a stale agent still reports is degraded.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::{machine_state, Health, MachineFacts};
+/// use paapeos_core::pool::Connectivity;
+///
+/// let state = machine_state(MachineFacts {
+///     monitor: Some(Health::Down),
+///     node: Some(true),
+///     agent: Some(Connectivity::Online),
+///     reading_age: Some(600),
+/// });
+/// assert_eq!(state.health, Health::Up);
+/// assert!(state.unmeasured);
+/// assert_eq!(state.since, Some(600));
+/// ```
+#[must_use]
+pub fn machine_state(facts: MachineFacts) -> MachineState {
+    let monitor_fresh = facts.monitor == Some(Health::Up)
+        && facts
+            .reading_age
+            .is_none_or(|age| age <= MACHINE_READING_STANDS);
+    let up = monitor_fresh
+        || facts.node == Some(true)
+        || facts.agent == Some(crate::pool::Connectivity::Online);
+    if up {
+        return MachineState {
+            health: Health::Up,
+            unmeasured: !monitor_fresh,
+            since: if monitor_fresh {
+                None
+            } else {
+                facts.reading_age
+            },
+        };
+    }
+    if facts.agent == Some(crate::pool::Connectivity::Stale) {
+        return MachineState {
+            health: Health::Degraded,
+            unmeasured: false,
+            since: facts.reading_age,
+        };
+    }
+    let down = facts.monitor == Some(Health::Down)
+        || facts.node == Some(false)
+        || facts.agent == Some(crate::pool::Connectivity::Offline);
+    MachineState {
+        health: if down { Health::Down } else { Health::Unknown },
+        unmeasured: false,
+        since: facts.reading_age,
+    }
+}
+
 /// A mounted filesystem of a machine. The datasets of a ZFS pool are one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Filesystem {
@@ -318,6 +436,108 @@ impl Check {
     }
 }
 
+/// What is known of a service from the registry, monitoring and its workload.
+#[derive(Debug, Clone, Copy)]
+pub struct ServiceFacts<'a> {
+    /// What the registry's own probe found; `None` when it has no probe.
+    pub reading: Option<Health>,
+    /// The health check of monitoring that is this service, when there is one.
+    pub check: Option<&'a Check>,
+    /// The workload that runs the service, when one is known.
+    pub workload: Option<&'a Workload>,
+    /// Now, in seconds since 1970, UTC.
+    pub now: u64,
+}
+
+/// The one state of a service, wherever it is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceState {
+    /// How the service is doing.
+    pub health: Health,
+    /// Whether any source checked it at all.
+    pub checked: bool,
+    /// When the source it rests on was last read, RFC 3339, when it says.
+    pub checked_at: Option<String>,
+    /// Seconds since that reading is too old to speak of now.
+    pub since: Option<u64>,
+}
+
+/// Decides the state of a service from its reading, its monitor check and its
+/// workload. A fresh check of monitoring is the same state that monitoring
+/// shows; without one the registry's reading and then the workload speak.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::model::{service_state, Check, Health, ServiceFacts};
+///
+/// let check = Check {
+///     group: "apps".into(),
+///     name: "bazarr".into(),
+///     healthy: true,
+///     response_ms: Some(12),
+///     checked_at: Some("2027-01-01T00:00:00Z".into()),
+///     every_seconds: Some(60),
+/// };
+/// let state = service_state(ServiceFacts {
+///     reading: Some(Health::Unknown),
+///     check: Some(&check),
+///     workload: None,
+///     now: 1_798_761_600 + 30,
+/// });
+/// assert_eq!(state.health, Health::Up);
+/// assert!(state.checked);
+/// ```
+#[must_use]
+pub fn service_state(facts: ServiceFacts<'_>) -> ServiceState {
+    if let Some(check) = facts.check {
+        let checked_at = check.checked_at.clone();
+        if let Some(since) = check.old(facts.now) {
+            return ServiceState {
+                health: Health::Unknown,
+                checked: true,
+                checked_at,
+                since: Some(since),
+            };
+        }
+        return ServiceState {
+            health: if check.healthy {
+                Health::Up
+            } else {
+                Health::Down
+            },
+            checked: true,
+            checked_at,
+            since: None,
+        };
+    }
+    if let Some(reading) = facts.reading.filter(|health| *health != Health::Unknown) {
+        return ServiceState {
+            health: reading,
+            checked: true,
+            checked_at: None,
+            since: None,
+        };
+    }
+    if let Some(workload) = facts.workload {
+        let health = workload.health();
+        if health != Health::Unknown {
+            return ServiceState {
+                health,
+                checked: true,
+                checked_at: None,
+                since: None,
+            };
+        }
+    }
+    ServiceState {
+        health: Health::Unknown,
+        checked: false,
+        checked_at: None,
+        since: None,
+    }
+}
+
 /// A node of the container cluster.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClusterNode {
@@ -359,6 +579,9 @@ pub struct ScheduledJob {
     pub last_success: Option<String>,
     /// When a run last failed, if one of its failed runs is still kept.
     pub last_failure: Option<String>,
+    /// Its labels, as the cluster wrote them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
 }
 
 impl ScheduledJob {
@@ -379,6 +602,7 @@ impl ScheduledJob {
     ///     last_schedule: Some("2026-01-02T03:00:00Z".into()),
     ///     last_success: Some("2026-01-01T03:01:10Z".into()),
     ///     last_failure: Some("2026-01-02T03:00:40Z".into()),
+    ///     labels: Default::default(),
     /// };
     /// assert_eq!(backup.health(), Health::Down);
     /// backup.last_success = Some("2026-01-03T03:01:00Z".into());
@@ -394,6 +618,94 @@ impl ScheduledJob {
             (None, Some(_)) => Health::Down,
             (Some(_), _) => Health::Up,
             (None, None) => Health::Unknown,
+        }
+    }
+
+    /// Whether its name or one of its labels says it copies data.
+    #[must_use]
+    pub fn is_backup(&self) -> bool {
+        crate::service::says_backup(&self.name)
+            || self.labels.iter().any(|(key, value)| {
+                crate::service::says_backup(key) || crate::service::says_backup(value)
+            })
+    }
+
+    /// How many seconds pass between two runs, when its schedule says.
+    #[must_use]
+    pub fn every_seconds(&self) -> Option<u64> {
+        crate::cron::parse(&self.schedule).period_seconds()
+    }
+
+    /// The machine it copies, when a label names one or its name names one
+    /// of `machines`.
+    #[must_use]
+    pub fn machine(&self, machines: &[String]) -> Option<String> {
+        for key in [
+            "machine",
+            "node",
+            "host",
+            "hostname",
+            "target",
+            "backup-of",
+            "kubernetes.io/hostname",
+        ] {
+            if let Some(value) = self
+                .labels
+                .get(key)
+                .filter(|value| !value.trim().is_empty())
+            {
+                return Some(value.trim().to_string());
+            }
+        }
+        let labels: Vec<&str> = self.labels.values().map(String::as_str).collect();
+        let names_one = |text: &str, machine: &str| {
+            let text = text.to_lowercase();
+            let needle = machine.to_lowercase();
+            !needle.is_empty()
+                && text.match_indices(&needle).any(|(at, _)| {
+                    let before = text[..at].chars().next_back();
+                    let after = text[at + needle.len()..].chars().next();
+                    before.is_none_or(|c| !c.is_ascii_alphanumeric())
+                        && after.is_none_or(|c| !c.is_ascii_alphanumeric())
+                })
+        };
+        machines.iter().find_map(|machine| {
+            (names_one(&self.name, machine) || labels.iter().any(|label| names_one(label, machine)))
+                .then(|| machine.clone())
+        })
+    }
+}
+
+/// A backup and when it last completed, as the Storage screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backup {
+    /// The machine it copies, or its job's name when no machine is named.
+    pub name: String,
+    /// The cluster namespace, when it is a cluster job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// When it last finished well, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_success: Option<String>,
+    /// How often it runs, in seconds, when its schedule says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_seconds: Option<u64>,
+    /// Whether its schedule is suspended.
+    #[serde(default)]
+    pub suspended: bool,
+}
+
+impl Backup {
+    /// Whether its last copy is older than twice its period, or it never
+    /// finished one while it has a period.
+    #[must_use]
+    pub fn late(&self, now: u64) -> bool {
+        let Some(every) = self.every_seconds.filter(|every| *every > 0) else {
+            return false;
+        };
+        match self.last_success.as_deref().and_then(time::unix) {
+            Some(at) => now.saturating_sub(at) > every.saturating_mul(2),
+            None => true,
         }
     }
 }
@@ -579,19 +891,49 @@ pub struct Disk {
 pub const DISK_REPORT_STANDS: u64 = 2 * 3600;
 
 impl Disk {
-    /// Down when SMART failed, degraded when it passed but sectors were
-    /// reallocated or more of them are pending than before, up when it passed,
-    /// unknown otherwise. A count of pending sectors that stands still is no
-    /// failure: it is said of the disk, and nothing more.
+    /// Down when SMART failed or its temperature is above the failure limit,
+    /// degraded when it passed but sectors were reallocated, more of them are
+    /// pending than before or its temperature asks for attention, up when it
+    /// passed, unknown otherwise. A count of pending sectors that stands still
+    /// is no failure: it is said of the disk, and nothing more.
     #[must_use]
     pub fn health(&self) -> Health {
         let worn = self.reallocated_sectors.unwrap_or(0) > 0 || self.pending_grew();
-        match self.smart_passed {
+        let smart = match self.smart_passed {
             Some(false) => Health::Down,
             Some(true) if worn => Health::Degraded,
             Some(true) => Health::Up,
             None => Health::Unknown,
-        }
+        };
+        let heat = if self.temperature_failed() {
+            Health::Down
+        } else if self.temperature_needs_attention() {
+            Health::Degraded
+        } else {
+            Health::Up
+        };
+        smart.worst(heat)
+    }
+
+    /// Whether its temperature is above the marking limit.
+    #[must_use]
+    pub fn temperature_high(&self) -> bool {
+        self.temperature_celsius
+            .is_some_and(|celsius| celsius > DISK_TEMPERATURE_MARK)
+    }
+
+    /// Whether its temperature asks for attention.
+    #[must_use]
+    pub fn temperature_needs_attention(&self) -> bool {
+        self.temperature_celsius
+            .is_some_and(|celsius| celsius > DISK_TEMPERATURE_ATTENTION)
+    }
+
+    /// Whether its temperature is above the failure limit.
+    #[must_use]
+    pub fn temperature_failed(&self) -> bool {
+        self.temperature_celsius
+            .is_some_and(|celsius| celsius > DISK_TEMPERATURE_FAILURE)
     }
 
     /// Whether more sectors are pending than before, within the last day.
@@ -938,6 +1280,13 @@ pub struct Download {
     pub download_bytes_per_second: Option<u64>,
     /// What the source says is wrong with it, when something is.
     pub issue: Option<String>,
+    /// Where a person opens it in the source's own application, when the
+    /// source knows an address for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Where paapeOS serves a cover of it, when the source has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 impl Download {
@@ -2098,6 +2447,7 @@ mod tests {
             last_schedule: None,
             last_success: success.map(str::to_string),
             last_failure: failure.map(str::to_string),
+            labels: BTreeMap::new(),
         };
         let early = Some("2026-01-01T00:00:00Z");
         let late = Some("2026-01-02T00:00:00Z");
@@ -2106,6 +2456,47 @@ mod tests {
         assert_eq!(job(None, late, false).health(), Health::Down);
         assert_eq!(job(None, None, false).health(), Health::Unknown);
         assert_eq!(job(early, late, true).health(), Health::Unknown);
+    }
+
+    #[test]
+    fn a_backup_job_and_its_lateness_follow_its_name_label_and_period() {
+        let job = |name: &str, labels: &[(&str, &str)], schedule: &str| ScheduledJob {
+            namespace: "nas".into(),
+            name: name.into(),
+            schedule: schedule.into(),
+            suspended: false,
+            active: 0,
+            last_schedule: None,
+            last_success: Some("2027-01-01T03:00:00Z".into()),
+            last_failure: None,
+            labels: labels
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        };
+        assert!(job("db-backup", &[], "0 3 * * *").is_backup());
+        assert!(job("nightly", &[("app", "backup")], "0 3 * * *").is_backup());
+        assert!(!job("vacuum", &[("app", "database")], "0 3 * * *").is_backup());
+        assert_eq!(job("x", &[], "0 3 * * *").every_seconds(), Some(86_400));
+        assert_eq!(job("x", &[], "*/5 * * * *").every_seconds(), Some(300));
+        let backup = Backup {
+            name: "nas".into(),
+            namespace: Some("nas".into()),
+            last_success: Some("2027-01-01T03:00:00Z".into()),
+            every_seconds: Some(86_400),
+            suspended: false,
+        };
+        let at = time::unix("2027-01-01T03:00:00Z").unwrap();
+        assert!(!backup.late(at + 86_400));
+        assert!(backup.late(at + 2 * 86_400 + 1));
+        assert!(Backup {
+            last_success: None,
+            ..backup
+        }
+        .late(at));
+        assert!(job("backup-nas", &[], "0 3 * * *")
+            .machine(&["nas".into()])
+            .is_some());
     }
 
     #[test]
@@ -2145,11 +2536,140 @@ mod tests {
             ..disk.clone()
         };
         assert_eq!(worn.health(), Health::Degraded);
+        let hot = |celsius| Disk {
+            temperature_celsius: Some(celsius),
+            ..disk.clone()
+        };
+        assert_eq!(hot(50.0).health(), Health::Up);
+        assert!(hot(50.5).temperature_high());
+        assert_eq!(hot(50.5).health(), Health::Up, "marked on the screen only");
+        assert_eq!(hot(55.0).health(), Health::Up);
+        assert!(hot(55.5).temperature_needs_attention());
+        assert_eq!(hot(55.5).health(), Health::Degraded);
+        assert_eq!(hot(60.0).health(), Health::Degraded);
+        assert!(hot(60.5).temperature_failed());
+        assert_eq!(hot(60.5).health(), Health::Down);
+        let unread = Disk {
+            smart_passed: None,
+            temperature_celsius: Some(56.0),
+            ..disk.clone()
+        };
+        assert_eq!(unread.health(), Health::Degraded);
         let failed = Disk {
             smart_passed: Some(false),
             ..disk
         };
         assert_eq!(failed.health(), Health::Down);
+    }
+
+    #[test]
+    fn one_machine_has_one_state_from_every_source() {
+        use crate::pool::Connectivity;
+        let facts = |monitor, node, agent, age| MachineFacts {
+            monitor,
+            node,
+            agent,
+            reading_age: age,
+        };
+        let up = Health::Up;
+        let down = Health::Down;
+        // A missing reading does not make a machine that is in the cluster down.
+        let cluster = machine_state(facts(Some(down), Some(true), None, Some(90)));
+        assert_eq!(cluster.health, up);
+        assert!(cluster.unmeasured);
+        assert_eq!(cluster.since, Some(90));
+        // The agent that still reports it says the same.
+        let agent = machine_state(facts(
+            Some(down),
+            None,
+            Some(Connectivity::Online),
+            Some(90),
+        ));
+        assert_eq!(agent.health, up);
+        assert!(agent.unmeasured);
+        // With its reading it is up and measured.
+        let measured = machine_state(facts(Some(up), Some(false), None, Some(10)));
+        assert_eq!(
+            (measured.health, measured.unmeasured, measured.since),
+            (up, false, None)
+        );
+        // An old reading no longer speaks of now.
+        let old = machine_state(facts(
+            Some(up),
+            None,
+            None,
+            Some(MACHINE_READING_STANDS + 1),
+        ));
+        assert_eq!((old.health, old.unmeasured), (Health::Unknown, false));
+        assert_eq!(old.since, Some(MACHINE_READING_STANDS + 1));
+        // Nothing says it is up and something says it is down.
+        assert_eq!(
+            machine_state(facts(Some(down), None, None, None)).health,
+            down
+        );
+        assert_eq!(
+            machine_state(facts(None, Some(false), None, None)).health,
+            down
+        );
+        assert_eq!(
+            machine_state(facts(None, None, Some(Connectivity::Offline), None)).health,
+            down
+        );
+        assert_eq!(
+            machine_state(facts(None, None, Some(Connectivity::Stale), Some(40))).health,
+            Health::Degraded
+        );
+        let unknown = machine_state(facts(None, None, None, Some(30)));
+        assert_eq!((unknown.health, unknown.since), (Health::Unknown, Some(30)));
+    }
+
+    #[test]
+    fn a_service_follows_its_check_then_its_reading_or_workload() {
+        let now = 1_798_761_600 + 30;
+        let check = |healthy, at: Option<&str>, every| Check {
+            group: "g".into(),
+            name: "s".into(),
+            healthy,
+            response_ms: Some(8),
+            checked_at: at.map(str::to_string),
+            every_seconds: every,
+        };
+        let workload = |ready| Workload {
+            source: "cluster".into(),
+            scope: "apps".into(),
+            name: "s".into(),
+            kind: WorkloadKind::Service,
+            ready,
+            desired: 1,
+            verbs: Vec::new(),
+            rollout: None,
+        };
+        let facts = |reading, check, workload| ServiceFacts {
+            reading,
+            check,
+            workload,
+            now,
+        };
+        let fresh = check(true, Some("2027-01-01T00:00:00Z"), Some(60));
+        let state = service_state(facts(Some(Health::Down), Some(&fresh), None));
+        assert_eq!((state.health, state.checked), (Health::Up, true));
+        assert_eq!(state.checked_at.as_deref(), Some("2027-01-01T00:00:00Z"));
+        let failing = check(false, Some("2027-01-01T00:00:00Z"), Some(60));
+        assert_eq!(
+            service_state(facts(Some(Health::Up), Some(&failing), None)).health,
+            Health::Down
+        );
+        let old = check(true, Some("2026-12-31T20:00:00Z"), Some(60));
+        let stale = service_state(facts(Some(Health::Up), Some(&old), None));
+        assert_eq!((stale.health, stale.checked), (Health::Unknown, true));
+        assert!(stale.since.is_some());
+        let stopped = workload(0);
+        let reading = service_state(facts(Some(Health::Up), None, Some(&stopped)));
+        assert_eq!((reading.health, reading.checked), (Health::Up, true));
+        let down = service_state(facts(None, None, Some(&stopped)));
+        assert_eq!((down.health, down.checked), (Health::Down, true));
+        let none = service_state(facts(None, None, None));
+        assert_eq!((none.health, none.checked), (Health::Unknown, false));
     }
 
     #[test]

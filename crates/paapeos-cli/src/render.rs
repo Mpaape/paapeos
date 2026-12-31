@@ -182,6 +182,9 @@ pub fn opens(target: &Target) -> bool {
             | Target::Programs
             | Target::AppScreen { .. }
             | Target::Machine { .. }
+            | Target::Workload { .. }
+            | Target::Topology
+            | Target::Checks { .. }
     )
 }
 
@@ -1313,6 +1316,14 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                     out.push(Line::of(format!("  {}", clean(detail)), Role::Muted));
                 }
                 if let Some(code) = code {
+                    if *tone == Tone::Failed {
+                        if let Some(texts) = texts {
+                            out.push(Line::of(
+                                format!("  {}", texts.t("failure.do.details")),
+                                Role::Muted,
+                            ));
+                        }
+                    }
                     for line in code.lines() {
                         out.push(Line::of(format!("    {}", clean(line)), Role::Code));
                     }

@@ -221,6 +221,13 @@ pub enum Block {
     /// second one, a lesser button beside it. A front end that does not know
     /// the mark draws the form where it stands.
     Main,
+    /// The [`Block::Form`] directly after this one only turns things on and
+    /// off: its fields are choices between `yes` and `no` and
+    /// [`FieldKind::Many`]. A front end draws each as a switch and sends the
+    /// form at every change, without its button. Only the kernel builds one.
+    /// A front end that does not know the mark draws the form as it is, with
+    /// its button.
+    Switches,
     /// Days one after another, each done, of rest or without a record
     /// (ADR 87): one series as weeks, Monday first, or up to eight as a line
     /// each. They are the person's calendar days, not instants. A front end
@@ -262,6 +269,12 @@ pub const PROCESSOR_LIMIT: f64 = 90.0;
 pub const MEMORY_LIMIT: f64 = 85.0;
 /// The same of a disk.
 pub const DISK_LIMIT: f64 = 90.0;
+/// A disk above this temperature, in degrees Celsius, is marked on its screen.
+pub const DISK_TEMPERATURE_MARK: f64 = 50.0;
+/// Above this temperature, a disk asks for attention.
+pub const DISK_TEMPERATURE_ATTENTION: f64 = 55.0;
+/// Above this temperature, a disk is a failure.
+pub const DISK_TEMPERATURE_FAILURE: f64 = 60.0;
 
 /// How a [`Block::Chart`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -970,8 +983,12 @@ pub struct Meter {
 pub struct Action {
     /// The button's text.
     pub label: String,
-    /// Where it leads.
+    /// Where it leads, as the page without script links it.
     pub url: String,
+    /// A place inside paapeOS, which each front end turns into its own kind
+    /// of link; `url` stays for the page without script.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
 }
 
 /// A button of a card that asks the server to carry out an action, as a
@@ -1249,6 +1266,12 @@ pub enum Target {
         #[serde(default)]
         tab: crate::shell::launcher::NetworkTab,
     },
+    /// The health checks of one group, or every one when absent.
+    Checks {
+        /// The group, when only one is listed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
     /// The code in one place: the owner's active projects and every
     /// repository, each a tab of it.
     Code {
@@ -1267,6 +1290,19 @@ pub enum Target {
         /// memory when absent, or when it offers no such one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         measure: Option<String>,
+    },
+    /// One workload in detail (ADR 24): why it is, or is not, running.
+    Workload {
+        /// The service that reports it.
+        source: String,
+        /// Its scope in that source, a namespace on Kubernetes.
+        scope: String,
+        /// Its name.
+        name: String,
+        /// How many of the last log lines an operator asks for, when not the
+        /// detail alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        logs: Option<usize>,
     },
     /// What was asked of the request managers, followed to where each request
     /// is now (ADR 64).
@@ -1303,7 +1339,7 @@ impl Target {
     pub fn audience(&self) -> crate::model::Audience {
         match self {
             Target::Module { module } => module.audience(),
-            Target::Machine { .. } => Module::Infra.audience(),
+            Target::Machine { .. } | Target::Workload { .. } => Module::Infra.audience(),
             // A person's own things: the use case shows each only theirs.
             Target::Conversation { .. }
             | Target::StudyDeck { .. }
@@ -1719,6 +1755,7 @@ mod tests {
                         action: Some(Action {
                             label: "Open".to_string(),
                             url: "https://homelab.example/x".to_string(),
+                            target: None,
                         }),
                         command: Some(CardCommand {
                             label: "Cancel".to_string(),

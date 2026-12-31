@@ -147,6 +147,9 @@ async fn the_shell_is_off_by_default() {
         let answer = call(&lab, method, path, &[("authorization", &auth)], "").await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
     }
+    // The logos the classic pages share with the shell are served too.
+    let logo = call(&lab, "GET", "/shell/logos/plex.svg", &[], "").await;
+    assert_eq!(logo.status, StatusCode::OK);
     let answer = call(
         &lab,
         "PUT",
@@ -262,6 +265,100 @@ async fn the_menu_is_served_as_each_person_arranged_it() {
         "{}",
         refused.body
     );
+}
+
+/// The menu of the classic pages is the shell's menu: the same groups, the
+/// person's order and off places, the shell's icons, and the account apart
+/// from the folded groups and always in reach.
+#[tokio::test]
+async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    // A browser, whose session is what signing out ends.
+    let (_, cookie) = signs_in(&lab, OPERATOR).await;
+    let page = |cookie: String| {
+        let lab = lab.clone();
+        async move {
+            let headers = [("cookie", cookie.as_str()), ("accept-language", "pt")];
+            call(&lab, "GET", "/overview", &headers, "").await
+        }
+    };
+    let groups = |body: &str| -> Vec<String> {
+        let start = body.find("<nav class=\"rail\"").expect("the rail");
+        let rail = &body[start..];
+        let rail = &rail[..rail.find("</nav>").expect("the end of the rail")];
+        assert!(rail.contains("class=\"rail-foot\""));
+        assert!(rail.contains("action=\"/logout\""));
+        // The places have the icons of the shell. The account under them has
+        // the small signs of its buttons.
+        let places = &rail[..rail.find("class=\"rail-foot\"").unwrap()];
+        assert!(places.contains("class=\"ic sys g-"));
+        assert!(!places.contains("class=\"icon\""));
+        rail.split("<details class=\"nav-group\"")
+            .skip(1)
+            .map(|chunk| {
+                let name = chunk
+                    .split("<summary>")
+                    .nth(1)
+                    .expect("a summary")
+                    .split("</summary>")
+                    .next()
+                    .expect("its name");
+                name.to_string()
+            })
+            .collect()
+    };
+    let first = page(cookie.clone()).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(
+        groups(&first.body),
+        [
+            "Mídia",
+            "Arquivos",
+            "Trabalho",
+            "Rede e segurança",
+            "Sistema"
+        ],
+        "{}",
+        first.body
+    );
+    let sent = json!({ "arrangement": { "menu": {
+        "groups": ["system", "work"], "off": ["m:ml"],
+    } } });
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &auth)],
+        &sent.to_string(),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    let second = page(cookie).await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.body);
+    assert_eq!(
+        groups(&second.body),
+        [
+            "Sistema",
+            "Trabalho",
+            "Mídia",
+            "Arquivos",
+            "Rede e segurança"
+        ],
+        "{}",
+        second.body
+    );
+    let at = second.body.find(">Trabalho</summary>").unwrap();
+    let start = second.body[..at]
+        .rfind("<details class=\"nav-group\"")
+        .unwrap();
+    let work = &second.body[start..];
+    let work = &work[..work.find("</details>").unwrap()];
+    assert!(
+        work.contains("Código") && work.contains("Agentes"),
+        "{work}"
+    );
+    assert!(!work.contains("Modelos"), "{work}");
 }
 
 #[tokio::test]
@@ -1286,9 +1383,10 @@ async fn appearance_offers_the_theme_in_every_block() {
         account.contains(">P<") && !account.contains("g-people"),
         "{account}"
     );
-    // This lab keeps no settings of the server: only the ones of a person and
-    // of the system stand there. The walk in a browser counts them all.
-    assert_eq!(settings.matches("class=\"sb\"").count(), 4, "the sections");
+    // This lab keeps no settings of the server: only the ones of a person
+    // (with their devices) and of the system stand there. The walk in a
+    // browser counts them all.
+    assert_eq!(settings.matches("class=\"sb\"").count(), 5, "the sections");
     assert!(settings.contains(">Personal</h3>"));
 }
 
@@ -1333,19 +1431,64 @@ async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
     let settings = &settings[..settings.find("</template>").unwrap()];
     assert!(settings.contains("action=\"/logout\""));
+    // In the sidebar, where a phone and a computer both see it: their
+    // devices and approving one.
+    let side = settings.split("data-pane=\"account\"").next().unwrap();
+    for act in ["devices", "approve"] {
+        assert!(side.contains(&format!("data-act=\"{act}\"")), "{act}");
+    }
     // Beside it, under the person's name: their devices and approving one,
-    // which All apps and the search have too.
+    // which All apps and the search have too, all in windows of the shell.
     let account = settings.split("data-pane=\"account\"").nth(1).unwrap();
-    for (link, name) in [("/sessions", "Devices"), ("/device", "Approve a device")] {
-        assert!(account.contains(&format!("href=\"{link}\"")), "{link}");
-        let entry = format!("data-open=\"page\" data-name=\"{name}\"");
+    for (act, name) in [("devices", "Devices"), ("approve", "Approve a device")] {
+        assert!(account.contains(&format!("data-act=\"{act}\"")), "{act}");
+        let entry = format!("data-open=\"{act}\" data-name=\"{name}\"");
         assert!(page.body.contains(&entry), "{entry}");
     }
+    // The first-day notice says which application, and for which device.
+    assert!(
+        page.body
+            .contains("paapeOS application is available for Android."),
+        "{}",
+        page.body
+    );
+    assert!(account.contains("href=\"/credentials\""));
     assert!(page.body.contains("\"id\":\"sign-out\""));
     // Without a browser session there is nothing to sign out of.
     let auth = bearer(OPERATOR);
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     assert!(!page.body.contains("action=\"/logout\""));
+}
+
+#[tokio::test]
+async fn the_system_menu_is_short_grouped_and_keeps_every_place_in_the_shell() {
+    let lab = shell_lab(true, false);
+    let (_, cookie) = signs_in(&lab, VIEWER).await;
+    let page = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("cookie", &cookie), ("accept-language", "pt")],
+        "",
+    )
+    .await;
+    let menu = &page.body[page.body.find("<template id=\"menu\">").unwrap()..];
+    let menu = &menu[..menu.find("</template>").unwrap()];
+    assert!(menu.matches("role=\"menuitem\"").count() <= 6, "{menu}");
+    for group in ["Aparência", "Conta", "Sair"] {
+        assert!(menu.contains(group), "{group}: {menu}");
+    }
+    for act in ["devices", "approve"] {
+        assert!(menu.contains(&format!("data-act=\"{act}\"")), "{act}");
+    }
+    assert!(menu.contains("data-act=\"place:programs\""));
+    assert!(menu.contains("Instalar o paapeOS"));
+    for old in ["/sessions", "/device", "/password", "/credentials"] {
+        assert!(!menu.contains(&format!("href=\"{old}\"")), "{old}: {menu}");
+    }
+    let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
+    let settings = &settings[..settings.find("</template>").unwrap()];
+    assert!(settings.contains("Credenciais de programas"));
 }
 
 /// Signs in on the sign-in page with no page asked for; returns where the
@@ -1692,6 +1835,35 @@ async fn the_shell_is_told_how_a_list_is_called_and_what_is_wide() {
 }
 
 #[test]
+fn the_search_lists_scheduled_jobs_with_their_last_run_and_state() {
+    let job = paapeos_core::model::ScheduledJob {
+        namespace: "db".into(),
+        name: "db-backup".into(),
+        schedule: "0 3 * * *".into(),
+        suspended: false,
+        active: 0,
+        last_schedule: Some("2026-01-10T03:00:00Z".into()),
+        last_success: Some("2026-01-09T03:01:00Z".into()),
+        last_failure: Some("2026-01-10T03:02:00Z".into()),
+        labels: std::collections::BTreeMap::new(),
+    };
+    let page = page_of_jobs(&[paapeos_core::model::Health::Up; 34], 0, &[job]);
+    let data = page.split_once("id=\"shell-data\">").unwrap().1;
+    let data: Value = serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap();
+    let job = &data["jobs"][0];
+    assert_eq!(job["name"], "db-backup");
+    let said = job["where"].as_str().unwrap();
+    assert!(said.contains("última execução falhou"), "{said}");
+    assert!(said.contains("2026-01-10 03:00 UTC"), "{said}");
+    assert!(job["words"].as_str().unwrap().contains("tarefas agendadas"));
+    let actions = data["actions"].as_array().unwrap();
+    assert!(
+        actions.iter().any(|one| one["id"] == "place:notifications"),
+        "{actions:?}"
+    );
+}
+
+#[test]
 fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
     // A control's corner is the least of 8 and what the theme's corners give,
     // a panel's twice that: 8 and 16 in the approved theme.
@@ -1706,6 +1878,33 @@ fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
 /// The page of a home of 34 things, one a service, with these states, and
 /// with `dials` for the first of its apps.
 fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
+    page_with(states, dials, &[], None)
+}
+
+fn page_with(
+    states: &[paapeos_core::model::Health],
+    dials: usize,
+    attention: &[paapeos_core::api::Attention],
+    overview: Option<&paapeos_core::api::Overview>,
+) -> String {
+    page_drawn(states, dials, attention, overview, &[])
+}
+
+fn page_of_jobs(
+    states: &[paapeos_core::model::Health],
+    dials: usize,
+    jobs: &[paapeos_core::model::ScheduledJob],
+) -> String {
+    page_drawn(states, dials, &[], None, jobs)
+}
+
+fn page_drawn(
+    states: &[paapeos_core::model::Health],
+    dials: usize,
+    attention: &[paapeos_core::api::Attention],
+    overview: Option<&paapeos_core::api::Overview>,
+    jobs: &[paapeos_core::model::ScheduledJob],
+) -> String {
     use crate::shell::{home, page, Look};
     use paapeos_core::shell::theme::{builtin, Base};
     let modules = [
@@ -1747,7 +1946,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             services: &services,
             apps: &[],
             installed: &[],
-            attention: None,
+            attention: Some(attention),
             sites: &[],
             network_names: (
                 "Rede",
@@ -1773,14 +1972,16 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
     }
     let theme = builtin("cyberpunk").unwrap();
     let health = home::worst(states.iter().copied()).unwrap_or(states[0]);
+    let certificates = paapeos_core::exposure::Certificates::default();
     page::render(&page::PageInput {
         lang: Lang::Pt,
         i18n: &i18n,
         site: "alfa",
         home: &home,
         health: Some(health),
-        attention: &[],
-        overview: None,
+        attention,
+        overview,
+        jobs,
         playing: None,
         theme: &theme,
         moon: true,
@@ -1801,6 +2002,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
         two_steps: None,
         prefs: json!({}),
         services: &services,
+        certificates: &certificates,
         sections: &sections,
         own_themes: Vec::new(),
         version: "test",
@@ -1853,6 +2055,83 @@ fn the_ring_says_the_state_of_everything_the_home_watches() {
     assert!(state.contains("Mais 2 pedem atenção"), "{state}");
     let at = |words: &str| state.find(words).unwrap();
     assert!(at("alfa 24 parou") < at("alfa 09 pede atenção"), "{state}");
+}
+
+#[test]
+fn the_state_counts_each_kind_and_says_since_when() {
+    use paapeos_core::api::{Attention, AttentionKind, Overview};
+    use paapeos_core::model::{time, Health, Module};
+    use paapeos_core::Section;
+    let item = |kind: AttentionKind, title: &str, severity: Health, since: u64| Attention {
+        kind,
+        severity,
+        title: title.into(),
+        detail: "https://bazarr.example.org".into(),
+        module: Module::Overview,
+        suggestion: None,
+        source: None,
+        id: String::new(),
+        since: Some(time::rfc3339(since)),
+        known_until: None,
+        told_by: Vec::new(),
+        affects: Vec::new(),
+        symptoms: Vec::new(),
+    };
+    let attention = vec![
+        item(
+            AttentionKind::SignIn,
+            "Bazarr",
+            Health::Degraded,
+            1_700_000_000,
+        ),
+        item(AttentionKind::App, "Plex", Health::Degraded, 1_700_000_100),
+        item(
+            AttentionKind::App,
+            "Sonarr",
+            Health::Degraded,
+            1_700_000_200,
+        ),
+        item(
+            AttentionKind::Job,
+            "backup/night",
+            Health::Down,
+            1_700_000_300,
+        ),
+    ];
+    let overview = Overview {
+        health: Health::Down,
+        attention: attention.clone(),
+        checks: Section::NotConfigured,
+        machines: Section::NotConfigured,
+        apps: Section::NotConfigured,
+        sources: Vec::new(),
+        on_purpose: Vec::new(),
+        read: None,
+    };
+    let page = page_with(&[Health::Up; 34], 0, &attention, Some(&overview));
+    assert!(page.contains("with-text"), "{page}");
+    assert!(page.contains("4 pedem atenção"), "{page}");
+    let state = page.split_once("<template id=\"health\">").unwrap().1;
+    let state = state.split_once("</template>").unwrap().0;
+    assert!(
+        state.contains("A tarefa agendada backup/night falhou"),
+        "{state}"
+    );
+    assert!(state.contains("2 aplicativos não respondem"), "{state}");
+    assert!(state.contains("Bazarr abre sem login"), "{state}");
+    assert!(!state.contains("bazarr.example.org"), "{state}");
+    let at = |words: &str| state.find(words).unwrap();
+    assert!(at("A tarefa agendada backup/night falhou") < at("Bazarr abre sem login"));
+    let when = time::rfc3339(1_700_000_000);
+    assert!(state.contains(&format!("datetime=\"{when}\"")), "{state}");
+    assert!(state.contains("desde 2023-11-14 22:13 UTC"), "{state}");
+    let ring = page.split_once("id=\"ring\"").unwrap().1;
+    let ring = ring.split_once("</svg>").unwrap().0;
+    let name = ring.split_once("aria-label=\"").unwrap().1;
+    let name = name.split_once('"').unwrap().0;
+    assert!(name.contains("1 parado"), "{name}");
+    assert!(name.contains("3 pedem atenção"), "{name}");
+    assert!(name.contains("30 em ordem"), "{name}");
 }
 
 #[test]

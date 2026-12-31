@@ -347,6 +347,31 @@ pub struct IssuerSource {
     pub view: crate::Section<certs::IssuerView>,
 }
 
+impl IssuerSource {
+    /// How its issuers stand, or that it did not answer.
+    #[must_use]
+    pub fn health(&self) -> crate::model::Health {
+        use crate::model::Health;
+        match &self.view {
+            crate::Section::NotConfigured => Health::Unknown,
+            crate::Section::Failed(_) => Health::Down,
+            crate::Section::Ready(view) => {
+                if view
+                    .issuers
+                    .iter()
+                    .any(|issuer| issuer.ready == Some(false) || issuer.authority_error.is_some())
+                {
+                    Health::Down
+                } else if view.issuers.iter().any(|issuer| issuer.ready == Some(true)) {
+                    Health::Up
+                } else {
+                    Health::Unknown
+                }
+            }
+        }
+    }
+}
+
 /// The house's certificates as paapeOS sees them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Certificates {
@@ -445,6 +470,16 @@ pub enum Concern {
         /// How it stands.
         state: certs::IssuedState,
     },
+    /// A public address that leads to no service of the registry and was not
+    /// declared for the internet.
+    Open {
+        /// The public host.
+        host: String,
+        /// What serves it.
+        service: String,
+        /// What carries it: `proxy`, `tunnel` or `route`.
+        via: String,
+    },
 }
 
 /// Everything the Security screen shows.
@@ -465,6 +500,10 @@ pub struct View {
     /// network was seen to reach it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inside: Vec<InsideOnly>,
+    /// The public addresses found on routes and tunnels that lead to no
+    /// service of the registry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<reach::OpenRoute>,
 }
 
 /// An application that is to ask for this server's sign-in, and an address of
