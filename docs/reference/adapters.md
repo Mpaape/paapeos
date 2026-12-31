@@ -4,7 +4,7 @@ Every kind of service paapeOS can read, what it reads, and the keys each one acc
 
 Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`, `runs_on`, `category`, `place` and `health_path` (see [the configuration reference](configuration.md#services)). The tables below say, per adapter, whether `url` and `token_file` are used, and which `[services.options]` keys exist. An option an adapter does not know is an error that names the service.
 
-In some adapters `url` is an API or metrics endpoint, not a page for people: `node-list`, `kubernetes`, `docker`, `libvirt`, `openai`, `github`, `oci`, `nuget`, `matrix`, `folder`, `smb`, `headscale`, `tailscale`, `cert-manager`, `certificate-files`, `acme`, `newpipe`, `traefik`, `caddy` and `cloudflared`. Their icon opens their page in paapeOS, and `url` is asked only to know whether they answer.
+In some adapters `url` is an API or metrics endpoint, not a page for people: `node-list`, `kubernetes`, `docker`, `libvirt`, `openai`, `github`, `oci`, `nuget`, `matrix`, `folder`, `smb`, `headscale`, `tailscale`, `cert-manager`, `certificate-files`, `acme`, `newpipe`, `traefik`, `caddy` and `cloudflared`. Their icon opens their page in paapeOS, and `url` is asked only to know whether they answer. A service that only reports certificates has no icon of its own in the tools: it stands in Settings, Certificates, with its issuers' state.
 
 ## Summary
 

@@ -53,6 +53,38 @@ fn error(problem: &WorkloadError) -> Response {
         .into_response()
 }
 
+/// The screen of `workload` from its diagnosis, and for an operator who asks
+/// for them (`logs`), its last lines too: the same for the page without
+/// script and for a place a front end opens.
+pub(crate) async fn screen_of(
+    state: &Shared,
+    caller: &Caller,
+    tx: &paapeos_app::screens::Texts<'_>,
+    workload: &WorkloadRef,
+    asked: Option<usize>,
+) -> (StatusCode, paapeos_core::presentation::ui::Screen) {
+    let diagnosis = state.service.diagnose(workload).await;
+    let operator = caller
+        .principal
+        .as_ref()
+        .filter(|principal| principal.role.may_act() && caller.is_person());
+    let read;
+    let logs = match (operator, asked) {
+        (None, _) => Logs::NotForYou,
+        (Some(_), None) => Logs::Offer,
+        (Some(principal), Some(tail)) => {
+            read = state
+                .service
+                .workload_logs(principal, workload, LogLimits::tail(Some(tail)))
+                .await;
+            Logs::Read(&read)
+        }
+    };
+    let status = diagnosis.as_ref().err().map_or(StatusCode::OK, status_of);
+    let screen = screen::workload(tx, workload, &diagnosis, logs);
+    (status, screen)
+}
+
 /// `GET /workloads/{source}/{scope}/{name}`: why it is, or is not,
 /// running; for an operator who asks (`?logs=`), its last lines too.
 pub(crate) async fn screen_page(
@@ -66,32 +98,10 @@ pub(crate) async fn screen_page(
     let asker = caller.asker();
     let tx = state.texts_as(cx.lang, &asker);
     let workload = WorkloadRef::new(source, scope, name);
-    let diagnosis = state.service.diagnose(&workload).await;
-    let operator = caller
-        .principal
-        .as_ref()
-        .filter(|principal| principal.role.may_act() && caller.is_person());
     // Reading logs is audited and spends the operator's actions: another
     // site must not make their browser do it (an image, a link it follows).
     let asked = query.logs.filter(|_| not_from_another_site(&headers));
-    let read;
-    let logs = match (operator, asked) {
-        (None, _) => Logs::NotForYou,
-        (Some(_), None) => Logs::Offer(format!(
-            "{}?logs={}",
-            workload.page_path(),
-            LogLimits::DEFAULT_LINES
-        )),
-        (Some(principal), Some(tail)) => {
-            read = state
-                .service
-                .workload_logs(principal, &workload, LogLimits::tail(Some(tail)))
-                .await;
-            Logs::Read(&read)
-        }
-    };
-    let status = diagnosis.as_ref().err().map_or(StatusCode::OK, status_of);
-    let screen = screen::workload(&tx, &workload, &diagnosis, logs);
+    let (status, screen) = screen_of(&state, &caller, &tx, &workload, asked).await;
     (status, page(render::screen(&cx, &screen))).into_response()
 }
 

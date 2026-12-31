@@ -207,6 +207,7 @@ fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
             Some(Action {
                 label: tx.t("approve.yes"),
                 url: format!("/device?code={id}"),
+                target: None,
             }),
             Some(CardCommand {
                 label: tx.t("approve.no"),

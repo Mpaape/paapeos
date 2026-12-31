@@ -1101,9 +1101,18 @@ fn card(
         action: service
             .workload
             .filter(|workload| workload.can(WorkloadVerb::Diagnose))
-            .map(|workload| Action {
-                label: tx.t("figure.details"),
-                url: workload.reference().page_path(),
+            .map(|workload| {
+                let reference = workload.reference();
+                Action {
+                    label: tx.t("figure.details"),
+                    url: reference.page_path(),
+                    target: Some(Target::Workload {
+                        source: reference.source,
+                        scope: reference.scope,
+                        name: reference.name,
+                        logs: None,
+                    }),
+                }
             }),
         command,
         ..Card::default()

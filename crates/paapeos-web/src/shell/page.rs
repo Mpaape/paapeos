@@ -16,6 +16,7 @@ use super::state::{sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::{Attention, Overview};
+use paapeos_core::exposure::{Certificates, IssuerSource};
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
@@ -98,6 +99,8 @@ pub(crate) struct PageInput<'a> {
     pub prefs: serde_json::Value,
     /// The service registry, with health.
     pub services: &'a [ServiceStatus],
+    /// What the certificate sources last said.
+    pub certificates: &'a Certificates,
     /// The sections, to name where a service's data shows.
     pub sections: &'a SectionCatalog,
     /// The person's own themes, as `(id, name)`.
@@ -238,6 +241,27 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
         Some(Health::Down) => format!(", {}", tx.t("shell.stopped")),
         Some(Health::Degraded) => format!(", {}", tx.t("shell.attention")),
         _ => String::new(),
+    }
+}
+
+/// How one source of certificates stands, in a word.
+fn certificate_state(tx: &Tx<'_>, source: Option<&IssuerSource>) -> (Health, String) {
+    let Some(source) = source else {
+        return (Health::Unknown, tx.t("services.not_known"));
+    };
+    if let paapeos_core::Section::Ready(view) = &source.view {
+        if view
+            .issuers
+            .iter()
+            .any(|issuer| issuer.acme.as_ref().is_some_and(|acme| acme.staging))
+        {
+            return (Health::Degraded, tx.t("security.staging"));
+        }
+    }
+    match source.health() {
+        Health::Up => (Health::Up, tx.t("security.ready")),
+        Health::Down => (Health::Down, tx.t("security.not_ready")),
+        _ => (Health::Unknown, tx.t("services.not_known")),
     }
 }
 
@@ -1020,15 +1044,32 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         found.or_else(|| word.map(str::to_string))
     };
     let state = |health: Health| tx.t(&format!("shell.state.{}", health_word(Some(health))));
+    let issuer = |id: &str| {
+        input
+            .certificates
+            .sources
+            .iter()
+            .find(|source| source.id == id)
+    };
+    let shown = |status: &ServiceStatus| -> (Health, String) {
+        if status.service.is_certificate_only() {
+            certificate_state(tx, issuer(&status.service.id))
+        } else {
+            (status.health, state(status.health))
+        }
+    };
     let mut sorted: Vec<&ServiceStatus> = input.services.iter().collect();
     sorted.sort_by_key(|s| s.service.name.to_lowercase());
     let tool = |status: &&&'_ ServiceStatus| {
         let mut own = input.home.items.iter().filter(|item| item.is_tool());
         own.find(|item| super::home::is_service(item, &status.service.id))
     };
-    let tools: Vec<(&&ServiceStatus, &Item)> = sorted
+    let tools: Vec<(&&ServiceStatus, Option<&Item>)> = sorted
         .iter()
-        .filter_map(|status| Some((status, tool(&status)?)))
+        .filter_map(|status| {
+            let item = tool(&status);
+            (item.is_some() || status.service.is_certificate_only()).then_some((status, item))
+        })
         .collect();
     let of_link = |item: &'_ Item| {
         let id = item.section.as_deref().unwrap_or_default();
@@ -1097,12 +1138,16 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     div class="svg" {
                         @for (status, item) in &tools {
                             @let info = &status.service;
+                            @let item = *item;
+                            @let name = item.map_or(info.name.as_str(), |item| item.name.as_str());
+                            @let key = item.map_or_else(|| format!("svc:{}", super::home::slug(&info.id)), |item| item.key.clone());
                             @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
-                            @let mark = super::home::worst(std::iter::once(status.health));
-                            button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[runs_on(&item.key, info.runs_on.as_deref())]
-                                aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
-                                (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(status.health)) } (place(&item.key)) }
+                            @let (mark_health, mark_state) = shown(status);
+                            @let mark = super::home::worst(std::iter::once(mark_health));
+                            button class="sv" data-svc=(info.id) data-key=(key) data-name=(name) data-f=(fs.join(" ")) data-m=[runs_on(&key, info.runs_on.as_deref())]
+                                aria-pressed="false" aria-label=(format!("{}{}", name, state_label(tx, mark))) {
+                                (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), name)) (badge(mark))
+                                span class="svt" { b { (name) } small { (mark_state) } (place(&key)) }
                             }
                         }
                         @for item in links() {
@@ -1127,16 +1172,22 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             @let info = &status.service;
             // As it is called among the others, when two have one name.
             @let item = input.home.items.iter().find(|item| super::home::is_service(item, &info.id));
+            @let (mark_health, mark_state) = shown(status);
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
                     (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), item.map_or(&info.name, |item| &item.name)))
                     div {
                         h3 class="h1" { (item.map_or(&info.name, |item| &item.name)) }
-                        p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
+                        p class={ "est est-" (health_word(Some(mark_health))) } { i {} (mark_state) }
                     }
                 }
                 @let address = status.found.address(info.url.as_deref());
-                @if let Some(url) = address {
+                @if info.is_certificate_only() {
+                    div class="acts" {
+                        a class="btn acc" href="/settings/certificates" data-open="settings:certificates"
+                            data-name=(item.map_or(&info.name, |item| &item.name)) { (tx.t("settings.part.certificates")) }
+                    }
+                } @else if let Some(url) = address {
                     div class="acts" {
                         @let stopped = (status.health == Health::Down).then(|| item.map_or_else(String::new, |item| since(input.home, &item.key)));
                         a class="btn acc" href=(url) target="_blank" rel="noopener noreferrer"
@@ -1284,8 +1335,14 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         ("none", "shell.motion.none"),
     ];
     let part_button = |part: paapeos_core::settings::SettingsPart| {
+        let words = match part {
+            paapeos_core::settings::SettingsPart::Certificates => {
+                "certificate certificates certificado certificados ssl tls cert-manager"
+            }
+            _ => "",
+        };
         html! {
-            button class="sb" data-place=(part.slug()) aria-current="false" {
+            button class="sb" data-place=(part.slug()) data-words=[(!words.is_empty()).then_some(words)] aria-current="false" {
                 (tile(&icons::Icon::Glyph(part_glyph(part).into())))
                 span { (tx.t(&format!("settings.part.{}", part.slug()))) }
             }

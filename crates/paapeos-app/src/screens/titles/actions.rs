@@ -348,6 +348,7 @@ fn open_in(tx: &Texts, view: &TitleView, open: &OpenAt) -> Block {
         action: Some(Action {
             label: tx.t("titles.watch.open_in").replace("{source}", &open.name),
             url: open.url.clone(),
+            target: None,
         }),
         ..Card::default()
     };

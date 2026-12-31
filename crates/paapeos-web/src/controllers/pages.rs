@@ -301,12 +301,25 @@ pub(crate) async fn place_screen(
             ),
         });
     }
+    if let Target::Workload {
+        source,
+        scope,
+        name,
+        logs,
+    } = target
+    {
+        let workload =
+            paapeos_core::model::WorkloadRef::new(source.clone(), scope.clone(), name.clone());
+        return Some(
+            crate::controllers::workloads::screen_of(state, caller, tx, &workload, *logs).await,
+        );
+    }
     if let Target::Topology = target {
-        let map = state.service.topology(&state.config).await;
-        return Some((
-            StatusCode::OK,
-            paapeos_app::screens::topology::screen(tx, &map, false),
-        ));
+        // The old address leads to the same map the shell draws.
+        let place = state
+            .service
+            .network_place(NetworkTab::Map, &state.config, tx);
+        return Some((StatusCode::OK, Box::pin(place).await));
     }
     if let Target::Network { tab } = target {
         let place = state.service.network_place(*tab, &state.config, tx);

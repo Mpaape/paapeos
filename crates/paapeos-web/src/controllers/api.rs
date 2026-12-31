@@ -72,6 +72,7 @@ pub(crate) async fn api_services(State(state): State<Shared>) -> Json<Vec<Servic
 #[derive(Deserialize)]
 pub(crate) struct Projection {
     view: Option<paapeos_core::topology::Layer>,
+    page: Option<usize>,
 }
 
 impl Projection {
@@ -101,10 +102,22 @@ pub(crate) async fn topology_screen(
     let lang = lang_from(&headers, state.server.default_lang);
     let tx = state.texts(lang, caller.principal.as_ref());
     let map = filter.load(&state).await;
-    Json(paapeos_app::screens::topology::screen(
+    let pages = map
+        .links
+        .len()
+        .div_ceil(paapeos_app::screens::topology::LINKS_PER_PAGE)
+        .max(1);
+    let page = filter
+        .page
+        .unwrap_or(1)
+        .max(1)
+        .saturating_sub(1)
+        .min(pages - 1);
+    Json(paapeos_app::screens::topology::screen_page(
         &tx,
         &map,
         filter.view.is_some(),
+        page,
     ))
 }
 

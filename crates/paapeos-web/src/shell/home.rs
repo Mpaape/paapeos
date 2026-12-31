@@ -668,6 +668,11 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         if place == Some(Shelf::Hidden) {
             continue;
         }
+        // A service that only reports certificates lives in Settings,
+        // Certificates; it is no icon of its own in the tools.
+        if info.is_certificate_only() {
+            continue;
+        }
         let folder = is_folder(&info.capabilities);
         // A folder of somebody else is told only to who looks after them.
         let theirs = src.folders.contains(&info.id.as_str());

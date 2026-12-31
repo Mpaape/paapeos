@@ -9,6 +9,7 @@ use crate::sign_in::{Of, SignIn};
 use crate::{Infra, Network, Overview};
 use paapeos_core::cron;
 use paapeos_core::exposure::reach::SignInState;
+use paapeos_core::exposure::{Certificates, IssuerSource};
 use paapeos_core::model::{
     service_state, time, App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs,
     LoadBalancer, Machine, Module, Principal, ServiceFacts, SignInMark, Workload, WorkloadKind,
@@ -960,6 +961,18 @@ fn workload_groups(workloads: &[Workload]) -> WorkloadGroups<'_> {
     }
 }
 
+fn workload_target(workload: &Workload) -> Option<Target> {
+    workload
+        .can(WorkloadVerb::Diagnose)
+        .then(|| workload.reference())
+        .map(|reference| Target::Workload {
+            source: reference.source,
+            scope: reference.scope,
+            name: reference.name,
+            logs: None,
+        })
+}
+
 fn workload_row(
     tx: &Texts,
     workload: &Workload,
@@ -967,10 +980,14 @@ fn workload_row(
     actions: bool,
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Vec<Cell> {
-    let page = workload
-        .can(WorkloadVerb::Diagnose)
-        .then(|| workload.reference().page_path());
-    let mut row = vec![Cell::link(workload.name.as_str(), page.as_deref())];
+    let name = match workload_target(workload) {
+        Some(target) => Cell::Open {
+            text: workload.name.clone(),
+            target,
+        },
+        None => Cell::text(workload.name.as_str()),
+    };
+    let mut row = vec![name];
     if several {
         row.push(Cell::text(workload.source.as_str()));
     }
@@ -1038,9 +1055,7 @@ fn failed_workload_card(
         subtitle: Some(workload.scope.clone()),
         lines,
         status: Some(tx.status(workload.health())),
-        url: workload
-            .can(WorkloadVerb::Diagnose)
-            .then(|| workload.reference().page_path()),
+        target: workload_target(workload),
         command: (WorkloadKind::ALL.contains(&workload.kind) && restartable(workload)).then(|| {
             CardCommand {
                 label: tx.t("action.restart"),
@@ -1075,9 +1090,7 @@ fn workload_app_card(
         title: app.name.to_string(),
         lines,
         status: Some(tx.status(app.health)),
-        url: only
-            .filter(|workload| workload.can(WorkloadVerb::Diagnose))
-            .map(|workload| workload.reference().page_path()),
+        target: only.and_then(workload_target),
         command: only
             .filter(|workload| WorkloadKind::ALL.contains(&workload.kind) && restartable(workload))
             .map(|workload| CardCommand {
@@ -1395,6 +1408,33 @@ fn service_cell(tx: &Texts, status: &ServiceStatus) -> Cell {
     }
 }
 
+/// How a service that reports certificates stands, by what its issuer source
+/// last said.
+fn issuer_cell(tx: &Texts, source: &IssuerSource) -> Cell {
+    if let Section::Ready(view) = &source.view {
+        if view
+            .issuers
+            .iter()
+            .any(|issuer| issuer.acme.as_ref().is_some_and(|acme| acme.staging))
+        {
+            return Cell::Warning {
+                text: tx.t("security.staging"),
+            };
+        }
+    }
+    match source.health() {
+        Health::Up => Cell::Status {
+            health: Health::Up,
+            label: tx.t("security.ready"),
+        },
+        Health::Down => Cell::Status {
+            health: Health::Down,
+            label: tx.t("security.not_ready"),
+        },
+        _ => Cell::Empty,
+    }
+}
+
 /// The service map: every registered service, its adapter, the modules it
 /// feeds, whether it answers and, when a history is kept, its latest health
 /// samples (`trends`, by service id, oldest first).
@@ -1403,6 +1443,18 @@ pub fn services(
     services: &[ServiceStatus],
     trends: &HashMap<String, Vec<Health>>,
     sign_ins: &[SignIn],
+) -> Screen {
+    services_with(tx, services, trends, sign_ins, &Certificates::default())
+}
+
+/// [`services`], with the certificate sources that say how the services
+/// which report certificates stand.
+pub fn services_with(
+    tx: &Texts,
+    services: &[ServiceStatus],
+    trends: &HashMap<String, Vec<Health>>,
+    sign_ins: &[SignIn],
+    certificates: &Certificates,
 ) -> Screen {
     let mark_of = |id: &str| {
         sign_ins
@@ -1448,7 +1500,17 @@ pub fn services(
                         .map(|module| tx.t(module.text_key()))
                         .collect();
                     let mut row = vec![
-                        Cell::link(service.name.as_str(), service_address(status)),
+                        if service.is_certificate_only() {
+                            Cell::Open {
+                                text: service.name.clone(),
+                                target: Target::Settings {
+                                    part: paapeos_core::settings::SettingsPart::Certificates,
+                                    item: None,
+                                },
+                            }
+                        } else {
+                            Cell::link(service.name.as_str(), service_address(status))
+                        },
                         Cell::code(service.id.as_str()),
                         Cell::code(service.adapter.as_str()),
                         if feeds.is_empty() {
@@ -1463,7 +1525,18 @@ pub fn services(
                         } else {
                             status.found.machines.join(", ")
                         }),
-                        service_cell(tx, status),
+                        if service.is_certificate_only() {
+                            certificates
+                                .sources
+                                .iter()
+                                .find(|source| source.id == service.id)
+                                .map_or_else(
+                                    || service_cell(tx, status),
+                                    |source| issuer_cell(tx, source),
+                                )
+                        } else {
+                            service_cell(tx, status)
+                        },
                     ];
                     if marked {
                         row.push(
@@ -2222,6 +2295,79 @@ mod tests {
         // One the catalogue does not hold is not another of the same name.
         assert_eq!(opens(Some("9")), None);
         assert_eq!(opens(None).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_workload_row_and_card_lead_to_its_place() {
+        let one = workload("web", "site", 1, 1);
+        with(Lang::En, &[], |tx| {
+            let row = workload_row(tx, &one, false, false, &|_| false);
+            let target = Target::Workload {
+                source: "cluster".into(),
+                scope: "web".into(),
+                name: "site".into(),
+                logs: None,
+            };
+            assert_eq!(
+                row[0],
+                Cell::Open {
+                    text: "site".into(),
+                    target: target.clone(),
+                }
+            );
+            let card = failed_workload_card(tx, &one, false, &|_| false);
+            assert_eq!(card.target, Some(target));
+            assert_eq!(card.url, None);
+        });
+    }
+
+    #[test]
+    fn a_certificate_service_opens_settings_and_shows_its_issuer_state() {
+        let mut service = status("certificates", None);
+        service.service.capabilities = vec![Capability::Certificates];
+        service.service.modules = vec![Module::Security];
+        let source = IssuerSource {
+            id: "certificates".into(),
+            name: "Certificates".into(),
+            view: Section::Ready(paapeos_core::exposure::certs::IssuerView {
+                issuers: vec![paapeos_core::exposure::certs::Issuer {
+                    name: "house".into(),
+                    kind: paapeos_core::exposure::certs::IssuerKind::Internal,
+                    ready: Some(true),
+                    authority: None,
+                    authority_error: None,
+                    acme: None,
+                }],
+                issued: Vec::new(),
+            }),
+        };
+        let issuers = Certificates {
+            sources: vec![source],
+            ..Certificates::default()
+        };
+        let screen = with(Lang::En, &[], |tx| {
+            services_with(tx, &[service], &HashMap::new(), &[], &issuers)
+        });
+        let Some(Block::Table { rows, .. }) = screen.blocks.first() else {
+            panic!("a table of services");
+        };
+        assert_eq!(
+            rows[0][0],
+            Cell::Open {
+                text: "CERTIFICATES".into(),
+                target: Target::Settings {
+                    part: paapeos_core::settings::SettingsPart::Certificates,
+                    item: None,
+                },
+            }
+        );
+        assert_eq!(
+            rows[0][5],
+            Cell::Status {
+                health: Health::Up,
+                label: "ready".into()
+            }
+        );
     }
 
     #[test]
