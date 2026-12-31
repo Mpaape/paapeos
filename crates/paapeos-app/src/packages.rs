@@ -5,8 +5,10 @@
 //!
 //! Nothing is copied or deleted here yet.
 
-use crate::Service;
+use crate::{Admission, Service};
 use futures::StreamExt;
+use paapeos_core::access::Level;
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::network::Source;
 use paapeos_core::packages::{
     listed, Kept, KindWays, Offer, PackageKind, PackageRef, PackageRepository, Packages, Place,
@@ -15,8 +17,10 @@ use paapeos_core::packages::{
 };
 use paapeos_core::ports::{ProviderResult, StateStore};
 use paapeos_core::section::Failure;
+use paapeos_core::service::Capability;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 /// Where each reading is kept, by the id of its service.
 const KEY: &str = "packages.read/";
@@ -144,6 +148,44 @@ async fn read(
 
 type Repository = Source<dyn PackageRepository>;
 
+/// The name of a reading that was asked for, in the audit log.
+pub const READ_ACTION: &str = "packages.read";
+
+/// Why the repositories were not read when somebody asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AskError {
+    /// Only an operator asks.
+    Forbidden,
+    /// There is no such repository for this caller.
+    NotFound,
+    /// The caller asked for too many actions; when to try again.
+    TooMany(Duration),
+    /// The audit log or the state store could not be written.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for AskError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AskError::Forbidden => {
+                f.write_str("reading the repositories again needs the role operator")
+            }
+            AskError::NotFound => f.write_str(
+                "there is no such repository: GET /api/v1/packages lists the ones there are",
+            ),
+            AskError::TooMany(after) => write!(
+                f,
+                "too many actions in a short time: try again in {} s",
+                after.as_secs().max(1)
+            ),
+            AskError::Unavailable(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for AskError {}
+
 impl Service {
     fn repository(&self, id: &str) -> Option<&Repository> {
         self.providers.packages.iter().find(|one| one.id == id)
@@ -174,31 +216,91 @@ impl Service {
     }
 
     /// Reads the repository `id` now, or every one, whether or not its time
-    /// has come; the ids of those that were asked. `None` when there is no
-    /// such repository for this caller.
+    /// has come, because `who` asked; the ids of those that were read. Only an
+    /// operator asks, within the limit of actions, and each time is recorded.
     ///
     /// # Errors
     ///
-    /// When the state store cannot be written.
-    pub async fn read_packages_now(
+    /// [`AskError`]: not an operator, no such repository, too many attempts,
+    /// or the audit log or the state store could not be written.
+    pub async fn ask_packages(
         &self,
+        who: &Principal,
         id: Option<&str>,
         now: u64,
-    ) -> ProviderResult<Option<Vec<String>>> {
-        let asked: Vec<&Repository> = match id {
-            Some(id) => match self.repository(id) {
-                Some(one) => vec![one],
-                None => return Ok(None),
-            },
-            None => self.providers.packages.iter().collect(),
+    ) -> Result<Vec<String>, AskError> {
+        let Some(audit) = self.audit_log.clone() else {
+            return Err(AskError::Unavailable(
+                "no audit log is configured, so no action is carried out".to_string(),
+            ));
         };
+        let target: String = id.unwrap_or("all").escape_default().take(80).collect();
+        let record = |outcome: AuditOutcome| {
+            let event = AuditEvent {
+                at: time::rfc3339(time::now_unix()),
+                actor: who.name.clone(),
+                action: READ_ACTION.to_string(),
+                target: target.clone(),
+                outcome,
+                id: String::new(),
+                via: None,
+                reason: None,
+                operation: None,
+            };
+            let audit = audit.clone();
+            async move {
+                audit.record(event.clone()).await.map_err(|error| {
+                    AskError::Unavailable(format!("the audit log could not be written: {error}"))
+                })?;
+                Ok::<_, AskError>(event)
+            }
+        };
+        let refused = match self
+            .throttle
+            .admit(&who.name, self.action_limit, Instant::now())
+        {
+            Admission::Allowed if !who.role.may_act() => Some((
+                "only an operator asks for the repositories to be read",
+                AskError::Forbidden,
+            )),
+            Admission::Allowed => None,
+            Admission::FirstOver(retry_after) => Some((
+                "too many actions in a short time: further attempts are refused without being recorded",
+                AskError::TooMany(retry_after),
+            )),
+            Admission::Over(retry_after) => return Err(AskError::TooMany(retry_after)),
+        };
+        if let Some((why, error)) = refused {
+            let event = record(AuditOutcome::Refused(why.to_string())).await?;
+            self.ran(&event).await;
+            return Err(error);
+        }
+        // An operator whom a rule lets only read a service does not act on it.
+        let asked: Vec<&Repository> = self
+            .providers
+            .packages
+            .iter()
+            .filter(|one| id.is_none_or(|id| one.id == id))
+            .filter(|one| self.grants(&one.id, Some(Capability::Packages), Level::Operate))
+            .collect();
+        if asked.is_empty() {
+            return Err(AskError::NotFound);
+        }
+        record(AuditOutcome::Requested).await?;
         let mut read = Vec::new();
         for repository in asked {
             let before = self.reading(repository).await;
-            self.read_repository(repository, before, now).await?;
+            if let Err(error) = self.read_repository(repository, before, now).await {
+                let why = error.to_string();
+                let event = record(AuditOutcome::Failed(why.clone())).await?;
+                self.ran(&event).await;
+                return Err(AskError::Unavailable(why));
+            }
             read.push(repository.id.clone());
         }
-        Ok(Some(read))
+        let event = record(AuditOutcome::Succeeded).await?;
+        self.ran(&event).await;
+        Ok(read)
     }
 
     async fn read_repository(

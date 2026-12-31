@@ -1,11 +1,11 @@
 use super::*;
 use paapeos_core::async_trait;
+use paapeos_core::model::Role;
 use paapeos_core::packages::{Contents, Deletion, Held, Lists, Page, Part, PartRole, Way};
-use paapeos_core::ports::{ProviderError, Providers};
+use paapeos_core::ports::{AuditLog, ProviderError, Providers};
 use paapeos_store::MemoryStore;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 /// A repository of one tag and one package, which can stop answering. It
 /// counts how often it is asked what each is made of.
@@ -157,4 +157,38 @@ async fn the_lines_name_what_is_there_and_nothing_else() {
     }
     assert!(service.package_ways("cloud", None).await.is_none());
     assert!(service.package_repository("cloud").await.is_none());
+}
+
+#[tokio::test]
+async fn only_an_operator_asks_and_each_time_is_recorded() {
+    let shelf = Arc::new(Shelf::default());
+    let store = Arc::new(MemoryStore::default());
+    let service = service(&shelf).with_audit(store.clone());
+    let who = |role| Principal {
+        name: "ana".into(),
+        role,
+    };
+    for role in [Role::Viewer, Role::Member] {
+        let asked = service.ask_packages(&who(role), None, 1_000).await;
+        assert_eq!(asked, Err(AskError::Forbidden), "{role:?}");
+    }
+    assert_eq!(shelf.images.load(Ordering::SeqCst), 0, "nothing was asked");
+    let operator = who(Role::Operator);
+    let gone = service.ask_packages(&operator, Some("cloud"), 1_000).await;
+    assert_eq!(gone, Err(AskError::NotFound));
+    let read = service.ask_packages(&operator, Some("nas"), 1_000).await;
+    assert_eq!(read, Ok(vec!["nas".to_string()]));
+    assert_eq!(service.packages().await.repositories[0].read, Some(1_000));
+    let events = store.recent(10).await.unwrap();
+    let said: Vec<(&str, bool)> = events
+        .iter()
+        .map(|one| {
+            let refused = matches!(one.outcome, AuditOutcome::Refused(_));
+            (one.target.as_str(), refused)
+        })
+        .collect();
+    assert_eq!(said.iter().filter(|one| one.1).count(), 2, "{said:?}");
+    let ours = events.iter().filter(|one| one.target == "nas").count();
+    assert_eq!(ours, 2, "asked for, and done: {said:?}");
+    assert!(events.iter().all(|one| one.action == READ_ACTION));
 }
