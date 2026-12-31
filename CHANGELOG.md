@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The menu can be arranged, in the menu** ([ADR 92](docs/adr/0092-one-place-each.md#the-menu-in-groups-that-a-person-arranges)): *Organize*, in "All apps", lists every group with every place. A switch turns a module off: it leaves the menu, the search and the home, with what is a part of it, and comes back where it was when it is turned on. Two buttons move a group or a place up and down, and a list moves a place to another group: nothing needs to be dragged. *Restore* gives the order of the system again. Settings > Home screen and Dock leads to the same place. It is each person's own arrangement (`arrangement.menu` in [their preferences](docs/reference/theme-format.md)); what was arranged before stays as it was.
+- `GET /api/v1/shell/menu` ([reference](docs/reference/api.md)): the caller's menu, with its groups, their names, the places in order and which are off. It is what every front end draws; `paapeos_core::shell::menu` holds the rule, and the client has `menu()`.
+
+### Changed
+
+- **The menu is in few groups, by what a person comes to do**, where it had a shelf of every day and a long one of the system: Media, Files, Personal, Work, Network and security, System. Each place is there once. The program that plays the libraries and the ones that obtain what is missing stand beside the media, with the word of what each does, and are no longer in the folder of the tools as well. The dock and the home of a phone have the places of every day in the order of the menu, and the order does not depend on what answers or is stopped. The entries that led to each shelf are gone.
+- **The terminal interface and `paapeos sections` follow the person's menu**: the tabs are in its order, the list of the search says the group of each, a module turned off is in neither, and `paapeos sections` lists the menu after the sections. With a server from before the menu they are as they were.
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always

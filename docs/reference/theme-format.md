@@ -152,7 +152,13 @@ person:
     "names": { "media": "Films" },
     "places": { "svc:seerr": "own:1" },
     "order": { "media": ["svc:plex", "m:media"] },
-    "hidden": ["web:old-wiki"]
+    "hidden": ["web:old-wiki"],
+    "menu": {
+      "groups": ["personal", "media"],
+      "places": { "m:vault": "personal" },
+      "order": { "work": ["s:projects", "m:code"] },
+      "off": ["m:ml"]
+    }
   }
 }
 ```
@@ -172,6 +178,15 @@ person:
   `sys:<name>`. At most 8 pages of 6 groups, 16 apps in the dock, 24 own
   groups, 512 entries in each list; group names have 1 to 24 characters.
   A group or app that no longer exists is kept and simply not drawn.
+- `arrangement.menu` is how the person arranged the menu
+  ([ADR 92](../adr/0092-one-place-each.md)): `groups`, the groups in their
+  order (`media`, `files`, `personal`, `work`, `network`, `system`; one that is
+  not named comes after, in this order); `places`, the group a place was moved
+  to; `order`, the places of a group in their order; and `off`, the modules
+  turned off, each out of the menu, of the search and of the home until it is
+  on again. `sys:settings` is never off: a document that says so is refused. A
+  document without `menu` is one that arranged nothing, and stays so. What it
+  gives for the caller is `GET /api/v1/shell/menu`.
 
 The smallest valid theme:
 
