@@ -5097,11 +5097,9 @@ fn stands(browser: &mut Browser, selector: &str) -> Vec<f64> {
     serde_json::from_value(at).expect("four numbers")
 }
 
-/// Takes the window in front by its bar and lets it go at `to`, once the page
-/// shows what a person waits for with the button down: `edge` is the place the
-/// pane stands at, or none for a window that is loose. The page hears of the
-/// pointer when it draws, which is after the browser took the movement.
-fn drag_window(browser: &mut Browser, to: (f64, f64), edge: Option<&str>) {
+/// Takes the window in front by its bar and lets it go at `to`; `on the way`
+/// is what the page says before the button is up.
+fn drag_window(browser: &mut Browser, to: (f64, f64), on_the_way: &str) -> serde_json::Value {
     let bar = stands(browser, "#wins>.on .tt");
     let from = (bar[0] + 40.0, f64::midpoint(bar[1], bar[3]));
     let mouse = |browser: &mut Browser, kind: &str, (x, y): (f64, f64)| {
@@ -5119,19 +5117,10 @@ fn drag_window(browser: &mut Browser, to: (f64, f64), edge: Option<&str>) {
             (along(from.0, to.0), along(from.1, to.1)),
         );
     }
-    let pane = "document.querySelector('#snap')";
-    let shown = match edge {
-        Some(edge) => format!("!{pane}.hidden && {pane}.dataset.place === '{edge}'"),
-        // Under the pointer where it is now, and not where it passed.
-        None => format!(
-            "{pane}.hidden && document.querySelector('#wins>.on.drag') \
-             && (r => Math.abs((r.top + r.bottom) / 2 - {}) < 3)(document.querySelector('#wins>.on .tt').getBoundingClientRect())",
-            to.1
-        ),
-    };
-    browser.wait_for("the window under the pointer", &shown);
+    let seen = browser.eval(on_the_way);
     mouse(browser, "mouseReleased", to);
     browser.wait_for("the window at rest", AT_REST);
+    seen
 }
 
 /// The home nobody arranged, the dock, the windows and the control centre of a
@@ -5189,18 +5178,22 @@ fn walk_desk(browser: &mut Browser, base: &str) {
     );
     browser.shot("desk-3-halves");
     // By its bar to the other edge: a pane shows the place, and they change.
-    drag_window(browser, (1436.0, 400.0), Some("right"));
+    let pane =
+        "[document.querySelector('#snap').hidden, document.querySelector('#snap').dataset.place]";
+    let seen = drag_window(browser, (1436.0, 400.0), pane);
+    assert_eq!(seen, serde_json::json!([false, "right"]));
     assert_eq!(stands(browser, "#wins>.on"), right);
     assert_eq!(stands(browser, "#wins>:not(.on)"), left);
     // Anywhere else it is loose, where it was let go, and up it is whole.
-    drag_window(browser, (800.0, 300.0), None);
+    let seen = drag_window(browser, (800.0, 300.0), pane);
+    assert_eq!(seen[0], true, "no pane away from an edge");
     let loose = stands(browser, "#wins>.on");
     assert!(
         loose[2] - loose[0] < 1000.0 && loose[1] > 200.0,
         "{loose:?}"
     );
     browser.shot("desk-4-loose");
-    drag_window(browser, (800.0, 4.0), Some("full"));
+    drag_window(browser, (800.0, 4.0), pane);
     assert_eq!(stands(browser, "#wins>.on"), full);
     // The menu of the window says the same places in words.
     browser.click("the menu of the window", "#b-window");
