@@ -97,9 +97,10 @@ impl Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
     }
 
-    /// The lab whose request manager serves no pictures.
-    fn without_pictures() -> Lab {
-        Lab::started_with(Some(("PAAPEOS_LAB_NO_PICTURES", "1")), None)
+    /// The lab in which a film plays and what was asked for is on its way,
+    /// whose request manager serves pictures or `refused` to.
+    fn with_pictures(how: &str) -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_MEDIA", how)), None)
     }
 
     /// The lab with services that only its cluster reaches.

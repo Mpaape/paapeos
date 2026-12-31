@@ -27,7 +27,7 @@ fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
         eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
         return;
     };
-    let lab = Lab::start(None);
+    let lab = Lab::with_pictures("served");
     let mut browser = Browser::start(&chromium);
     let browser = &mut browser;
     browser.emulate(1440, 900, false, true);
@@ -101,7 +101,7 @@ fn a_manager_without_pictures_is_told_in_settings() {
         eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
         return;
     };
-    let lab = Lab::without_pictures();
+    let lab = Lab::with_pictures("refused");
     let mut browser = Browser::start(&chromium);
     let browser = &mut browser;
     browser.emulate(1440, 900, false, true);

@@ -60,8 +60,10 @@
 //! `stopped` or `alike`: the machines and the services of the day the figures are drawn
 //! with (`shell_lab/day.rs`), whose scope may be restarted.
 //! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
-//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_NO_PICTURES` the request manager
-//! serves no pictures, as Seerr does until "Enable Image Caching" is on.
+//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_MEDIA` a film of the library
+//! plays and what was asked for is on its way, each with its picture; when it
+//! is `refused` the request manager serves none, as Seerr does until "Enable
+//! Image Caching" is on.
 
 #[path = "shell_lab/day.rs"]
 mod day;
@@ -716,9 +718,25 @@ fn seerr_series() -> Value {
     series
 }
 
+/// What `PAAPEOS_LAB_MEDIA` says.
+fn pictured() -> Option<String> {
+    std::env::var("PAAPEOS_LAB_MEDIA").ok()
+}
+
 fn seerr(asked: &Asked) -> Option<Reply> {
     match asked.path {
         "/api/v1/request/count" => Some(Reply::raw(fixtures::SEERR_COUNT)),
+        "/api/v1/request" if pictured().is_some() => {
+            let mut list: Value =
+                serde_json::from_str(fixtures::SEERR_REQUESTS).expect("the fixture is JSON");
+            let requests = list["results"].as_array_mut().expect("results");
+            // Approved, and not there yet.
+            for request in requests {
+                request["status"] = 2.into();
+                request["media"]["status"] = 3.into();
+            }
+            Some(Reply::json(&list))
+        }
         "/api/v1/request" => Some(Reply::raw(fixtures::SEERR_REQUESTS)),
         "/api/v1/movie/603" => Some(Reply::raw(fixtures::SEERR_MOVIE)),
         "/api/v1/tv/1399" => Some(Reply::raw(seerr_series().to_string())),
@@ -733,9 +751,7 @@ fn seerr(asked: &Asked) -> Option<Reply> {
             Some(Reply::raw(found.to_string()))
         }
         // Its image proxy, with the caching of pictures turned on, or off.
-        path if path.starts_with("/imageproxy/")
-            && std::env::var_os("PAAPEOS_LAB_NO_PICTURES").is_some() =>
-        {
+        path if path.starts_with("/imageproxy/") && pictured().as_deref() == Some("refused") => {
             Some(Reply::status(StatusCode::NOT_FOUND))
         }
         path if path.starts_with("/imageproxy/") => Some(Reply {
@@ -906,6 +922,9 @@ fn plex(asked: &Asked) -> Option<Reply> {
         "/library/sections/2/all" => json!({ "MediaContainer": {
             "totalSize": 57, "Metadata": titles("2") } }),
         "/library/sections/3/all" => json!({ "MediaContainer": { "size": 0, "totalSize": 1290 } }),
+        "/status/sessions" if pictured().is_some() => json!({ "MediaContainer": { "size": 1,
+            "Metadata": [{ "title": FILMS[1].1, "User": { "title": "ana" },
+              "Player": { "title": "Living room TV", "state": "playing" } }] }}),
         "/status/sessions" => json!({ "MediaContainer": { "size": 2, "Metadata": [
             { "title": "Pilot", "grandparentTitle": "Some Series",
               "User": { "title": "ana" }, "Player": { "title": "Living room TV", "state": "playing" } },
