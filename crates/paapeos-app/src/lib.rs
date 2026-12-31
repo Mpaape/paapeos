@@ -29,6 +29,7 @@ use tokio::sync::Mutex;
 
 pub mod access;
 pub mod actions;
+mod alerts;
 pub mod approvals;
 pub mod apps;
 mod attention;

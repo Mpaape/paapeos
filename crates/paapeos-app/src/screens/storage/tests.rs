@@ -361,3 +361,31 @@ fn the_cluster_has_a_row_for_what_is_whole_and_one_for_each_that_is_not() {
         assert!(cards[1].status.is_some());
     });
 }
+
+/// The second of the two real cases: 16 sectors that wait to be read again,
+/// the same 16 for three days, on a pool without errors.
+#[test]
+fn pending_sectors_that_stand_still_are_said_on_the_disk_and_not_in_the_headline() {
+    for (lang, bad) in [
+        (Lang::En, "bad sector"),
+        (Lang::Es, "sectores dañados"),
+        (Lang::Pt, "setores ruins"),
+    ] {
+        with(lang, Role::Viewer, |tx| {
+            let mut data = nothing(Section::Ready(vec![fs("nas", "/tank", "zfs", TB, TB / 2)]));
+            data.pools = Section::Ready(vec![pool("tank", "online", None)]);
+            data.disks = Section::Ready(vec![Disk {
+                pending_sectors: Some(16),
+                ..disk("nas", "sdb", 8 * TB, Some(true))
+            }]);
+            let screen = storage(tx, &data);
+            let (_, sentence, _, health) = hero(&screen);
+            assert!(sentence.starts_with("tank"), "{sentence}");
+            assert_eq!(health, Health::Up);
+            let row = &lists(&screen)[1].1[0];
+            let said = row.subtitle.clone().unwrap_or_default().to_lowercase();
+            assert!(said.contains("16"), "{said}");
+            assert!(!said.contains(bad), "{said}");
+        });
+    }
+}
