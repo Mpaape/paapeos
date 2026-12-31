@@ -578,6 +578,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .gh h4{flex:1;font-size:17px;font-weight:700}
 .guide li>.note{margin:2px 0 0 40px}
 .guide li>pre{margin:8px 0 0 40px;padding:12px 14px;border-radius:calc(12px*var(--r,1));background:var(--fill);white-space:pre-wrap;overflow-wrap:anywhere}
+.guide li:only-child .gh::before{content:none}.guide li:only-child>:is(.note,pre){margin-left:0}
 .guide .gb>.blk{margin-top:28px}
 .mapp .guide{display:block}
 .mapp .guide>nav{flex-flow:row wrap;gap:8px;margin-bottom:22px}

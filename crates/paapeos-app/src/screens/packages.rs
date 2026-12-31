@@ -544,7 +544,7 @@ pub fn ways(tx: &Texts, ways: &RepositoryWays) -> Screen {
             target: Some(Target::Trust),
             ..Card::default()
         };
-        blocks.extend(rows(tx.t("packages.certificate"), vec![trust]));
+        blocks.extend(rows(String::new(), vec![trust]));
     }
     let named = ways.package.as_ref().map(|package| short(package.name()));
     let name = named.unwrap_or(&ways.name);

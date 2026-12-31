@@ -5002,7 +5002,6 @@
 "packages.step.send" = "Enviar"
 "packages.in_file" = "En el archivo {file}."
 "packages.to_fill" = "Sustituye lo que está entre < y >, también los signos."
-"packages.certificate" = "Certificado"
 "packages.trust_note" = "Si el dispositivo no confía en el certificado del repositorio."
 "packages.not_found" = "Esto no está en los repositorios."
 "packages.not_found_note" = "Puede haberse eliminado desde la última lectura."
