@@ -713,8 +713,13 @@ async fn a_television_plays_what_its_person_is_granted_until_it_is_taken_away() 
 /// told alike. That it is a moment is checked; everything else stays as it is.
 fn read_whenever(mut body: String) -> String {
     const MOMENT: usize = "2027-01-01T00:00:00Z".len();
-    for field in [r#""checked_at":""#, r#""read":{"at":""#] {
-        // In an answer for an agent the same is text inside text.
+    for field in [
+        r#""checked_at":""#,
+        r#""checked_at": ""#,
+        r#""read":{"at":""#,
+    ] {
+        // In an answer for an agent the same is text inside text, laid out
+        // with a space after each name.
         for field in [field.to_string(), field.replace('"', "\\\"")] {
             let mut from = 0;
             while let Some(at) = body[from..].find(&field) {
