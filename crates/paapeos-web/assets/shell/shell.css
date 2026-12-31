@@ -950,6 +950,10 @@ button.card:hover,a.card:hover{background:var(--sel)}
 #os.mobile .cfg[data-view="list"] .pane{display:none}
 #os.mobile .cfg[data-view="page"] .side{display:none}
 #os.mobile .cfg .pane{padding:0 0 12px}
+/* a part with nothing in it yet fills the screen: its way back is at the foot, as in every other */
+#os.mobile .cfg:has(>.pane>.fr){min-height:100%}
+#os.mobile .cfg>.pane:has(>.fr){display:flex;flex-direction:column;padding:0}
+#os.mobile .cfg>.pane>.fr{flex:1;min-height:0}
 #os.mobile .cfg .pane .h1,#os.mobile .cfg .pane .scr>.h1{position:static;width:auto;height:auto;margin:6px 0 14px;overflow:visible;clip-path:none;white-space:normal;font-size:24px;line-height:32px;font-weight:760}
 .fld{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;flex-wrap:wrap}
 .fld>span:first-child,.fld>label{font-weight:600}
