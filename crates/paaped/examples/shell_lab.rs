@@ -60,7 +60,8 @@
 //! `stopped` or `alike`: the machines and the services of the day the figures are drawn
 //! with (`shell_lab/day.rs`), whose scope may be restarted.
 //! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
-//! (`shell_lab/places.rs`).
+//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_NO_PICTURES` the request manager
+//! serves no pictures, as Seerr does until "Enable Image Caching" is on.
 
 #[path = "shell_lab/day.rs"]
 mod day;
@@ -731,7 +732,12 @@ fn seerr(asked: &Asked) -> Option<Reply> {
             }
             Some(Reply::raw(found.to_string()))
         }
-        // Its image proxy, with the caching of pictures turned on.
+        // Its image proxy, with the caching of pictures turned on, or off.
+        path if path.starts_with("/imageproxy/")
+            && std::env::var_os("PAAPEOS_LAB_NO_PICTURES").is_some() =>
+        {
+            Some(Reply::status(StatusCode::NOT_FOUND))
+        }
         path if path.starts_with("/imageproxy/") => Some(Reply {
             content_type: "image/webp",
             body: plex_picture(15, false).to_vec(),

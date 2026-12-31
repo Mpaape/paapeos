@@ -91,3 +91,40 @@ fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
         browser.only_this_went_wrong("pictures refused", "picture");
     }
 }
+
+/// A request manager that serves no pictures: what it has under way is drawn
+/// with its cover all the same, the other pictures come, and Settings says
+/// which option turns them on.
+#[test]
+fn a_manager_without_pictures_is_told_in_settings() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::without_pictures();
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    browser.open(&format!("{}/shell", lab.url));
+    home(browser);
+    let services = r#"{"kind":"settings","part":"services"}"#;
+    let told = |browser: &mut Browser| {
+        ask(browser, "POST", "/api/v1/ui/open", services)
+            .to_string()
+            .contains("Enable Image Caching")
+    };
+    assert!(!told(browser), "nobody asked it for a picture yet");
+    open_window(browser, "module:media");
+    browser.wait_for(
+        "the cover of what arrives",
+        "document.querySelector('#wins .fig image.pic[data-lost]')",
+    );
+    browser.wait_for(
+        "the pictures of the media server",
+        "[...document.querySelectorAll('#wins .ci')].some(i => i.complete && i.naturalWidth)",
+    );
+    browser.shot("1440x900-media-manager-without-pictures");
+    assert!(told(browser), "Settings says nothing of it");
+    browser.only_this_went_wrong("the pictures it refuses", "/api/v1/media/requests/");
+}
