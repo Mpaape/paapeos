@@ -213,6 +213,9 @@ pub(super) fn ranks(parts: &[Part]) -> BTreeMap<String, usize> {
 /// network for the network, and none for a program.
 fn stands_for(item: &Item) -> Vec<String> {
     let one = |slug: &str| vec![slug.to_string()];
+    if item.key == "m:code" {
+        return vec![Module::Code.slug().to_string(), "projects".to_string()];
+    }
     if item.key == super::NETWORK {
         let parts = NetworkTab::ALL.into_iter().filter_map(NetworkTab::module);
         return parts.map(|module| module.slug().to_string()).collect();

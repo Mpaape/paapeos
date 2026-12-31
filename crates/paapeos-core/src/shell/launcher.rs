@@ -142,6 +142,39 @@ impl NetworkTab {
     }
 }
 
+/// The part of the code a tab shows, in the order of its bar: the owner's
+/// active projects first, then the whole list of repositories.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeTab {
+    /// The active projects the owner follows, with what is in progress.
+    #[default]
+    Projects,
+    /// Every repository of every code host, with a filter.
+    Repositories,
+    /// A tab this build does not know, sent by a newer server. The kernel
+    /// never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl CodeTab {
+    /// Every one, in the order of the bar.
+    pub const ALL: [CodeTab; 2] = [CodeTab::Projects, CodeTab::Repositories];
+
+    /// The word it is asked for by.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            CodeTab::Projects => "projects",
+            CodeTab::Repositories => "repositories",
+            CodeTab::Unknown => "unknown",
+        }
+    }
+}
+
 /// Where the screen of a module stands; `None` for one that is a part of
 /// another place: a tab of the network, or a part of the shell itself.
 #[must_use]
@@ -429,6 +462,12 @@ mod tests {
         }
         let newer = serde_json::from_str::<NetworkTab>("\"of_a_newer_server\"");
         assert_eq!(newer.unwrap(), NetworkTab::Unknown);
+        for tab in CodeTab::ALL {
+            assert_eq!(serde_json::to_value(tab).unwrap(), tab.slug());
+        }
+        let newer = serde_json::from_str::<CodeTab>("\"of_a_newer_server\"");
+        assert_eq!(newer.unwrap(), CodeTab::Unknown);
+        assert_eq!(CodeTab::default(), CodeTab::Projects);
     }
 
     #[test]

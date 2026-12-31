@@ -632,6 +632,34 @@ fn keys_at(home: &Home, at: &[usize]) -> Vec<String> {
 }
 
 #[test]
+fn projects_and_the_code_host_stand_inside_code() {
+    let sections = SectionCatalog::default().with_implicit("projects");
+    let mut git = service(
+        "git",
+        "forgejo",
+        Module::Code,
+        Some("https://git.example.org"),
+    );
+    git.service.capabilities = vec![Capability::Code, Capability::Projects];
+    let built = home_of(&sections, &[git], &[], &[], &Arrangement::default());
+    let projects = item(&built, "s:projects").unwrap();
+    assert_eq!(projects.stand, Stand::Within("Código".into()));
+    assert!(group(&built, "projects").is_none());
+    let host = item(&built, "svc:git").unwrap();
+    assert_eq!(host.stand, Stand::Within("Código".into()));
+    let menu = menu_of(&built);
+    assert!(
+        menu.iter()
+            .all(|line| !line.contains("s:projects") && !line.contains("svc:git")),
+        "{menu:?}"
+    );
+    let shown = menu::view(&built.menu, |area| area.slug().to_string());
+    let places: Vec<_> = shown.groups.iter().flat_map(|g| g.places.iter()).collect();
+    let code = places.iter().find(|place| place.key == "m:code").unwrap();
+    assert_eq!(code.stands_for, ["code", "projects"]);
+}
+
+#[test]
 fn the_dock_has_the_places_of_every_day_and_what_a_person_puts_there() {
     let built = home(&[], &[], &Arrangement::default());
     let own = ["m:media", "s:finance", "m:code"];

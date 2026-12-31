@@ -20,7 +20,7 @@ use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use paapeos_core::shell::prefs::SERVER_THEME;
 use paapeos_core::shell::theme::{self, Base, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
@@ -722,6 +722,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "lab": input.lab,
         // Where a module that is a part of the network opens (ADR 92).
         "network": NetworkTab::ALL.iter().filter_map(|tab| Some((tab.module()?.slug(), tab.slug()))).collect::<BTreeMap<_, _>>(),
+        // Where the module whose screen has its own tabs opens.
+        "code": BTreeMap::from([(Module::Code.slug(), CodeTab::Projects.slug())]),
         "devices": input.devices.as_ref().map(|devices| json!({
             "operator": devices.operator,
             "roles": devices.roles,

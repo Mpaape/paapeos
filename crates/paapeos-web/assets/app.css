@@ -499,8 +499,8 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
 .place-bar ul { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
 .place-bar a { display: inline-flex; align-items: center; min-height: var(--touch); border-bottom: 3px solid transparent; color: var(--soft); font-weight: 650; text-decoration: none; }
 .place-bar a:hover { color: var(--ink); }
-.network-bar { padding: var(--sp-4) var(--gutter) 0; overflow-x: auto; }
-.network-bar ul { flex-wrap: nowrap; }
+.network-bar, .code-bar { padding: var(--sp-4) var(--gutter) 0; overflow-x: auto; }
+.network-bar ul, .code-bar ul { flex-wrap: nowrap; }
 .place-bar a[aria-current] { border-bottom-color: var(--accent); color: var(--ink); }
 /* A row is a line, and what is filled in stands on the page: no boxes. */
 .place-blocks .rows { gap: 0; }

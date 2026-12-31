@@ -428,7 +428,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/overview` | page | read | Overview: overall health and what needs attention |
 | `GET` | `/apps` | page | read | Every web app, with whether it answers |
 | `GET` | `/media` | page | read | Media libraries and what is playing |
-| `GET` | `/code` | page | read | Repositories on the code host |
+| `GET` | `/code` | page | read | Code: the active projects, with the repositories in their own tab |
+| `GET` | `/code/repositories` | page | read | Every repository of every code host, with a filter (?q=) |
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
 | `GET` | `/infra/topology` | page | read | Lab topology, direct neighbours and SVG download |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
@@ -707,7 +708,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
-| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?section=`, `?app=&screen=&item=`, `?network=` with a tab, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`, and for a wide one the box it is shown in, `&w=&h=`), or, of their home, the ring (`?home=ring`) or the glasses as a piece of the page (`?home=glasses`); 404 when it has none (ADR 88) |
+| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?section=`, `?app=&screen=&item=`, `?network=` with a tab, `?code=` with a tab, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`, and for a wide one the box it is shown in, `&w=&h=`), or, of their home, the ring (`?home=ring`) or the glasses as a piece of the page (`?home=glasses`); 404 when it has none (ADR 88) |
 | `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
 | `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |

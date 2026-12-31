@@ -130,6 +130,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/apps", "apps", Tui::Module("apps")),
     entry("GET", "/media", "media", Tui::Module("media")),
     entry("GET", "/code", "code", Tui::Module("code")),
+    entry(
+        "GET",
+        "/code/repositories",
+        "code",
+        Tui::Module("code"),
+    ),
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
@@ -193,7 +199,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/games/converters/{id}", "games", Tui::Opened),
     entry("GET", "/games/send", "actions run", Tui::Opened),
     entry("GET", "/games/play", "actions run", Tui::Opened),
-    entry("GET", "/projects", "projects", Tui::Module("projects")),
+    entry("GET", "/projects", "projects", Tui::Module("code")),
     entry(
         "GET",
         "/projects/{service}/{owner}/{name}",
@@ -1034,8 +1040,8 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("a terminal draws no images; a television asks for them in groups"),
     ),
-    entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
-    entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
+    entry("GET", "/api/v1/projects", "projects", Tui::Module("code")),
+    entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("code")),
     entry(
         "GET",
         "/api/v1/projects/{service}/{owner}/{name}",

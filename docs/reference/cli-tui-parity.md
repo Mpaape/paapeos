@@ -39,6 +39,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/apps` | `paapeos apps` | TUI | module **apps** |
 | `GET` | `/media` | `paapeos media` | TUI | module **media** |
 | `GET` | `/code` | `paapeos code` | TUI | module **code** |
+| `GET` | `/code/repositories` | `paapeos code` | TUI | module **code**, its repositories tab |
 | `GET` | `/agents` | `paapeos agents` | TUI | module **agents** |
 | `GET` | `/infra/topology` | `paapeos topology` | Gap | paapeos topology |
 | `GET` | `/infra` | `paapeos infra` | TUI | module **infra** |
@@ -60,7 +61,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/games/converters/{id}` | `paapeos games` | TUI | Enter on a console of tab **games** |
 | `GET` | `/games/send` | `paapeos actions run` | TUI | Enter on a game or on a computer's television of tab **games** |
 | `GET` | `/games/play` | `paapeos actions run` | TUI | Enter on a game of the gaming computers of tab **games** |
-| `GET` | `/projects` | `paapeos projects` | TUI | tab **projects** |
+| `GET` | `/projects` | `paapeos projects` | TUI | module **code** |
 | `GET` | `/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
 | `GET` | `/media/titles` | `paapeos open` | TUI | module **media**: its libraries |
 | `GET` | `/media/titles/{source}/{library}` | `paapeos open` | TUI | Enter on a library of module **media** |
@@ -271,8 +272,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/files/{source}/uploads` | `paapeos files uploads` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
 | `GET` | `/api/v1/files/{source}/uploads/{upload}` | `paapeos files put` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
 | `PUT` | `/api/v1/files/{source}/uploads/{upload}` | `paapeos files put` | Gap | the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent |
-| `GET` | `/api/v1/projects` | `paapeos projects` | TUI | tab **projects** |
-| `GET` | `/api/v1/projects/ui` | `paapeos projects` | TUI | tab **projects** |
+| `GET` | `/api/v1/projects` | `paapeos projects` | TUI | module **code** |
+| `GET` | `/api/v1/projects/ui` | `paapeos projects` | TUI | module **code** |
 | `GET` | `/api/v1/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
 | `GET` | `/api/v1/updates/programs` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
 | `GET` | `/api/v1/updates/programs/{key}` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |

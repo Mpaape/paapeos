@@ -1784,13 +1784,23 @@
     el.querySelectorAll('[data-kind=app_screen]').forEach((row, i) => { row.place = own[i]; });
   }
   const samePlace = (a, b) => !!a && !!b && a.app === b.app && a.screen === b.screen && (a.item || null) === (b.item || null);
-  /* the window of the network, and the tab of it that `open` names (ADR 92) */
-  const NET = 'sys:network';
-  const tabOf = open => /^network:/.test(open) ? open.slice(8) : open === 'place:topology' ? 'map' : /^module:/.test(open) ? S.DATA.lab && S.DATA.network[open.slice(7)] : null;
+  /* the windows with tabs, and the tab that `open` names (ADR 92) */
+  const NET = 'sys:network', CODE = 'm:code';
+  const tabOf = open => {
+    if (/^network:/.test(open)) return { kind: 'network', tab: open.slice(8) };
+    if (open === 'place:topology') return { kind: 'network', tab: 'map' };
+    if (/^code:/.test(open)) return { kind: 'code', tab: open.slice(5) };
+    if (/^module:/.test(open)) {
+      const slug = open.slice(7);
+      if (S.DATA.lab && S.DATA.network[slug]) return { kind: 'network', tab: S.DATA.network[slug] };
+      if (S.DATA.code && S.DATA.code[slug]) return { kind: 'code', tab: S.DATA.code[slug] };
+    }
+    return null;
+  };
   /* the bar of the app that `frame`, the first block of its screen, tells: two places or more */
   function placeBar(frame, ctx) {
     const places = frame.places || [];
-    if (ctx && (ctx.key === 'app:' + frame.app || (ctx.key === NET && frame.app === 'network'))) { if (ctx.name === ctx.key) ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    if (ctx && (ctx.key === 'app:' + frame.app || (ctx.key === NET && frame.app === 'network') || (ctx.key === CODE && frame.app === 'code'))) { if (ctx.name === ctx.key) ctx.name = frame.name; ctx.places = places.map(p => p.target); }
     return places.length < 2 ? null : h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
       const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
       b.addEventListener('click', () => openPlace(p.target, ctx));
@@ -1801,13 +1811,13 @@
      on the line of its heading on a computer. A detail (`over`) stands over its
      list and has none. */
   function appScreen(frame, sc, ctx, over) {
-    /* the network says its name over its tabs, which stand there on a phone too */
-    const places = placeBar(frame, ctx), bar = over ? null : places, net = !!bar && ctx.key === NET;
+    /* the network and the code say their name over their tabs, which stand there on a phone too */
+    const places = placeBar(frame, ctx), bar = over ? null : places, tabs = !!bar && (ctx.key === NET || ctx.key === CODE);
     const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
     const lead = blocks[0] && blocks[0].type === 'hero';
-    out.append(h('div', { class: 'ph' }, lead && !net ? null : h('h2', { class: 'h1' + (net ? ' vh' : '') }, sc.title), bar && (net || !S.phone()) ? bar : null), flow);
+    out.append(h('div', { class: 'ph' }, lead && !tabs ? null : h('h2', { class: 'h1' + (tabs ? ' vh' : '') }, sc.title), bar && (tabs || !S.phone()) ? bar : null), flow);
     let main = false, drawn = 0;
     for (const b of blocks) {
       if (b && b.type === 'main') { main = !act.childNodes.length; continue; }
@@ -1821,7 +1831,7 @@
     if (drawn > 1) flow.classList.add('pcols');
     if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
     if (act.childNodes.length) foot.append(act);
-    if (bar && !net && S.phone()) foot.append(bar);
+    if (bar && !tabs && S.phone()) foot.append(bar);
     if (foot.childNodes.length) out.append(foot);
     return out;
   }
@@ -1848,7 +1858,8 @@
       svg.append(hole); box.replaceChildren(svg); done(); land();
       return box;
     }
-    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : section ? { section } : { module });
+    const { app, screen, item, machine, measure, tab, kind } = target || {};
+    const of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : kind === 'network' ? { network: tab } : kind === 'code' ? { code: tab } : section ? { section } : { module });
     if (item) of.set('item', item);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
@@ -1872,7 +1883,7 @@
       if (!open && !to) return;
       if (!to && within(open, ctx, part)) return;
       const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
-      if (!to && !/^(module|app|network):/.test(open)) { go(); return; }
+      if (!to && !/^(module|app|network|code):/.test(open)) { go(); return; }
       const at = placeOn(part);
       S.passage(box, go, { at: () => at });
     };
@@ -2266,8 +2277,9 @@
       if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
     };
     const section = /^s:(.+)/.exec(win.key) || (win.key === 'place:updates' && [0, 'updates']);
+    const tabbed = win.key === NET || win.key === CODE;
     const node = h('div', { class: 'scr fr' + (open.length ? ' spread s-' + kind : '') + (nothingIn(drawn.figure) ? ' bare0' : '') },
-      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
+      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && !tabbed ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && tabbed ? frame.name : sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, says, section && section[1]),
       /* on a computer the buttons stand over the list that is in sight, and are reached before it */
       said || resp, phone ? open : foot, phone ? foot : open, trays);
@@ -2471,7 +2483,7 @@
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
-    if (target.kind === 'network') { tabPlace(target, ctx); return; }
+    if (target.kind === 'network' || target.kind === 'code') { tabPlace(target, ctx); return; }
     if (!ctx) return;
     if (target.kind === 'machine') {
       await place(ctx, target, replace);
@@ -2508,9 +2520,10 @@
     }
     await detail(win, target, false, replace);
   }
-  /* a tab of the network takes the place of all that is shown in its window */
+  /* a tab of the network or of the code takes the place of all that is shown in its window */
   async function tabPlace(target, ctx) {
-    if (!ctx || ctx.key !== NET) { S.go(target, document.activeElement); return; }
+    const key = target.kind === 'code' ? CODE : NET;
+    if (!ctx || ctx.key !== key) { S.go(target, document.activeElement); return; }
     const over = ctx.views.length - 1;
     unbox(ctx);
     if (over > 0) { ctx.views.length = 1; if (S.phone() && S.dropStep) S.dropStep(over); }
@@ -2640,7 +2653,7 @@
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
     // So is the window of an app, by its own name; Settings keeps its name.
-    win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
+    win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET || win.key === CODE ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -2671,7 +2684,7 @@
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
     // A tab further on in a bar that slides is brought in sight.
-    const tab = win.key === NET && win.el.querySelector('.pbar [aria-current]');
+    const tab = (win.key === NET || win.key === CODE) && win.el.querySelector('.pbar [aria-current]');
     if (tab) tab.parentNode.scrollLeft = tab.offsetLeft - (tab.parentNode.clientWidth - tab.offsetWidth) / 2;
     const head = dress(win, v);
     if (v.over) {
@@ -2688,9 +2701,9 @@
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     if (head && focus) head.focus({ preventScroll: true });
   }
-  /* The tabs of the network stand on the line of the title, where a page that scrolls does not take them along. */
+  /* The tabs of the network and of the code stand on the line of the title, where a page that scrolls does not take them along. */
   function tabsUp(win, top) {
-    if (win.key !== NET || S.phone()) return;
+    if ((win.key !== NET && win.key !== CODE) || S.phone()) return;
     const held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
     if (held && (bar || held.of !== top)) held.remove();
     if (bar) { bar.of = top; win.title.after(bar); }
@@ -3045,7 +3058,8 @@
     const tb = h('div', { class: 'tb' }, tile.cloneNode(true), phone ? null : back, title, phone ? null : h('div', { class: 'ctl2' }, min, half, full, close));
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
-    const el = h('section', { class: (S.phone() ? 'mapp' : 'win v') + (key.startsWith('app:') || key === NET ? ' appw' : '') + (key === NET ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, phone ? null : h('i', { class: 'gl' }), tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
+    const tabbed = key === NET || key === CODE;
+    const el = h('section', { class: (S.phone() ? 'mapp' : 'win v') + (key.startsWith('app:') || tabbed ? ' appw' : '') + (tabbed ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, phone ? null : h('i', { class: 'gl' }), tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
     Object.assign(win, { el, body, title, back, foot: read });
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
@@ -3140,7 +3154,7 @@
     if (open === 'section:files' || open.startsWith('folder:')) { S.openFiles(open.startsWith('folder:') ? { kind: 'folder', source: open.slice(7), path: '' } : null, from || el); return true; }
     if (open === 'settings' && !S.settings) return false;
     const tab = tabOf(open);
-    if (tab) { S.go({ kind: 'network', tab }, from || el); return true; }
+    if (tab) { S.go(tab, from || el); return true; }
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
     from = clear(key, from);
     trail.push(placeOf(key));
@@ -3162,9 +3176,9 @@
     if (FILED.test(target.kind)) { S.openFiles(target, from); return; }
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
-    const net = target.kind === 'network', own = net || target.kind === 'app_screen', key = net ? NET : own ? 'app:' + target.app : 'place:' + target.kind;
+    const net = target.kind === 'network', code = target.kind === 'code', own = net || code || target.kind === 'app_screen', key = net ? NET : code ? CODE : own ? 'app:' + target.app : 'place:' + target.kind;
     from = clear(key, from);
-    if (net) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
+    if (net || code) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
     let win = W.get(key);
     if (win) restore(win);
     else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : signed(key), from);
