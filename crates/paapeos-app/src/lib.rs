@@ -1945,7 +1945,11 @@ impl Service {
             self.dns_cache.get(|| self.compare_dns()),
             joined(cluster, "load_balancers", self.limit, |c| c
                 .load_balancers()),
-            joined(cluster, "ingresses", self.limit, |c| c.ingresses()),
+            joined(cluster, "ingresses", self.limit, |c| async move {
+                let mut routes = c.ingresses().await?;
+                routes.retain_mut(|route| self.tells_hosts(&mut route.hosts));
+                Ok(routes)
+            }),
         );
         sources.extend(from_ingresses);
         Network {

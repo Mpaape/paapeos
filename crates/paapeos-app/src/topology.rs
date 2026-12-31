@@ -86,6 +86,13 @@ impl Service {
         rows.extend(placed);
         rows.extend(filters.into_iter().flatten());
         rows.extend(firewalls);
+        // A host that leads to what this caller is not given (ADR 49).
+        let kept = |entity: &Entity| entity.kind != "machine" && self.withholds_host(&entity.name);
+        for batch in &mut rows {
+            if let Section::Ready(found) = &mut batch.rows {
+                found.retain(|row| !kept(&row.from) && !kept(&row.to));
+            }
+        }
         Discovered {
             batches: rows,
             silent: clusters.iter().any(|(_, silent)| *silent),

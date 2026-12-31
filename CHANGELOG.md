@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An alert says how long it lasts, and not what its text said when it began**: one of six hours read "failing for 3 min". The time is counted from its start and written in your time zone; the durations in the text of the source are left out.
 - After hours without a visit, two pages opened together could both show what was read hours before.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
+- An address of `[forward_auth] asked_at` with a space, a backslash or a control character in it is refused at start, and by `--check`. It could be read in two ways, and the lines for the proxies carry it as it is written.
+- **Breaking (Rust API):** `host` of `paapeos_app::sign_in::SignIn` is an `Option`: there is none for whoever may not open the application.
+
+### Security
+
+- **Whoever may only know that an application is there is no longer told its host.** With `discover` in `[access]`, a viewer read in **Settings > Sign-in for applications** the host of an application of `[forward_auth.apps]`, also in place of a name it did not have, and the paths it lets anybody reach. An application that a cluster publishes at that host, and a link without a rule that leads there, told it too: on the Apps page and the home screen, in `GET /api/v1/apps`, in the command line and in what agents read. So did the ingresses of a cluster, the map, the local records of a DNS filter, the routes and the certificates, in **Network** and **Security**, and the event that a certificate ends, which is now told only to who has nothing hidden.
+- **A member is told nothing of an application of `[forward_auth.apps]` that is an installed app without a rule**, whose sign-in refuses them. What needs attention could name its host.
 
 ## [0.25.0] - 2026-12-30
 
