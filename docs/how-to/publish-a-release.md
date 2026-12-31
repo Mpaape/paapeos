@@ -84,15 +84,15 @@ The public key is exported from it by each release and served as
 
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
-   minimum Rust, the builds on Linux and Windows, the Android client on a
-   telephone; macOS is tried once a week). A tag may follow the merge at once:
-   the release waits for that very run, and signs and publishes nothing before
-   it passed. When `main` has no run of the commit, or it was cancelled, the
-   release runs the same checks itself.
+   minimum Rust, the builds on Linux and Windows; macOS is tried once a week).
+   A tag may follow the merge at once: the release waits for that very run, and
+   signs and publishes nothing before it passed. When `main` has no run of the
+   commit, or it was cancelled, the release runs the same checks itself.
 
    **No release goes out before its Android client was opened on an Android.**
-   Look at the pictures of the job `Android client on a telephone` before you
-   tag: the artifacts `telephone-android-36` and `telephone-android-37.2`. See
+   The job `Android client on a telephone` runs on the pull request of the
+   release, and `main` does not run it again: merge that pull request only when
+   it is green, and look at its pictures before you tag: the artifacts `telephone-android-36` and `telephone-android-37.2`. See
    [what is walked](#the-android-client-on-a-telephone).
 
 2. **Choose the version** by [semantic versioning](https://semver.org): a
@@ -310,20 +310,19 @@ opens the release package on an emulated telephone, in Portuguese, and does
 what its owner does, by touch and keyboard: the first start, the server's
 address, the certificate of the server's own authority by the steps of the
 guide, a wrong password and the right one, the offer of two-step verification,
-closing it and opening it again, also with a server that answers before the
-window is there, going back, turning it on its side, the dark theme, no network
-and the network again, turning the two steps on from the settings, signing out,
-the link of the server's page, a newer version told before signing in, another
-device, a wrong code, the right one and a recovery code, the keyboard on the
-smallest screen, and the update over the release before. The server is the one
+closing it and opening it again, going back, turning it on its side, the dark
+theme, no network and the network again, turning the two steps on from the
+settings, signing out, the link of the server's page, a newer version told
+before signing in, a wrong code and the right one, the keyboard on the smallest
+screen, and the update over the release before. The server is the one
 of the same commit, over https. A step that does not come to what a person
 expects fails, and says which.
 
 It is a job of `ci.yml` on two Androids: 16, with the web view it came with
-(133), and 17 (149). It runs on `main`, before every release, and on a pull
-request or a branch `check/all/<name>` that changes the client
-(`crates/paapeos-android`, `crates/paapeos-desktop`, `packaging/android`), the
-pages of signing in or the shell. By hand:
+(133), and 17 (149), and takes about a quarter of an hour. It runs on the pull
+request of a release, whose branch is called `join/<version>` or
+`release/<version>`, and by hand; no other push or pull request asks for it.
+A tag whose commit `main` did not check runs it too. By hand:
 
 ```sh
 gh workflow run live.yml --ref <branch> -f only=android/phone

@@ -20,7 +20,7 @@ on:
   workflow_call:       # the release workflow runs the same checks before it builds
     inputs:
       check-only:
-        description: Run only the parts of `check` (format, lint, tests, documents), and the television and telephone jobs when they are touched.
+        description: Run only the parts of `check` (format, lint, tests, documents), and the television job when it is touched.
         type: boolean
         default: false
 
@@ -84,19 +84,17 @@ jobs:
           # The television's texts and pages have their tests in a job of their
           # own: a branch that touches them is told before its pull request.
           television=$programs
-          # The Android client is walked on a telephone by whoever touches it,
-          # the pages of signing in or the shell, on the main branch and before
-          # a release.
-          telephone=$programs
-          client='^(crates/paapeos-(android|desktop)/|packaging/android/|\.github/live/android/|crates/paapeos-web/(assets/(gate\.|shell/)|src/(shell/|gate_view|reach_view|controllers/(applications|device|password|second_factor|session))))'
-          touched=${files:-}
+          # The Android client is walked on a telephone before a release, on the
+          # pull request of its branch (join/<version>), and by hand. It takes a
+          # quarter of an hour of two runners: no other push asks for it.
+          telephone=false
+          case "$GITHUB_EVENT_NAME:${GITHUB_HEAD_REF:-$GITHUB_REF}" in
+            pull_request:join/* | pull_request:release/* | push:refs/tags/v* | workflow_dispatch:*) telephone=$programs ;;
+          esac
           if [ "$CHECK_ONLY" = true ]; then
             git fetch --quiet --depth=1 origin main
             touched=$(git diff --name-only FETCH_HEAD HEAD)
             if echo "$touched" | grep -qE '^(crates/paapeos-tv|packaging/tv/)'; then television=true; fi
-          fi
-          if [ "$CHECK_ONLY" = true ] || [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            if echo "$touched" | grep -qE "$client"; then telephone=true; else telephone=false; fi
           fi
           echo "television=$television" | tee -a "$GITHUB_OUTPUT"
           echo "telephone=$telephone" | tee -a "$GITHUB_OUTPUT"
@@ -881,8 +879,7 @@ jobs:
     # walked by touch and keyboard against the server built here, and put over
     # the release before it. Two telephones, since the oldest web view that is
     # still common and the newest one treat the bars and the keyboard
-    # differently. A release waits for this job, as for every other here, and
-    # nothing in it is tried twice.
+    # differently. Nothing in it is tried twice.
     name: Android client on a telephone (${{ matrix.android }})
     needs: [changes, android-release, server]
     if: >-
@@ -893,19 +890,13 @@ jobs:
       matrix:
         android: [android-36, android-37.2]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # On a branch without a pull request the two jobs before do not run, and
-      # the script builds what it needs.
-      - uses: ./.github/actions/setup-rust
-        if: needs.android-release.result != 'success' || needs.server.result != 'success'
-        with:
-          shared-key: android-release
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.android-release.result == 'success'
         with:

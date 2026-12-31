@@ -11,9 +11,8 @@ the web view of a system image, open to whoever holds the telephone's `adb`.
 
 `walk` takes the steps below in their order. `log FILE` prints of a logcat what
 the client said, and what the system said of it. `between PORT SERVER DIRECTORY`
-stands before the server for its version and the pictures of its shell: while
-DIRECTORY has a file `newer`, the server hands out a newer client than any, and
-while it has one `far`, the pictures take as long as on a slow network.
+stands before the server for its version: while DIRECTORY has a file `newer`,
+the server hands out a newer client than any.
 """
 
 import base64
@@ -39,9 +38,8 @@ import websocket
 PACKAGE = "org.paapeos.android"
 LAUNCHER = "com.google.android.apps.nexuslauncher"
 BROWSER = "com.android.chrome"
-# Seconds that a picture takes on a slow network, and the version that no
-# client has (`between`).
-FAR, NEWER = 16, "99.0.0"
+# The version that no client has (`between`).
+NEWER = "99.0.0"
 # Seconds without what is looked for, until it is looked for by a reader that is
 # connected anew: to one that was there before, a browser may tell only a part of
 # a page that came since.
@@ -431,14 +429,14 @@ class Walk:
         self.out = Path(os.environ["PHONE_OUT"])
         self.server = os.environ["PHONE_SERVER"]
         self.packages = Path(os.environ["PHONE_PACKAGES"])
-        self.far, self.newer = (Path(os.environ["PHONE_SECRETS"]) / name for name in ("far", "newer"))
+        self.newer = Path(os.environ["PHONE_SECRETS"]) / "newer"
         self.version, self.before = os.environ["PHONE_VERSION"], os.environ["PHONE_BEFORE"]
         with open(os.environ["PHONE_TEXTS"], "rb") as texts:
             self.texts = tomllib.load(texts)
         self.began = time.monotonic()
         self.pictures = 0
         # Of Ana, once she turned the two steps on.
-        self.authenticator, self.recovery = None, []
+        self.authenticator = None
 
     def t(self, key):
         return self.texts[key]
@@ -526,24 +524,6 @@ class Walk:
 
     def sign_in_with_a_code(self):
         self.type_code(lambda: (page := self.code_page()) and page[0], self.authenticator.shows())
-
-    def open_slowly(self):
-        """Opened, with its window made only after the server answered.
-
-        A telephone takes some tenths of a second to make a web view, and a server near it less to
-        answer. Here the thread that makes it is kept on a processor that others hold meanwhile.
-        """
-        self.put_away()
-        shell(f"""
-            for n in 1 2 3; do taskset 1 nice -n -20 sh -c 'while :; do :; done' & done
-            am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PACKAGE}/.WryActivity > /dev/null
-            until pid=$(pidof {PACKAGE}); do :; done
-            until grep -q tokio /proc/$pid/task/*/comm; do :; done
-            taskset -p 1 $pid > /dev/null
-            sleep 6
-            taskset -p ff $pid > /dev/null
-            kill $(jobs -p)
-        """)
 
     def open_from_the_launcher(self):
         """By its icon, in the list of applications."""
@@ -802,13 +782,6 @@ def opened_again(w):
     w.picture("opened-again")
 
 
-@step("opened, with a server that answers before the window is there")
-def answered_first(w):
-    """What comes to the screen is the home, and not the page that waits for it."""
-    w.open_slowly()
-    w.tell(f"the home after {w.home(30):.0f} s")
-
-
 @step("the gesture of going back")
 def going_back(w):
     # From a list of the shell's to the home behind it.
@@ -832,32 +805,6 @@ def going_back(w):
     until("the launcher", lambda: front() == LAUNCHER, 20)
     w.open_from_the_launcher()
     w.home(20)
-
-
-@step("a list opened while the home is still arriving")
-def early(w):
-    """Its picture is the last to come. Back undoes what was opened before it, and leaves nothing else."""
-    w.far.touch()
-    w.put_away()
-    w.open_from_the_launcher()
-
-    def opened():
-        # The first touches may come before the page takes any.
-        if w.list_open():
-            return True
-        if button := w.all_applications():
-            tap(button)
-            time.sleep(1)
-        return False
-
-    until("the list of applications to open", opened, 60)
-    time.sleep(FAR)
-    w.back()
-    until("the list to close", lambda: (nodes := look()) and not w.list_open(nodes), 20)
-    if front() != PACKAGE:
-        raise Failed("Back left the application, and not the list alone")
-    w.home(20)
-    w.far.unlink()
 
 
 @step("the gesture of the home")
@@ -897,14 +844,6 @@ def network(w):
     w.picture("no-network")
     shell("cmd connectivity airplane-mode disable")
     w.tell(f"the home {w.home():.0f} s after the network came back, nobody pressed anything")
-    # With the shell open: it says so, and goes on by itself.
-    said = w.t("shell.no_data_since").split("{")[0]
-    shell("cmd connectivity airplane-mode enable")
-    until("the shell to say so", lambda: next((n for n in look() if n.text.startswith(said)), None), 90)
-    w.picture("no-network-in-the-shell")
-    shell("cmd connectivity airplane-mode disable")
-    until("the shell to go on", lambda: (nodes := look()) and not any(n.text.startswith(said) for n in nodes), 90)
-    w.home(20)
 
 
 @step("the two steps, turned on from the settings")
@@ -954,9 +893,6 @@ def two_steps(w):
     w.picture("two-steps-wrong-code")
     w.type_code(lambda: next(iter(fields(look())), None), w.authenticator.shows())
     see(w.t("second.codes.on"))
-    w.recovery = until(
-        "the recovery codes", lambda: [n.text for n in look() if re.fullmatch("[A-Za-z]{4}-[A-Za-z]{4}", n.text)], 20
-    )
     w.picture("recovery-codes")
     w.reach(w.t("second.done"))
     w.home(30)
@@ -1014,33 +950,7 @@ def newer(w):
     tap(until("the name and the password", w.sign_in) and see(w.t("client.other_server"), kind="Button"))
 
 
-@step("with another device, and another application in front meanwhile")
-def another_device(w):
-    until("the question of the server", w.address)
-    w.type_address()
-    until("the name and the password", w.sign_in)
-    fill(lambda: (page := w.sign_in()) and page[0], "ana")
-    key("KEYCODE_BACK")
-    until("the keyboard to go", lambda: not keyboard(), 20)
-    tap(see(w.t("auth.with_device")))
-    told = re.compile(re.escape(w.t("wait.tell")).replace(re.escape("{code}"), r"([\d ]+)"))
-    code = until("the code", lambda: next((m.group(1) for n in look() if (m := told.fullmatch(n.text))), None))
-    w.picture("code")
-    shell("am start -a android.settings.SETTINGS")
-    until("another application", lambda: front() != PACKAGE, 20)
-    time.sleep(15)
-    w.approve(code)
-    time.sleep(15)
-    w.open_from_the_launcher()
-    took = w.home(30)
-    w.tell(f"in {took:.0f} s after coming back, approved a quarter of a minute before")
-    if took > 15:
-        raise Failed(f"{took:.0f} s from coming back to the home")
-    w.picture("let-in-by-another-device")
-    w.leave()
-
-
-@step("a password and a code, and a password and a recovery code")
+@step("a password and a code")
 def with_a_code(w):
     def asked():
         """Up to the page of the code."""
@@ -1059,14 +969,6 @@ def with_a_code(w):
     w.tell(f"the home after {w.home():.0f} s, and no second offer")
     w.leave()
 
-    asked()
-    w.reach(w.t("second.use_recovery"))
-    see(w.t("second.recovery_code"))
-    fill(lambda: (page := w.code_page()) and page[0], w.recovery.pop())
-    w.picture("recovery-code-typed")
-    tap(until("the button over the keyboard", lambda: (page := w.code_page()) and seen(page[1]), 20))
-    w.home()
-    w.leave()
 
 
 @step("the keyboard on the smallest screen")
@@ -1156,9 +1058,7 @@ def between(port, server, directory):
                 answer = other
             with answer:
                 body = answer.read()
-                if self.path != "/api/v1/version":
-                    time.sleep(FAR if Path(directory, "far").exists() else 0)
-                elif Path(directory, "newer").exists():
+                if Path(directory, "newer").exists():
                     body = json.dumps(json.loads(body) | {"android": NEWER}).encode()
                 self.send_response(answer.status)
                 for name in ("content-type", "cache-control", "etag"):

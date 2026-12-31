@@ -10,6 +10,7 @@
 #   PHONE_RUN       the run whose package and server are tried; without it, a
 #                   run of this same commit, or else they are built here
 # test: none
+# when: by hand
 # cache: android-release
 . "$(dirname "$0")/../_lib/common.sh"
 
@@ -214,7 +215,7 @@ cat > "$LIVE_DIR/Caddyfile" <<CADDY
 https://$name:18443 {
 	log
 	tls /tls/server.pem /tls/server.key
-	@between path /shell/wallpapers/* /api/v1/version
+	@between path /api/v1/version
 	reverse_proxy @between 127.0.0.1:18752
 	reverse_proxy 127.0.0.1:18751
 }

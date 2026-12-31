@@ -88,6 +88,7 @@ at its top change the defaults:
 |---|---|
 | `# runs-on: <label>` | `ubuntu-latest` |
 | `# test: <package> <test target> <filter>` | `paapeos-providers live_<target> <product>`; `# test: none` when the script is the whole proof |
+| `# when: by hand` | with every run; this one only by its name, for a script that takes long |
 | `# cache: <cache-key>-<job id>` | the cargo cache of the live jobs; this reads another job's |
 
 When a product answers what its adapter did not expect, repair the adapter in

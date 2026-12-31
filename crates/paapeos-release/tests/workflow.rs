@@ -693,10 +693,10 @@ fn a_pull_request_makes_the_television_s_packages_as_a_release_does() {
 }
 
 /// The Android client was handed to its owner before anybody had seen it run.
-/// Nothing is signed or published before `ci.yml` passed (above), and there the
-/// package that a release makes is walked on a telephone, whatever changed.
+/// The pull request of a release walks the package that it makes on a
+/// telephone. It takes a quarter of an hour, so no other push does.
 #[test]
-fn no_release_goes_out_before_its_android_client_was_opened_on_a_telephone() {
+fn the_pull_request_of_a_release_opens_its_android_client_on_a_telephone() {
     const CI: &str = include_str!("../../../.github/workflows/ci.yml");
     const WALK: &str = include_str!("../../../.github/live/android/phone.sh");
     let checks = jobs(CI);
@@ -709,8 +709,14 @@ fn no_release_goes_out_before_its_android_client_was_opened_on_a_telephone() {
     assert!(telephone.contains("name: paapeos-android-release-throwaway-key"));
     assert!(!telephone.contains("continue-on-error"));
     assert!(of("android-release").contains("name: paapeos-android-release-throwaway-key"));
-    // Only a pull request, or a branch without one, goes by what it changed.
-    assert!(of("changes").contains("telephone=$programs"));
+    // A release and whoever asks by hand, and nobody else.
+    let changes = of("changes");
+    assert!(changes.contains("telephone=false"));
+    assert!(changes.contains(
+        "pull_request:join/* | pull_request:release/* | push:refs/tags/v* | workflow_dispatch:*) telephone=$programs ;;"
+    ));
+    assert_eq!(changes.matches("telephone=$programs").count(), 1);
+    assert!(WALK.contains("# when: by hand\n") || WALK.contains("# when: by hand\r\n"));
     assert!(code(&job("checks")).contains("uses: ./.github/workflows/ci.yml"));
     // The package of a release, and not one that can be debugged.
     assert!(WALK.contains("packaging/android/build.sh"));
