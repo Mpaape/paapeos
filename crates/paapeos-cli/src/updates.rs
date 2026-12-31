@@ -124,7 +124,7 @@ pub(crate) async fn run(
                         format!(
                             "{}  {}  {}  {} → {}  {}",
                             run.id,
-                            &format::timestamp(&paapeos_core::model::time::rfc3339(run.started,)),
+                            format::timestamp(&paapeos_core::model::time::rfc3339(run.started,)),
                             run.state.as_str(),
                             run.item,
                             clean(&run.version),
