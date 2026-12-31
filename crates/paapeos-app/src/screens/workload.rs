@@ -8,6 +8,7 @@
 use super::Texts;
 use crate::workloads::WorkloadError;
 use paapeos_core::model::{Health, Module, WorkloadRef};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Card, CardStyle, Cell, Column, Fact, LogLine, Screen, Stream, Tone,
 };
@@ -161,7 +162,7 @@ fn instances_block(tx: &Texts, instances: &[Instance]) -> Block {
                         parts.push(detail.clone());
                     }
                     if let Some(at) = &end.finished_at {
-                        parts.push(at.clone());
+                        parts.push(format::timestamp(at));
                     }
                     parts.join(" · ")
                 });
@@ -215,8 +216,12 @@ fn events_block(tx: &Texts, diagnosis: &Diagnosis) -> Block {
                 } else {
                     Cell::text(event.reason.as_str())
                 };
+                let at = event
+                    .at
+                    .as_deref()
+                    .map_or(Cell::Empty, |at| Cell::text(format::timestamp(at)));
                 vec![
-                    Cell::optional(event.at.as_deref()),
+                    at,
                     Cell::text(event.object.as_str()),
                     reason,
                     Cell::text(event.message.as_str()),

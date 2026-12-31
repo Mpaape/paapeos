@@ -1239,6 +1239,8 @@ async fn what_is_down_is_louder_than_what_came_back() {
         module: paapeos_core::model::Module::Storage,
         source: Some("metrics".into()),
         over,
+        since: None,
+        about: None,
     };
     let task = EventKind::TaskFinished {
         task: 7,
@@ -1272,6 +1274,72 @@ async fn what_is_down_is_louder_than_what_came_back() {
         let written = sent.subject.as_deref().unwrap();
         assert!(written.contains(subject), "{written}");
     }
+}
+
+/// Whoever is sent only alerts is sent the end of one too.
+#[tokio::test]
+async fn the_word_that_it_passed_goes_where_the_alert_went() {
+    let store = Arc::new(MemoryStore::default());
+    let mut rules = settings();
+    rules.routes = vec![Route {
+        kinds: vec![MessageKind::Alert],
+        min_priority: Priority::High,
+        channels: vec!["centre".into()],
+        ..rules.routes[0].clone()
+    }];
+    rules.events = vec![paapeos_core::comms::EventRule {
+        topics: vec![Topic::Attention, Topic::Health],
+        kind: MessageKind::Alert,
+        priority: Priority::Urgent,
+        to: vec!["ana".into()],
+    }];
+    let clock = Arc::new(ManualClock::new(NOW));
+    let lab = lab_with(store.clone(), rules, clock.clone(), Arc::default());
+    let bus = Arc::new(Bus::new(store.clone(), clock, 1000, 8).await.unwrap());
+    let relay = EventRelay::new(lab.comms.clone(), bus.clone(), store.clone(), None);
+    relay.catch_up().await.unwrap();
+    let alert = |over| EventKind::AttentionChanged {
+        key: "alert-films".into(),
+        what: paapeos_core::api::AttentionKind::Alert,
+        severity: Health::Down,
+        title: "Films".into(),
+        detail: "Films is failing the health check".into(),
+        module: paapeos_core::model::Module::Monitoring,
+        source: Some("alerts".into()),
+        over,
+        since: Some(paapeos_core::model::time::rfc3339(NOW - 6 * 3600)),
+        about: Some("service:films".into()),
+    };
+    let health = |from, to| EventKind::HealthChanged {
+        subject: "films".into(),
+        from,
+        to,
+    };
+    // The service, then the alert about it: one message, and one end.
+    for (event, sent) in [
+        (health(Health::Up, Health::Down), 1),
+        (alert(false), 0),
+        (health(Health::Down, Health::Up), 0),
+        (alert(true), 1),
+    ] {
+        bus.publish(event.clone()).await.unwrap();
+        assert_eq!(relay.catch_up().await.unwrap(), sent, "{event:?}");
+    }
+    let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
+    let at = paapeos_core::model::time::rfc3339(NOW);
+    let event = |kind| paapeos_core::events::Event {
+        seq: 1,
+        at: at.clone(),
+        kind,
+    };
+    // While it lasts a message does not say for how long: it is read later.
+    let (_, begun) = relay::describe(&event(alert(false)), &i18n, Lang::En).unwrap();
+    assert!(
+        begun.contains("It began at ") && !begun.contains("6 h"),
+        "{begun}"
+    );
+    let (_, over) = relay::describe(&event(alert(true)), &i18n, Lang::En).unwrap();
+    assert!(over.contains("lasted 6 h"), "{over}");
 }
 
 fn asked(state: &str) -> EventKind {
@@ -1342,6 +1410,8 @@ fn every_event_is_described_whole_in_every_language() {
             module: paapeos_core::model::Module::Network,
             source: None,
             over: true,
+            since: None,
+            about: None,
         },
         bill(),
         asked("asked"),

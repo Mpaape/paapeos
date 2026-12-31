@@ -13,10 +13,12 @@
 
 use crate::model::{
     Agent, Alert, App, Bandwidth, Check, ClusterNode, Disk, DnsName, DnsResolver, Downloads,
-    Filesystem, Health, Indexers, IngressRoute, Jobs, Library, LoadBalancer, Machine, Model,
-    Module, NetHealthStatus, Playback, Pool, PortStatus, Repository, Requests, SpeedTestResult,
-    SpeedTestStatus, SpeedTests, Subtitles, VaultStatus, Volume, VolumeClaim, Wanted, Workload,
+    Filesystem, Health, Indexers, IngressRoute, Jobs, Library, LoadBalancer, LostAlert, Machine,
+    Model, Module, NetHealthStatus, OnPurpose, Playback, Pool, PortStatus, Repository, Requests,
+    SpeedTestResult, SpeedTestStatus, SpeedTests, Subtitles, VaultStatus, Volume, VolumeClaim,
+    Wanted, Workload,
 };
+use crate::read_at::ReadAt;
 use crate::section::SourceOutcome;
 use crate::service::ServiceStatus;
 use crate::workload::WorkloadSuggestion;
@@ -107,12 +109,49 @@ pub struct Attention {
     /// one: only who may read that service is told of it (ADR 49).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// What names it in `attention_stop`: the same for one thing that
+    /// several sources say has stopped. Empty from an older server.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// When it began, RFC 3339, when its source says. How long it lasts is
+    /// counted from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// When its source last said so, RFC 3339, when that source no longer
+    /// answers: it is then neither failing nor fine, and `severity` is
+    /// [`Health::Unknown`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_until: Option<String>,
+    /// The names other sources gave this same failure: the alert that fires
+    /// for it, the service that saw it too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub told_by: Vec<String>,
+}
+
+/// Nothing yet, of a kind nobody knows: what an item that says less leaves
+/// out.
+impl Default for Attention {
+    fn default() -> Attention {
+        Attention {
+            kind: AttentionKind::Other,
+            severity: Health::Unknown,
+            title: String::new(),
+            detail: String::new(),
+            module: Module::Overview,
+            suggestion: None,
+            source: None,
+            id: String::new(),
+            since: None,
+            known_until: None,
+            told_by: Vec::new(),
+        }
+    }
 }
 
 /// How many health checks pass, out of how many.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckSummary {
-    /// Checks that pass.
+    /// Checks that pass, and ran lately enough to say so.
     pub healthy: usize,
     /// Every check.
     pub total: usize,
@@ -135,6 +174,13 @@ pub struct Overview {
     /// services; one failing source does not hide the others (ADR 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceOutcome>,
+    /// What an operator said was stopped on purpose: it is not in
+    /// `attention` and does not count in `health`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_purpose: Vec<OnPurpose>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// What every configured DNS server answers for every name that matters.
@@ -171,6 +217,9 @@ pub struct Network {
     /// none is configured.
     #[serde(default)]
     pub firewalls: Vec<crate::network::FirewallView>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// One source of a networking list (bandwidth or speed tests) and what it
@@ -211,6 +260,9 @@ pub struct Networking {
     /// The built-in speed test and its kept results.
     #[serde(default)]
     pub builtin_speedtest: BuiltinSpeedTest,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 impl Default for Networking {
@@ -221,6 +273,7 @@ impl Default for Networking {
             bandwidth: Vec::new(),
             speed_tests: Vec::new(),
             builtin_speedtest: BuiltinSpeedTest::default(),
+            read: None,
         }
     }
 }
@@ -240,6 +293,9 @@ pub struct Infra {
     /// services; one failing source does not hide the others (ADR 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceOutcome>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// The storage module: file systems, pools, disks, claims and volumes.
@@ -259,6 +315,9 @@ pub struct Storage {
     /// services; one failing source does not hide the others (ADR 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceOutcome>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// The monitoring module: firing alerts and health checks.
@@ -272,6 +331,16 @@ pub struct Monitoring {
     /// services; one failing source does not hide the others (ADR 24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceOutcome>,
+    /// Alerts whose source no longer answers: neither firing nor over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_known: Vec<LostAlert>,
+    /// What an operator said was stopped on purpose: its alerts are not in
+    /// `alerts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_purpose: Vec<OnPurpose>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// One model server or hub, the models it lists and what it is fetching.
@@ -301,6 +370,9 @@ fn not_configured<T>() -> Section<T> {
 pub struct MachineLearning {
     /// Empty when no model source is configured.
     pub sources: Vec<ModelSource>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// One code host and its repositories.
@@ -321,6 +393,9 @@ pub struct CodeHost {
 pub struct Code {
     /// Empty when no code host is configured.
     pub hosts: Vec<CodeHost>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// One media server: its libraries and what is playing now.
@@ -366,6 +441,9 @@ pub struct Media {
     /// Missing subtitles and health of subtitle managers.
     #[serde(default)]
     pub subtitles: Vec<MediaSource<Subtitles>>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// The vault module: whether the password vault answers.
@@ -373,6 +451,9 @@ pub struct Media {
 pub struct Vault {
     /// The vault's address and version.
     pub status: Section<VaultStatus>,
+    /// When it was read; absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadAt>,
 }
 
 /// Every module at one moment, for a reader that wants the whole picture.

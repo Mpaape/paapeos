@@ -255,6 +255,14 @@ pub enum Block {
     Unknown,
 }
 
+/// From how much of its processor in use a machine asks for attention, in
+/// percent: what every screen and the command give a meter as its limit.
+pub const PROCESSOR_LIMIT: f64 = 90.0;
+/// The same of its memory.
+pub const MEMORY_LIMIT: f64 = 85.0;
+/// The same of a disk.
+pub const DISK_LIMIT: f64 = 90.0;
+
 /// How a [`Block::Chart`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -465,7 +473,8 @@ pub enum Cell {
         percent: f64,
         /// What the bar measures, for people who cannot see it.
         label: String,
-        /// The percent from which it asks for attention (ADR 88).
+        /// The percent from which it asks for attention (ADR 88); absent for
+        /// progress, which never asks for attention.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<f64>,
         /// Where it usually is: two percents, the lower first (ADR 88).
@@ -819,6 +828,14 @@ pub struct Card {
     /// that does not know it draws the card alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<CardCommand>,
+    /// Other buttons beside it, after `command`. A front end that does not
+    /// know them draws that one alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<CardCommand>,
+    /// Since when it is so. A front end writes it in the reader's time zone
+    /// and counts how long it lasts itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Since>,
     /// A picture of what the card is about: a path on this server, such as a
     /// cover paapeOS serves, never another site's address. A front end draws
     /// [`Card::own_image`], and a card without one as it always did.
@@ -838,6 +855,19 @@ pub struct Card {
     /// A picture an app shows (ADR 87).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+}
+
+/// Since when something is so, on a [`Card`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Since {
+    /// When it began, RFC 3339; a moment to come for what lasts until then.
+    pub at: String,
+    /// The sentence, with `{time}` for how far that is from now and `{at}`
+    /// for the moment: "For {time}, since {at}".
+    pub pattern: String,
+    /// The sentence as it was when the screen was written, for a front end
+    /// that counts nothing: "For 6 h, since 2027-01-01 00:00 UTC".
+    pub text: String,
 }
 
 /// The state of something a person does, on a [`Card`]. Its name is the
@@ -926,7 +956,8 @@ pub struct Meter {
     pub label: String,
     /// From 0 to 100; `None` when the provider did not say.
     pub percent: Option<f64>,
-    /// The percent from which it asks for attention (ADR 88).
+    /// The percent from which it asks for attention (ADR 88); absent for
+    /// progress, which never asks for attention.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<f64>,
     /// Where it usually is: two percents, the lower first (ADR 88).
@@ -1022,10 +1053,24 @@ pub enum Target {
         conversation: String,
     },
     /// One of the reader's own study decks: what is due, adding a card,
-    /// removing the deck (ADR 26, 31).
+    /// its cards and the way to the menu that removes it (ADR 26, 31).
     StudyDeck {
         /// The deck.
         deck: u64,
+    },
+    /// The menu of one of the reader's own study decks, away from its
+    /// cards: what removing it takes with it (ADR 26, 31).
+    StudyDeckManage {
+        /// The deck.
+        deck: u64,
+    },
+    /// One of the reader's own study cards: its front and back, editing
+    /// them and removing it (ADR 26, 31).
+    StudyCard {
+        /// The deck.
+        deck: u64,
+        /// The card.
+        card: u64,
     },
     /// Reviewing a deck one card at a time: the first due card's front,
     /// or, with `card`, that card's answer and the grades.
@@ -1231,6 +1276,8 @@ impl Target {
             // A person's own things: the use case shows each only theirs.
             Target::Conversation { .. }
             | Target::StudyDeck { .. }
+            | Target::StudyDeckManage { .. }
+            | Target::StudyCard { .. }
             | Target::StudyReview { .. }
             | Target::Folder { .. }
             | Target::File { .. }
@@ -1622,6 +1669,7 @@ mod tests {
                             alt: "The cover".to_string(),
                             ..Picture::default()
                         }),
+                        ..Card::default()
                     }],
                 },
                 Block::Notice {

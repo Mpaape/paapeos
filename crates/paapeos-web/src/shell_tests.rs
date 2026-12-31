@@ -728,6 +728,18 @@ fn the_gates_own_colours_are_the_default_themes() {
     }
 }
 
+#[test]
+fn the_scripts_show_server_moments_in_the_readers_zone() {
+    for script in [
+        include_str!("../assets/pwa.js"),
+        include_str!("../assets/shell/shell.js"),
+    ] {
+        assert!(script.contains("Intl.DateTimeFormat"));
+        assert!(script.contains("Intl.RelativeTimeFormat"));
+        assert!(script.contains(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC\b"));
+    }
+}
+
 /// A lab whose people have a notification centre.
 async fn shell_lab_with_centre() -> Router {
     use paapeos_app::events::{Bus, Notifier};
@@ -1239,6 +1251,60 @@ async fn a_member_has_tiles_for_what_a_rule_grants_them_and_no_lab() {
 }
 
 #[tokio::test]
+async fn appearance_offers_the_theme_in_every_block() {
+    let lab = shell_lab(true, false);
+    let page = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("authorization", &bearer(OPERATOR))],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
+    let settings = &settings[..settings.find("</template>").unwrap()];
+    let appearance = settings
+        .split("data-pane=\"appearance\"")
+        .nth(1)
+        .unwrap()
+        .split("data-pane=\"home\"")
+        .next()
+        .unwrap();
+    for attr in [
+        "data-accent=\"theme\"",
+        "data-wall=\"theme\"",
+        "data-tr=\"theme\"",
+    ] {
+        assert!(appearance.contains(attr), "{attr}");
+    }
+    assert_eq!(appearance.matches(">From the theme<").count(), 3);
+    let account = settings.split("data-cat=\"account\"").nth(1).unwrap();
+    let account = &account[..account.find("</button>").unwrap()];
+    assert!(
+        account.contains(">P<") && !account.contains("g-people"),
+        "{account}"
+    );
+}
+
+#[test]
+fn theme_names_wrap_instead_of_being_cut() {
+    let sheet = include_str!("../assets/shell/shell.css");
+    let rule = sheet
+        .split(".tn{")
+        .nth(1)
+        .unwrap()
+        .split('}')
+        .next()
+        .unwrap();
+    assert!(!rule.contains("nowrap"), "{rule}");
+    assert!(!rule.contains("text-overflow"), "{rule}");
+    assert!(!rule.contains("ellipsis"), "{rule}");
+    assert!(rule.contains("white-space:normal"), "{rule}");
+    assert!(rule.contains("overflow-wrap:anywhere"), "{rule}");
+}
+
+#[tokio::test]
 async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let lab = shell_lab(true, false);
     let signed = call(
@@ -1662,6 +1728,8 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             },
             health: *health,
             found: Default::default(),
+            checked_at: None,
+            on_purpose: false,
         })
         .collect();
     let sections = paapeos_core::sections::SectionCatalog::default();

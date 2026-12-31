@@ -4,7 +4,7 @@ use super::index::{Entry, Fit};
 use super::policy::{Candidate, Decision, ItemPrefs};
 use super::ports::Trust;
 use super::run::Run;
-use super::{Advisory, Coverage, InstalledItem, ItemRef};
+use super::{same_reference, Advisory, Coverage, ImageRef, Installed, InstalledItem, ItemRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,51 @@ pub struct ItemStatus {
     /// A person's choices.
     #[serde(default)]
     pub prefs: ItemPrefs,
+}
+
+impl ItemStatus {
+    /// Whether its candidate names the same image reference as what is
+    /// installed, with one digest cut short: such an item is not an update.
+    #[must_use]
+    pub fn candidate_is_same(&self) -> bool {
+        let Some(candidate) = &self.candidate else {
+            return false;
+        };
+        let Installed::Image { image, running } = &self.installed.installed else {
+            return false;
+        };
+        let tag = image.tag_or_latest();
+        let installed = match image.digest.as_deref().or(running.as_deref()) {
+            Some(digest) => format!("{tag}@{digest}"),
+            None => tag.to_string(),
+        };
+        let version = candidate.version.as_str();
+        let (version_tag, version_digest) = match version.split_once('@') {
+            Some((tag, digest)) => (tag, Some(digest)),
+            None => (version, None),
+        };
+        // A full target has the whole digest; fall back to the version when
+        // the target is empty or does not belong to the version shown.
+        let from_target = candidate
+            .target
+            .parse::<ImageRef>()
+            .ok()
+            .filter(|target| target.tag_or_latest() == version_tag)
+            .map(|target| {
+                let tag = target.tag_or_latest().to_string();
+                let digest = target.digest.unwrap_or_default();
+                if digest.is_empty() {
+                    tag
+                } else {
+                    format!("{tag}@{digest}")
+                }
+            });
+        let candidate = from_target.unwrap_or_else(|| match version_digest {
+            Some(digest) => format!("{version_tag}@{digest}"),
+            None => version_tag.to_string(),
+        });
+        same_reference(&installed, &candidate)
+    }
 }
 
 /// How one source did in the last scan.

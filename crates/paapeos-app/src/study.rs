@@ -26,6 +26,8 @@ pub mod actions {
     pub const DECK_DELETE: &str = "study.deck.delete";
     /// A card added.
     pub const CARD_ADD: &str = "study.card.add";
+    /// A card's sides changed.
+    pub const CARD_UPDATE: &str = "study.card.update";
     /// A card answered.
     pub const CARD_REVIEW: &str = "study.card.review";
     /// A card removed.
@@ -304,6 +306,52 @@ impl Service {
             .ok_or_else(|| refused(StudyRefusalKind::NotFound, "you have no such deck"))
     }
 
+    /// Changes what one of the caller's cards asks and answers, keeping its
+    /// schedule.
+    ///
+    /// # Errors
+    ///
+    /// A [`StudyRefusal`]: anonymous, not the caller's card, an invalid
+    /// side, or the store failed.
+    pub async fn update_card(
+        &self,
+        asker: &Asker,
+        card: CardId,
+        front: &str,
+        back: &str,
+    ) -> Result<Card, StudyRefusal> {
+        let target = format!("card {}", card.0);
+        self.audited_study(
+            asker,
+            actions::CARD_UPDATE,
+            |_: &Card| target.clone(),
+            target.clone(),
+            self.edit_card(asker, card, front, back),
+        )
+        .await
+    }
+
+    async fn edit_card(
+        &self,
+        asker: &Asker,
+        card: CardId,
+        front: &str,
+        back: &str,
+    ) -> Result<Card, StudyRefusal> {
+        let (front, back) = (
+            clean_text(front, SIDE_MAX, "a card's front")
+                .map_err(|reason| refused(StudyRefusalKind::Invalid, reason))?,
+            clean_text(back, SIDE_MAX, "a card's back")
+                .map_err(|reason| refused(StudyRefusalKind::Invalid, reason))?,
+        );
+        let (store, _person, owner) = self.studying(asker)?;
+        store
+            .update_card(&owner, card, &front, &back)
+            .await
+            .map_err(|e| unavailable(&e))?
+            .ok_or_else(|| refused(StudyRefusalKind::NotFound, "you have no such card"))
+    }
+
     /// Answers one of the caller's cards: its schedule moves by SM-2.
     ///
     /// # Errors
@@ -400,6 +448,42 @@ impl Service {
         Ok(crate::screens::study::deck(tx, &summary, &cards))
     }
 
+    /// The menu of `deck` of the asker of `tx`, away from its cards (ADR 32).
+    ///
+    /// # Errors
+    ///
+    /// A [`StudyRefusal`]: anonymous, not the asker's deck, or the store
+    /// failed.
+    pub async fn study_deck_manage_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        deck: DeckId,
+    ) -> Result<paapeos_core::presentation::ui::Screen, StudyRefusal> {
+        let summary = self.deck_summary(tx.asker, deck).await?;
+        Ok(crate::screens::study::deck_manage(tx, &summary))
+    }
+
+    /// One card `card` of `deck` for the asker of `tx`: its front and back,
+    /// changing it and removing it (ADR 32).
+    ///
+    /// # Errors
+    ///
+    /// A [`StudyRefusal`]: anonymous, not the asker's deck or card, or the
+    /// store failed.
+    pub async fn study_card_screen(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        deck: DeckId,
+        card: CardId,
+    ) -> Result<paapeos_core::presentation::ui::Screen, StudyRefusal> {
+        let summary = self.deck_summary(tx.asker, deck).await?;
+        let cards = self.deck_cards(tx.asker, deck).await?;
+        let Some(found) = cards.iter().find(|candidate| candidate.id == card) else {
+            return Err(refused(StudyRefusalKind::NotFound, "you have no such card"));
+        };
+        Ok(crate::screens::study::card(tx, &summary, found))
+    }
+
     /// One step of reviewing `deck` for the asker of `tx`: the next due
     /// card's front, or `card`'s answer and grades.
     ///
@@ -482,6 +566,23 @@ mod tests {
             .unwrap();
         assert_eq!(answered.schedule.interval_days, 1);
         assert!(service.due_cards(&ana, deck.id).await.unwrap().is_empty());
+        let edited = service
+            .update_card(&ana, card.id, "hola!", "hello!")
+            .await
+            .unwrap();
+        assert_eq!(
+            (edited.front.as_str(), edited.back.as_str()),
+            ("hola!", "hello!")
+        );
+        assert_eq!(edited.schedule, answered.schedule);
+        assert_eq!(
+            service
+                .update_card(&ana, card.id, " ", "hello!")
+                .await
+                .unwrap_err()
+                .kind,
+            StudyRefusalKind::Invalid
+        );
         // Someone else, an operator included, reaches none of it.
         let root = Asker::person(Principal {
             name: "root".into(),
@@ -492,6 +593,10 @@ mod tests {
             service.due_cards(&root, deck.id).await.unwrap_err(),
             service
                 .review_card(&root, card.id, Grade::Easy)
+                .await
+                .unwrap_err(),
+            service
+                .update_card(&root, card.id, "x", "y")
                 .await
                 .unwrap_err(),
             service.delete_deck(&root, deck.id).await.unwrap_err(),
@@ -590,6 +695,10 @@ mod tests {
             .review_card(&ana, card.id, Grade::Good)
             .await
             .unwrap();
+        service
+            .update_card(&ana, card.id, "the hidden front!", "the hidden back!")
+            .await
+            .unwrap();
         // Someone else's attempt is recorded as refused.
         assert!(service.delete_deck(&who("bo"), deck.id).await.is_err());
         service.delete_deck(&ana, deck.id).await.unwrap();
@@ -607,6 +716,7 @@ mod tests {
                 (actions::DECK_CREATE.to_string(), "succeeded".to_string()),
                 (actions::CARD_ADD.to_string(), "succeeded".to_string()),
                 (actions::CARD_REVIEW.to_string(), "succeeded".to_string()),
+                (actions::CARD_UPDATE.to_string(), "succeeded".to_string()),
                 (actions::DECK_DELETE.to_string(), "refused".to_string()),
                 (actions::DECK_DELETE.to_string(), "succeeded".to_string()),
             ]

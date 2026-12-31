@@ -8,6 +8,7 @@ use paapeos_core::network::firewall::{
     ending_soon, Direction, FirewallRule, Opening, PortForward, RuleAction,
 };
 use paapeos_core::network::FirewallView;
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen, Target, Tone};
 use paapeos_core::Section;
 
@@ -286,7 +287,7 @@ pub fn place(tx: &Texts, view: &FirewallView, now: u64) -> Screen {
                         vec![
                             Cell::text(certificate.name.as_str()),
                             Cell::code(certificate.subject.as_str()),
-                            Cell::text(time::rfc3339(certificate.expires)),
+                            Cell::text(format::timestamp(&time::rfc3339(certificate.expires))),
                             if certificate.expires <= now {
                                 Cell::Status {
                                     health: Health::Down,
@@ -387,7 +388,7 @@ pub fn place(tx: &Texts, view: &FirewallView, now: u64) -> Screen {
                             lease.host.as_deref().map_or(Cell::Empty, Cell::text),
                             lease.expires.map_or_else(
                                 || Cell::text(tx.t("network.fixed")),
-                                |at| Cell::text(time::rfc3339(at)),
+                                |at| Cell::text(format::timestamp(&time::rfc3339(at))),
                             ),
                         ]
                     })

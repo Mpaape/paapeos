@@ -12,6 +12,7 @@ use paapeos_core::files::{
     display_name, Entry, FileSearch, FilesView, Folder, Item, MediaKind, RelPath,
 };
 use paapeos_core::model::Module;
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Card, CardStyle, Cell, Column, Command, Field, FieldKind, Screen, Status, Target, Tone,
 };
@@ -73,11 +74,10 @@ fn icon(media: MediaKind) -> &'static str {
     }
 }
 
-/// When an entry changed, as a date and a time (UTC).
+/// When an entry changed, in the form the server sends to every front end.
 fn when(modified: Option<&str>) -> Cell {
     match modified {
-        Some(at) if at.len() >= 16 => Cell::text(format!("{} {}", &at[..10], &at[11..16])),
-        Some(at) => Cell::text(at),
+        Some(at) => Cell::text(format::timestamp(at)),
         None => Cell::Empty,
     }
 }

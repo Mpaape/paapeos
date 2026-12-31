@@ -111,6 +111,14 @@ pub enum EventKind {
         source: Option<String>,
         /// Whether it is over.
         over: bool,
+        /// When it began, RFC 3339, when its source says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+        /// The thing that stopped, the same whichever source says it, when
+        /// that is known: nobody is told twice of it. `service:<id>` is the
+        /// service whose `health_changed` tells the same.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<String>,
     },
     /// An app reported one of the events its manifest declares.
     AppEvent {
@@ -584,6 +592,8 @@ mod tests {
             module: Module::Storage,
             source: Some("metrics".to_string()),
             over: false,
+            since: None,
+            about: None,
         };
         assert_eq!(kind.topic(), Some(Topic::Attention));
         assert_eq!(kind.slug(), "attention_changed");

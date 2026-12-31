@@ -165,7 +165,7 @@ The Markdown document for agents (`/api/v1/context`): the owner's rules, then th
 
 ### `paapeos alerts`
 
-Only the alerts firing now, by severity. `--json` prints the `alerts` section of `/api/v1/monitoring`.
+Only the alerts firing now, by severity, each with what it is about and since when, on the clock of this computer; then those whose source does not answer, as not known. `--json` prints the `alerts` section of `/api/v1/monitoring`.
 
 ### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
@@ -550,12 +550,13 @@ How the work on your repositories is going ([ADR 37](../adr/0037-projects.md), [
 - `paapeos projects` (or `list`): one sentence, what waits for you, then one line per project, such as `0.12: 3 of 8 done, 1 waiting for you`. `--json` prints `GET /api/v1/projects`.
 - `paapeos projects show <service/owner/name>`: one project in detail: what waits for you, its roadmap, what is in progress with the pull request or branch behind it, what is to do, its pull requests with the state of their checks, its releases, and what was not read. `--json` prints `GET /api/v1/projects/{service}/{owner}/{name}`.
 
-### `paapeos study [new|add|cards|due|review|answer|delete-deck|delete-card]`
+### `paapeos study [new|add|update-card|cards|due|review|answer|delete-deck|delete-card]`
 
 Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)), kept in paapeOS's database and scheduled with SM-2 (the algorithm is documented in `paapeos_core::study`). Nobody else's are ever shown. Needs your own token or `paapeos login`.
 
 - `paapeos study`: how many cards are due, then each deck with its cards, due, new and next review, and its id.
 - `paapeos study new <name>`, `paapeos study add <deck> --front TEXT --back TEXT`: make a deck, add a card.
+- `paapeos study update-card <card> --front TEXT --back TEXT`: change a card's question and answer, keeping its review schedule and history (`edit-card` is accepted too).
 - `paapeos study cards <deck>`, `paapeos study due <deck>`: every card with its answer; the questions due now.
 - `paapeos study review <deck>`: in a terminal, each due card's question, Enter for the answer, then `1` again, `2` hard, `3` good or `4` easy (`q` stops); it says when the card comes back.
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.

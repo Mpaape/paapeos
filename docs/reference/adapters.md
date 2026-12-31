@@ -97,10 +97,10 @@ Machines and filesystems from `node_exporter`, current interface throughput, and
 | Machines | `node_uname_info`, `up`, `node_cpu_seconds_total`, `node_memory_*`, `node_filesystem_*` |
 | Bandwidth | `rate(node_network_receive_bytes_total{device!="lo"}[5m])`, `rate(node_network_transmit_bytes_total{device!="lo"}[5m])` and `node_network_up{device!="lo"}`; bytes per second per machine and interface, with a total only when all reported interfaces have that rate and their sum fits |
 | Pools | `node_zfs_zpool_state` (`node_exporter`, ZFS collector) or `zfs_pool_health`, `zfs_pool_size_bytes`, `zfs_pool_free_bytes` (`zfs_exporter`) |
-| Disks | `smartctl_device`, `smartctl_device_smart_status`, `smartctl_device_temperature`, `smartctl_device_capacity_bytes`, `smartctl_device_power_on_seconds`, `smartctl_device_attribute` (`smartctl_exporter`), or `smartmon_*` (the `smartmon` text-file collector) |
+| Disks | `smartctl_device`, `smartctl_device_smart_status`, `smartctl_device_temperature`, `smartctl_device_capacity_bytes`, `smartctl_device_power_on_seconds`, `smartctl_device_attribute` (`smartctl_exporter`), or `smartmon_*` (the `smartmon` text-file collector), with `node_textfile_mtime_seconds` of its file: a report older than two hours says its age |
 | Without them | No pool or disk metric: the Storage screen leaves those blocks out |
 
-A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated or pending sectors (degraded), appear under "needs attention" on the overview.
+A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated sectors (degraded), appear under "needs attention" on the overview. Pending sectors, which the disk could not read once and will try again, are said on the line of the disk with since when they are that many; they need attention only while their number grew within the last day, or on a machine whose pool is not `online`.
 
 ## truenas
 

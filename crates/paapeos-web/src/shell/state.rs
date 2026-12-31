@@ -6,7 +6,7 @@ use super::home::{is_service, worst, Open, NETWORK, TOOLS};
 use super::page::{href, opens, PageInput};
 use maud::{html, Html};
 use paapeos_core::api::Attention;
-use paapeos_core::model::Health;
+use paapeos_core::model::{time, Health};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 
 /// The most sentences the state of the system says before "2 more need
@@ -60,7 +60,14 @@ pub(super) fn sentences(input: &PageInput<'_>) -> Html {
         .zip(&modules)
         .map(|(one, open)| Told {
             state: one.severity,
-            text: format!("{}: {}", one.title, one.detail),
+            // One whose source is away is neither failing nor fine.
+            text: match (&one.known_until, one.detail.as_str()) {
+                (Some(_), _) => format!("{}: {}", one.title, t("attention.not_known")),
+                (None, "") => one.title.clone(),
+                // A sentence that begins with its name does not say it twice.
+                (None, detail) if detail.starts_with(&one.title) => detail.to_string(),
+                (None, detail) => format!("{}: {detail}", one.title),
+            },
             open,
             about: Some(one),
         })
@@ -97,8 +104,12 @@ pub(super) fn sentences(input: &PageInput<'_>) -> Html {
             a class="hl" href=(link) data-open=(opens(one.open)) hidden[n >= STATE_SHOWN]
                 data-title=[one.about.map(|about| &about.title)] data-module=[one.about.map(|about| about.module.slug())]
                 target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
-                (sign(one.state)) b { (one.text) } time {}
+                @let since = one.about.and_then(|about| about.known_until.as_ref().or(about.since.as_ref()));
+                (sign(one.state)) b { (one.text) } time datetime=[since] {}
             }
+        }
+        @if let Some(age) = input.overview.and_then(|all| all.read.as_ref()?.old(time::now_unix())) {
+            p class="none" { (paapeos_app::screens::read_ago(input.i18n, input.lang, age)) }
         }
         @if more > 0 {
             button class="lnk all" { (input.i18n.count(input.lang, "figure.more", more as u64)) }

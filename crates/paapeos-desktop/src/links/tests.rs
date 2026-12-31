@@ -21,6 +21,8 @@ fn service(id: &str, name: &str, adapter: &str, address: Option<&str>) -> Servic
         },
         health: Health::Up,
         found: Default::default(),
+        checked_at: None,
+        on_purpose: false,
     }
 }
 
@@ -34,6 +36,7 @@ fn app(name: &str, address: &str) -> App {
         health: Health::Up,
         sign_in: None,
         found: Default::default(),
+        checked_at: None,
     }
 }
 
@@ -815,6 +818,7 @@ fn an_application_declared_in_clear_opens_at_its_safe_address() {
         health: Health::Up,
         sign_in: None,
         found: Default::default(),
+        checked_at: None,
     };
     let apps = [
         app("Tasks", "http://tasks.homelab.example/board"),

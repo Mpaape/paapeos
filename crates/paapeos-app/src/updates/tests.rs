@@ -126,6 +126,7 @@ impl Inventory for Lab {
             },
             traits: *self.traits.lock().unwrap(),
             health: Some(healthy()),
+            product: None,
         }])
     }
 }
@@ -389,6 +390,27 @@ async fn a_floating_tag_is_pinned_by_a_person_only() {
         (status.decision.when, status.decision.why),
         (When::Manual, Why::Floating)
     );
+}
+
+#[tokio::test]
+async fn a_floating_tag_running_the_same_digest_is_not_an_update() {
+    let world = World::new(&format!("{REGISTRY}/lab/site:latest"));
+    *world.lab.running.lock().unwrap() = Some(C.to_string());
+    let updates = world.updates(settings(true), None);
+    let scan = updates.scan().await.unwrap();
+    assert!(scan.items[0].candidate.is_none());
+    assert_eq!(scan.items[0].decision.when, When::UpToDate);
+}
+
+#[tokio::test]
+async fn the_same_digest_cut_short_is_not_an_update() {
+    let world = World::new(&image("1.0.0", None));
+    *world.lab.tags.lock().unwrap() = vec!["1.0.0".into()];
+    *world.lab.running.lock().unwrap() = Some("sha256:aaaaaaaa".to_string());
+    let updates = world.updates(settings(true), None);
+    let scan = updates.scan().await.unwrap();
+    assert!(scan.items[0].candidate.is_none());
+    assert_eq!(scan.items[0].decision.when, When::UpToDate);
 }
 
 #[tokio::test]

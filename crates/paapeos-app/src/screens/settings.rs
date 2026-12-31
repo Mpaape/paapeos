@@ -10,14 +10,15 @@ use crate::actions::catalog::{
 };
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{Lang, TextKey};
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
 use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
 use paapeos_core::settings::{
-    credential_files, names_people, view, LeftOut, NamedInFile, Origin, Overlay, SettingsPart,
-    Version,
+    credential_files, names_people, view, LeftOut, NamedInFile, Origin, Overlay, PersonChange,
+    SectionLayout, ServiceChange, SettingsPart, Version,
 };
 use paapeos_core::shell::launcher::Shelf;
 use paapeos_core::whereabouts::Found;
@@ -958,7 +959,9 @@ fn certificate_rows(tx: &Texts<'_>, rows: &[CertificateRow], now: u64) -> Vec<Ve
             vec![
                 Cell::code(row.what.clone()),
                 Cell::text(row.of.clone()),
-                Cell::optional(row.not_after.map(time::rfc3339).as_deref()),
+                row.not_after.map_or(Cell::Empty, |at| {
+                    Cell::text(format::timestamp(&time::rfc3339(at)))
+                }),
                 state,
             ]
         })
@@ -1195,6 +1198,320 @@ pub fn interface(
     screen(tx, Module::Overview, Some(SettingsPart::Interface), blocks)
 }
 
+/// `text` with its first letter in upper case.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+/// Splits `rest` into its name and a known field after a dot, when one is
+/// there. Person names and some ids may hold dots themselves.
+fn split_field<'a>(rest: &'a str, fields: &[&str]) -> (&'a str, Option<&'a str>) {
+    if let Some((base, field)) = rest.rsplit_once('.') {
+        if fields.contains(&field) {
+            return (base, Some(field));
+        }
+    }
+    (rest, None)
+}
+
+/// A service key's name, from the revision, then the running settings, then
+/// the file; the id gives it a name people read when nothing else does.
+fn service_named(basis: &Basis<'_>, version: &Version, id: &str) -> String {
+    let entry = version
+        .overlay
+        .services
+        .get(id)
+        .and_then(|change| change.entry.clone())
+        .or_else(|| crate::settings::service_in(basis.merged, id))
+        .or_else(|| crate::settings::service_in(basis.file, id));
+    match entry {
+        Some(entry) => entry.display_name().to_string(),
+        None => capitalized(id),
+    }
+}
+
+/// A person key's name, from the revision, then the running roster, then the
+/// file; the name gives it a name people read when nothing else does.
+fn person_named(basis: &Basis<'_>, version: &Version, name: &str) -> String {
+    if let Some(display) = version
+        .overlay
+        .people
+        .get(name)
+        .and_then(|change| change.display.as_deref())
+    {
+        return display.to_string();
+    }
+    for table in [basis.merged, basis.file] {
+        if let Ok(roster) = paapeos_core::roster::Roster::from_table(table) {
+            if let Some(person) = roster.get(name) {
+                return person.shown().to_string();
+            }
+        }
+    }
+    capitalized(name)
+}
+
+fn scalar_word(tx: &Texts<'_>, key: &str) -> Option<String> {
+    Some(match key {
+        "network.resolvers" => tx.t("settings.resolvers"),
+        "network.names" => tx.t("settings.names"),
+        "network.measure" => tx.t("settings.measure"),
+        "server.default_lang" => tx.t("settings.default_lang"),
+        "server.shell" => tx.t("settings.shell"),
+        "interface.theme" => tx.t("settings.history.interface"),
+        "comms.routes" => tx.t("settings.comms.routes"),
+        _ => return None,
+    })
+}
+
+fn person_field_word(tx: &Texts<'_>, field: &str) -> Option<String> {
+    Some(match field {
+        "role" => tx.t("settings.changed.role"),
+        "display" => tx.t("settings.changed.display"),
+        "sees" => tx.t("settings.changed.sees"),
+        "accounts" => tx.t("settings.changed.accounts"),
+        "removed" => tx.t("settings.changed.removed"),
+        _ => return None,
+    })
+}
+
+fn service_field_word(tx: &Texts<'_>, version: &Version, id: &str, field: &str) -> Option<String> {
+    Some(match field {
+        "disabled" => {
+            let disabled = version
+                .overlay
+                .services
+                .get(id)
+                .is_some_and(|change| change.disabled);
+            tx.t(if disabled {
+                "settings.changed.disabled"
+            } else {
+                "settings.changed.enabled"
+            })
+        }
+        "name" => tx.t("settings.name"),
+        "url" => tx.t("settings.address"),
+        "token_file" => tx.t("settings.token_file"),
+        "runs_on" => tx.t("settings.runs_on"),
+        "category" => tx.t("settings.category"),
+        "place" => tx.t("settings.place"),
+        "health_path" => tx.t("settings.health_path"),
+        "options" => tx.t("settings.options"),
+        "adapter" => tx.t("settings.adapter"),
+        "id" => tx.t("settings.id"),
+        _ => return None,
+    })
+}
+
+fn section_field_word(tx: &Texts<'_>, version: &Version, id: &str, field: &str) -> Option<String> {
+    Some(match field {
+        "order" => tx.t("settings.changed.order"),
+        "hidden" => {
+            let hidden = version
+                .overlay
+                .sections
+                .get(id)
+                .and_then(|layout| layout.hidden)
+                .unwrap_or(false);
+            tx.t(if hidden {
+                "settings.changed.hidden"
+            } else {
+                "settings.changed.shown"
+            })
+        }
+        _ => return None,
+    })
+}
+
+fn person_inner(
+    tx: &Texts<'_>,
+    now: Option<&PersonChange>,
+    before: Option<&PersonChange>,
+) -> Vec<String> {
+    let now = now.cloned().unwrap_or_default();
+    let before = before.cloned().unwrap_or_default();
+    let mut inner = Vec::new();
+    if now.removed && !before.removed {
+        inner.push(tx.t("settings.changed.removed"));
+        return inner;
+    }
+    if now.role != before.role && now.role.is_some() {
+        inner.push(tx.t("settings.changed.role"));
+    }
+    if now.display != before.display && now.display.is_some() && before.display.is_some() {
+        inner.push(tx.t("settings.changed.display"));
+    }
+    if now.sees != before.sees && now.sees.is_some() && before.sees.is_some() {
+        inner.push(tx.t("settings.changed.sees"));
+    }
+    if now.accounts != before.accounts && now.accounts.is_some() && before.accounts.is_some() {
+        inner.push(tx.t("settings.changed.accounts"));
+    }
+    inner
+}
+
+fn service_inner(
+    tx: &Texts<'_>,
+    now: Option<&ServiceChange>,
+    before: Option<&ServiceChange>,
+) -> Vec<String> {
+    let now = now.cloned().unwrap_or_default();
+    let before = before.cloned().unwrap_or_default();
+    let mut inner = Vec::new();
+    if now.disabled != before.disabled {
+        inner.push(tx.t(if now.disabled {
+            "settings.changed.disabled"
+        } else {
+            "settings.changed.enabled"
+        }));
+    }
+    inner
+}
+
+fn section_inner(
+    tx: &Texts<'_>,
+    now: Option<&SectionLayout>,
+    before: Option<&SectionLayout>,
+) -> Vec<String> {
+    let now = now.copied().unwrap_or_default();
+    let before = before.copied().unwrap_or_default();
+    let mut inner = Vec::new();
+    if now.order != before.order && now.order.is_some() {
+        inner.push(tx.t("settings.changed.order"));
+    }
+    if now.hidden != before.hidden && now.hidden.is_some() {
+        inner.push(tx.t(if now.hidden == Some(true) {
+            "settings.changed.hidden"
+        } else {
+            "settings.changed.shown"
+        }));
+    }
+    inner
+}
+
+fn joined_words(base: String, inner: Vec<String>) -> String {
+    if inner.is_empty() {
+        base
+    } else {
+        format!("{base} · {}", inner.join(" · "))
+    }
+}
+
+/// One changed key as people read it: what kind of thing it is and its name,
+/// then what changed inside it, in the reader's language. A key this build
+/// does not know keeps its internal name.
+fn changed_words(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    version: &Version,
+    before: &Overlay,
+    key: &str,
+) -> String {
+    if let Some(word) = scalar_word(tx, key) {
+        return word;
+    }
+    if let Some(rest) = key.strip_prefix("people.") {
+        let (name, field) = split_field(rest, &["role", "display", "sees", "accounts", "removed"]);
+        if name.is_empty() {
+            return key.to_string();
+        }
+        let base = format!(
+            "{} {}",
+            tx.t("settings.history.person"),
+            person_named(basis, version, name)
+        );
+        let inner = match field {
+            Some(field) => person_field_word(tx, field).map_or_else(Vec::new, |word| vec![word]),
+            None => person_inner(
+                tx,
+                version.overlay.people.get(name),
+                before.people.get(name),
+            ),
+        };
+        return joined_words(base, inner);
+    }
+    if let Some(rest) = key.strip_prefix("services.") {
+        let (id, field) = split_field(
+            rest,
+            &[
+                "disabled",
+                "name",
+                "url",
+                "token_file",
+                "runs_on",
+                "category",
+                "place",
+                "health_path",
+                "options",
+                "adapter",
+                "id",
+            ],
+        );
+        if id.is_empty() {
+            return key.to_string();
+        }
+        let base = format!(
+            "{} {}",
+            tx.t("settings.history.service"),
+            service_named(basis, version, id)
+        );
+        let inner = match field {
+            Some(field) => {
+                service_field_word(tx, version, id, field).map_or_else(Vec::new, |word| vec![word])
+            }
+            None => service_inner(
+                tx,
+                version.overlay.services.get(id),
+                before.services.get(id),
+            ),
+        };
+        return joined_words(base, inner);
+    }
+    if let Some(rest) = key.strip_prefix("interface.sections.") {
+        let (id, field) = split_field(rest, &["order", "hidden"]);
+        if id.is_empty() {
+            return key.to_string();
+        }
+        let base = format!("{} {}", tx.t("settings.history.interface"), capitalized(id));
+        let inner = match field {
+            Some(field) => {
+                section_field_word(tx, version, id, field).map_or_else(Vec::new, |word| vec![word])
+            }
+            None => section_inner(
+                tx,
+                version.overlay.sections.get(id),
+                before.sections.get(id),
+            ),
+        };
+        return joined_words(base, inner);
+    }
+    if let Some(rest) = key.strip_prefix("access.") {
+        let Some((kind, id)) = rest.split_once('.') else {
+            return key.to_string();
+        };
+        let name = match kind {
+            "services" => format!(
+                "{} {}",
+                tx.t("settings.history.service"),
+                service_named(basis, version, id)
+            ),
+            "apps" => format!("{} {}", tx.t("settings.history.app"), capitalized(id)),
+            "links" => format!("{} {}", tx.t("settings.history.link"), capitalized(id)),
+            "televisions" => format!(
+                "{} {}",
+                tx.t("settings.history.television"),
+                capitalized(id)
+            ),
+            _ => return key.to_string(),
+        };
+        return format!("{} {name}", tx.t("settings.history.access"));
+    }
+    key.to_string()
+}
+
 /// The versions saved, newest first, each with a way back to it.
 #[must_use]
 pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Screen {
@@ -1217,6 +1534,7 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
         if may {
             columns.push(Column::text(String::new()));
         }
+        let empty = Overlay::default();
         blocks.push(Block::Table {
             title: tx.t("settings.part.history"),
             note: Some(format!(
@@ -1227,17 +1545,21 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
             columns,
             rows: versions
                 .iter()
-                .map(|version| {
+                .enumerate()
+                .map(|(index, version)| {
+                    let before = versions
+                        .get(index + 1)
+                        .map_or(&empty, |older| &older.overlay);
                     let mut row = vec![
                         Cell::text(version.version.to_string()),
-                        Cell::text(time::rfc3339(version.at)),
+                        Cell::text(format::timestamp(&time::rfc3339(version.at))),
                         Cell::text(version.by.clone()),
                         Cell::Tags {
                             tags: version
                                 .keys
                                 .iter()
                                 .filter(|key| roster || !names_people(key))
-                                .cloned()
+                                .map(|key| changed_words(tx, basis, version, before, key))
                                 .collect(),
                         },
                     ];
@@ -1245,18 +1567,35 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
                         row.push(if version.version == basis.current.version {
                             Cell::text(tx.t("settings.current"))
                         } else {
+                            let mut undone: Vec<String> = Vec::new();
+                            let mut seen: Vec<&str> = Vec::new();
+                            for newer in &versions[..index] {
+                                for key in
+                                    newer.keys.iter().filter(|key| roster || !names_people(key))
+                                {
+                                    if !seen.contains(&key.as_str()) {
+                                        seen.push(key.as_str());
+                                        let label = changed_words(tx, basis, newer, &empty, key);
+                                        undone.push(label);
+                                    }
+                                }
+                            }
+                            let name = version.version.to_string();
+                            let question = if undone.is_empty() {
+                                tx.t("settings.ask_restore").replace("{name}", &name)
+                            } else {
+                                tx.t("settings.ask_restore_list")
+                                    .replace("{name}", &name)
+                                    .replace("{keys}", &undone.join(", "))
+                            };
                             button(
                                 tx.t("settings.restore"),
-                                asking(
-                                    tx,
-                                    "settings.ask_restore",
-                                    &version.version.to_string(),
-                                    call(
-                                        SETTINGS_RESTORE,
-                                        basis.current.version,
-                                        json!({ "to": version.version }),
-                                    ),
-                                ),
+                                call(
+                                    SETTINGS_RESTORE,
+                                    basis.current.version,
+                                    json!({ "to": version.version }),
+                                )
+                                .confirmed(question),
                             )
                         });
                     }
@@ -1514,5 +1853,113 @@ mod tests {
         };
         assert_eq!(*tone, Tone::Failed);
         assert!(detail.as_deref().unwrap().contains("services.metrics"));
+    }
+
+    fn in_lang<R>(lang: Lang, run: impl FnOnce(&Texts) -> R) -> R {
+        let i18n = I18n::load().unwrap();
+        run(&Texts {
+            i18n: &i18n,
+            lang,
+            site: "Lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        })
+    }
+
+    #[test]
+    fn a_change_is_named_by_kind_and_name_and_what_changed_inside_it() {
+        let file: toml::Table = toml::from_str(
+            "[[services]]\nid = \"sonarr\"\nadapter = \"sonarr\"\nname = \"Sonarr\"\n",
+        )
+        .unwrap();
+        let current = Version::empty();
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+            left_out: &[],
+            named: &[],
+        };
+        let mut overlay = Overlay::default();
+        overlay.people.insert(
+            "paape".into(),
+            PersonChange {
+                display: Some("Paape".into()),
+                role: Some(Role::Operator),
+                ..Default::default()
+            },
+        );
+        overlay.services.insert(
+            "sonarr".into(),
+            ServiceChange {
+                entry: Some(ServiceEntry {
+                    id: "sonarr".into(),
+                    adapter: "sonarr".into(),
+                    name: Some("Sonarr".into()),
+                    ..Default::default()
+                }),
+                disabled: false,
+            },
+        );
+        let version = Version {
+            overlay,
+            ..Version::empty()
+        };
+        let before = Overlay::default();
+        let words =
+            |lang, key| in_lang(lang, |tx| changed_words(tx, &basis, &version, &before, key));
+        assert_eq!(words(Lang::Pt, "people.paape"), "Pessoa Paape · função");
+        assert_eq!(words(Lang::Pt, "services.sonarr"), "Serviço Sonarr");
+        assert_eq!(words(Lang::Pt, "interface.theme"), "Aparência");
+        assert_eq!(
+            words(Lang::Pt, "people.paape.role"),
+            "Pessoa Paape · função"
+        );
+        assert_eq!(words(Lang::En, "people.paape"), "Person Paape · role");
+        assert_eq!(words(Lang::Es, "services.sonarr"), "Servicio Sonarr");
+        assert_eq!(words(Lang::Pt, "mystery.thing"), "mystery.thing");
+    }
+
+    #[test]
+    fn history_writes_when_and_changed_and_asks_with_what_will_be_undone() {
+        let file = toml::Table::new();
+        let at = time::unix("2026-12-25T23:54:52Z").unwrap();
+        let older = Version {
+            version: 1,
+            at,
+            by: "ops".into(),
+            keys: vec!["services.sonarr".into()],
+            overlay: Overlay::default(),
+        };
+        let newer = Version {
+            version: 2,
+            at,
+            by: "ops".into(),
+            keys: vec!["interface.theme".into()],
+            overlay: Overlay::default(),
+        };
+        let current = newer.clone();
+        let versions = vec![newer, older];
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+            left_out: &[],
+            named: &[],
+        };
+        with(Role::Operator, |tx| {
+            let screen = history(tx, &basis, &versions);
+            let text = serde_json::to_string(&screen).unwrap();
+            assert!(text.contains("2026-12-25 23:54 UTC"), "{text}");
+            assert!(!text.contains("2026-12-25T23:54:52Z"), "{text}");
+            assert!(text.contains("Service Sonarr"), "{text}");
+            assert!(text.contains("Appearance"), "{text}");
+            assert!(text.contains("This undoes: Appearance"), "{text}");
+        });
     }
 }

@@ -175,6 +175,7 @@ impl Inventory for DockerImages {
                 },
                 health: (!ended).then(|| health_of(&containers)),
                 installed: Installed::Image { image, running },
+                product: None,
             });
         }
         Ok(items)

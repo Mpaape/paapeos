@@ -4,18 +4,20 @@
 
 use super::super::states::{rows, Answer};
 use super::{
-    call, confirm_text, coverage_text, current, day_and_time, index_blocks, may_act, schedule_form,
-    sources_block, when_text, why_text, worst, Texts, TURN_ON,
+    call, confirm_text, coverage_text, current, index_blocks, may_act, schedule_form,
+    sources_block, when, when_text, why_text, worst, Texts, TURN_ON,
 };
 use paapeos_core::model::Health;
 use paapeos_core::presentation::figure::{Figure, Job};
 use paapeos_core::presentation::ui::{Block, Card, CardCommand, Mark, Status, Target, Tone};
 use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::When;
+use paapeos_core::updates::products::{products, Product};
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{ItemStatus, Overview, Refusal};
 use paapeos_core::updates::{ImageRef, Installed, ItemKind, ItemRef, Severity};
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// `22-bookworm` of `22-bookworm@7c400d78`: nobody reads a digest. The page
 /// of the item has it.
@@ -29,12 +31,17 @@ fn plain(version: &str) -> &str {
 }
 
 /// What a person calls `item`.
-fn called(tx: &Texts<'_>, item: &ItemRef) -> String {
+pub(super) fn called(tx: &Texts<'_>, item: &ItemRef) -> String {
     match (item.kind, &item.part) {
         (ItemKind::Packages, _) => tx.t("updates.system_of").replace("{name}", &item.name),
         (_, Some(part)) if *part != item.name => format!("{} · {part}", item.name),
         _ => item.name.clone(),
     }
+}
+
+/// What a person calls `product`.
+pub(super) fn product_title(tx: &Texts<'_>, product: &Product<'_>) -> String {
+    product.title_or(|one| called(tx, &one.installed.item))
 }
 
 /// From which version to which, in the words of a person.
@@ -55,68 +62,88 @@ fn change(tx: &Texts<'_>, status: &ItemStatus) -> String {
     }
 }
 
-/// Whether two images are parts of one thing: of one scope, with the same
-/// version now and next, at the same time.
-fn together(a: &ItemStatus, b: &ItemStatus) -> bool {
-    let of = |one: &ItemStatus| {
-        let item = &one.installed.item;
-        let next = one
-            .candidate
-            .as_ref()
-            .map(|one| plain(&one.version).to_string());
-        let from = plain(&current(one)).to_string();
-        (
-            item.source.clone(),
-            item.scope.clone(),
-            from,
-            next,
-            one.next,
-        )
-    };
-    a.installed.item.kind == ItemKind::Image
-        && b.installed.item.kind == ItemKind::Image
-        && !a.installed.item.scope.is_empty()
-        && a.decision == b.decision
-        && of(a) == of(b)
+/// `unix` in the words of `key`, which has the moment in `{when}`.
+fn day(tx: &Texts<'_>, unix: u64, key: &str) -> String {
+    tx.t(key).replace("{when}", &when(unix))
 }
 
-/// When `status` goes in, short: the day and the hour, UTC.
-fn when_short(tx: &Texts<'_>, status: &ItemStatus) -> String {
-    match (status.decision.when, status.next) {
-        (When::Tonight | When::Window, Some(next)) => day(tx, next, "updates.day_at"),
-        _ => when_text(tx, status),
+/// Whether `status` has a newer version that is not the one it runs.
+fn waits(status: &ItemStatus) -> bool {
+    status.candidate.is_some()
+        && !status.candidate_is_same()
+        && status.decision.when != When::UpToDate
+}
+
+/// One product with what of it waits, what is held back and the rest.
+struct Standing<'a> {
+    product: Product<'a>,
+    pending: Vec<&'a ItemStatus>,
+    held: Vec<&'a ItemStatus>,
+}
+
+impl<'a> Standing<'a> {
+    fn pending_one(&self) -> &'a ItemStatus {
+        self.pending
+            .iter()
+            .copied()
+            .find(|one| one.decision.urgent)
+            .unwrap_or(self.pending[0])
+    }
+
+    fn held_one(&self) -> &'a ItemStatus {
+        self.held
+            .iter()
+            .copied()
+            .find(|one| one.decision.urgent)
+            .unwrap_or(self.held[0])
     }
 }
 
-/// `unix` in the words of `key`, which has the month, the day and the time.
-fn day(tx: &Texts<'_>, unix: u64, key: &str) -> String {
-    let (day, at) = day_and_time(unix);
-    tx.t(key)
-        .replace("{month}", &day[5..7])
-        .replace("{day}", &day[8..10])
-        .replace("{time}", &at)
+/// The products of `items`, each with what of it waits and what is held.
+fn standing(items: &[ItemStatus]) -> Vec<Standing<'_>> {
+    products(items.iter())
+        .into_iter()
+        .map(|product| {
+            let mut pending = Vec::new();
+            let mut held = Vec::new();
+            for one in product.items.iter().copied() {
+                if waits(one) {
+                    if one.fit == Fit::Fits {
+                        pending.push(one);
+                    } else {
+                        held.push(one);
+                    }
+                }
+            }
+            Standing {
+                product,
+                pending,
+                held,
+            }
+        })
+        .collect()
 }
 
 /// The rows of what waits: the urgent first, then what goes in by itself.
 fn waiting(
     tx: &Texts<'_>,
     overview: &Overview,
-    pending: &[&ItemStatus],
+    pending: &[&Standing<'_>],
     acts: &dyn Fn(&ItemRef) -> bool,
 ) -> Vec<Card> {
-    let mut groups: Vec<Vec<&ItemStatus>> = Vec::new();
-    for one in pending {
-        match groups.iter_mut().find(|group| together(group[0], one)) {
-            Some(group) => group.push(one),
-            None => groups.push(vec![one]),
-        }
-    }
+    let mut groups: Vec<&Standing<'_>> = pending.to_vec();
     let running = overview.running.as_ref();
-    let runs = |group: &[&ItemStatus]| {
-        running.is_some_and(|run| group.iter().any(|one| one.installed.item == run.item))
+    let runs = |group: &Standing<'_>| {
+        running.is_some_and(|run| {
+            group
+                .product
+                .items
+                .iter()
+                .any(|one| one.installed.item == run.item)
+        })
     };
-    let order = |group: &Vec<&ItemStatus>| {
-        let one = group[0];
+    let order = |group: &&Standing<'_>| {
+        let one = group.pending_one();
         let by_itself = matches!(one.decision.when, When::Tonight | When::Window);
         (!runs(group), !one.decision.urgent, !by_itself)
     };
@@ -124,13 +151,17 @@ fn waiting(
     groups
         .iter()
         .map(|group| {
-            let one = group[0];
+            let one = group.pending_one();
             let item = &one.installed.item;
-            let fixes: std::collections::BTreeSet<&String> =
-                group.iter().flat_map(|one| &one.fixes).collect();
+            let fixes: BTreeSet<&String> = group
+                .product
+                .items
+                .iter()
+                .flat_map(|one| &one.fixes)
+                .collect();
             let mut says = vec![change(tx, one)];
-            if group.len() > 1 {
-                says.push(tx.count("updates.parts", group.len() as u64));
+            if group.product.items.len() > 1 {
+                says.push(tx.count("updates.parts", group.product.items.len() as u64));
             }
             if !fixes.is_empty() {
                 says.push(tx.count("updates.fixes", fixes.len() as u64));
@@ -141,34 +172,26 @@ fn waiting(
             };
             let runs = runs(group);
             Card {
-                title: if group.len() > 1 {
-                    item.scope.clone()
-                } else {
-                    called(tx, item)
-                },
+                title: product_title(tx, &group.product),
                 subtitle: Some(says.join(" · ")),
                 value: Some(match running.filter(|_| runs) {
                     Some(run) => tx.t(&format!("updates.run.{}", run.state.as_str())),
-                    None => when_short(tx, one),
+                    None => when_text(tx, one),
                 }),
                 mark: runs.then_some(Mark::Active),
-                status: (one.decision.urgent && !runs).then_some(urgent),
-                // The parts, by name: each is among everything installed.
-                lines: if group.len() > 1 {
-                    group
-                        .iter()
-                        .map(|one| called(tx, &one.installed.item))
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-                command: (overview.apply && one.appliable && acts(item) && group.len() == 1).then(
-                    || CardCommand {
+                status: (group.pending.iter().any(|one| one.decision.urgent) && !runs)
+                    .then_some(urgent),
+                // The pieces are on the page one opens.
+                lines: Vec::new(),
+                command: (overview.apply
+                    && one.appliable
+                    && acts(item)
+                    && group.product.items.len() == 1)
+                    .then(|| CardCommand {
                         label: tx.t("updates.action.update"),
                         command: call("updates_apply", json!({"item": item.to_string()}))
                             .confirmed(confirm_text(tx, one)),
-                    },
-                ),
+                    }),
                 target: Some(Target::UpdatesItem {
                     item: item.to_string(),
                 }),
@@ -178,12 +201,14 @@ fn waiting(
         .collect()
 }
 
-/// A row for an item nobody has to update: its version, and what is known
+/// A row for a product nobody has to update: its version, and what is known
 /// of its flaws.
-fn settled(tx: &Texts<'_>, status: &ItemStatus) -> Card {
-    let item = &status.installed.item;
-    let version = current(status);
-    let known = worst(status).map(|severity| Status {
+fn settled(tx: &Texts<'_>, group: &Standing<'_>, focus: &ItemStatus) -> Card {
+    let product = &group.product;
+    let item = &focus.installed.item;
+    let version = current(focus);
+    let severity = product.items.iter().filter_map(|one| worst(one)).max();
+    let known = severity.map(|severity| Status {
         health: if severity >= Severity::High {
             Health::Down
         } else {
@@ -191,19 +216,27 @@ fn settled(tx: &Texts<'_>, status: &ItemStatus) -> Card {
         },
         label: tx.t(&format!("updates.severity.{}", severity.as_str())),
     });
-    let mut says = vec![match &status.installed.installed {
+    let advisories: usize = product.items.iter().map(|one| one.advisories.len()).sum();
+    let mut says = vec![match &focus.installed.installed {
         Installed::Packages(report) => format!("{} {}", report.os.id, report.os.version_id),
         _ => plain(&version).to_string(),
     }];
+    if product.items.len() > 1 {
+        says.push(tx.count("updates.parts", product.items.len() as u64));
+    }
     if known.is_some() {
-        says.push(tx.count("updates.flaws", status.advisories.len() as u64));
+        says.push(tx.count("updates.flaws", advisories as u64));
     }
     says.retain(|part| !part.is_empty());
     Card {
-        title: called(tx, item),
+        title: product_title(tx, product),
         subtitle: Some(says.join(" · ")),
         status: known,
-        lines: vec![coverage_text(tx, &status.coverage)],
+        lines: if product.items.len() == 1 {
+            vec![coverage_text(tx, &focus.coverage)]
+        } else {
+            Vec::new()
+        },
         target: Some(Target::UpdatesItem {
             item: item.to_string(),
         }),
@@ -242,12 +275,12 @@ fn job(tx: &Texts<'_>, run: &Run) -> Job {
     }
 }
 
-/// How many wait and what becomes of them, as numbers and words.
+/// How many products wait and what becomes of them, as numbers and words.
 fn answer(
     tx: &Texts<'_>,
     overview: &Overview,
     total: usize,
-    pending: &[&ItemStatus],
+    pending: &[&Standing<'_>],
     held: usize,
 ) -> Answer {
     let held_back = (held > 0).then(|| tx.count("updates.sentence.held", held as u64));
@@ -261,21 +294,38 @@ fn answer(
         };
     }
     let mut detail = Vec::new();
-    let count = |is: &dyn Fn(&ItemStatus) -> bool| {
-        pending.iter().filter(|status| is(status)).count() as u64
-    };
-    let fixing = count(&|one| !one.fixes.is_empty());
+    let fixing = pending
+        .iter()
+        .filter(|group| group.product.items.iter().any(|one| !one.fixes.is_empty()))
+        .count() as u64;
     if fixing > 0 {
         detail.push(tx.count("updates.detail_fixes", fixing));
     }
     let by_itself = |one: &ItemStatus| matches!(one.decision.when, When::Tonight | When::Window);
-    let first = pending.iter().filter(|one| by_itself(one));
-    if let Some(first) = first.filter_map(|one| one.next).min() {
-        let planned = count(&|one| by_itself(one) && one.next == Some(first));
-        let (all, later) = (pending.len() as u64, count(&by_itself) - planned);
+    let first = pending
+        .iter()
+        .flat_map(|group| group.pending.iter().copied())
+        .filter(|one| by_itself(one))
+        .filter_map(|one| one.next)
+        .min();
+    if let Some(first) = first {
+        let planned = pending
+            .iter()
+            .filter(|group| {
+                group
+                    .pending
+                    .iter()
+                    .any(|one| by_itself(one) && one.next == Some(first))
+            })
+            .count() as u64;
+        let scheduled = pending
+            .iter()
+            .filter(|group| group.pending.iter().any(|one| by_itself(one)))
+            .count() as u64;
+        let later = scheduled - planned;
         let text = tx.count("updates.detail_planned", planned);
         detail.push(text.replace("{when}", &day(tx, first, "updates.day_then")));
-        if planned + later < all {
+        if planned + later < pending.len() as u64 {
             detail.push(tx.t("updates.detail_others"));
         } else if later > 0 {
             detail.push(tx.t("updates.detail_later"));
@@ -357,21 +407,30 @@ pub(crate) fn updates_blocks_by(
         return blocks;
     };
     let items = &scan.items;
-    let (pending, held): (Vec<&ItemStatus>, Vec<&ItemStatus>) = items
+    let all = standing(items);
+    let pending: Vec<&Standing<'_>> = all.iter().filter(|one| !one.pending.is_empty()).collect();
+    let held: Vec<&Standing<'_>> = all
         .iter()
-        .filter(|s| s.candidate.is_some() && s.decision.when != When::UpToDate)
-        .partition(|s| s.fit == Fit::Fits);
-    let urgent = pending.iter().filter(|one| one.decision.urgent).count();
+        .filter(|one| one.pending.is_empty() && !one.held.is_empty())
+        .collect();
+    let current: Vec<&Standing<'_>> = all
+        .iter()
+        .filter(|one| one.pending.is_empty() && one.held.is_empty())
+        .collect();
+    let urgent = pending
+        .iter()
+        .filter(|one| one.pending.iter().any(|one| one.decision.urgent))
+        .count();
     let running = overview.running.as_ref().filter(|run| !run.state.ended());
     let drawn = figure(
-        items.len(),
+        all.len(),
         pending.len(),
         urgent,
         running.map(|run| job(tx, run)),
     );
-    let mut answer = answer(tx, overview, items.len(), &pending, held.len());
+    let mut answer = answer(tx, overview, all.len(), &pending, held.len());
     // The figure in words: how many of each.
-    let settled_count = items.len() - pending.len() - held.len();
+    let settled_count = all.len() - pending.len() - held.len();
     let summary = [
         (settled_count, "updates.count_current"),
         (pending.len(), "updates.count_waiting"),
@@ -409,24 +468,30 @@ pub(crate) fn updates_blocks_by(
 
     let title = tx.count("updates.count_waiting", pending.len() as u64);
     blocks.extend(rows(title, waiting(tx, overview, &pending, acts)));
-    let cards = held.iter().map(|status| {
-        let mut card = settled(tx, status);
-        card.subtitle = Some(format!("{} · {}", change(tx, status), why_text(tx, status)));
+    let cards = held.iter().map(|group| {
+        let one = group.held_one();
+        let mut card = settled(tx, group, one);
+        card.subtitle = Some(format!("{} · {}", change(tx, one), why_text(tx, one)));
         card
     });
     let title = tx.count("updates.count_held", held.len() as u64);
     blocks.extend(rows(title, cards.collect()));
 
-    let waits = |one: &&ItemStatus| {
-        pending
-            .iter()
-            .chain(&held)
-            .any(|own| std::ptr::eq(*own, *one))
-    };
-    let mut rest: Vec<&ItemStatus> = items.iter().filter(|one| !waits(one)).collect();
-    rest.sort_by_key(|one| std::cmp::Reverse(worst(one)));
+    let mut rest = current;
+    rest.sort_by_key(|one| {
+        std::cmp::Reverse(one.product.items.iter().filter_map(|one| worst(one)).max())
+    });
     let title = tx.count("updates.count_current", rest.len() as u64);
-    let unread = items.iter().filter(|one| !one.coverage.checked()).count();
+    let unread = all
+        .iter()
+        .filter(|group| {
+            group
+                .product
+                .items
+                .iter()
+                .any(|one| !one.coverage.checked())
+        })
+        .count();
     let unread = (unread > 0).then(|| Card {
         title: tx.t("updates.not_covered"),
         subtitle: Some(tx.count("updates.not_covered_items", unread as u64)),
@@ -437,7 +502,9 @@ pub(crate) fn updates_blocks_by(
         lines: vec![tx.t("updates.all_note")],
         ..Card::default()
     });
-    let rest = rest.into_iter().map(|one| settled(tx, one));
+    let rest = rest
+        .into_iter()
+        .map(|group| settled(tx, group, group.product.items[0]));
     blocks.extend(rows(title, unread.into_iter().chain(rest).collect()));
     blocks.extend(sources_block(tx, scan));
     blocks.extend(index_blocks(tx, overview));

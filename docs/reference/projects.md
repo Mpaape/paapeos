@@ -82,7 +82,11 @@ same order.
 
 **Roadmap.** The open milestones: the one due first, then, among those
 without a date, the lowest title read as a version (`0.9` before `0.12`, a
-leading `v` ignored). The first one is the **current** milestone.
+leading `v` ignored). A milestone with every issue done is **completed**,
+even when the host still has it open, and is not current. The first open one
+that is not complete is the **current** milestone. When none is current, the
+project's line names its newest published release and how many issues are in
+progress.
 
 **Progress of a milestone.** `done` out of `done + open`, issues only.
 `open` is how many issues of the project's own list of open issues carry

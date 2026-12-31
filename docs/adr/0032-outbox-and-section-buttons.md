@@ -40,15 +40,20 @@ through `Command::Call`. What was missing was a way for a screen to say
    reply form, unless it is encrypted.
 4. **Study**: the deck list makes decks; each deck is a place
    (`Target::StudyDeck`, `/study/decks/{deck}`) with what is due, an
-   "add a card" form, its cards (fronts only) and a remove button that
-   asks first. Reviewing is a place too (`Target::StudyReview`,
-   `/study/decks/{deck}/review`): the front of the next due card, then
-   (`?card=`) its answer and the four grades, each going on to the next.
-   Nothing is given away before it is asked for.
+   "add a card" form, its cards (fronts only, each opening its card), and
+   the way to a separate menu (`Target::StudyDeckManage`,
+   `/study/decks/{deck}/manage`) whose remove button asks first. A card is
+   a place too (`Target::StudyCard`, `/study/decks/{deck}/cards/{card}`):
+   its front and back, a form that changes them (keeping its schedule and
+   history) and a remove button that asks first. Reviewing is a place
+   (`Target::StudyReview`, `/study/decks/{deck}/review`): the front of the
+   next due card, then (`?card=`) its answer and the four grades, each
+   going on to the next. Nothing is given away before it is asked for.
 5. **What changes a person's decks is audited** (`study.deck.create`,
-   `study.deck.delete`, `study.card.add`, `study.card.review`,
-   `study.card.delete`, by number, refusals included), never what a card
-   says. The other buttons' actions already were.
+   `study.deck.delete`, `study.card.add`, `study.card.update`,
+   `study.card.review`, `study.card.delete`, by number, refusals
+   included), never what a card says. The other buttons' actions already
+   were.
 
 ### The outbox
 

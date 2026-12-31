@@ -497,10 +497,11 @@ fn missing(tx: &Texts, media: &Media) -> Option<Card> {
         return None;
     }
     let line = |item: &paapeos_core::model::WantedItem| {
-        let released = item.released.as_deref().map(|at| {
-            let day = at.get(..10).and_then(|day| format::day(tx.lang, day));
-            day.unwrap_or_else(|| format::timestamp(at))
-        });
+        let released = item
+            .released
+            .as_deref()
+            .and_then(|at| at.get(..10))
+            .and_then(|day| format::day(tx.lang, day));
         let said = [Some(item.title.clone()), item.detail.clone(), released];
         said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
     };

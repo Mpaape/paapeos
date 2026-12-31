@@ -393,6 +393,7 @@ fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize) -> Card {
         mark: card.mark.filter(|mark| *mark != Mark::Unknown),
         value: card.value.map(|value| row_value(&value)),
         picture,
+        ..Card::default()
     }
 }
 

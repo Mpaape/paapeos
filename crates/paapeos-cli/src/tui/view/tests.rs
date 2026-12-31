@@ -228,7 +228,7 @@ fn the_pool_tab_draws_its_meters_and_a_task_in_full() {
     let screen = render(&mut app, 140, 30);
     assert!(screen.contains("paapeOS   Pool"), "{screen}");
     assert!(screen.contains("1 of 2 machines take work"), "{screen}");
-    assert!(screen.contains("███░░░░░░░  25%"), "{screen}");
+    assert!(screen.contains("███░░░░░░│  25%"), "{screen}");
     assert!(screen.contains("▲ Waiting for an operator"), "{screen}");
 
     app.focus = crate::tui::app::Focus::Panel;

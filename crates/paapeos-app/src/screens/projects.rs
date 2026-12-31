@@ -24,12 +24,13 @@ const TODO_ROWS: usize = 20;
 /// Most closed milestones of a roadmap.
 const CLOSED_MILESTONES: usize = 3;
 
-/// The start of a project's line: how far its current milestone is, or
-/// how many issues are open when it has none.
+/// The start of a project's line: how far its current milestone is; without
+/// one, the latest published release and the work in progress, or how many
+/// issues are open when it has no release.
 ///
 /// `cut` is whether the list of open issues was cut: their number is then
 /// said as "at least".
-fn progress_line(tx: &Texts, summary: &Summary, open: u64, cut: bool) -> String {
+fn progress_line(tx: &Texts, project: &Project, summary: &Summary, open: u64, cut: bool) -> String {
     match (&summary.milestone, summary.progress) {
         // The title last: it is the host's text, and must not be read as
         // a placeholder of the sentence.
@@ -41,8 +42,14 @@ fn progress_line(tx: &Texts, summary: &Summary, open: u64, cut: bool) -> String 
         (Some(milestone), None) => tx
             .t("projects.line.unknown")
             .replace("{milestone}", milestone),
-        (None, _) if cut => tx.count("projects.line.open_at_least", open),
-        (None, _) => tx.count("projects.line.open", open),
+        // No milestone left to do: the newest release and the work in hand.
+        (None, _) => match project.latest_release() {
+            Some(release) => tx
+                .count("projects.line.release", summary.in_progress)
+                .replace("{release}", &release.tag),
+            None if cut => tx.count("projects.line.open_at_least", open),
+            None => tx.count("projects.line.open", open),
+        },
     }
 }
 
@@ -62,6 +69,7 @@ pub fn line(tx: &Texts, project: &Project) -> String {
     let summary = project.summary();
     let mut parts = vec![progress_line(
         tx,
+        project,
         &summary,
         project.tasks.len() as u64,
         cut(project, "issues"),
@@ -420,6 +428,8 @@ fn roadmap_block(tx: &Texts, project: &Project) -> Option<Block> {
                         #[allow(clippy::cast_precision_loss)]
                         percent: progress.done as f64 * 100.0 / progress.total as f64,
                         label: tx.t("projects.col.progress"),
+                        // Progress has no limit: it advances, and never
+                        // asks for attention like a full disk (ADR 88).
                         limit: None,
                         usual: None,
                     },
@@ -433,14 +443,21 @@ fn roadmap_block(tx: &Texts, project: &Project) -> Option<Block> {
                 // No counts: not known, never a full bar.
                 None => (Cell::Empty, Cell::text(tx.t("projects.checks.unknown"))),
             };
+            let state = if milestone.complete() {
+                Some(tx.t("projects.completed"))
+            } else if milestone.state == ItemState::Closed {
+                Some(tx.t("projects.closed"))
+            } else {
+                None
+            };
             vec![
                 Cell::link(milestone.title.clone(), milestone.url.as_deref()),
                 meter,
                 count,
-                match (milestone.state, &milestone.due) {
-                    (ItemState::Closed, _) => Cell::text(tx.t("projects.closed")),
-                    (_, Some(due)) => Cell::text(format::timestamp(due)),
-                    (_, None) => Cell::Empty,
+                match (state, &milestone.due) {
+                    (Some(state), _) => Cell::text(state),
+                    (None, Some(due)) => Cell::text(format::timestamp(due)),
+                    (None, None) => Cell::Empty,
                 },
             ]
         })
@@ -636,6 +653,7 @@ pub fn project_blocks(tx: &Texts, entry: &ProjectEntry) -> Vec<Block> {
         eyebrow: format!("{} · {}", entry.host, entry.repository),
         headline: progress_line(
             tx,
+            project,
             &summary,
             project.tasks.len() as u64,
             cut(project, "issues"),
@@ -978,7 +996,7 @@ mod tests {
             long.milestones.items.clear();
             long.issues.complete = false;
             let project = Project::from_read(long.clone(), DECISION_LABEL);
-            assert_eq!(line(tx, &project), "at least 3 open issues, read in part");
+            assert_eq!(line(tx, &project), "v0.11.0: 1 in progress, read in part");
             let view = ProjectsView {
                 projects: vec![entry(long.clone())],
             };
@@ -993,7 +1011,7 @@ mod tests {
             assert!(matches!(
                 &project_blocks(tx, &entry(long.clone()))[0],
                 Block::Hero { health: Health::Unknown, headline, .. }
-                    if headline == "at least 3 open issues"
+                    if headline == "v0.11.0: 1 in progress"
             ));
 
             // Not even every decision was read: "1 waiting" is "at least 1".
@@ -1002,7 +1020,7 @@ mod tests {
             let project = Project::from_read(long.clone(), DECISION_LABEL);
             assert_eq!(
                 line(tx, &project),
-                "at least 3 open issues, at least 1 waiting for you, read in part"
+                "v0.11.0: 1 in progress, at least 1 waiting for you, read in part"
             );
             let view = ProjectsView {
                 projects: vec![entry(long)],
@@ -1099,6 +1117,50 @@ mod tests {
                     ..
                 }
             ));
+        });
+    }
+
+    #[test]
+    fn a_complete_milestone_is_completed_and_the_title_names_the_release_and_work() {
+        let mut data = read();
+        data.milestones.items = vec![Milestone {
+            title: "0.13.0".into(),
+            url: None,
+            state: ItemState::Open,
+            open: None,
+            done: Some(21),
+            due: Some("2026-12-31T00:00:00Z".into()),
+        }];
+        data.releases.items[0].tag = "v0.18.1".into();
+        with(Lang::Pt, |tx| {
+            let project = Project::from_read(data.clone(), DECISION_LABEL);
+            assert!(line(tx, &project).starts_with("v0.18.1: 1 em andamento"));
+            let blocks = project_blocks(tx, &entry(data));
+            assert!(matches!(
+                &blocks[0],
+                Block::Hero { headline, .. } if headline == "v0.18.1: 1 em andamento"
+            ));
+            let Some(Block::Table { rows, .. }) = blocks
+                .iter()
+                .find(|block| matches!(block, Block::Table { title, .. } if title == "Roadmap"))
+            else {
+                panic!("a milestone table")
+            };
+            assert!(matches!(&rows[0][3], Cell::Text { text } if text == "Concluído"));
+            assert!(matches!(
+                &rows[0][1],
+                Cell::Meter {
+                    percent,
+                    limit: None,
+                    usual: None,
+                    ..
+                } if (*percent - 100.0).abs() < f64::EPSILON
+            ));
+            let json = serde_json::to_string(&blocks).unwrap();
+            assert!(
+                !json.contains("alto") && !json.contains("elevado"),
+                "{json}"
+            );
         });
     }
 

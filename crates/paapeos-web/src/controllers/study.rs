@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::screens::study as screens;
 use paapeos_core::study::{
-    CardId, DeckId, NewCard, NewDeck, ReviewRequest, StudyRefusal, StudyRefusalKind,
+    CardId, DeckId, NewCard, NewDeck, ReviewRequest, StudyRefusal, StudyRefusalKind, UpdateCard,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -176,6 +176,29 @@ pub(crate) async fn due_ui(
         Ok(cards) => Json(screens::due(&texts, &name, &cards)).into_response(),
         Err(refused) => refusal(refused),
     }
+}
+
+/// `PUT /api/v1/study/cards/{id}`.
+pub(crate) async fn update_card(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    bytes: Bytes,
+) -> Response {
+    if let Err(response) = person(&caller, &headers) {
+        return response;
+    }
+    let request: UpdateCard = match body(&bytes) {
+        Ok(request) => request,
+        Err(response) => return response,
+    };
+    answer(
+        state
+            .service
+            .update_card(&caller.asker(), CardId(id), &request.front, &request.back)
+            .await,
+    )
 }
 
 /// `POST /api/v1/study/cards/{id}/review`.

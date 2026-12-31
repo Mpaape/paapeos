@@ -1306,11 +1306,15 @@ pub(crate) fn not_found(cx: &Ctx) -> Html {
     layout_with(cx, title, 0, body)
 }
 
-/// How full something is, in three bands.
-fn load_class(percent: f64) -> &'static str {
-    if percent >= 90.0 {
+/// How full something is against its limit: a meter without one is progress
+/// and never asks for attention.
+fn load_class(percent: f64, limit: Option<f64>) -> &'static str {
+    let Some(limit) = limit.filter(|limit| limit.is_finite()) else {
+        return "low";
+    };
+    if percent >= limit {
         "high"
-    } else if percent >= 75.0 {
+    } else if percent >= limit * 0.75 {
         "medium"
     } else {
         "low"
@@ -1318,10 +1322,10 @@ fn load_class(percent: f64) -> &'static str {
 }
 
 /// A bar as SVG: its length is an attribute, not a style.
-fn bar(percent: f64) -> Html {
+fn bar(percent: f64, limit: Option<f64>) -> Html {
     let width = format!("{:.1}", percent.clamp(0.0, 100.0));
     html! {
-        svg class=(format!("bar {}", load_class(percent))) viewBox="0 0 100 8" preserveAspectRatio="none"
+        svg class=(format!("bar {}", load_class(percent, limit))) viewBox="0 0 100 8" preserveAspectRatio="none"
             aria-hidden="true" focusable="false" {
             rect class="track" width="100" height="8" {}
             rect class="fill" width=(width) height="8" {}
@@ -1331,8 +1335,8 @@ fn bar(percent: f64) -> Html {
 
 /// The value as text, with the band in words when it is not low, so colour
 /// is never the only sign.
-fn meter_value(cx: &Ctx, percent: f64) -> Html {
-    let band = load_class(percent);
+fn meter_value(cx: &Ctx, percent: f64, limit: Option<f64>) -> Html {
+    let band = load_class(percent, limit);
     html! {
         span class="meter-value" {
             (format::percent(percent))
@@ -1343,17 +1347,17 @@ fn meter_value(cx: &Ctx, percent: f64) -> Html {
     }
 }
 
-pub(crate) fn meter(cx: &Ctx, label: &str, percent: Option<f64>) -> Html {
+pub(crate) fn meter(cx: &Ctx, label: &str, percent: Option<f64>, limit: Option<f64>) -> Html {
     html! {
         div class="meter" {
             div class="meter-head" {
                 span { (label) }
                 @match percent {
-                    Some(value) => { (meter_value(cx, value)) },
+                    Some(value) => { (meter_value(cx, value, limit)) },
                     None => { span class="meter-value" { "–" } },
                 }
             }
-            @if let Some(value) = percent { (bar(value)) }
+            @if let Some(value) = percent { (bar(value, limit)) }
         }
     }
 }
@@ -1376,11 +1380,11 @@ pub(crate) fn progress(label: &str, percent: Option<f64>) -> Html {
 
 /// A meter for a table cell: the column header already names it, and the
 /// bar is hidden from screen readers, which read the value once.
-pub(crate) fn usage_bar(cx: &Ctx, percent: Option<f64>) -> Html {
+pub(crate) fn usage_bar(cx: &Ctx, percent: Option<f64>, limit: Option<f64>) -> Html {
     html! {
         @match percent {
             Some(value) => {
-                div class="usage" { (bar(value)) (meter_value(cx, value)) }
+                div class="usage" { (bar(value, limit)) (meter_value(cx, value, limit)) }
             },
             None => { "–" },
         }
@@ -1502,19 +1506,22 @@ mod tests {
     }
 
     #[test]
-    fn load_is_coloured_by_how_full_it_is() {
-        assert_eq!(load_class(10.0), "low");
-        assert_eq!(load_class(80.0), "medium");
-        assert_eq!(load_class(95.0), "high");
+    fn load_is_coloured_by_how_full_it_is_against_its_limit() {
+        assert_eq!(load_class(10.0, Some(90.0)), "low");
+        assert_eq!(load_class(80.0, Some(90.0)), "medium");
+        assert_eq!(load_class(95.0, Some(90.0)), "high");
+        // No limit is progress: never a band of alarm, even at the end.
+        assert_eq!(load_class(100.0, None), "low");
+        assert_eq!(load_class(95.0, None), "low");
     }
 
     #[test]
     fn a_bar_is_an_svg_with_no_style() {
-        let html = bar(54.0).into_string();
+        let html = bar(54.0, None).into_string();
         assert!(html.contains("width=\"54.0\""));
         assert!(html.contains("aria-hidden=\"true\""));
         assert!(!html.contains("style="));
-        assert!(bar(250.0).into_string().contains("width=\"100.0\""));
+        assert!(bar(250.0, None).into_string().contains("width=\"100.0\""));
     }
 
     #[test]

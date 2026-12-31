@@ -10,7 +10,40 @@ use paapeos_client::ClientError;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::figure::Figure;
 use paapeos_core::presentation::ui::{Block, Screen, Target};
+use paapeos_core::settings::SettingsPart;
 use std::borrow::Cow;
+
+/// Whether two words differ by one letter at most.
+fn near(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let (mut i, mut j, mut off) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            i += 1;
+            j += 1;
+        } else {
+            off += 1;
+            if off > 1 {
+                return false;
+            }
+            if a.len() > b.len() {
+                i += 1;
+            } else if a.len() < b.len() {
+                j += 1;
+            } else {
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    off + (a.len() - i) + (b.len() - j) <= 1
+}
 
 /// How many areas have a key of their own: `1` to `9`, then `0`.
 pub const AREAS: usize = 10;
@@ -517,8 +550,9 @@ impl App {
     }
 
     /// What a search shows: the groups of the home before anything is
-    /// typed, then what holds the text among the tabs, the things of the
-    /// figures and the actions of the open screen.
+    /// typed, then what holds the text among the tabs, the settings, the
+    /// things of the figures and the actions of the open screen. A word of
+    /// six letters or more with one letter off still finds it.
     #[must_use]
     pub fn found(&self) -> Vec<Found> {
         let Some(search) = &self.search else {
@@ -528,31 +562,80 @@ impl App {
         if needle.is_empty() {
             return self.order.iter().copied().map(Found::Tab).collect();
         }
-        let holds = |text: &str| text.to_lowercase().contains(&needle);
-        let tabs = self.order.iter().copied();
-        let tabs = tabs.filter(|tab| holds(&self.tab_name(*tab)) || holds(self.tabs[*tab].slug()));
-        let mut out: Vec<Found> = tabs.take(FOUND).map(Found::Tab).collect();
-        let things = self.order.iter().flat_map(|tab| {
-            let page = self.pages.get(&self.tabs[*tab].view());
-            let figure = page.and_then(|page| page.figure.as_ref());
-            let things = figure.map(figures::things).unwrap_or_default();
-            things.into_iter().filter_map(move |(name, target)| {
-                Some(Found::Thing {
-                    name,
-                    tab: *tab,
-                    target: target?,
+        let words: Vec<&str> = needle.split_whitespace().collect();
+        let holds = |text: &str, loose: bool| {
+            let text = text.to_lowercase();
+            if text.contains(&needle) {
+                return true;
+            }
+            if !loose {
+                return false;
+            }
+            let tokens: Vec<&str> = text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| word.chars().count() >= 6)
+                .collect();
+            if words.is_empty() {
+                return false;
+            }
+            words
+                .iter()
+                .all(|word| tokens.iter().any(|token| near(word, token)))
+        };
+        let pick = |loose: bool| -> Vec<Found> {
+            let tabs = self.order.iter().copied();
+            let tabs = tabs.filter(|tab| {
+                holds(&self.tab_name(*tab), loose) || holds(self.tabs[*tab].slug(), loose)
+            });
+            let mut out: Vec<Found> = tabs.take(FOUND).map(Found::Tab).collect();
+            if let Some(tab) = self
+                .order
+                .iter()
+                .copied()
+                .find(|tab| self.tabs[*tab] == Tab::Settings)
+            {
+                let parts = SettingsPart::ALL.into_iter().filter_map(|part| {
+                    let name = self.texts.t(&format!("settings.part.{}", part.slug()));
+                    (holds(&name, loose) || holds(part.slug(), loose)).then_some(Found::Thing {
+                        name,
+                        tab,
+                        target: Target::Settings { part, item: None },
+                    })
+                });
+                out.extend(parts.take(FOUND));
+            }
+            let things = self.order.iter().flat_map(|tab| {
+                let page = self.pages.get(&self.tabs[*tab].view());
+                let figure = page.and_then(|page| page.figure.as_ref());
+                let things = figure.map(figures::things).unwrap_or_default();
+                things.into_iter().filter_map(move |(name, target)| {
+                    Some(Found::Thing {
+                        name,
+                        tab: *tab,
+                        target: target?,
+                    })
                 })
-            })
-        });
-        let named = |found: &Found| matches!(found, Found::Thing { name, .. } if holds(name));
-        out.extend(things.filter(named).take(FOUND));
-        let actions = self.actions().into_iter().filter(|(label, _)| holds(label));
-        out.extend(
-            actions
-                .take(FOUND)
-                .map(|(label, action)| Found::Act { label, action }),
-        );
-        out
+            });
+            let named =
+                |found: &Found| matches!(found, Found::Thing { name, .. } if holds(name, loose));
+            out.extend(things.filter(named).take(FOUND));
+            let actions = self
+                .actions()
+                .into_iter()
+                .filter(|(label, _)| holds(label, loose));
+            out.extend(
+                actions
+                    .take(FOUND)
+                    .map(|(label, action)| Found::Act { label, action }),
+            );
+            out
+        };
+        let exact = pick(false);
+        if exact.is_empty() {
+            pick(true)
+        } else {
+            exact
+        }
     }
 
     /// Opens what a search found.

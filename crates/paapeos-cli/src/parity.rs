@@ -92,7 +92,7 @@ const FILES_CHANGED: &str = "the interface only shows your roots; paapeos files 
 const FILES: &str = "the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads";
 
 /// Why writing decks and cards is a command only.
-const STUDY: &str = "the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card";
+const STUDY: &str = "the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add, update-card and delete-card";
 /// Why the home's answers about other devices have no place in the terminal.
 const HOME: &str = "a person answers on the home of a browser they signed in with, never a program";
 
@@ -224,6 +224,8 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/files/{source}", "files ls", Tui::Gap(FILES)),
     entry("GET", "/messages/{inbox}/thread", "messages show", Tui::Opened),
     entry("GET", "/study/decks/{deck}", "study cards", Tui::Opened),
+    entry("GET", "/study/decks/{deck}/manage", "study cards", Tui::Opened),
+    entry("GET", "/study/decks/{deck}/cards/{card}", "study cards", Tui::Opened),
     entry("GET", "/study/decks/{deck}/review", "study review", Tui::Opened),
     entry("GET", "/notifications", "notifications list", Tui::Gap(NOTIFICATIONS)),
     entry("GET", "/outbox", "comms outbox", Tui::Gap(COMMS)),
@@ -1055,6 +1057,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/study/decks/{id}/due", "study due", Tui::Opened),
     entry("GET", "/api/v1/study/decks/{id}/due/ui", "study due", Tui::Opened),
     entry("POST", "/api/v1/study/cards/{id}/review", "study review", Tui::Opened),
+    entry("PUT", "/api/v1/study/cards/{id}", "study update-card", Tui::Gap(STUDY)),
     entry("DELETE", "/api/v1/study/cards/{id}", "study delete-card", Tui::Gap(STUDY)),
     entry("GET", "/api/v1/files", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),

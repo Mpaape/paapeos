@@ -412,7 +412,12 @@ impl Updates {
                     .image_candidate(pass, image, running.as_deref(), track)
                     .await
                 {
-                    Ok(candidate) => status.candidate = candidate,
+                    Ok(candidate) => {
+                        status.candidate = candidate;
+                        if status.candidate_is_same() {
+                            status.candidate = None;
+                        }
+                    }
                     Err(reason) => status.newer_error = Some(clean(&reason)),
                 }
                 let current = image.digest.clone().or_else(|| running.clone());
