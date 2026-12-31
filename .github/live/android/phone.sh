@@ -130,7 +130,8 @@ server > "$LIVE_DIR/log/server" 2>&1 &
 building=$!
 client
 wait "$building" || { tail -n 60 "$LIVE_DIR/log/server"; live_die "there is no server"; }
-grep '^==' "$LIVE_DIR/log/server"
+# Nothing is said of a server the workflow put there already.
+grep '^==' "$LIVE_DIR/log/server" || true
 paaped=$LIVE_DIR/server/paaped
 chmod +x "$paaped"
 "$paaped" --version
