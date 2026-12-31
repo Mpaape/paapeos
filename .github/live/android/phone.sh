@@ -263,7 +263,8 @@ telephone_is_ready() {
   adb shell 'setprop sys.boot_completed 0; setprop persist.sys.locale pt-BR; setprop ctl.restart zygote'
   live_until 180 "the telephone in Portuguese" booted
   # A camera in the screen, as telephones have: the upper bar is as tall as it.
-  adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
+  # This one is as large to a page whatever the pixels are.
+  adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner
   # The delay of touch and hold, which a person sets among the settings: where
   # a picture takes most of a second, the lift of a finger is read late, and a
   # touch on a button came to select its text.

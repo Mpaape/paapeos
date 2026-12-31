@@ -432,6 +432,10 @@ class Walk:
         """The button of the home that opens their list, when it can be touched."""
         return seen(find(look(), self.t("shell.all_apps"), kind="Button"))
 
+    def list_open(self, nodes=None):
+        """The field that the list of applications is searched with: the home has only a button."""
+        return find(look() if nodes is None else nodes, self.t("shell.search_placeholder"), kind="EditText")
+
     def home(self, seconds=90):
         """The home, and that nothing of its bar is under the system's."""
         began = time.monotonic()
@@ -775,9 +779,9 @@ def answered_first(w):
 def going_back(w):
     # From a list of the shell's to the home behind it.
     tap(w.all_applications())
-    see(w.t("shell.by_function"))
+    until("the list of applications to open", w.list_open, 20)
     w.back()
-    until("the list to close", lambda: not find(look(), w.t("shell.by_function")), 20)
+    until("the list to close", lambda: (nodes := look()) and not w.list_open(nodes), 20)
     w.home(20)
     # From the home there is nothing to go back to: the application is left.
     w.back()
@@ -805,7 +809,7 @@ def early(w):
 
     def opened():
         # The first touches may come before the page takes any.
-        if find(look(), w.t("shell.by_function")):
+        if w.list_open():
             return True
         if button := w.all_applications():
             tap(button)
@@ -815,7 +819,7 @@ def early(w):
     until("the list of applications to open", opened, 60)
     time.sleep(FAR)
     w.back()
-    until("the list to close", lambda: (nodes := look()) and not find(nodes, w.t("shell.by_function")), 20)
+    until("the list to close", lambda: (nodes := look()) and not w.list_open(nodes), 20)
     if front() != PACKAGE:
         raise Failed("Back left the application, and not the list alone")
     w.home(20)
