@@ -192,6 +192,202 @@ pub fn rank(module: Option<Module>) -> usize {
     at.unwrap_or(SYSTEM.len())
 }
 
+/// What a person comes to do: the group of the menu a place stands in (ADR
+/// 92). A place has one by what it is, and a person may move it to another.
+/// In their arrangement it is named by its slug.
+///
+/// ```
+/// use paapeos_core::model::Module;
+/// use paapeos_core::shell::launcher::{area_of_module, Area};
+///
+/// assert_eq!(area_of_module(Module::Media), Area::Media);
+/// assert_eq!(area_of_module(Module::Storage), Area::Files);
+/// // The parts of the network stand where the network does.
+/// assert_eq!(area_of_module(Module::Monitoring), Area::Network);
+/// assert_eq!("work".parse(), Ok(Area::Work));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Area {
+    /// What is watched, read and played, and what obtains it.
+    Media,
+    /// The files, and the room they are kept in.
+    Files,
+    /// What is a person's own: their goals, money, health, study and
+    /// messages, and any section or app that says no more of itself.
+    Personal,
+    /// Code, projects, agents, models and tasks.
+    Work,
+    /// The network, who reaches what, the vault and the devices of a home.
+    Network,
+    /// The system's own: its updates, its tools and its settings.
+    System,
+}
+
+impl Area {
+    /// Every one, in the order of the menu.
+    pub const ALL: [Area; 6] = [
+        Area::Media,
+        Area::Files,
+        Area::Personal,
+        Area::Work,
+        Area::Network,
+        Area::System,
+    ];
+
+    /// The word it is kept by in a person's arrangement.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Area::Media => "media",
+            Area::Files => "files",
+            Area::Personal => "personal",
+            Area::Work => "work",
+            Area::Network => "network",
+            Area::System => "system",
+        }
+    }
+}
+
+impl fmt::Display for Area {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.slug())
+    }
+}
+
+/// The text is none of the words of [`Area`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a group of the menu is media, files, personal, work, network or system")]
+pub struct NoSuchArea;
+
+impl FromStr for Area {
+    type Err = NoSuchArea;
+
+    fn from_str(text: &str) -> Result<Area, NoSuchArea> {
+        let known = Area::ALL.into_iter().find(|one| one.slug() == text);
+        known.ok_or(NoSuchArea)
+    }
+}
+
+/// The group of the menu a module stands in. Every module has one: a tab of
+/// the network has the network's, and a part of the shell the system's.
+#[must_use]
+pub fn area_of_module(module: Module) -> Area {
+    match module {
+        Module::Media => Area::Media,
+        Module::Storage => Area::Files,
+        Module::Code | Module::Agents | Module::Ml | Module::Pool => Area::Work,
+        Module::Infra
+        | Module::Network
+        | Module::Networking
+        | Module::Monitoring
+        | Module::Security
+        | Module::Vault => Area::Network,
+        Module::Overview | Module::Apps | Module::Services => Area::System,
+    }
+}
+
+/// The group of the menu of what shows, or does, `capability`: by what a
+/// person does with it, never by the name of a product.
+#[must_use]
+pub fn area_of_capability(capability: Capability) -> Area {
+    use Capability as C;
+    match capability {
+        C::Media
+        | C::Downloads
+        | C::Wanted
+        | C::Requests
+        | C::Indexers
+        | C::Subtitles
+        | C::Reading
+        | C::News
+        | C::Games
+        | C::GamingComputers
+        | C::Consoles
+        | C::Photos
+        | C::VideoLinks => Area::Media,
+        C::Files | C::Volumes => Area::Files,
+        C::Code | C::Projects | C::Models | C::Images => Area::Work,
+        C::Machines
+        | C::Alerts
+        | C::Checks
+        | C::Cluster
+        | C::Bandwidth
+        | C::SpeedTests
+        | C::Home
+        | C::Vault
+        | C::DnsFilter
+        | C::Access
+        | C::Firewall
+        | C::Certificates
+        | C::Routes => Area::Network,
+        C::Finance | C::Fitness | C::Messages | C::Unknown => Area::Personal,
+    }
+}
+
+/// The group of the menu a section stands in: its module's, else that of
+/// what it shows, else by which of the sections the server adds by itself
+/// it is ([`IMPLICIT`]). One that says nothing of itself is a person's own.
+#[must_use]
+pub fn area_of_section(section: &SectionDeclaration) -> Area {
+    if let Some(module) = section.module {
+        return area_of_module(module);
+    }
+    if let Some(capability) = section.shows {
+        return area_of_capability(capability);
+    }
+    match section.id.as_str() {
+        "updates" => Area::System,
+        "projects" => Area::Work,
+        "files" => Area::Files,
+        _ => Area::Personal,
+    }
+}
+
+/// What a program of the media does for a person, which is why it stands in
+/// the menu beside the media and not among the tools (ADR 92).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Does {
+    /// It plays what the libraries hold.
+    Watch,
+    /// It obtains what is not there yet.
+    Obtain,
+}
+
+impl Does {
+    /// The word its sentence is found by.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Does::Watch => "watch",
+            Does::Obtain => "obtain",
+        }
+    }
+
+    /// What a program with these capabilities does for a person, when it is
+    /// one they go to: the one that plays the libraries, and the ones that
+    /// follow what is missing. What only serves those (a download client, an
+    /// indexer, subtitles) is a tool.
+    ///
+    /// ```
+    /// use paapeos_core::service::Capability;
+    /// use paapeos_core::shell::launcher::Does;
+    ///
+    /// assert_eq!(Does::of(&[Capability::Media]), Some(Does::Watch));
+    /// assert_eq!(Does::of(&[Capability::Downloads, Capability::Wanted]), Some(Does::Obtain));
+    /// assert_eq!(Does::of(&[Capability::Downloads]), None);
+    /// ```
+    #[must_use]
+    pub fn of(capabilities: &[Capability]) -> Option<Does> {
+        if capabilities.contains(&Capability::Media) {
+            Some(Does::Watch)
+        } else if capabilities.contains(&Capability::Wanted) {
+            Some(Does::Obtain)
+        } else {
+            None
+        }
+    }
+}
+
 /// Whether a service is a source of files and nothing else: what it holds is
 /// a folder among the files, and no program.
 #[must_use]
@@ -229,5 +425,68 @@ mod tests {
         }
         let newer = serde_json::from_str::<NetworkTab>("\"of_a_newer_server\"");
         assert_eq!(newer.unwrap(), NetworkTab::Unknown);
+    }
+
+    #[test]
+    fn a_group_of_the_menu_is_read_as_it_is_written() {
+        for one in Area::ALL {
+            assert_eq!(one.slug().parse(), Ok(one));
+            assert_eq!(one.to_string(), one.slug());
+        }
+        assert_eq!("Media".parse::<Area>(), Err(NoSuchArea));
+        assert_eq!("tools".parse::<Area>(), Err(NoSuchArea));
+    }
+
+    /// A place of the launcher and its group agree: what is of every day is
+    /// never among the system's own, and a tab of the network is where the
+    /// network is.
+    #[test]
+    fn every_module_has_one_group_of_the_menu() {
+        for module in Module::ALL {
+            let area = area_of_module(module);
+            if of_module(module) == Some(Shelf::Everyday) {
+                assert_ne!(area, Area::System, "{module:?}");
+            }
+            if NetworkTab::of(module).is_some() {
+                assert_eq!(area, Area::Network, "{module:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_section_stands_by_what_it_is() {
+        let declared = |text: &str| toml::from_str::<SectionDeclaration>(text).unwrap();
+        let names = "names = { en = \"One\", es = \"Una\", pt = \"Uma\" }";
+        let plain = |id: &str| {
+            declared(&format!(
+                "id = \"{id}\"\nicon = \"apps\"\norder = 5\n{names}"
+            ))
+        };
+        assert_eq!(area_of_section(&plain("goals")), Area::Personal);
+        assert_eq!(area_of_section(&plain("updates")), Area::System);
+        assert_eq!(area_of_section(&plain("projects")), Area::Work);
+        assert_eq!(area_of_section(&plain("files")), Area::Files);
+        let shows = declared(&format!(
+            "id = \"shelf\"\nicon = \"apps\"\norder = 5\nshows = \"reading\"\n{names}"
+        ));
+        assert_eq!(area_of_section(&shows), Area::Media);
+        for section in crate::sections::builtin() {
+            let module = section.module.expect("a built-in section is a module");
+            assert_eq!(area_of_section(&section), area_of_module(module));
+        }
+    }
+
+    #[test]
+    fn every_capability_has_a_group_and_few_are_gone_to() {
+        let gone_to = Capability::ALL
+            .into_iter()
+            .filter(|one| Does::of(&[*one]).is_some());
+        assert_eq!(gone_to.count(), 2);
+        // What is a person's own is never told among the system's.
+        for one in Capability::PERSONAL {
+            assert_ne!(area_of_capability(one), Area::System, "{one:?}");
+        }
+        assert_eq!(Does::Watch.slug(), "watch");
+        assert!(Does::Watch < Does::Obtain);
     }
 }
