@@ -118,6 +118,45 @@ subscription, to them alone:
 Without a `[state] path` the records do not outlive a restart: who asked before
 it is then not told, and `paaped --check` says so.
 
+### What is old is not told as of now
+
+Amended 2026-12-31. An alert said "failing the health check for 3 min" six hours
+after it began: the words are those its source wrote when it was born. And a
+disk was in the headline for 16 pending sectors that had not changed in three
+days, on a pool without errors.
+
+1. **A reading knows when it was taken.** Every module of the API says it
+   (`read`), and so do an app, an agent, a service, a check and a disk. Past its
+   period a screen says how old it is beside its headline, which is a verdict of
+   that reading. A value kept from before is given while another is loaded only
+   for a minute past its period: after that the reader waits.
+2. **How long is counted here.** The durations in an alert's text are taken out,
+   and it says what stopped, by its labels, since the start its source gives. The
+   moment is written in the reader's time zone by what shows it. A message, which
+   is written before anybody reads it, has the server's clock with its offset,
+   and never how long something lasts so far.
+3. **Not known is a state.** The alerts of a source that does not answer, a
+   check that has not run for two of its periods and a disk whose report is older
+   than two hours are "not known since": neither failing nor fine.
+4. **The overview and the alerts are one reading**, so what is over leaves both
+   at once.
+5. **One failure is one item, and one notice for each person.** What several
+   sources say stopped has one id (`service:films`), found from the labels of the
+   alert among the services, the checks and the machines. An alert counts as the
+   same failure only when its words say that the thing stopped or fails: a full
+   disk is not its machine being down. Each source's event is still published,
+   since a person may read only one of them; who gets several is told the first,
+   and that it is over when all are. After a day another source is told again.
+6. **What was stopped on purpose does not alarm**: an operator says it on the
+   item, for a time or until it is back. "Back" is a minute without failing, when
+   every source answered. It is audited, and kept under `attention/on_purpose/`.
+7. **A count of pending sectors that stands still is a line of its disk.** It
+   needs attention while it grew within a day, when sectors were replaced, when
+   the disk fails its own test or when a pool of its machine is not well. The
+   last count of each disk is kept under `storage/pending/`.
+8. **That it passed is told where it was told**, through the routes of the
+   message that said it began, as quiet as before.
+
 ## Consequences
 
 - An owner can be woken by a failing disk, with one rule, and is not woken by
@@ -126,8 +165,9 @@ it is then not told, and `paaped --check` says so.
   sources once per sample, whether or not a page is open.
 - The first start after the upgrade writes how every service is. What is down
   then is told once to whoever follows `health`.
-- A recovery needs a route that takes notices of priority `low`. A house that
-  only routes alerts hears of what goes down and not of what comes back.
+- A route that takes only alerts also carries the quiet word that one passed.
+- Monitoring loads what the overview loads, and so waits for the slowest of its
+  sources, each under the time limit.
 - An outage shorter than two samples is never told. The history still has it.
 - A condition whose source never answers again stays told until the source is
   taken out of the configuration. So does the one of a machine that is never

@@ -499,8 +499,11 @@ async fn a_private_service_that_is_gone_is_named_only_to_who_administers() {
             ("audit log", format!("{log:?}")),
         ] {
             let who = format!("{:?}, {place}: {said}", asker.principal());
+            // By its key, or by its name on a screen.
+            let said = said.to_lowercase();
             assert_eq!(said.contains("diary"), all, "{who}");
-            assert!(said.contains("services.cluster"), "{who}");
+            let cluster = said.contains("services.cluster") || said.contains("service the rack");
+            assert!(cluster, "{who}");
         }
         // Of what is gone, that a service changed.
         assert_eq!(

@@ -158,6 +158,112 @@ async fn the_shell_is_off_by_default() {
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
 }
 
+/// The menu in words, as the API served it: each group by its id, with the
+/// keys of its places and `-` before one that is off.
+fn menu_said(answer: &serde_json::Value) -> Vec<String> {
+    let groups = answer["groups"].as_array().cloned().unwrap_or_default();
+    let line = |group: &serde_json::Value| {
+        let places = group["places"].as_array().cloned().unwrap_or_default();
+        let keys: Vec<String> = places
+            .iter()
+            .map(|place| {
+                let off = if place["on"] == true { "" } else { "-" };
+                format!("{off}{}", place["key"].as_str().unwrap_or_default())
+            })
+            .collect();
+        format!(
+            "{}: {}",
+            group["id"].as_str().unwrap_or_default(),
+            keys.join(" ")
+        )
+    };
+    groups.iter().map(line).collect()
+}
+
+/// Every front end asks one place for the menu, and is answered what the
+/// person arranged: their order, the group they moved a place to, and what
+/// they turned off, which is told as off and never left out in silence.
+#[tokio::test]
+async fn the_menu_is_served_as_each_person_arranged_it() {
+    let lab = shell_lab(true, false);
+    let (operator, viewer) = (bearer(OPERATOR), bearer(VIEWER));
+    let menu = |who: String| {
+        let lab = lab.clone();
+        async move {
+            let headers = [("authorization", who.as_str()), ("accept-language", "pt")];
+            call(&lab, "GET", "/api/v1/menu", &headers, "").await
+        }
+    };
+    let first = menu(operator.clone()).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let said = menu_said(&first.json());
+    assert_eq!(said[0], "media: m:media", "{said:?}");
+    assert!(
+        said.contains(&"work: m:code m:agents m:ml m:pool".to_string()),
+        "{said:?}"
+    );
+    assert_eq!(said[said.len() - 1], "system: sys:settings", "{said:?}");
+    // Named in the reader's language, and each place says what it stands for.
+    let json = first.json();
+    assert_eq!(json["groups"][0]["name"], "Mídia");
+    assert_eq!(
+        json["groups"][0]["places"][0]["stands_for"],
+        json!(["media"])
+    );
+    let network = json["groups"].as_array().unwrap().iter();
+    let network = network
+        .clone()
+        .find(|group| group["id"] == "network")
+        .unwrap();
+    assert_eq!(network["places"][0]["key"], "sys:network");
+    assert_eq!(
+        network["places"][0]["stands_for"],
+        json!(["infra", "network", "networking", "monitoring"])
+    );
+    let sent = json!({ "arrangement": { "menu": {
+        "groups": ["work"], "places": { "m:vault": "work" },
+        "order": { "work": ["m:pool"] }, "off": ["m:ml", "sys:network"]
+    } } });
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &operator)],
+        &sent.to_string(),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    let said = menu_said(&menu(operator.clone()).await.json());
+    assert_eq!(
+        said[0], "work: m:pool m:code m:vault m:agents -m:ml",
+        "{said:?}"
+    );
+    assert_eq!(said[1], "media: m:media", "{said:?}");
+    assert!(
+        said.contains(&"network: -sys:network m:security".to_string()),
+        "{said:?}"
+    );
+    // Somebody else has the order of the system.
+    let theirs = menu_said(&menu(viewer).await.json());
+    assert_eq!(theirs, menu_said(&first.json()));
+    // Nobody turns the settings off.
+    let wrong = json!({ "arrangement": { "menu": { "off": ["sys:settings"] } } });
+    let refused = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &operator)],
+        &wrong.to_string(),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        refused.body
+    );
+}
+
 #[tokio::test]
 async fn each_person_keeps_their_own_preferences() {
     let lab = shell_lab(true, false);
@@ -619,6 +725,18 @@ fn the_gates_own_colours_are_the_default_themes() {
             css.contains(&format!("{name}: ")) || name == "--wallpaper-place",
             "{name} is set nowhere"
         );
+    }
+}
+
+#[test]
+fn the_scripts_show_server_moments_in_the_readers_zone() {
+    for script in [
+        include_str!("../assets/pwa.js"),
+        include_str!("../assets/shell/shell.js"),
+    ] {
+        assert!(script.contains("Intl.DateTimeFormat"));
+        assert!(script.contains("Intl.RelativeTimeFormat"));
+        assert!(script.contains(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC\b"));
     }
 }
 
@@ -1133,6 +1251,65 @@ async fn a_member_has_tiles_for_what_a_rule_grants_them_and_no_lab() {
 }
 
 #[tokio::test]
+async fn appearance_offers_the_theme_in_every_block() {
+    let lab = shell_lab(true, false);
+    let page = call(
+        &lab,
+        "GET",
+        "/shell",
+        &[("authorization", &bearer(OPERATOR))],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
+    let settings = &settings[..settings.find("</template>").unwrap()];
+    let appearance = settings
+        .split("data-pane=\"appearance\"")
+        .nth(1)
+        .unwrap()
+        .split("data-pane=\"home\"")
+        .next()
+        .unwrap();
+    for attr in [
+        "data-accent=\"theme\"",
+        "data-wall=\"theme\"",
+        "data-tr=\"theme\"",
+    ] {
+        assert!(appearance.contains(attr), "{attr}");
+    }
+    assert_eq!(appearance.matches(">From the theme<").count(), 3);
+    let account = settings.split("data-cat=\"account\"").nth(1).unwrap();
+    let account = &account[..account.find("</button>").unwrap()];
+    assert!(
+        account.contains(">P<") && !account.contains("g-people"),
+        "{account}"
+    );
+    // Every section stands in one of three groups.
+    assert_eq!(settings.matches("class=\"sb\"").count(), 13, "the sections");
+    for group in ["Personal", "System", "Network and access"] {
+        assert!(settings.contains(&format!(">{group}</h3>")), "{group}");
+    }
+}
+
+#[test]
+fn theme_names_wrap_instead_of_being_cut() {
+    let sheet = include_str!("../assets/shell/shell.css");
+    let rule = sheet
+        .split(".tn{")
+        .nth(1)
+        .unwrap()
+        .split('}')
+        .next()
+        .unwrap();
+    assert!(!rule.contains("nowrap"), "{rule}");
+    assert!(!rule.contains("text-overflow"), "{rule}");
+    assert!(!rule.contains("ellipsis"), "{rule}");
+    assert!(rule.contains("white-space:normal"), "{rule}");
+    assert!(rule.contains("overflow-wrap:anywhere"), "{rule}");
+}
+
+#[tokio::test]
 async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let lab = shell_lab(true, false);
     let signed = call(
@@ -1556,6 +1733,8 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             },
             health: *health,
             found: Default::default(),
+            checked_at: None,
+            on_purpose: false,
         })
         .collect();
     let sections = paapeos_core::sections::SectionCatalog::default();

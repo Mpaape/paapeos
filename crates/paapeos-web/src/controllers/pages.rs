@@ -688,6 +688,32 @@ async fn household_place(
                 ),
             }
         }
+        Target::StudyDeckManage { deck } => {
+            match state
+                .service
+                .study_deck_manage_screen(tx, DeckId(*deck))
+                .await
+            {
+                Ok(screen) => (StatusCode::OK, screen),
+                Err(refused) => (
+                    study_status(refused.kind),
+                    refused_screen(tx.t("study.title"), refused.message),
+                ),
+            }
+        }
+        Target::StudyCard { deck, card } => {
+            match state
+                .service
+                .study_card_screen(tx, DeckId(*deck), CardId(*card))
+                .await
+            {
+                Ok(screen) => (StatusCode::OK, screen),
+                Err(refused) => (
+                    study_status(refused.kind),
+                    refused_screen(tx.t("study.title"), refused.message),
+                ),
+            }
+        }
         Target::StudyReview { deck, card } => match state
             .service
             .study_review_screen(tx, DeckId(*deck), card.map(CardId))
@@ -884,6 +910,50 @@ pub(crate) async fn study_deck(
         return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
     };
     place_page(&state, &caller, &cx, &Target::StudyDeck { deck }, false).await
+}
+
+/// `GET /study/decks/{deck}/manage`: the menu of one of the caller's decks
+/// (ADR 32).
+pub(crate) async fn study_deck_manage(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(deck): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let Ok(deck) = deck.parse::<u64>() else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::StudyDeckManage { deck },
+        false,
+    )
+    .await
+}
+
+/// `GET /study/decks/{deck}/cards/{card}`: one card of the caller's deck
+/// (ADR 32).
+pub(crate) async fn study_card(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((deck, card)): Path<(String, String)>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let (Ok(deck), Ok(card)) = (deck.parse::<u64>(), card.parse::<u64>()) else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::StudyCard { deck, card },
+        false,
+    )
+    .await
 }
 
 /// `?card=` of a review's page.

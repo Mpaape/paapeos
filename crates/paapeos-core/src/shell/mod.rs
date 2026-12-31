@@ -11,5 +11,6 @@
 //! - [`prefs`]: a person's choices: theme, own themes, arrangement.
 
 pub mod launcher;
+pub mod menu;
 pub mod prefs;
 pub mod theme;

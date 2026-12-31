@@ -12,6 +12,7 @@ use paapeos_core::api::apps::{ActionRequest, InstallRequest, Installed, UpdateRe
 use paapeos_core::apps::{app_action_id, Grants, InstalledApp, LocalId, Manifest, ParamKind};
 use paapeos_core::events::{Event, EventKind, Topic};
 use paapeos_core::model::Health;
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Screen};
 use paapeos_core::service::Capability;
 use serde_json::{json, Map, Value};
@@ -341,7 +342,9 @@ pub(crate) async fn app(
                     vec![
                         Cell::text(revision.revision.to_string()),
                         Cell::text(revision.version.to_string()),
-                        Cell::text(paapeos_core::model::time::rfc3339(revision.at)),
+                        Cell::text(format::timestamp(&paapeos_core::model::time::rfc3339(
+                            revision.at,
+                        ))),
                     ]
                 })
                 .collect();
@@ -600,7 +603,35 @@ pub(crate) async fn sections(
         ],
         rows,
     );
-    draw(ctx, vec![block])
+    let mut blocks = vec![block];
+    // Where each place stands in this person's menu, as every front end
+    // shows it. A server from before the menu says nothing of it.
+    if let Ok(menu) = client.menu().await {
+        let mut rows = Vec::new();
+        for group in &menu.groups {
+            for place in &group.places {
+                let state = if place.on {
+                    "cli.menu.on"
+                } else {
+                    "cli.menu.off"
+                };
+                rows.push(vec![
+                    Cell::text(group.name.as_str()),
+                    Cell::text(place.name.as_str()),
+                    Cell::code(place.key.as_str()),
+                    Cell::text(ctx.t(state)),
+                ]);
+            }
+        }
+        let heads = [
+            "cli.menu.group",
+            "cli.app.name",
+            "cli.app.id",
+            "cli.menu.state",
+        ];
+        blocks.push(table(ctx, "cli.menu.title", &heads, rows));
+    }
+    draw(ctx, blocks)
 }
 
 /// One line for an event.

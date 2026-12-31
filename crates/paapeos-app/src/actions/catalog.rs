@@ -84,6 +84,8 @@ pub const MESSAGES_REPLY: &str = "messages_reply";
 pub const STUDY_NEW_DECK: &str = "study_new_deck";
 /// Add a study card.
 pub const STUDY_ADD: &str = "study_add";
+/// Change a study card's sides.
+pub const STUDY_UPDATE_CARD: &str = "study_update_card";
 /// Answer a study card.
 pub const STUDY_REVIEW: &str = "study_review";
 /// Remove a study deck.
@@ -120,6 +122,10 @@ pub const NOTIFICATIONS_READ: &str = "notifications_read";
 pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
 /// What the caller chooses to be told of one installed app.
 pub const NOTIFICATIONS_CHOOSE_APP: &str = "notifications_choose_app";
+/// Say that something was stopped on purpose (ADR 63).
+pub const ATTENTION_STOP: &str = "attention_stop";
+/// Let something stopped on purpose alarm again.
+pub const ATTENTION_RESUME: &str = "attention_resume";
 /// Keep a program of an index for the house's devices (ADR 59).
 pub const UPDATES_KEEP: &str = "updates_keep";
 /// Stop keeping a program.
@@ -1299,6 +1305,19 @@ pub fn native() -> Vec<ActionSpec> {
         Native {
             params: vec![
                 number("card", "The card, one of the caller's"),
+                text("front", 2000, "What is asked"),
+                text("back", 2000, "The answer"),
+            ],
+            ..Native::own(
+                STUDY_UPDATE_CARD,
+                "Change a card",
+                "Change what a card of the caller asks and answers, keeping its review schedule and history.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("card", "The card, one of the caller's"),
                 choice("grade", &["again", "hard", "good", "easy"], "How well the person remembered it"),
             ],
             ..Native::own(
@@ -1360,6 +1379,30 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_CHOOSE_APP,
                 "Choose what an app may tell you",
                 "Turn on or off what the caller is told of one installed app: its news, and its notices for the caller alone, which nobody else can read. One left out stays as it is. Refused for what the app does not offer the caller. Use it only when the person asked.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("id", 400, "What was stopped: the id of an item of the overview's attention or of an alert, or service:<id>"),
+                ActionParam {
+                    maximum: Some(366 * 24),
+                    ..number("hours", "For how many hours it does not alarm; left out, until it is back").optional()
+                },
+            ],
+            ..Native::operator(
+                ATTENTION_STOP,
+                "Say that something was stopped on purpose",
+                "Something that needs attention was stopped on purpose, such as a service under maintenance: it leaves the headline and the alerts, and nobody is told of it, for the hours given or until it is back. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("id", 400, "The id, as on_purpose of the overview lists it")],
+            ..Native::operator(
+                ATTENTION_RESUME,
+                "Alarm again",
+                "Take back that something was stopped on purpose: it alarms again while it does not answer. Audited.",
             )
         }
         .spec(),

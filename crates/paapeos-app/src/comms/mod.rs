@@ -399,7 +399,20 @@ impl Comms {
     /// the recipient, [`CommsError::Unavailable`] when the outbox cannot
     /// be written (nothing was then sent).
     pub async fn publish(&self, source: &str, message: Message) -> Result<Published, CommsError> {
-        self.publish_to(source, message, |_| true).await
+        self.publish_to(source, message, None, |_| true).await
+    }
+
+    /// As [`publish`](Self::publish), for a message that ends another one,
+    /// sent with the kind and the priority of `begun`: it goes through the
+    /// routes that one went through as well as its own, so that whoever was
+    /// told that something stopped is told that it passed.
+    pub(crate) async fn publish_after(
+        &self,
+        source: &str,
+        message: Message,
+        begun: Option<(MessageKind, Priority)>,
+    ) -> Result<Published, CommsError> {
+        self.publish_to(source, message, begun, |_| true).await
     }
 
     /// As [`publish`](Self::publish), through the routes that leave the
@@ -410,7 +423,7 @@ impl Comms {
         source: &str,
         message: Message,
     ) -> Result<Published, CommsError> {
-        self.publish_to(source, message, |kind| kind != AddressKind::User)
+        self.publish_to(source, message, None, |kind| kind != AddressKind::User)
             .await
     }
 
@@ -418,6 +431,7 @@ impl Comms {
         &self,
         source: &str,
         message: Message,
+        begun: Option<(MessageKind, Priority)>,
         takes: impl Fn(AddressKind) -> bool,
     ) -> Result<Published, CommsError> {
         message
@@ -426,7 +440,15 @@ impl Comms {
         let now = self.clock.now_unix();
         let mut planned = Vec::new();
         let mut skipped = Vec::new();
-        for routed in self.settings().route(message.kind, message.priority) {
+        let settings = self.settings();
+        let mut routes =
+            begun.map_or_else(Vec::new, |(kind, priority)| settings.route(kind, priority));
+        for own in settings.route(message.kind, message.priority) {
+            if !routes.iter().any(|route| route.channel == own.channel) {
+                routes.push(own);
+            }
+        }
+        for routed in routes {
             let Some(channel) = self
                 .channels
                 .get(&routed.channel)

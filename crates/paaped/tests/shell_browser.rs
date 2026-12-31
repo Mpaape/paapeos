@@ -965,11 +965,47 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     browser.nothing_went_wrong(&format!("{size}: search"));
 
-    // Settings: every part of its own, and a theme chosen and kept.
+    // Settings: one name in the window's bar, the menu beside every section on
+    // a computer, and on a phone a list of the sections in groups, each a page
+    // with a way back to the list.
     browser.open(&format!("{base}/shell?settings#settings"));
-    browser.wait_for(
+    let active =
+        |part: &str| format!("document.querySelector('#wins .cfg .pane > [data-pane=\"{part}\"]')");
+    let list = "document.querySelector('#wins .cfg[data-view=\"list\"] .side') && getComputedStyle(document.querySelector('#wins .cfg .pane')).display === 'none'";
+    if phone {
+        browser.wait_for("the list of Settings", list);
+        assert_eq!(
+            browser.eval(
+                "(() => { const side = document.querySelector('#wins .cfg .side'), bs = [...side.querySelectorAll('.sb')]; \
+                 return [bs.length, bs.every(b => b.querySelector('.ic') && b.textContent.trim()), \
+                   new Set(bs.map(b => Math.round(b.getBoundingClientRect().left))).size === 1, \
+                   bs.every(b => b.getBoundingClientRect().right <= innerWidth), side.scrollWidth <= side.clientWidth + 1, \
+                   [...side.querySelectorAll('.sdh')].map(h => h.textContent)]; })()"
+            ),
+            serde_json::json!([
+                13,
+                true,
+                true,
+                true,
+                true,
+                ["Personal", "System", "Network and access"]
+            ]),
+            "{size}: the sections of Settings in groups"
+        );
+    } else {
+        browser.wait_for("Settings", &active("appearance"));
+        assert_eq!(
+            browser.eval(
+                "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none' && document.querySelectorAll('#wins .cfg .side .sb').length === 13"
+            ),
+            true,
+            "{size}: the menu of Settings beside Appearance"
+        );
+    }
+    assert_eq!(
+        browser.eval("document.querySelector('#wins .on .tb .tt').textContent"),
         "Settings",
-        "document.querySelector('#wins [data-pane=\"appearance\"]:not([hidden])')",
+        "{size}: the name of the window of Settings"
     );
     shot(browser, "5-settings");
     for part in ["home", "about", "appearance"] {
@@ -977,10 +1013,31 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             "a part of Settings",
             &format!("#wins .sb[data-cat='{part}']"),
         );
-        browser.wait_for(
-            "the part",
-            &format!("document.querySelector('#wins [data-pane=\"{part}\"]:not([hidden])')"),
-        );
+        browser.wait_for("the part", &active(part));
+        if phone {
+            let page = browser.eval(
+                "(() => { const c = document.querySelector('#wins .cfg'); return [c.dataset.view, getComputedStyle(c.querySelector('.side')).display === 'none', getComputedStyle(document.querySelector('#wins .pe .bk')).display !== 'none']; })()",
+            );
+            assert_eq!(
+                page,
+                serde_json::json!(["page", true, true]),
+                "{size}: {part} as a page"
+            );
+            browser.click("back to the list of Settings", "#wins .pe .bk");
+            browser.wait_for("the list of Settings again", list);
+        } else {
+            assert_eq!(
+                browser.eval(
+                    "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none'"
+                ),
+                true,
+                "{size}: the menu stays beside {part}"
+            );
+        }
+    }
+    if phone {
+        browser.click("Appearance", "#wins .sb[data-cat='appearance']");
+        browser.wait_for("Appearance", &active("appearance"));
     }
     for theme in ["dark", "auto"] {
         browser.click("a theme", &format!("#wins .tm[data-theme='{theme}']"));
@@ -988,6 +1045,37 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             "the theme kept",
             &format!("document.querySelector('#wins .tm[data-theme=\"{theme}\"][aria-pressed=\"true\"]')"),
         );
+    }
+    // Colour, wallpaper and transparency start from the theme, and the person can return to it.
+    for (choice, theme, name) in [
+        (
+            "#wins [data-accent]:not([data-accent='theme'])",
+            "#wins [data-accent='theme']",
+            "color",
+        ),
+        (
+            "#wins [data-wall]:not([data-wall='theme'])",
+            "#wins [data-wall='theme']",
+            "wallpaper",
+        ),
+        (
+            "#wins [data-tr]:not([data-tr='theme'])",
+            "#wins [data-tr='theme']",
+            "transparency",
+        ),
+    ] {
+        let pressed = |selector: &str, on: bool| {
+            format!(
+                "document.querySelector({:?}).getAttribute('aria-pressed') === '{}'",
+                selector, on
+            )
+        };
+        browser.wait_for(&format!("{name} from the theme"), &pressed(theme, true));
+        browser.click(&format!("a {name} choice"), choice);
+        browser.wait_for(&format!("the {name} choice"), &pressed(choice, true));
+        browser.wait_for(&format!("{name} off the theme"), &pressed(theme, false));
+        browser.click("the theme's own choice", theme);
+        browser.wait_for(&format!("{name} back on the theme"), &pressed(theme, true));
     }
     browser.nothing_went_wrong(&format!("{size}: Settings"));
 
@@ -1003,16 +1091,68 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         // An address that differs from the last one, or the browser only
         // moves to its fragment and draws nothing again.
         browser.open(&format!("{base}/shell?settings={part}#settings"));
+        if phone {
+            browser.wait_for("the list of Settings", list);
+        }
         browser.click(
             "a part of the server's settings",
             &format!("#wins .sb[data-place='{part}']"),
         );
         browser.wait_for(
             &format!("the server's settings: {part}"),
-            "document.querySelector('#wins .wb .scr')",
+            "document.querySelector('#wins .cfg .pane .scr')",
         );
+        assert_eq!(
+            browser.eval("document.querySelector('#wins .on .tb .tt').textContent"),
+            "Settings",
+            "{size}: Settings > {part} keeps its name"
+        );
+        // The section title is there once, not repeated as a block heading.
+        assert_eq!(
+            browser.eval(
+                "(() => { const scr = document.querySelector('#wins .cfg .pane .scr'); \
+                 const h = scr.querySelector(':scope>.h1'), hero = scr.querySelector('.hero .eb'); \
+                 const title = h ? h.textContent : hero ? hero.textContent : ''; \
+                 return [[...scr.querySelectorAll(':scope>.h1')].length <= 1, \
+                   [...scr.querySelectorAll('.bh')].every(b => b.textContent !== title)]; })()"
+            ),
+            serde_json::json!([true, true]),
+            "{size}: the title of {part} once"
+        );
+        if phone {
+            let page = browser.eval(
+                "(() => { const c = document.querySelector('#wins .cfg'); const pane = c.querySelector('.pane'); \
+                 const h = pane.querySelector('.scr>.h1, .scr .hero .eb') || pane.querySelector('.h1'); \
+                 const r = h ? h.getBoundingClientRect() : null; \
+                 return [c.dataset.view, getComputedStyle(c.querySelector('.side')).display === 'none', \
+                   !!r && r.left >= 0 && r.right <= innerWidth && h.scrollWidth <= h.clientWidth + 1, \
+                   getComputedStyle(document.querySelector('#wins .pe .bk')).display !== 'none']; })()"
+            );
+            assert_eq!(
+                page,
+                serde_json::json!(["page", true, true, true]),
+                "{size}: Settings > {part} on a phone"
+            );
+        } else {
+            let marked = format!(
+                "(() => {{ const c = document.querySelector('#wins .cfg'); \
+                 return [c.dataset.view, getComputedStyle(c.querySelector('.side')).display !== 'none', \
+                   c.querySelectorAll('.side .sb').length, \
+                   c.querySelector(`.sb[data-place='{part}'][aria-current='true']`) !== null]; }})()"
+            );
+            assert_eq!(
+                browser.eval(&marked),
+                serde_json::json!(["page", true, 13, true]),
+                "{size}: the menu of Settings beside {part}"
+            );
+        }
         shot(browser, &format!("6-settings-{part}"));
         browser.nothing_went_wrong(&format!("{size}: Settings > {part}"));
+        if phone {
+            // Back returns to the list, not out of Settings.
+            browser.click("back to the list of Settings", "#wins .pe .bk");
+            browser.wait_for("the list of Settings", list);
+        }
     }
 
     // The window of every module and every section All apps lists, each
@@ -1135,36 +1275,50 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     shot(browser, "10-packages-lines");
     browser.nothing_went_wrong(&format!("{size}: the packages"));
 
-    // All apps: what is used every day, the system, and one way to the tools.
-    // No program of the registry stands there, and the search finds each.
+    // All apps: few groups by what a person does, each place once, and one way
+    // to the tools. Of the programs of the registry only those a person goes
+    // to stand there, beside the media, and the search finds every other.
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
     shot(browser, "11-all-apps");
     let shelves = browser.eval(
-        "[...document.querySelectorAll('#layers .lpw .shelf')].map(s => [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key))",
+        "Object.fromEntries([...document.querySelectorAll('#layers .lpw .shelf')].map(s => [s.dataset.area, [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key)]))",
     );
-    let shelves: Vec<Vec<String>> = serde_json::from_value(shelves).expect("the shelves");
-    assert_eq!(shelves.len(), 2, "{size}: {shelves:?}");
-    for (shelf, key) in [
-        (0, "m:media"),
-        (0, "s:files"),
-        (1, "sys:network"),
-        (1, "sys:settings"),
+    let shelves: std::collections::BTreeMap<String, Vec<String>> =
+        serde_json::from_value(shelves).expect("the groups");
+    assert!((3..=6).contains(&shelves.len()), "{size}: {shelves:?}");
+    for (group, key) in [
+        ("media", "m:media"),
+        ("files", "s:files"),
+        ("network", "sys:network"),
+        ("system", "sys:services"),
+        ("system", "sys:settings"),
     ] {
         assert!(
-            shelves[shelf].iter().any(|one| one == key),
-            "{size}: {key} is not on its shelf: {shelves:?}"
+            shelves
+                .get(group)
+                .is_some_and(|keys| keys.iter().any(|one| one == key)),
+            "{size}: {key} is not in its group: {shelves:?}"
         );
     }
-    assert!(
-        !shelves
-            .concat()
-            .iter()
-            .any(|key| key.starts_with("svc:") || key.starts_with("web:")),
+    let all: Vec<&String> = shelves.values().flatten().collect();
+    let once: std::collections::BTreeSet<&String> = all.iter().copied().collect();
+    assert_eq!(all.len(), once.len(), "{size}: a place twice: {shelves:?}");
+    // A program stands there only by what it does for a person, and says it.
+    let programs = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .shelf .gi:is([data-key^=\"svc:\"], [data-key^=\"web:\"])')].filter(a => !(a.closest('[data-area=media]') && a.querySelector('.does')?.textContent.trim())).map(a => a.dataset.key).join()",
+    );
+    assert_eq!(
+        programs, "",
         "{size}: a program among the places: {shelves:?}"
     );
+    // And none is in the folder as well.
+    let twice = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .folder .gi[data-key]')].map(a => a.dataset.key).filter(key => document.querySelector(`#layers .lpw .shelf .gi[data-key=\"${key}\"]`)).join()",
+    );
+    assert_eq!(twice, "", "{size}: in the menu and in the folder");
     browser.click("the tools", "#layers .lpw .tools");
     browser.wait_for(
         "the folder of the tools",
@@ -2835,7 +2989,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
                 "(chart => {{ const now = Date.now(), last = Math.floor(now / 864e5) === {} ? '1' : '0'; \
                    return chart?.querySelector('svg.plot.bars path.ser0')?.getAttribute('d') \
                      && /\\D (\\d+), .+ 3\\.$/.exec(chart.parentElement.querySelector('.chart + p.note')?.textContent)?.[1] === last \
-                     && chart.querySelector('.chart-times span:last-child').textContent === new Date(now).toISOString().slice(0, 10) + ' 00:00 UTC'; }})\
+                     && (() => {{ const d = new Date(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z'), lang = document.documentElement.lang || 'en'; const t = new Intl.DateTimeFormat(lang, {{ hour: '2-digit', minute: '2-digit' }}).format(d), diff = now - d.getTime(); const label = diff >= 0 && diff < 3600000 ? new Intl.RelativeTimeFormat(lang, {{ style: 'short' }}).format(-Math.max(1, Math.floor(diff / 60000)), 'minute') : d.toDateString() === new Date(now).toDateString() ? new Intl.RelativeTimeFormat(lang, {{ style: 'short', numeric: 'auto' }}).format(0, 'day') + ' ' + t : new Intl.DateTimeFormat(lang, {{ day: 'numeric', month: 'short' }}).format(d) + ' ' + t; return chart.querySelector('.chart-times span:last-child').textContent === label; }})(); }})\
                  (document.querySelector('.scr .chart'))",
                 app.last
             ),
@@ -4750,6 +4904,147 @@ fn the_machines_are_drawn_against_their_limits() {
     }
 }
 
+/// A disk with sectors that wait to be read again, on a pool without errors,
+/// is a line of its row and not the headline.
+fn walk_aged_storage(browser: &mut Browser, size: &str) {
+    open_window(browser, "module:storage");
+    browser.wait_for(
+        "the storage",
+        "document.querySelector('#wins .fr .resp .s')?.textContent.startsWith('tank')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.shot(&format!("{size}-aged-storage"));
+    browser.click("the list of the storage", "#wins .fr .pe .lst");
+    browser.wait_for(
+        "the sectors in words",
+        "[...document.querySelectorAll('#wins .fr .rw')].some(row => row.textContent.includes('16 setores que não conseguiu ler aguardam nova leitura'))",
+    );
+    browser.shot(&format!("{size}-aged-storage-list"));
+}
+
+/// The drawing of Security with three programs to look at in its middle, where
+/// no name covers another.
+fn walk_names_of_security(browser: &mut Browser, size: &str) {
+    open_window(browser, "module:security");
+    browser.wait_for(
+        "the drawing of Security",
+        "document.querySelectorAll('#wins .fr .desenho text').length >= 3 && document.querySelectorAll('#wins .fr .alvos [role=button]').length === 3",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.shot(&format!("{size}-aged-security"));
+    let covered = browser.eval(
+        "(() => { const names = [...document.querySelectorAll('#wins .fr .desenho text')].map(t => [t.textContent, t.getBoundingClientRect()]); \
+         return names.flatMap(([a, p], at) => names.slice(at + 1).filter(([, q]) => \
+             p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => a + ' / ' + b)) })()",
+    );
+    assert_eq!(covered, serde_json::json!([]), "{size}");
+}
+
+/// The two things that were told as of now and were not: an alert of six
+/// hours whose text still says three minutes, and a disk of a healthy pool.
+#[test]
+fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let mut browser = Browser::start(&chromium);
+    let lab = Lab::on_a_day("aged");
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.speak("pt");
+    // The reader is three hours from UTC, and the server is not.
+    browser.call(
+        "Emulation.setTimezoneOverride",
+        serde_json::json!({ "timezoneId": "America/Sao_Paulo" }),
+    );
+    for (size, width, height, phone) in [("1440", 1440, 900, false), ("393", 393, 851, true)] {
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        browser.shot(&format!("{size}-aged-home"));
+        browser.click("the state of the system", "#b-health");
+        browser.wait_for(
+            "the alert since when it began",
+            "[...document.querySelectorAll('.hb .hl')].some(row => row.textContent.includes('wiki') && row.querySelector('time').textContent)",
+        );
+        let told = browser.eval("document.querySelector('.hb').textContent");
+        assert!(!told.as_str().unwrap().contains("3 min"), "{told}");
+        browser.shot(&format!("{size}-aged-state"));
+
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        open_window(&mut browser, "module:monitoring");
+        browser.wait_for(
+            "the alerts with since when",
+            "document.querySelectorAll('#wins .card time[data-since]').length >= 2",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{size}-aged-alerts"));
+        let said = browser.eval(
+            "(() => { const card = [...document.querySelectorAll('#wins .card')].find(c => c.textContent.includes('wiki')), t = card.querySelector('time'); \
+             return [card.textContent.includes('3 min'), t.textContent.includes('6 h'), \
+                     t.textContent.includes(new Date(t.dateTime).toLocaleTimeString('pt', { hour: '2-digit', minute: '2-digit' })), \
+                     document.querySelectorAll('#wins .card time').length] })()",
+        );
+        assert_eq!(said, serde_json::json!([false, true, true, 2]), "{size}");
+        // The check that stopped running a day ago is neither well nor ill.
+        browser.wait_for(
+            "the check nobody ran",
+            "[...document.querySelectorAll('#wins tr')].some(row => row.textContent.includes('copies') && row.textContent.includes('Não se sabe há'))",
+        );
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        walk_aged_storage(&mut browser, size);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        walk_names_of_security(&mut browser, size);
+    }
+
+    // Said on the alert itself, and taken back.
+    browser.emulate(1440, 900, false, true);
+    browser.open(&format!("{}/shell", lab.url));
+    home(&mut browser);
+    open_window(&mut browser, "module:monitoring");
+    browser.click(
+        "the menu of the alert's other choices",
+        "#wins .cw .cacts .btn[aria-haspopup='menu']",
+    );
+    browser.wait_for(
+        "the other stop choices in the menu",
+        "[...document.querySelectorAll('#layers .menu [role=menuitem]')].map(b => b.textContent).join('|') === 'Parado por 1 hora|Parado por 1 dia'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the menu closed",
+        "!document.querySelector('#layers .menu')",
+    );
+    browser.click(
+        "the button on the alert",
+        "#wins .cw .btn[aria-label='Parado de propósito wiki']",
+    );
+    browser.click("yes", "#wins .confirm .acc");
+    browser.wait_for(
+        "the alert among what was stopped",
+        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
+    );
+    let bars = browser.eval("document.querySelectorAll('#wins .pbar').length");
+    assert_eq!(bars, 1, "read again, the window has its tabs once");
+    browser.shot("1440-aged-on-purpose");
+    let state = ask(&mut browser, "GET", "/api/v1/overview", "undefined");
+    let left = state["attention"].as_array().unwrap().iter();
+    assert!(!left.clone().any(|item| item["title"] == "wiki"), "{state}");
+    browser.click(
+        "alarm again",
+        "#wins .btn[aria-label='Voltar a alertar wiki']",
+    );
+    browser.wait_for(
+        "the alert again",
+        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\")",
+    );
+    browser.nothing_went_wrong("the aged day");
+    browser.leave();
+}
+
 /// The launcher at one size: over the whole window, by the keyboard alone and
 /// with less motion.
 fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
@@ -4857,6 +5152,8 @@ fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         step("the focus goes back to its button")
     );
 
+    walk_arranging(browser, size);
+
     // Where less motion is asked for, it is there at once.
     browser.call(
         "Emulation.setEmulatedMedia",
@@ -4880,6 +5177,118 @@ fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
 }
 
+/// The menu is arranged in the menu itself: a module turned off is out of it,
+/// of the search and of the home, and on again it is back; a place goes down
+/// in its group and to another group, by buttons a finger reaches; and
+/// restoring gives the order of the system again.
+fn walk_arranging(browser: &mut Browser, size: &str) {
+    let step = |name: &str| format!("{size}: {name}");
+    let menu = "[...document.querySelectorAll('.lpw .shelf')].map(s => s.dataset.area + ': ' + [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key).join(' ')).join('; ')";
+    let kept = "document.querySelector('#launcher').content";
+    let code = "[data-key=\"m:code\"]";
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for(
+        "the way to arrange",
+        "document.querySelector('.lpw .lp-org')",
+    );
+    let before = browser.eval(menu);
+    browser.click("Organize", ".lpw .lp-org");
+    browser.wait_for(
+        "where the menu is arranged",
+        "document.querySelector('.lpw.organizing .org-row .org-sw[role=switch]') && document.activeElement.matches('.org-done')",
+    );
+    // Every group of the menu is there with every place, each control has a
+    // name, and the settings have no switch.
+    let named = browser.eval(
+        "[...document.querySelectorAll('.lpw .org button, .lpw .org select')].every(one => (one.getAttribute('aria-label') || one.textContent).trim() !== '')",
+    );
+    assert_eq!(named, true, "{}", step("a control has no name"));
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.lpw .org-row[data-key=\"sys:settings\"]').length, document.querySelectorAll('.lpw .org-row[data-key=\"sys:settings\"] [role=switch]').length]"),
+        serde_json::json!([1, 0]),
+        "{}",
+        step("the settings")
+    );
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-4-organize").replace(": ", "-"));
+
+    // Off: out of the menu, of what the search reads and of the home.
+    browser.click(
+        "the switch of the code",
+        &format!(".lpw .org-row{code} .org-sw"),
+    );
+    browser.wait_for(
+        "the code turned off",
+        &format!("document.querySelector('.lpw .org-row{code}[data-off] .org-sw[aria-checked=false]') && !{kept}.querySelector('.gi{code}')"),
+    );
+    assert_eq!(
+        browser.eval(&format!(
+            "[!!document.querySelector('#dock {code}, #everyday {code}, #glasses {code}'), window.paapeosShell.index().some(e => e.key === 'm:code'), document.activeElement.matches('.org-row{code} .org-sw')]"
+        )),
+        serde_json::json!([false, false, true]),
+        "{}",
+        step("what is off")
+    );
+    browser.shot(&step("launcher-5-off").replace(": ", "-"));
+
+    // The first place of a group goes down one, and the code to another group.
+    let work = ".lpw .org-part[data-area=\"work\"] .org-row";
+    let first = browser.eval(&format!("document.querySelector('{work}').dataset.key"));
+    browser.click(
+        "down",
+        ".lpw .org-part[data-area='work'] .org-row [data-step='1']",
+    );
+    browser.wait_for(
+        "the place one lower",
+        &format!("document.querySelectorAll('{work}')[1]?.dataset.key === {first} && {kept}.querySelector('.shelf')"),
+    );
+    browser.eval(&format!(
+        "(list => {{ list.value = 'personal'; list.dispatchEvent(new Event('change', {{ bubbles: true }})); }})(document.querySelector('.lpw .org-row{code} select'))"
+    ));
+    browser.wait_for(
+        "the code in another group",
+        &format!("document.querySelector('.lpw .org-part[data-area=\"personal\"] .org-row{code}')"),
+    );
+    // On again, it is back, in the group it was moved to.
+    browser.click(
+        "the switch of the code",
+        &format!(".lpw .org-row{code} .org-sw"),
+    );
+    browser.wait_for(
+        "the code turned on",
+        &format!("document.querySelector('.lpw .org-row{code}:not([data-off]) .org-sw[aria-checked=true]') && {kept}.querySelector('[data-area=\"personal\"] .gi{code}')"),
+    );
+    browser.click("Done", ".lpw .org-done");
+    browser.wait_for(
+        "the menu as it was arranged",
+        &format!("!document.querySelector('.lpw.organizing') && document.querySelector('.lpw .shelf[data-area=\"personal\"] .gi{code}')"),
+    );
+    assert_ne!(browser.eval(menu), before, "{}", step("nothing changed"));
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-6-arranged").replace(": ", "-"));
+
+    // Esc leads from the arranging back to the menu, and restoring to the
+    // order of the system.
+    browser.click("Organize", ".lpw .lp-org");
+    browser.wait_for(
+        "where the menu is arranged",
+        "document.querySelector('.lpw.organizing .org-reset')",
+    );
+    browser.click("Restore", ".lpw .org-reset");
+    browser.wait_for(
+        "the order of the system",
+        &format!("!{kept}.querySelector('[data-area=\"personal\"] .gi{code}') && document.activeElement.matches('.org-reset')"),
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the menu again",
+        &format!("!document.querySelector('.lpw.organizing') && {menu} === {before}"),
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    browser.nothing_went_wrong(&step("arranging the menu"));
+}
+
 #[test]
 fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -4896,6 +5305,109 @@ fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
         browser.emulate(width, height, phone, true);
         walk_launcher(&mut browser, &lab.url, size, phone);
     }
+}
+
+/// The search finds the settings and applies a theme, finds an app with one
+/// letter off, and shows every result of a kind when asked.
+#[test]
+fn the_search_finds_settings_every_result_and_a_letter_off() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    browser.emulate(1440, 900, false, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.speak("pt");
+    browser.open(&format!("{}/shell", lab.url));
+    home(&mut browser);
+    let open = |browser: &mut Browser| {
+        browser.key("k", 75, 2);
+        browser.wait_for(
+            "the search field",
+            "document.querySelector('#layers input')",
+        );
+    };
+    let look = |browser: &mut Browser, text: &str| {
+        let text = serde_json::to_string(text).expect("a string");
+        browser.eval(&format!(
+            "(() => {{ const i = document.querySelector('#layers input'); i.value = {text}; i.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()"
+        ));
+    };
+    let row = |name: &str| {
+        format!(
+            "[...document.querySelectorAll('#search-res .r')].find(r => r.querySelector('b').textContent === {name:?})"
+        )
+    };
+    let close = |browser: &mut Browser| {
+        browser.click("closing the window", "#wins>.on .ctl2 .wc:last-child");
+        browser.wait_for("the window closed", "!document.querySelector('#wins > *')");
+    };
+    open(&mut browser);
+    look(&mut browser, "papel de parede");
+    browser.wait_for(
+        "the settings group",
+        "[...document.querySelectorAll('#search-res h3')].some(h => h.textContent === 'Ajustes')",
+    );
+    browser.wait_for("the wallpaper option", &row("Papel de parede"));
+    browser.eval(&format!("{}.click()", row("Papel de parede")));
+    browser.wait_for(
+        "settings at the wallpaper",
+        "document.querySelector('#wins [data-pane=\"appearance\"]:not([hidden])') && document.activeElement && document.activeElement.matches('[data-wall]')",
+    );
+    close(&mut browser);
+    open(&mut browser);
+    look(&mut browser, "pessoas");
+    browser.wait_for("the people part", &row("Pessoas"));
+    browser.eval(&format!("{}.click()", row("Pessoas")));
+    browser.wait_for(
+        "the people part open",
+        "document.querySelector('#wins .wb .scr')",
+    );
+    close(&mut browser);
+    open(&mut browser);
+    look(&mut browser, "synthwave");
+    browser.wait_for("the theme", &row("Synthwave"));
+    browser.eval(&format!("{}.click()", row("Synthwave")));
+    browser.wait_for(
+        "the theme applied",
+        "window.paapeosShell.prefs().theme === 'synthwave'",
+    );
+    open(&mut browser);
+    look(&mut browser, "qbitorrent");
+    browser.wait_for("qBittorrent", &row("qBittorrent"));
+    look(&mut browser, "a");
+    let initial = browser.eval("document.querySelectorAll('#search-res .r').length");
+    let more = "[...document.querySelectorAll('#search-res [role=option]')].find(b => b.textContent.startsWith('Mostrar mais'))";
+    browser.wait_for("the more button", more);
+    let at = browser.eval(&format!(
+        "[...document.querySelectorAll('#search-res [role=option]')].indexOf({more})"
+    ));
+    let at = at.as_u64().expect("an index");
+    // The first result is chosen already.
+    for _ in 0..at {
+        browser.key("ArrowDown", 40, 0);
+    }
+    let chosen = browser.eval(
+        "(r => r && r.textContent)(document.getElementById(document.querySelector('#layers input').getAttribute('aria-activedescendant')))",
+    );
+    assert!(
+        chosen
+            .as_str()
+            .is_some_and(|t| t.starts_with("Mostrar mais")),
+        "{chosen:?}"
+    );
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "the list grown",
+        &format!("document.querySelectorAll('#search-res .r').length > {initial}"),
+    );
+    browser.wait_for(
+        "all apps still offered",
+        "[...document.querySelectorAll('#search-res .lnk')].some(b => b.textContent === 'Ver todos os apps')",
+    );
+    browser.nothing_went_wrong("search: settings, all results and a letter off");
 }
 
 /// The files as one window: the shared folders, a folder, and what may be
@@ -5194,11 +5706,11 @@ fn walk_desk(browser: &mut Browser, base: &str) {
         ),
         serde_json::json!([0, false, false, false, false])
     );
-    // The dock has the places of every day, in the order of their shelf.
+    // The dock has the places of every day, in the order of the menu.
     let same = browser.eval(
-        "(dock => dock.length > 5 && dock.length <= 10 && dock.every((key, i) => key === [...document.querySelector('#launcher').content.querySelectorAll('[data-shelf=everyday] .gi')][i].dataset.key))([...document.querySelectorAll('#dock .di.day')].map(d => d.dataset.key))",
+        "(dock => { const menu = [...document.querySelector('#launcher').content.querySelectorAll('.shelf .gi[data-key]')].map(a => a.dataset.key), at = dock.map(key => menu.indexOf(key)); return dock.length > 5 && dock.length <= 10 && at.every((n, i) => n >= 0 && (i === 0 || at[i - 1] < n)); })([...document.querySelectorAll('#dock .di.day')].map(d => d.dataset.key))",
     );
-    assert_eq!(same, true, "the dock and the shelf of every day");
+    assert_eq!(same, true, "the dock and the menu");
     browser.shot("desk-1-home");
 
     // A window is over the whole width, and the home steps back.
@@ -6376,7 +6888,7 @@ fn each_application_says_how_its_sign_in_stands() {
                 // its operator put it, and its link is no second icon.
                 let site = browser.eval(
                     "[...document.querySelector('#launcher').content.querySelectorAll( \
-                       '[data-shelf=\"everyday\"] [href^=\"https://bookmarks.homelab.example\"]')] \
+                       '.shelf:not([data-area=\"system\"]) [href^=\"https://bookmarks.homelab.example\"]')] \
                      .map(a => [a.dataset.key, a.getAttribute('href'), a.target, a.rel].join(' ')).join()",
                 );
                 assert_eq!(

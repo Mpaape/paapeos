@@ -5752,7 +5752,7 @@
           "type": "object"
         },
         {
-          "description": "One of the reader's own study decks: what is due, adding a card,\nremoving the deck (ADR 26, 31).",
+          "description": "One of the reader's own study decks: what is due, adding a card,\nits cards and the way to the menu that removes it (ADR 26, 31).",
           "properties": {
             "deck": {
               "description": "The deck.",
@@ -5768,6 +5768,53 @@
           "required": [
             "kind",
             "deck"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The menu of one of the reader's own study decks, away from its\ncards: what removing it takes with it (ADR 26, 31).",
+          "properties": {
+            "deck": {
+              "description": "The deck.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "study_deck_manage",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "deck"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One of the reader's own study cards: its front and back, editing\nthem and removing it (ADR 26, 31).",
+          "properties": {
+            "card": {
+              "description": "The card.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deck": {
+              "description": "The deck.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "study_card",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "deck",
+            "card"
           ],
           "type": "object"
         },

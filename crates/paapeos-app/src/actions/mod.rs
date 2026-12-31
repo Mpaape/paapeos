@@ -26,6 +26,7 @@
 // them would only add noise to every `?`.
 #![allow(clippy::result_large_err)]
 
+mod attention_calls;
 pub mod catalog;
 mod files_calls;
 mod media_calls;
@@ -508,6 +509,14 @@ struct NewCardArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct UpdateCardArguments {
+    card: u64,
+    front: String,
+    back: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReviewArguments {
     card: u64,
     grade: paapeos_core::study::Grade,
@@ -685,6 +694,8 @@ impl Service {
             self.studio.games.configured() && self.pool().is_some()
         } else if id.starts_with("notifications_") {
             self.notifier().is_some()
+        } else if id.starts_with("attention_") {
+            self.audit_log.is_some()
         } else if id == REPORTS_SOLVE {
             self.state_store.is_some()
         } else {
@@ -951,6 +962,9 @@ impl Service {
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
             PACKAGES_READ => self.run_packages_read(actor, &arguments).await,
+            ATTENTION_STOP | ATTENTION_RESUME => {
+                self.run_attention(actor, &spec.id, &arguments).await
+            }
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
             GAMING_PLAY => self.run_gaming_play(asker, arguments, lang).await,
             GAMING_RELEASE => self.run_gaming_release(asker, arguments, lang).await,
@@ -1714,6 +1728,13 @@ impl Service {
                     .add_card(who, DeckId(card.deck), &card.front, &card.back)
                     .await;
                 json_of(&added.map_err(study_error)?)
+            }
+            STUDY_UPDATE_CARD => {
+                let card: UpdateCardArguments = read(&arguments)?;
+                let updated = self
+                    .update_card(who, CardId(card.card), &card.front, &card.back)
+                    .await;
+                json_of(&updated.map_err(study_error)?)
             }
             STUDY_REVIEW => {
                 let answer: ReviewArguments = read(&arguments)?;

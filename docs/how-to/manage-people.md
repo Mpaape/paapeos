@@ -24,8 +24,7 @@ log, and **Settings → History** goes back over it.
    - **member**: sees only what is shown to the household;
    - **viewer**: reads every module;
    - **operator**: reads and acts.
-3. Keep **Then: Test, change nothing**, send it, then send it again with
-   **Save and apply**.
+3. Keep **Test**, send it, then send it again with **Save**.
 
 ```sh
 paapeos people add ana --role member --display "Ana" --test

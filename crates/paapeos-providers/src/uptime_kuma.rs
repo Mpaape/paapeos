@@ -103,6 +103,7 @@ pub fn parse_checks(page: &str) -> ProviderResult<Vec<Check>> {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 response_ms: times.get(&key(line)).map(|ms| ms.round() as u64),
                 checked_at: None,
+                every_seconds: None,
             })
         })
         .collect();

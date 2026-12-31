@@ -15,15 +15,15 @@ use serde_json::json;
 pub fn reports(tx: &Texts<'_>, groups: Option<&[ReportGroup]>) -> Screen {
     let block = match groups {
         None => Block::Notice {
-            title: tx.t("settings.part.reports"),
+            title: String::new(),
             tone: Tone::NotConfigured,
             text: tx.t("reports.not_kept"),
             detail: None,
             code: None,
         },
-        Some([]) => tx.empty(tx.t("settings.part.reports")),
+        Some([]) => tx.empty(String::new()),
         Some(groups) => Block::Table {
-            title: tx.t("settings.part.reports"),
+            title: String::new(),
             note: Some(tx.t("reports.read_first")),
             columns: vec![
                 Column::text(tx.t("reports.code")),

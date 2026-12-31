@@ -272,7 +272,7 @@ mod tests {
             caller: None,
             asker: &paapeos_core::people::NOBODY,
         };
-        code(&tx, &Code { hosts }, NOW)
+        code(&tx, &Code { hosts, read: None }, NOW)
     }
 
     fn some() -> Section<Vec<Repository>> {

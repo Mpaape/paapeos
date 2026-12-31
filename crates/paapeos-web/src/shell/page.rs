@@ -239,23 +239,45 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 
 /// One app as a link: its small dial or its icon, and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
-    link(tx, home, item, class, &icon(home, item))
+    link(tx, home, item, class, &icon(home, item), None)
 }
 
 /// One place of the launcher as a link: always its icon, and its name.
 pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
-    link(tx, home, item, class, &tile_of(&item.icon, &item.name))
+    link(
+        tx,
+        home,
+        item,
+        class,
+        &tile_of(&item.icon, &item.name),
+        None,
+    )
 }
 
-fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
+/// One place of the menu that is a program a person goes to: its icon, its
+/// name, and under it what it does for them.
+pub(super) fn place_that(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, does: &str) -> Html {
+    let icon = tile_of(&item.icon, &item.name);
+    link(tx, home, item, class, &icon, Some(does))
+}
+
+fn link(
+    tx: &Tx<'_>,
+    home: &Home,
+    item: &Item,
+    class: &str,
+    icon: &Html,
+    does: Option<&str>,
+) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
     // What opens in a tab of its own and is stopped says so first: the value
     // is since when, or empty.
     let stopped = (outside && mark == Some(Health::Down)).then(|| since(home, &item.key));
     let label = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         item.name,
+        does.map(|does| format!(", {does}")).unwrap_or_default(),
         state_label(tx, mark),
         if outside {
             format!(", {}", tx.t("shell.opens_outside"))
@@ -269,6 +291,7 @@ fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (icon) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
+            @if let Some(does) = does { span class="does" aria-hidden="true" { (does) } }
         }
     }
 }
@@ -285,7 +308,7 @@ fn since(home: &Home, key: &str) -> String {
 fn within<'a>(home: &'a Home, item: &'a Item) -> Option<&'a str> {
     match &item.stand {
         Stand::Within(place) => Some(place),
-        _ if item.is_tool() => {
+        _ if home.in_folder(item) => {
             let folder = home.items.iter().find(|one| one.key == TOOLS);
             folder.map(|folder| folder.name.as_str())
         }
@@ -393,6 +416,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("recent", "shell.recent"),
         ("suggested", "shell.suggested"),
         ("no_data_since", "shell.no_data_since"),
+        ("lasts_minutes", "figure.minutes"),
+        ("lasts_hours", "figure.hours"),
+        ("lasts_day", "figure.days.one"),
+        ("lasts_days", "figure.days.other"),
         ("restarting", "shell.restarting"),
         ("is_stopped", "shell.is_stopped"),
         ("stopped_when", "shell.stopped_when"),
@@ -461,6 +488,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("full", "shell.window.full"),
         ("unreadable", "shell.unreadable"),
         ("restored", "shell.restored"),
+        ("organize_restored", "shell.organize.restored"),
+        ("organize_moved", "shell.organize.moved"),
+        ("organize_on", "shell.organize.on"),
+        ("organize_off", "shell.organize.off"),
         ("edit_themes", "shell.edit_themes"),
         ("text", "shell.pair.text"),
         ("text_secondary", "shell.pair.text_secondary"),
@@ -645,6 +676,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         json!({ "id": "services", "icon": "grid", "name": tx.t("shell.tools"), "words": "services tools programs ferramentas herramientas" }),
         json!({ "id": "classic", "icon": "arrow", "name": tx.t("shell.classic"), "words": "classic" }),
     ];
+    if input.kept {
+        actions.push(json!({ "id": "organize", "icon": "sliders", "name": tx.t("shell.organize.title"), "words": "organize arrange order menu modules groups organizar ordenar menú módulos grupos" }));
+    }
     if let Some(devices) = &input.devices {
         actions.push(json!({ "id": "add-device", "icon": "add-person", "name": tx.t("shell.add_device"), "words": "add device phone computer qr code" }));
         if devices.operator {
@@ -1087,6 +1121,17 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     }
 }
 
+/// The glyph of one of the shell's own sections of Settings. The account
+/// shows the person's initial instead.
+fn category_glyph(category: &str) -> &'static str {
+    match category {
+        "appearance" => "palette",
+        "home" => "group",
+        "about" => "overview",
+        _ => "settings",
+    }
+}
+
 /// The glyph of one part of the server's settings.
 fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
     use paapeos_core::settings::SettingsPart;
@@ -1095,9 +1140,10 @@ fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
         SettingsPart::Network => "network",
         SettingsPart::Certificates => "security",
         SettingsPart::People => "people",
+        SettingsPart::SignIn => "vault",
         SettingsPart::Comms => "messages",
         SettingsPart::Interface => "interface",
-        SettingsPart::Reports => "messages",
+        SettingsPart::Reports => "monitoring",
         SettingsPart::History => "history",
         _ => "settings",
     }
@@ -1180,18 +1226,60 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         ("glitch", "shell.motion.glitch"),
         ("none", "shell.motion.none"),
     ];
+    let part_button = |part: paapeos_core::settings::SettingsPart| {
+        html! {
+            button class="sb" data-place=(part.slug()) aria-current="false" {
+                (tile(&icons::Icon::Glyph(part_glyph(part).into())))
+                span { (tx.t(&format!("settings.part.{}", part.slug()))) }
+            }
+        }
+    };
+    let account_label = tx.t("shell.account");
+    let account = input.person.unwrap_or(&account_label);
+    let mut groups: Vec<(&str, Vec<Html>)> = vec![
+        (
+            "shell.settings_group.personal",
+            vec![
+                html! {
+                    button class="sb" data-cat="account" aria-current="false" { (tile_of(&icons::Icon::Glyph("app".into()), account)) span { (account) } }
+                },
+                html! {
+                    button class="sb" data-cat="appearance" aria-current="true" { (tile(&icons::Icon::Glyph(category_glyph("appearance").into()))) span { (tx.t("shell.appearance")) } }
+                },
+                html! {
+                    button class="sb" data-cat="home" aria-current="false" { (tile(&icons::Icon::Glyph(category_glyph("home").into()))) span { (tx.t("shell.home_dock")) } }
+                },
+            ],
+        ),
+        ("shell.settings_group.system", Vec::new()),
+        ("shell.settings_group.network", Vec::new()),
+    ];
+    if input.server_settings {
+        use paapeos_core::settings::SettingsPart;
+        for part in SettingsPart::ALL {
+            match part {
+                SettingsPart::People => groups[0].1.push(part_button(part)),
+                SettingsPart::Network | SettingsPart::Certificates | SettingsPart::SignIn => {
+                    groups[2].1.push(part_button(part));
+                }
+                _ => groups[1].1.push(part_button(part)),
+            }
+        }
+    }
+    groups[1].1.push(html! {
+        button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph(category_glyph("about").into()))) span { (tx.t("shell.about")) } }
+    });
     html! {
         template id="settings" {
             div class="set cfg" {
                 nav class="side" aria-label=(tx.t("shell.settings")) {
-                    button class="sb" data-cat="account" aria-current="false" { (tile(&icons::Icon::Glyph("people".into()))) span { (input.person.unwrap_or(&tx.t("shell.account"))) } }
-                    button class="sb" data-cat="appearance" aria-current="true" { (tile(&icons::Icon::Glyph("settings".into()))) span { (tx.t("shell.appearance")) } }
-                    button class="sb" data-cat="home" aria-current="false" { (tile(&icons::Icon::Glyph("group".into()))) span { (tx.t("shell.home_dock")) } }
-                    button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph("overview".into()))) span { (tx.t("shell.about")) } }
-                    // The settings of the server (ADR 30): each part a place
-                    // the server draws, opened in this window.
-                    @for part in paapeos_core::settings::SettingsPart::ALL.iter().filter(|_| input.server_settings) {
-                        button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph(part_glyph(*part).into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
+                    @for (group, items) in &groups {
+                        @if !items.is_empty() {
+                            div class="sgrp" {
+                                h3 class="sdh" { (tx.t(group)) }
+                                @for item in items { (item) }
+                            }
+                        }
                     }
                 }
                 div class="pane" {
@@ -1236,6 +1324,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         div class="fld" {
                             span { (tx.t("shell.color")) }
                             div class="sws" role="group" aria-label=(tx.t("shell.color")) {
+                                button class="thp" data-accent="theme" aria-pressed="false" { (tx.t("shell.from_theme")) }
                                 @for (id, colour) in theme::accents() {
                                     button class={ "swt sw-" (id) } data-accent=(colour.to_string()) aria-pressed="false" aria-label=(tx.t(&format!("shell.accent.{id}"))) { i {} }
                                 }
@@ -1247,6 +1336,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         div class="fld col" {
                             span { (tx.t("shell.wallpaper")) }
                             div class="wls" role="group" aria-label=(tx.t("shell.wallpaper")) {
+                                button class="wl theme" data-wall="theme" aria-pressed="false" { (tx.t("shell.from_theme")) }
                                 @for wp in WallpaperName::ALL {
                                     button class="wl" data-wall=(wp.slug()) aria-pressed="false" aria-label=(tx.t(&format!("shell.wp.{}", wp.slug()))) {
                                         img src=(wall(wp, Base::Light)) data-light=(wall(wp, Base::Light)) data-dark=(wall(wp, Base::Dark)) alt="" loading="lazy";
@@ -1256,7 +1346,8 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         }
                         div class="fld" {
                             span { (tx.t("shell.transparency")) }
-                            div class="seg" role="group" aria-label=(tx.t("shell.transparency")) {
+                            div class="seg trs" role="group" aria-label=(tx.t("shell.transparency")) {
+                                button data-tr="theme" aria-pressed="false" { (tx.t("shell.from_theme")) }
                                 button data-tr="0" aria-pressed="false" { (tx.t("shell.opaque")) }
                                 button data-tr="35" aria-pressed="false" { (tx.t("shell.matte")) }
                                 button data-tr="65" aria-pressed="false" { (tx.t("shell.glass")) }
@@ -1284,6 +1375,8 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         h2 class="h1" { (tx.t("shell.home_dock")) }
                         div class="acts" {
                             button class="btn" data-act="edit" { (tx.t("shell.edit_home")) }
+                            // The menu is arranged in the menu: this leads there.
+                            @if input.kept { button class="btn" data-act="organize" { (tx.t("shell.organize.title")) } }
                             button class="btn" data-act="restore" { (tx.t("shell.restore")) }
                         }
                     }
@@ -1365,5 +1458,35 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::settings::SettingsPart;
+
+    #[test]
+    fn every_section_of_settings_has_a_glyph_of_its_own() {
+        let mut names = vec![
+            category_glyph("appearance"),
+            category_glyph("home"),
+            category_glyph("about"),
+        ];
+        names.extend(SettingsPart::ALL.into_iter().map(part_glyph));
+        let canonical: Vec<&str> = names.iter().map(|name| icons::glyph(name).0).collect();
+        let unique: std::collections::BTreeSet<&str> = canonical.iter().copied().collect();
+        assert_eq!(names.len(), 12);
+        assert_eq!(unique.len(), names.len(), "{canonical:?}");
+        for (name, canonical) in names.iter().zip(&canonical) {
+            assert_ne!(*canonical, "neutral", "{name}");
+            assert_ne!(*canonical, "app", "{name}");
+        }
+        // The account is the person's initial, not another glyph.
+        let account = tile_of(&icons::Icon::Glyph("app".into()), "operador").into_string();
+        assert!(
+            account.contains("mono") && account.contains(">O<"),
+            "{account}"
+        );
     }
 }

@@ -1,7 +1,8 @@
 # 92. One place each: the shell shows the places of the system
 
 Date: 2026-12-30. Status: proposed; amended by [ADR 94](0094-the-network-measures-itself.md) (a cable may also be
-measured). Amends [ADR 27](0027-visual-shell.md) (what the home and "All apps" hold) and
+measured), and on 2026-12-31 by [the menu in groups](#the-menu-in-groups-that-a-person-arranges) below, which replaces
+the two shelves of rule 1 in what is drawn. Amends [ADR 27](0027-visual-shell.md) (what the home and "All apps" hold) and
 [ADR 88](0088-one-figure-a-screen.md) (one more kind of figure). Builds on [ADR 7](0007-service-registry.md),
 [ADR 19](0019-screens-are-the-front-end-contract.md) and [ADR 87](0087-the-screen-language-of-an-app.md).
 
@@ -89,6 +90,55 @@ tables, with the volumes and the DNS names of the whole server in one list.
 8. **What a person arranged by hand stays.** An app in the dock, moved to a group or put in an order is where they put
    it, whatever its shelf. A group of a part of the network that they renamed or filled stays a group. Of the others,
    the network takes the first place that one of its parts had on their pages.
+
+## The menu in groups that a person arranges
+
+Added on 2026-12-31. Two shelves told a person what a thing is to the system: of every day, or a part of it. A person
+looks for a thing by what they came to do, and the long shelf of the system held the network between the models and
+the vault. Nothing could be taken out of the menu, only off the home, and the order was nobody's to change.
+
+1. **Few groups, by what a person comes to do, each place once.** Media, Files, Personal, Work, Network and security,
+   System, in this order. The rule is `paapeos_core::shell::launcher::Area` and asks what a thing is: its module, what
+   its section shows, which of the sections the system knows by their id it is (the updates, the projects, the files,
+   the games, the devices of a home). It names no product. A section or an app
+   that says no more of itself is a person's own. `place` (rule 2) still says whether a program is a place at all, and
+   which dock it is of; the group follows from what it is.
+2. **The media are what plays and what obtains.** The program that plays the libraries and the ones that follow what is
+   missing stand beside the media, each with the word of what it does, and are not in the folder of the tools as well.
+   Which they are is read from what a service is for (`media`; `wanted`), where a browser reaches it. What only serves
+   them (a download client, an indexer, subtitles) stays a tool. paapeOS has no request application and no player of
+   its own in the menu.
+3. **A module is turned off, and on.** Off, it is out of the menu, of the search and of the home (the dock, the home of
+   a phone, the glasses), with what is a part of it: the tabs of the network with the network, the tools with their
+   folder. On, it is back where it was. It is each person's own choice, kept with their arrangement
+   (`arrangement.menu`), and changes nothing for anybody else: what nobody may see is still decided by the roles and by
+   `[interface]`. The settings are never off, since the way back is there.
+4. **The order is the person's, by touch.** The groups and the places in a group go up and down by a button each, and a
+   place goes to another group by a list of the system: no gesture is needed, so a finger, a keyboard and a reader of
+   the screen do the same. What they did not move stays in the order of the system, after what they moved.
+5. **One place to arrange it, in the menu.** *Organize*, in the menu itself, shows every group with every place and a
+   switch each. Settings leads there and keeps no second list. *Restore* gives the order of the system again.
+6. **One order everywhere, and the same at each opening.** The rule and what a person kept are in the core
+   (`paapeos_core::shell::menu`), and the server serves the result for the caller (`GET /api/v1/menu`): the
+   groups, their names, the places and which are off. No front end has an order of its own. The visual shell draws it,
+   and the applications for a computer and for a phone open that same shell. The dock and the home of a phone have the
+   places of every day in the order of the menu. The terminal interface puts its tabs in that order, says the group of
+   each in its list, and leaves out those turned off; `paapeos sections` lists the menu. Nothing in the order depends
+   on what answers, on what is stopped or on the order a registry lists its services in: a place does not move between
+   two openings.
+7. **A television shows what is done on a television.** Its bar is the part of the menu that is watched and played:
+   it reads `GET /api/v1/menu` at its start and shows its own places that are on, in the order the person gave them.
+   A server from before the menu keeps the bar as it was.
+
+What a person had arranged before is as it was: the dock, the groups of their own on the home, what they took off the
+home. A document without `menu` arranged nothing of it, and is kept without it.
+
+Consequences of this amendment:
+
+- The launcher has no entries that lead to each shelf, and no shelf: `Shelf` is what an operator's `place` says.
+- `Arrangement` has `menu`; the API has `GET /api/v1/menu`; the client has `menu()`.
+- The television's bar is read from `GET /api/v1/menu` at its start: its own places that the answer has on, in the
+  order of the answer, with this television at the end. A server from before the menu keeps the fixed bar.
 
 A member, who is not shown the lab, has no folder of the tools: the services that a rule grants them are what they use,
 and stand among the things of every day.

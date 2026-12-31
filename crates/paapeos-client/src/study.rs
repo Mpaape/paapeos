@@ -4,7 +4,7 @@
 use crate::{Client, ClientError};
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::study::{
-    Card, CardId, Deck, DeckId, Grade, NewCard, NewDeck, ReviewRequest, StudyView,
+    Card, CardId, Deck, DeckId, Grade, NewCard, NewDeck, ReviewRequest, StudyView, UpdateCard,
 };
 use reqwest::Method;
 
@@ -101,6 +101,29 @@ impl Client {
     pub async fn due_screen(&self, deck: DeckId) -> Result<Screen, ClientError> {
         self.get(&format!("api/v1/study/decks/{}/due/ui", deck.0))
             .await
+    }
+
+    /// `PUT /api/v1/study/cards/{id}`.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn update_card(
+        &self,
+        card: CardId,
+        front: &str,
+        back: &str,
+    ) -> Result<Card, ClientError> {
+        let body = UpdateCard {
+            front: front.to_string(),
+            back: back.to_string(),
+        };
+        self.send_json(
+            Method::PUT,
+            &format!("api/v1/study/cards/{}", card.0),
+            Some(&body),
+        )
+        .await
     }
 
     /// `POST /api/v1/study/cards/{id}/review`.

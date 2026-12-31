@@ -113,6 +113,91 @@ pub struct Arrangement {
     pub order: BTreeMap<String, Vec<String>>,
     /// Items taken off the home screen; still in "All apps".
     pub hidden: Vec<String>,
+    /// How the person arranged the menu. A document from before it has
+    /// none, and one that changed nothing of it keeps none.
+    #[serde(skip_serializing_if = "Menu::is_empty")]
+    pub menu: Menu,
+}
+
+/// How a person arranged the menu (ADR 92): the order of its groups, the
+/// group and the order of its places, and the modules they turned off.
+/// Groups are named by slug (`media`, `files`, `personal`, `work`,
+/// `network`, `system`) and places by key, as in the rest of an
+/// [`Arrangement`]. What is not named stands where the system puts it.
+///
+/// ```
+/// use paapeos_core::shell::prefs::Prefs;
+///
+/// let prefs = Prefs::parse(r#"{"arrangement":{"menu":{"groups":["work"],"off":["m:ml"]}}}"#)?;
+/// assert_eq!(prefs.arrangement.menu.groups, ["work"]);
+/// assert!(prefs.arrangement.menu.is_off("m:ml"));
+/// // Nothing turns the settings off: the way back is there.
+/// assert!(Prefs::parse(r#"{"arrangement":{"menu":{"off":["sys:settings"]}}}"#).is_err());
+/// # Ok::<(), paapeos_core::shell::prefs::PrefsError>(())
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Menu {
+    /// The groups in the person's order. One that is not named comes after
+    /// them, in the order of the system.
+    pub groups: Vec<String>,
+    /// The group a place was moved to, by item key.
+    pub places: BTreeMap<String, String>,
+    /// The order of the places of a group, by group. One that is not named
+    /// comes after them, in the order of the system.
+    pub order: BTreeMap<String, Vec<String>>,
+    /// The modules turned off: each is out of the menu, of the search and of
+    /// the home, with what is a part of it, until it is turned on again.
+    pub off: Vec<String>,
+}
+
+/// The key of the settings, which nothing turns off.
+pub const ALWAYS_ON: &str = "sys:settings";
+
+impl Menu {
+    /// Whether the person changed nothing of the menu.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+            && self.places.is_empty()
+            && self.order.is_empty()
+            && self.off.is_empty()
+    }
+
+    /// Whether the person turned `key` off.
+    #[must_use]
+    pub fn is_off(&self, key: &str) -> bool {
+        self.off.iter().any(|one| one == key)
+    }
+
+    fn checked(self) -> Result<Menu, PrefsError> {
+        let slug = |id: &String| crate::sections::is_slug(id);
+        let mut seen = std::collections::BTreeSet::new();
+        if self.groups.len() > GROUPS_MAX
+            || !self.groups.iter().all(|id| slug(id) && seen.insert(id))
+        {
+            return Err(limit("the menu lists its groups, each once"));
+        }
+        if self.places.len() > ENTRIES_MAX
+            || self.order.len() > GROUPS_MAX
+            || self.off.len() > ENTRIES_MAX
+        {
+            return Err(limit(format!("at most {ENTRIES_MAX} entries in each list")));
+        }
+        let placed = |(key, group): (&String, &String)| is_item_key(key) && slug(group);
+        if !self.places.iter().all(placed) {
+            return Err(limit("the menu puts items in its groups"));
+        }
+        for (group, keys) in &self.order {
+            if !slug(group) || keys.len() > ENTRIES_MAX || !keys.iter().all(|k| is_item_key(k)) {
+                return Err(limit("an order lists the items of a group of the menu"));
+            }
+        }
+        if !self.off.iter().all(|k| is_item_key(k)) || self.is_off(ALWAYS_ON) {
+            return Err(limit("only modules are turned off, and never the settings"));
+        }
+        Ok(self)
+    }
 }
 
 /// One theme of the person's own.
@@ -329,6 +414,7 @@ impl Arrangement {
         if !self.hidden.iter().all(|k| is_item_key(k)) {
             return Err(limit("only items are hidden"));
         }
+        self.menu = std::mem::take(&mut self.menu).checked()?;
         Ok(self)
     }
 }
@@ -616,6 +702,41 @@ mod tests {
             r#"{"arrangement":{"places":{"<b>":"media"}}}"#,
             r#"{"arrangement":{"dock":["../etc"]}}"#,
             r#"{"version":3}"#,
+        ] {
+            assert!(Prefs::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    /// A document from before the menu could be arranged is read as it was
+    /// and kept as it was; one that arranges it keeps what it says, within
+    /// its limits.
+    #[test]
+    fn the_menu_is_arranged_within_its_limits() {
+        let older = r#"{"version":2,"arrangement":{"dock":["m:media"],"hidden":["m:code"]}}"#;
+        let prefs = Prefs::parse(older).unwrap();
+        assert!(prefs.arrangement.menu.is_empty());
+        assert!(prefs.to_value()["arrangement"].get("menu").is_none());
+        assert_eq!(prefs.arrangement.hidden, ["m:code"]);
+        let ok = r#"{"arrangement":{"dock":["m:media"],"menu":{"groups":["work","media","of-a-newer-server"],
+            "places":{"m:vault":"personal"},"order":{"work":["m:code","s:projects"]},"off":["m:ml","svc:gone"]}}}"#;
+        let prefs = Prefs::parse(ok).unwrap();
+        let menu = &prefs.arrangement.menu;
+        assert_eq!(menu.groups, ["work", "media", "of-a-newer-server"]);
+        assert_eq!(menu.places["m:vault"], "personal");
+        assert_eq!(menu.order["work"], ["m:code", "s:projects"]);
+        assert!(menu.is_off("m:ml") && !menu.is_off("m:code"));
+        // It is read again as it was kept.
+        let again = Prefs::from_value(prefs.to_value()).unwrap();
+        assert_eq!(again.arrangement, prefs.arrangement);
+        assert_eq!(prefs.arrangement.dock, ["m:media"]);
+        for wrong in [
+            r#"{"arrangement":{"menu":{"groups":["work","work"]}}}"#,
+            r#"{"arrangement":{"menu":{"groups":["Work"]}}}"#,
+            r#"{"arrangement":{"menu":{"places":{"m:code":"../etc"}}}}"#,
+            r#"{"arrangement":{"menu":{"places":{"<b>":"work"}}}}"#,
+            r#"{"arrangement":{"menu":{"order":{"work":["<b>"]}}}}"#,
+            r#"{"arrangement":{"menu":{"off":["../etc"]}}}"#,
+            r#"{"arrangement":{"menu":{"off":["sys:settings"]}}}"#,
         ] {
             assert!(Prefs::parse(wrong).is_err(), "{wrong}");
         }

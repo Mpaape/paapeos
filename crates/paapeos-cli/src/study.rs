@@ -7,7 +7,9 @@ use crate::render::{self, Line, Role};
 use crate::text::clean;
 use crate::CliError;
 use paapeos_client::Client;
-use paapeos_core::study::{CardId, DeckId, Grade};
+use paapeos_core::model::time;
+use paapeos_core::presentation::format;
+use paapeos_core::study::{review, CardId, DeckId, Grade};
 use std::io::{IsTerminal, Write};
 
 fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
@@ -99,9 +101,8 @@ pub(crate) async fn run(
             if ctx.json {
                 return ctx.json_value(&json(&card));
             }
-            let line = ctx
-                .t("cli.study.next")
-                .replace("{days}", &card.schedule.interval_days.to_string());
+            let when = format::near_day(ctx.texts.lang, time::now_unix(), card.schedule.due);
+            let line = ctx.t("study.next_due").replace("{when}", &when);
             ctx.lines(&[Line::of(line, Role::Good)])
         }
         Some(Cli::Review { deck }) => {
@@ -114,15 +115,32 @@ pub(crate) async fn run(
             }
             let total = cards.len();
             for (index, card) in cards.into_iter().enumerate() {
+                let left = (total - index) as u64;
                 ctx.lines(&[
                     Line::blank(),
-                    Line::of(format!("{}/{total}", index + 1), Role::Muted),
+                    Line::of(ctx.texts.count("study.due", left), Role::Muted),
                     Line::of(clean(&card.front), Role::Heading),
                 ])?;
-                prompt(&ctx.t("cli.study.show"))?;
+                prompt(&format!("{} ", ctx.t("study.show_answer")))?;
                 ctx.lines(&[Line::of(clean(&card.back), Role::Plain)])?;
+                let now = time::now_unix();
+                let mut grades = Vec::new();
+                for (number, grade, key) in [
+                    ("1", Grade::Again, "study.grade.again"),
+                    ("2", Grade::Hard, "study.grade.hard"),
+                    ("3", Grade::Good, "study.grade.good"),
+                    ("4", Grade::Easy, "study.grade.easy"),
+                ] {
+                    let due = review(&card.schedule, grade, now).due;
+                    let when = format::near_day(ctx.texts.lang, now, due);
+                    grades.push(Line::of(
+                        format!("{number} {} · {when}", ctx.t(key)),
+                        Role::Plain,
+                    ));
+                }
+                ctx.lines(&grades)?;
                 let grade = loop {
-                    let typed = prompt(&ctx.t("cli.study.ask"))?;
+                    let typed = prompt(&format!("{} ", ctx.t("study.grade_note")))?;
                     if typed.trim().eq_ignore_ascii_case("q") {
                         return Ok(());
                     }
@@ -131,12 +149,19 @@ pub(crate) async fn run(
                     }
                 };
                 let answered = client.review_card(card.id, grade).await?;
-                let line = ctx
-                    .t("cli.study.next")
-                    .replace("{days}", &answered.schedule.interval_days.to_string());
+                let when =
+                    format::near_day(ctx.texts.lang, time::now_unix(), answered.schedule.due);
+                let line = ctx.t("study.next_due").replace("{when}", &when);
                 ctx.lines(&[Line::of(line, Role::Muted)])?;
             }
-            ctx.lines(&[Line::of(ctx.t("cli.study.done"), Role::Good)])
+            ctx.lines(&[Line::of(ctx.t("study.done_for_now"), Role::Good)])
+        }
+        Some(Cli::UpdateCard { card, front, back }) => {
+            let card = client.update_card(CardId(*card), front, back).await?;
+            if ctx.json {
+                return ctx.json_value(&json(&card));
+            }
+            ctx.lines(&[Line::of(ctx.t("cli.study.card_updated"), Role::Good)])
         }
         Some(Cli::DeleteDeck { deck, yes }) => {
             crate::apps::ask(ctx, *yes, ctx.t("cli.confirm.delete_deck"))?;

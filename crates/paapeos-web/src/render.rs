@@ -19,8 +19,9 @@ use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Axis, Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries, DayState, Field,
-    FieldKind, FileKind, LogLine, Picture, Screen, Series, Stream, Target, Tone,
+    Axis, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries,
+    DayState, Field, FieldKind, FileKind, LogLine, Mark, Picture, Screen, Series, Stream, Target,
+    Tone,
 };
 
 /// The currencies that have a sign in the reader's language; any other shows
@@ -161,15 +162,64 @@ fn confirmation<'a>(
     Some(confirm)
 }
 
+/// The round mark of a row that is a button: an empty ring for to do, a ring
+/// with a check for done.
+fn row_mark_shape(mark: Mark) -> Html {
+    let done = matches!(mark, Mark::Done);
+    let class = if done {
+        "row-mark-shape done"
+    } else {
+        "row-mark-shape todo"
+    };
+    let check = match mark {
+        Mark::Done => html! { span class="row-mark-check" },
+        _ => html! {},
+    };
+    html! { span class=(class) aria-hidden="true" { (check) } }
+}
+
 /// A command as a button that opens a confirmation, and a form inside it
 /// that posts to its route with the session's CSRF token. No script: the
 /// confirmation is a `<details>` element. Without a session (a token-only
 /// client) there is nothing to draw; a command this build does not know is
 /// its label, without a button.
 fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> Html {
+    command_with(cx, label, subject, command, None)
+}
+
+/// As [`command`], with the round mark of a row as its trigger when `mark`
+/// is `Some`. The mark button's accessible name is the command's label.
+fn command_with(
+    cx: &Ctx,
+    label: &str,
+    subject: Option<&str>,
+    command: &Command,
+    mark: Option<Mark>,
+) -> Html {
+    let trigger_class = if mark.is_some() {
+        "row-mark-button"
+    } else {
+        "button small"
+    };
+    let content = |icon_name: Option<&str>| match mark {
+        Some(mark) => row_mark_shape(mark),
+        None => match icon_name {
+            Some(name) => html! { (icon(name)) span { (label) } },
+            None => html! { (label) },
+        },
+    };
+    let accessible = match (mark, subject) {
+        (Some(_), _) => Some(label.to_string()),
+        (None, Some(subject)) => Some(format!("{label} {subject}")),
+        (None, None) => None,
+    };
     if let Command::Open { target } = command {
         return match target_path(target) {
-            Some(path) => html! { a class="button small" href=(path) { (label) } },
+            Some(path) => html! {
+                a class=(trigger_class) href=(path) aria-label=[mark.map(|_| label.to_string())] {
+                    (content(None))
+                }
+            },
             None => html! { (label) },
         };
     }
@@ -184,10 +234,20 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
             let (source, scope, name) = (&workload.source, &workload.scope, &workload.name);
             let target = format!("{scope}/{name}");
             let question = cx.t("action.confirm").replace("{target}", &target);
+            let class = if mark.is_some() {
+                "row-mark-button"
+            } else {
+                "button danger small"
+            };
+            let risk = if mark.is_some() {
+                Some(label.to_string())
+            } else {
+                Some(format!("{label} {target}"))
+            };
             html! {
                 details class="confirm" {
-                    summary class="button danger small" aria-label=(format!("{label} {target}")) {
-                        (icon("restart")) span { (label) }
+                    summary class=(class) aria-label=[risk] {
+                        (content(Some("restart")))
                     }
                     div class="confirm-pop" role="group" aria-label=(question) {
                         p class="confirm-title" { (question) }
@@ -209,13 +269,14 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
             let Ok(json) = serde_json::to_string(command) else {
                 return html! { (label) };
             };
-            let accessible = subject.map(|subject| format!("{label} {subject}"));
             html! {
                 form method="post" action=(COMMAND_PATH) class="inline" {
                     input type="hidden" name="csrf" value=(csrf);
                     input type="hidden" name="command" value=(json);
                     (back(command))
-                    button type="submit" class="button small" aria-label=[accessible] { (label) }
+                    button type="submit" class=(trigger_class) aria-label=[accessible] {
+                        (content(None))
+                    }
                 }
             }
         }
@@ -226,12 +287,17 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
             ) else {
                 return html! { (label) };
             };
-            let accessible = subject.map(|subject| format!("{label} {subject}"));
+            let class = if mark.is_some() {
+                "row-mark-button"
+            } else if confirm.danger {
+                "button danger small"
+            } else {
+                "button small"
+            };
             html! {
                 details class="confirm" {
-                    summary class=(if confirm.danger { "button danger small" } else { "button small" })
-                        aria-label=[accessible] {
-                        (icon(confirm.icon)) span { (label) }
+                    summary class=(class) aria-label=[accessible] {
+                        (content(Some(confirm.icon)))
                     }
                     div class="confirm-pop" role="group" aria-label=(confirm.question) {
                         p class="confirm-title" { (confirm.question) }
@@ -281,7 +347,7 @@ fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Html {
             a href=(url) rel="noopener noreferrer" { (text) }
         },
         Cell::Status { health, label } => status_pill(*health, label),
-        Cell::Meter { percent, .. } => usage_bar(cx, Some(*percent)),
+        Cell::Meter { percent, limit, .. } => usage_bar(cx, Some(*percent), *limit),
         Cell::Tags { tags } => html! {
             span class="tags" {
                 @for tag in tags { span class="tag" { (tag) } }
@@ -302,7 +368,10 @@ fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Html {
     }
 }
 
-fn cell_class(cell: &Cell, numeric: bool) -> Option<&'static str> {
+fn cell_class(cell: &Cell, numeric: bool, state: bool) -> Option<&'static str> {
+    if state {
+        return Some("st");
+    }
     match cell {
         Cell::Meter { .. } => Some("wide"),
         Cell::Command { .. } => Some("act"),
@@ -321,6 +390,17 @@ fn href(card: &Card) -> Option<String> {
             card.module
                 .map(|module| crate::routes::page_path(module).to_string())
         })
+}
+
+/// The title of a card, linked where the card leads.
+fn card_title(card: &Card) -> Html {
+    let lead = href(card);
+    html! {
+        @match lead {
+            Some(url) => { a href=(url) rel="noopener noreferrer" { (card.title) } },
+            None => { (card.title) },
+        }
+    }
 }
 
 /// The picture of a card, with its words when it is one of an app's. A private
@@ -433,7 +513,9 @@ fn poster(card: &Card) -> Html {
 }
 
 fn panel(cx: &Ctx, card: &Card) -> Html {
-    panel_with(cx, card, false, |item| meter(cx, &item.label, item.percent))
+    panel_with(cx, card, false, |item| {
+        meter(cx, &item.label, item.percent, item.limit)
+    })
 }
 
 /// A row (ADR 87): its mark by name before its title, and its value at the
@@ -458,6 +540,12 @@ fn panel_with(
     is_row: bool,
     bar: impl Fn(&paapeos_core::presentation::ui::Meter) -> Html,
 ) -> Html {
+    let round = is_row
+        && matches!(card.mark, Some(Mark::Todo | Mark::Done))
+        && card
+            .command
+            .as_ref()
+            .is_some_and(|asked| !matches!(asked.command, Command::Unknown));
     let mark = card.mark.filter(|_| is_row).and_then(mark_key);
     let value = card.value.as_ref().filter(|_| is_row);
     html! {
@@ -465,11 +553,19 @@ fn panel_with(
             (art(card, "card-art"))
             (covered(cx, card))
             header class="card-head" {
-                h3 {
-                    @if let Some(mark) = mark { span class="row-mark" { (cx.t(mark)) } " " }
-                    @match &href(card) {
-                        Some(url) => { a href=(url) rel="noopener noreferrer" { (card.title) } },
-                        None => { (card.title) },
+                @if round {
+                    div class="card-row-title" {
+                        @if let (Some(mark), Some(asked)) = (card.mark, card.command.as_ref()) {
+                            (command_with(cx, &asked.label, Some(&card.title), &asked.command, Some(mark)))
+                        }
+                        h3 { (card_title(card)) }
+                    }
+                } @else {
+                    h3 {
+                        @if let Some(mark) = mark {
+                            span class="row-mark" { (cx.t(mark)) } " "
+                        }
+                        (card_title(card))
                     }
                 }
                 @if let Some(value) = value { span class="row-value" { (value) } }
@@ -478,6 +574,7 @@ fn panel_with(
             @if let Some(eyebrow) = &card.eyebrow { p class="card-kind" { (eyebrow) } }
             @if let Some(subtitle) = &card.subtitle { p { (subtitle) } }
             @for line in &card.lines { p { (line) } }
+            (since(card, "card-since"))
             @if !card.meters.is_empty() {
                 div class="meters" {
                     @for item in &card.meters { (bar(item)) }
@@ -485,16 +582,66 @@ fn panel_with(
             }
             @if let Some(footer) = &card.footer { p class="card-foot" { (footer) } }
             @if let Some(action) = &card.action {
-                p { a class="button" href=(action.url) rel="noopener noreferrer" { (action.label) } }
+                p { a class="button small" href=(action.url) rel="noopener noreferrer" { (action.label) } }
             }
-            @if let Some(asked) = &card.command {
-                div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
+            (asked_of(cx, card, !round))
+        }
+    }
+}
+
+/// Since when it is so: the page's script writes the moment in the reader's
+/// time zone.
+fn since(card: &Card, class: &str) -> Html {
+    html! {
+        @if let Some(since) = &card.since {
+            time class=(class) datetime=(since.at) data-utc=(timestamp(&since.at)) { (since.text) }
+        }
+    }
+}
+
+/// The commands of a card, the first one first. `command` is left out when
+/// the row's round mark is already its button.
+fn asked_of(cx: &Ctx, card: &Card, with_command: bool) -> Html {
+    let mut commands = card
+        .command
+        .iter()
+        .filter(|_| with_command)
+        .chain(&card.more);
+    let Some(first) = commands.next() else {
+        return html! {};
+    };
+    let rest: Vec<&CardCommand> = commands.collect();
+    let ask = |asked: &CardCommand| command(cx, &asked.label, Some(&card.title), &asked.command);
+    let first = html! { div class="card-act" { (ask(first)) } };
+    if rest.is_empty() {
+        return first;
+    }
+    let more = cx.t("shell.more_options");
+    html! {
+        (first)
+        details class="more-acts" {
+            summary class="button small" aria-label=(more) title=(more) { (icon("more")) }
+            div class="confirm-pop" role="group" aria-label=(more) {
+                @for asked in &rest {
+                    div class="card-act" { (ask(asked)) }
+                }
             }
         }
     }
 }
 
-fn alert(card: &Card) -> Html {
+/// Something that needs a person: it leads where it is looked at, and under
+/// it stand its buttons, which are no part of the link.
+fn alert(cx: &Ctx, card: &Card) -> Html {
+    if card.command.is_none() && card.more.is_empty() {
+        return alert_card(card);
+    }
+    html! {
+        div class="with-acts" { (alert_card(card)) div class="acts" { (asked_of(cx, card, true)) } }
+    }
+}
+
+fn alert_card(card: &Card) -> Html {
     let class = match &card.status {
         Some(status) => format!("card attention {}", status.health.slug()),
         None => "card attention".to_string(),
@@ -506,6 +653,7 @@ fn alert(card: &Card) -> Html {
             strong { (card.title) }
             @if let Some(subtitle) = &card.subtitle { span class="attention-detail" { (subtitle) } }
             @for line in &card.lines { span class="attention-detail" { (line) } }
+            (since(card, "attention-detail"))
         }
     };
     html! {
@@ -589,28 +737,45 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             note,
             columns,
             rows,
-        } => html! {
-            section class="shelf" {
-                (heading(title))
-                @if let Some(note) = note { p class="note" { (note) } }
-                div class="table-wrap" {
-                    table class="stack" {
-                        thead { tr {
-                            @for column in columns {
-                                th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
-                            }
-                        } }
-                        tbody {
-                            @for row in rows {
-                                tr {
-                                    @for (index, item) in row.iter().enumerate() {
-                                        @let label = columns.get(index).map(|column| column.label.as_str());
-                                        @let subject = row.first().and_then(cell_text);
-                                        @if index == 0 {
-                                            th scope="row" { (cell(cx, item, None)) }
-                                        } @else {
-                                            td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))]
-                                                data-label=[label] { (cell(cx, item, subject)) }
+        } => {
+            let choices = !rows.is_empty()
+                && rows.iter().all(|row| {
+                    !row.is_empty() && row.iter().all(|cell| matches!(cell, Cell::Command { .. }))
+                });
+            let state = columns.iter().enumerate().find_map(|(at, _)| {
+                rows.iter()
+                    .any(|row| matches!(row.get(at), Some(Cell::Status { .. })))
+                    .then_some(at)
+            });
+            html! {
+                section class="shelf" {
+                    (heading(title))
+                    @if let Some(note) = note { p class="note" { (note) } }
+                    div class="table-wrap" {
+                        table class=(if choices {
+                            "stack choices"
+                        } else if state.is_some() {
+                            "stack state"
+                        } else {
+                            "stack"
+                        }) {
+                            thead { tr {
+                                @for column in columns {
+                                    th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
+                                }
+                            } }
+                            tbody {
+                                @for row in rows {
+                                    tr {
+                                        @for (index, item) in row.iter().enumerate() {
+                                            @let label = columns.get(index).map(|column| column.label.as_str());
+                                            @let subject = row.first().and_then(cell_text);
+                                            @if index == 0 {
+                                                th scope="row" { (cell(cx, item, None)) }
+                                            } @else {
+                                                td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric), state == Some(index))]
+                                                    data-label=[label] { (cell(cx, item, subject)) }
+                                            }
                                         }
                                     }
                                 }
@@ -619,7 +784,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     }
                 }
             }
-        },
+        }
         Block::Cards {
             title,
             style,
@@ -640,7 +805,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                         @match style {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) (covered(cx, item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
-                            CardStyle::Alert => { (alert(item)) },
+                            CardStyle::Alert => { (alert(cx, item)) },
                             CardStyle::Row => { (row(cx, item)) },
                             CardStyle::Feature | CardStyle::Still | CardStyle::News => {
                                 (watched(cx, item))
@@ -740,22 +905,14 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
 /// stretches it to its width.
 const PLOT: (f64, f64) = (300.0, 100.0);
 
-/// The path of the series `index` of `count`, whose times are `times`
-/// apart: a line, broken where nothing is known, or its bars.
-fn path(
-    points: &[Option<f64>],
-    (index, count): (usize, usize),
-    times: usize,
-    style: ChartStyle,
-    range: (f64, f64),
-) -> String {
+/// The path of a line series, whose times are `times` apart, broken where
+/// nothing is known.
+fn line_path(points: &[Option<f64>], times: usize, range: (f64, f64)) -> String {
     use std::fmt::Write as _;
     let (width, tall) = PLOT;
     let y = |value: f64| tall - height(value, range) * tall;
-    // A chart has at most 360 points of 4 series.
     #[allow(clippy::cast_precision_loss)]
-    let (index, count, times_f) = (index as f64, count as f64, times as f64);
-    let slot = width / times_f.max(1.0);
+    let times_f = times as f64;
     let mut out = String::new();
     let mut run = 0;
     for (at, point) in points.iter().enumerate() {
@@ -765,13 +922,6 @@ fn path(
             run = 0;
             continue;
         };
-        if style == ChartStyle::Bars {
-            let bar = slot * 0.8 / count;
-            let x = slot * (at_f + 0.1) + bar * index;
-            let (top, base) = (y(value), y(0.0));
-            let _ = write!(out, "M{x:.2} {base:.2}V{top:.2}h{bar:.2}V{base:.2}Z");
-            continue;
-        }
         let x = if times > 1 {
             at_f * width / (times_f - 1.0)
         } else {
@@ -785,6 +935,58 @@ fn path(
             out.push_str("h0");
         }
         run += 1;
+    }
+    out
+}
+
+/// Which side of zero a part of a bar chart holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BarSide {
+    /// Every bar, when values lie on one side of zero only.
+    All,
+    /// Bars at or above zero, in the part above the zero line.
+    Up,
+    /// Bars below zero, in the part below the zero line.
+    Down,
+}
+
+/// The path of the bars of `index` of `count`, whose times are `times`
+/// apart, on one side of zero; `base` is the height of that part's zero.
+fn bar_path(
+    points: &[Option<f64>],
+    (index, count): (usize, usize),
+    times: usize,
+    range: (f64, f64),
+    side: BarSide,
+    base: f64,
+) -> String {
+    use std::fmt::Write as _;
+    let (width, tall) = PLOT;
+    let y = |value: f64| tall - height(value, range) * tall - base;
+    // A chart has at most 360 points of 4 series.
+    #[allow(clippy::cast_precision_loss)]
+    let (index, count, times_f) = (index as f64, count as f64, times as f64);
+    let slot = width / times_f.max(1.0);
+    let zero = y(0.0);
+    let mut out = String::new();
+    for (at, point) in points.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let at_f = at as f64;
+        let Some(value) = point.filter(|value| value.is_finite()) else {
+            continue;
+        };
+        let keep = match side {
+            BarSide::All => true,
+            BarSide::Up => value >= 0.0,
+            BarSide::Down => value < 0.0,
+        };
+        if !keep {
+            continue;
+        }
+        let bar = slot * 0.8 / count;
+        let x = slot * (at_f + 0.1) + bar * index;
+        let top = y(value);
+        let _ = write!(out, "M{x:.2} {zero:.2}V{top:.2}h{bar:.2}V{zero:.2}Z");
     }
     out
 }
@@ -809,8 +1011,16 @@ fn plot(
         let seconds = (at as u64).saturating_mul(u64::from(step));
         timestamp(&time::rfc3339(start.saturating_add(seconds)))
     };
+    let bars = style == ChartStyle::Bars;
+    let mixed = bars && range.0 < 0.0 && range.1 > 0.0;
+    let down_only = bars && range.1 <= 0.0 && range.0 < 0.0;
+    // Where zero is, and the height of each part of the drawing, in its
+    // units: a slice above zero and one below meet at the zero line.
+    let zero = PLOT.1 - height(0.0, range) * PLOT.1;
+    let below = PLOT.1 - zero;
+    let zero_label = with_unit(lang, 0.0, unit);
     html! {
-        figure class="chart" {
+        figure class=(if bars { "chart bars" } else { "chart" }) {
             @if series.len() > 1 {
                 ul class="chart-key" {
                     @for (index, one) in series.iter().enumerate() {
@@ -819,12 +1029,48 @@ fn plot(
                 }
             }
             span { (with_unit(lang, range.1, unit)) }
-            svg class=(if style == ChartStyle::Bars { "plot bars" } else { "plot" })
-                viewBox=(format!("0 0 {} {}", PLOT.0, PLOT.1)) preserveAspectRatio="none"
-                role="img" aria-label=(summary) {
-                @for (index, one) in series.iter().enumerate() {
-                    path class=(format!("ser{index}"))
-                        d=(path(&one.points, (index, series.len()), times, style, range)) {}
+            @if mixed {
+                div class="plot-area mixed" {
+                    svg class="plot bars"
+                        viewBox=(format!("0 0 {} {zero:.2}", PLOT.0))
+                        height=(format!("{:.2}%", zero / PLOT.1 * 100.0))
+                        preserveAspectRatio="none" role="img" aria-label=(summary) {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(bar_path(&one.points, (index, series.len()), times, range, BarSide::Up, 0.0)) {}
+                        }
+                    }
+                    div class="plot-zero" { span { (zero_label) } }
+                    svg class="plot bars down"
+                        viewBox=(format!("0 0 {} {below:.2}", PLOT.0))
+                        height=(format!("{:.2}%", below / PLOT.1 * 100.0))
+                        preserveAspectRatio="none" aria-hidden="true" {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(bar_path(&one.points, (index, series.len()), times, range, BarSide::Down, zero)) {}
+                        }
+                    }
+                }
+            } @else {
+                div class=(if down_only { "plot-area down" } else { "plot-area" }) {
+                    svg class=(if !bars {
+                            "plot"
+                        } else if down_only {
+                            "plot bars down"
+                        } else {
+                            "plot bars"
+                        })
+                        viewBox=(format!("0 0 {} {}", PLOT.0, PLOT.1)) height="100%"
+                        preserveAspectRatio="none" role="img" aria-label=(summary) {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(if bars {
+                                    bar_path(&one.points, (index, series.len()), times, range, BarSide::All, 0.0)
+                                } else {
+                                    line_path(&one.points, times, range)
+                                }) {}
+                        }
+                    }
                 }
             }
             span { (with_unit(lang, range.0, unit)) }
@@ -1133,7 +1379,7 @@ fn form(
         // With nothing to fill in it is a link.
         if let (true, None, Some(path)) = (fields.is_empty(), error, target_path(target)) {
             return html! {
-                section class="shelf" { (heading(title)) a class="button" href=(path) { (submit) } }
+                section class="shelf" { (heading(title)) a class="button primary" href=(path) { (submit) } }
             };
         }
         return search_form(cx, title, note, target, fields, submit, error);
@@ -1657,6 +1903,52 @@ mod tests {
     }
 
     #[test]
+    fn a_row_with_a_todo_or_done_mark_and_a_command_puts_the_button_on_the_mark() {
+        let asked = |mark: Mark, command: Command| {
+            let card = Card {
+                title: "Walk".into(),
+                mark: Some(mark),
+                command: Some(paapeos_core::presentation::ui::CardCommand {
+                    label: "Done".into(),
+                    command,
+                }),
+                ..Card::default()
+            };
+            with_cx_in(Lang::En, Some("token"), |cx| row(cx, &card).into_string())
+        };
+        let call = Command::call("app.goals.tick", serde_json::json!({}));
+        let page = asked(Mark::Todo, call.clone());
+        assert!(page.contains(r#"class="row-mark-button""#), "{page}");
+        assert!(page.contains(r#"aria-label="Done""#), "{page}");
+        assert!(page.contains(r#"class="row-mark-shape todo""#), "{page}");
+        assert!(!page.contains(">To do</span>"), "{page}");
+        assert!(
+            !page.contains(">Done</button>"),
+            "the mark is the button: {page}"
+        );
+        let question = asked(
+            Mark::Done,
+            Command::call("app.goals.undo", serde_json::json!({})).confirmed("Undo?"),
+        );
+        assert!(question.contains("Undo?"), "{question}");
+        assert!(
+            question.contains(r#"class="row-mark-shape done""#),
+            "{question}"
+        );
+        assert!(question.contains(r#"aria-label="Done""#), "{question}");
+        // Without the command the mark stays its word before the title.
+        let plain = in_lang(Lang::En, |cx| {
+            let card = Card {
+                title: "Walk".into(),
+                mark: Some(Mark::Todo),
+                ..Card::default()
+            };
+            row(cx, &card).into_string()
+        });
+        assert!(plain.contains(">To do</span>"), "{plain}");
+    }
+
+    #[test]
     fn a_board_of_days_is_a_table_whose_cells_hold_words() {
         use DayState::{Done, Rest, Unsaid};
         let board = |series: Vec<DaySeries>| {
@@ -1773,6 +2065,58 @@ mod tests {
         assert!(!html.contains("<svg") && html.contains("Now 3 Mbit/s"));
     }
 
+    #[test]
+    fn bars_below_zero_go_down_from_a_labelled_zero_line() {
+        let points = [Some(-2.0), Some(3.0), Some(-1.0)];
+        let bars = |points: &[Option<f64>]| {
+            let mut block = chart(
+                ChartStyle::Bars,
+                vec![Series {
+                    label: "Month".into(),
+                    points: points.to_vec(),
+                    ..Series::default()
+                }],
+            );
+            if let Block::Chart { unit, .. } = &mut block {
+                *unit = "€".into();
+            }
+            with_cx(None, |cx| super::block(cx, &block).into_string())
+        };
+        let html = bars(&points);
+        assert!(html.contains("class=\"chart bars\""), "{html}");
+        assert!(html.contains("class=\"plot-area mixed\""), "{html}");
+        assert!(html.contains("class=\"plot bars\""), "{html}");
+        assert!(html.contains("class=\"plot bars down\""), "{html}");
+        assert!(
+            html.contains("class=\"plot-zero\"><span>0 €</span>"),
+            "{html}"
+        );
+        // Above and below zero each have their own slice of the scale.
+        assert!(html.contains("viewBox=\"0 0 300 60.00\""), "{html}");
+        assert!(html.contains("viewBox=\"0 0 300 40.00\""), "{html}");
+        assert!(html.contains("height=\"60.00%\""), "{html}");
+        assert!(html.contains("height=\"40.00%\""), "{html}");
+        assert!(
+            html.contains("d=\"M110.00 60.00V0.00h80.00V60.00Z\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("d=\"M10.00 0.00V40.00h80.00V0.00ZM210.00 0.00V20.00h80.00V0.00Z\""),
+            "{html}"
+        );
+        assert!(!html.contains("style="), "{html}");
+
+        // Below zero alone is outlined and has no false line at its foot.
+        let down = bars(&[Some(-2.0), Some(-1.0)]);
+        assert!(down.contains("class=\"plot-area down\""), "{down}");
+        assert!(down.contains("class=\"plot bars down\""), "{down}");
+        assert!(
+            !down.contains("plot-zero") && !down.contains("plot-area mixed"),
+            "{down}"
+        );
+        assert!(!down.contains("style="), "{down}");
+    }
+
     /// What `draw` writes for a reader of `lang`.
     fn in_lang(lang: Lang, draw: impl FnOnce(&Ctx) -> Html) -> String {
         with_cx_in(lang, None, |cx| draw(cx).into_string())
@@ -1884,6 +2228,33 @@ mod tests {
     }
 
     #[test]
+    fn a_table_with_a_state_column_marks_it_to_stand_beside_the_name() {
+        let html = with_cx(None, |cx| {
+            block(
+                cx,
+                &Block::Table {
+                    title: "Things".to_string(),
+                    note: None,
+                    columns: vec![Column::text("Name"), Column::text("State")],
+                    rows: vec![vec![
+                        Cell::text("One"),
+                        Cell::Status {
+                            health: Health::Up,
+                            label: "Ready".to_string(),
+                        },
+                    ]],
+                },
+            )
+        })
+        .into_string();
+        assert!(html.contains("table class=\"stack state\""), "{html}");
+        assert!(
+            html.contains("<td class=\"st\" data-label=\"State\"><span class=\"pill up\""),
+            "{html}"
+        );
+    }
+
+    #[test]
     fn a_screen_with_a_form_never_reloads_by_itself() {
         let form = sample_form(None);
         for module in [Module::Apps, Module::Overview, Module::Media, Module::Infra] {
@@ -1909,15 +2280,15 @@ mod tests {
 
     #[test]
     fn an_alert_card_carries_its_severity_and_a_failed_notice_is_announced() {
-        let html = alert(&Card {
+        let card = Card {
             title: "Disk".to_string(),
             status: Some(Status {
                 health: Health::Down,
                 label: "critical".to_string(),
             }),
             ..Card::default()
-        })
-        .into_string();
+        };
+        let html = with_cx(None, |cx| alert(cx, &card)).into_string();
         assert!(html.contains("card attention down"));
         let html = with_cx(None, |cx| {
             block(
@@ -1934,6 +2305,63 @@ mod tests {
         .into_string();
         assert!(html.contains("role=\"alert\""));
         assert!(!html.contains("<h2>"));
+    }
+
+    #[test]
+    fn a_card_keeps_its_other_commands_in_one_menu() {
+        let asked = |label: &str, hours: Option<u64>| {
+            let arguments = hours.map_or_else(
+                || serde_json::json!({ "id": "alert-1" }),
+                |hours| serde_json::json!({ "id": "alert-1", "hours": hours }),
+            );
+            CardCommand {
+                label: label.to_string(),
+                command: Command::call("attention_stop", arguments).confirmed("Stop?"),
+            }
+        };
+        let card = |more: Vec<CardCommand>| Card {
+            title: "Disk".to_string(),
+            command: Some(asked("Stopped on purpose", None)),
+            more,
+            ..Card::default()
+        };
+        let single = with_cx(Some("token"), |cx| panel(cx, &card(Vec::new()))).into_string();
+        assert!(single.contains("Stopped on purpose"), "{single}");
+        assert!(!single.contains("more-acts"), "{single}");
+
+        let html = with_cx(Some("token"), |cx| {
+            panel(
+                cx,
+                &card(vec![
+                    asked("Stopped for 1 hour", Some(1)),
+                    asked("Stopped for 1 day", Some(24)),
+                ]),
+            )
+        })
+        .into_string();
+        let (first, menu) = html
+            .split_once("<details class=\"more-acts\">")
+            .expect("the menu");
+        assert!(first.contains("Stopped on purpose"), "{html}");
+        assert!(!first.contains("Stopped for 1 hour"), "{html}");
+        assert!(menu.contains("aria-label=\"More options\""), "{html}");
+        assert!(menu.contains("Stopped for 1 hour"), "{html}");
+        assert!(menu.contains("Stopped for 1 day"), "{html}");
+
+        let alert_html = with_cx(Some("token"), |cx| {
+            alert(
+                cx,
+                &card(vec![
+                    asked("Stopped for 1 hour", Some(1)),
+                    asked("Stopped for 1 day", Some(24)),
+                ]),
+            )
+        })
+        .into_string();
+        assert!(
+            alert_html.contains("<details class=\"more-acts\">"),
+            "{alert_html}"
+        );
     }
 
     #[test]
@@ -1978,7 +2406,7 @@ mod tests {
                         Cell::Meter {
                             percent: 91.0,
                             label: "Use".to_string(),
-                            limit: None,
+                            limit: Some(90.0),
                             usual: None,
                         },
                     ]],
@@ -1992,6 +2420,20 @@ mod tests {
             html.contains("high"),
             "the band is written, not only coloured"
         );
+    }
+
+    #[test]
+    fn a_progress_meter_never_names_or_colours_an_alarm() {
+        let progress = Cell::Meter {
+            percent: 100.0,
+            label: "Progress".to_string(),
+            limit: None,
+            usual: None,
+        };
+        let html = with_cx(None, |cx| cell(cx, &progress, None)).into_string();
+        assert!(!html.contains("high") && !html.contains("medium"), "{html}");
+        assert!(!html.contains("band"), "{html}");
+        assert!(html.contains("100%"), "{html}");
     }
 
     #[test]

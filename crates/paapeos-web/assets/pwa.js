@@ -25,6 +25,11 @@
 //    address and enables the copy button. The token is never sent.
 // 5. On the page shown while the server does not answer, asks it again every
 //    few seconds and then loads the address asked for.
+// 6. On a page reviewing a study deck, space shows the answer and 1 to 4
+//    grade the card, while no field has the focus.
+// 7. Shows the moments of the server in the reader's zone and language.
+// 8. Writes the moments a page tells in the time zone of its reader; without
+//    it they say that they are in UTC.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -33,6 +38,17 @@ if ("serviceWorker" in navigator) {
     });
   });
 }
+
+(function () {
+  var how = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+  Array.prototype.forEach.call(document.querySelectorAll("time[data-utc]"), function (told) {
+    var at = new Date(told.dateTime);
+    if (!isNaN(at)) {
+      var here = at.toLocaleString(document.documentElement.lang || undefined, how);
+      told.textContent = told.textContent.replace(told.getAttribute("data-utc"), here);
+    }
+  });
+})();
 
 (function () {
   // The asynchronous clipboard needs a secure context (HTTPS or localhost);
@@ -393,4 +409,96 @@ if ("serviceWorker" in navigator) {
       });
   }
   window.setTimeout(ask, 3000);
+})();
+
+(function () {
+  // A study review: space shows the answer and 1 to 4 grade the card, while
+  // no field has the focus.
+  if (!/^\/study\/decks\/[^/]+\/review\/?$/.test(window.location.pathname)) {
+    return;
+  }
+  var grades = { "1": "again", "2": "hard", "3": "good", "4": "easy" };
+
+  function editing() {
+    var field = document.activeElement;
+    return !!field && (/^(input|textarea|select)$/i.test(field.tagName || "") || !!field.isContentEditable);
+  }
+
+  function gradeButton(grade) {
+    var inputs = document.querySelectorAll('input[name="command"]');
+    for (var at = 0; at < inputs.length; at++) {
+      var command;
+      try {
+        command = JSON.parse(inputs[at].value);
+      } catch (error) {
+        continue;
+      }
+      if (command && command.action === "call" && command.id === "study_review" &&
+          command.arguments && command.arguments.grade === grade) {
+        var form = inputs[at].form || inputs[at].closest("form");
+        var button = form ? form.querySelector('button[type="submit"]') : null;
+        if (button) {
+          return button;
+        }
+      }
+    }
+    return null;
+  }
+
+  function showAnswer() {
+    var links = document.querySelectorAll('a[href*="/review?card="]');
+    for (var at = 0; at < links.length; at++) {
+      if (links[at].closest("main")) {
+        return links[at];
+      }
+    }
+    return null;
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (editing() || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    var grade = grades[event.key];
+    if (grade) {
+      var button = gradeButton(grade);
+      if (button) {
+        event.preventDefault();
+        button.click();
+      }
+      return;
+    }
+    if (event.key !== " " && event.key !== "Spacebar") {
+      return;
+    }
+    var link = showAnswer();
+    if (link) {
+      event.preventDefault();
+      link.click();
+    }
+  });
+})();
+
+(function () {
+  var L = document.documentElement.lang || navigator.language || "en", R = /(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC\b/g;
+  var T = new Intl.DateTimeFormat(L, {hour:"2-digit",minute:"2-digit"}), D = new Intl.DateTimeFormat(L, {day:"numeric",month:"short"}), F = new Intl.DateTimeFormat(L, {year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"}), A = new Intl.RelativeTimeFormat(L, {style:"short"}), Y = new Intl.RelativeTimeFormat(L, {style:"short",numeric:"auto"});
+  function say(d, n) { var s = n - d.getTime(); return s >= 0 && s < 36e5 ? A.format(-Math.max(1, Math.floor(s / 6e4)), "minute") : d.toDateString() === new Date(n).toDateString() ? Y.format(0, "day") + " " + T.format(d) : D.format(d) + " " + T.format(d); }
+  function stamp(e) {
+    var p = e.parentElement, v = [];
+    if (!p || p.closest("script,style,textarea,pre,code")) return;
+    var o = e.nodeValue.replace(R, function (a, y, m, d, h, i) {
+      var t = new Date(Date.UTC(+y, +m - 1, +d, +h, +i)), n = Date.now();
+      if (t.toISOString().slice(0, 16) != y + "-" + m + "-" + d + "T" + h + ":" + i) return a;
+      v.push(F.format(t)); return say(t, n);
+    });
+    if (!v.length) return;
+    e.nodeValue = o;
+    var w = p.getAttribute("title"); p.setAttribute("title", w ? w + " \u00b7 " + v.join(" \u00b7 ") : v.join(" \u00b7 "));
+  }
+  function walk(r) { for (var w = document.createTreeWalker(r, 4), n; (n = w.nextNode());) stamp(n); }
+  function start() {
+    var b = document.body || document.documentElement; walk(b);
+    new MutationObserver(function (l) { l.forEach(function (x) { if (x.type === "characterData") stamp(x.target); else x.addedNodes.forEach(function (n) { if (n.nodeType === 3) stamp(n); else if (n.nodeType === 1) walk(n); }); }); }).observe(b, {childList:true,subtree:true,characterData:true});
+  }
+  if (document.readyState !== "loading") start(); else document.addEventListener("DOMContentLoaded", start);
 })();

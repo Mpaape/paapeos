@@ -1715,6 +1715,18 @@ pub enum StudyCommand {
         /// `again` (1), `hard` (2), `good` (3) or `easy` (4).
         grade: String,
     },
+    /// Change a card's question and answer, keeping its review schedule.
+    #[command(visible_alias = "edit-card")]
+    UpdateCard {
+        /// The card's id.
+        card: u64,
+        /// What is asked.
+        #[arg(long)]
+        front: String,
+        /// The answer.
+        #[arg(long)]
+        back: String,
+    },
     /// Remove a deck and its cards. Asks first.
     DeleteDeck {
         /// The deck's id.

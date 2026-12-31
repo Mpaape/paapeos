@@ -12,15 +12,18 @@
 
 use crate::text::{clean, pad, truncate, width};
 use crate::Texts;
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use paapeos_core::apps::{is_app_action, FIELD_PREFIX};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
 use paapeos_core::presentation::days::{state_key, weeks};
+use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
     Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
-    Mark, PlaceLink, Screen, Series, Target, Tone,
+    Mark, PlaceLink, Screen, Series, Since, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -57,14 +60,70 @@ pub struct Span {
 }
 
 impl Span {
-    /// A span.
+    /// A span, with every moment the server wrote in the reader's own hour.
     #[must_use]
     pub fn new(text: impl Into<String>, role: Role) -> Span {
+        let text: String = text.into();
         Span {
-            text: text.into(),
+            text: local_moments(&text),
             role,
         }
     }
+}
+
+/// How long `YYYY-MM-DD HH:MM UTC` is, the one form the server writes.
+const STAMP: usize = 20;
+
+/// Whether `text[at..]` begins with that form. A moment without its zone,
+/// such as one in a log, is left as it is.
+fn stamp_shape(bytes: &[u8], at: usize) -> bool {
+    let digit = |i: usize| bytes[at + i].is_ascii_digit();
+    (0..4).all(digit)
+        && bytes[at + 4] == b'-'
+        && (5..7).all(digit)
+        && bytes[at + 7] == b'-'
+        && (8..10).all(digit)
+        && bytes[at + 10] == b' '
+        && (11..13).all(digit)
+        && bytes[at + 13] == b':'
+        && (14..16).all(digit)
+        && &bytes[at + 16..at + STAMP] == b" UTC"
+}
+
+/// A moment the server wrote in UTC, in the reader's
+/// own zone, by jiff.
+fn local_stamp(text: &str) -> Option<String> {
+    let rfc = format!("{}T{}:00Z", &text[..10], &text[11..16]);
+    let at: Timestamp = rfc.parse().ok()?;
+    Some(
+        at.to_zoned_datetime(TimeZone::system())
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string(),
+    )
+}
+
+/// Every moment the server wrote in `text`, in the reader's own hour.
+fn local_moments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut from, mut at) = (0, 0);
+    while at + STAMP <= bytes.len() {
+        if stamp_shape(bytes, at) {
+            if let Some(local) = local_stamp(&text[at..at + 16]) {
+                out.push_str(&text[from..at]);
+                out.push_str(&local);
+                at += STAMP;
+                from = at;
+                continue;
+            }
+        }
+        at += 1;
+    }
+    if from == 0 {
+        return text.to_string();
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// What a line leads to, in the terminal interface.
@@ -105,6 +164,8 @@ pub fn opens(target: &Target) -> bool {
         target,
         Target::Conversation { .. }
             | Target::StudyDeck { .. }
+            | Target::StudyDeckManage { .. }
+            | Target::StudyCard { .. }
             | Target::StudyReview { .. }
             | Target::GameLibrary { .. }
             | Target::Converter { .. }
@@ -243,8 +304,8 @@ pub fn tone_mark(tone: Tone) -> (&'static str, Role) {
 
 /// A bar such as `███░░░░░░░  30%`, from 0 to 100; `None` draws `–`. With the
 /// percent from which it asks for attention, that is a `│` on the bar until
-/// it is reached, and what is past it is `▓`; without one, three quarters
-/// and nine tenths are.
+/// it is reached, and what is past it is `▓`. Without one it is progress,
+/// drawn as the plain bar and never asking for attention.
 #[must_use]
 pub fn meter(percent: Option<f64>, limit: Option<f64>) -> (String, Role) {
     let Some(percent) = percent.filter(|p| p.is_finite()) else {
@@ -269,20 +330,13 @@ pub fn meter(percent: Option<f64>, limit: Option<f64>) -> (String, Role) {
         let role = if over { Role::Warn } else { Role::Plain };
         return (format!("{bar} {percent:>3.0}%"), role);
     }
-    let role = if percent >= 90.0 {
-        Role::Bad
-    } else if percent >= 75.0 {
-        Role::Warn
-    } else {
-        Role::Good
-    };
     let bar = format!(
         "{}{} {:>3.0}%",
         "█".repeat(filled),
         "░".repeat(BAR - filled),
         percent
     );
-    (bar, role)
+    (bar, Role::Plain)
 }
 
 /// Values from 0 to 1 as a line of block characters, a space where nothing
@@ -307,6 +361,39 @@ fn levels(points: &[Option<f64>]) -> String {
             _ => ' ',
         })
         .collect()
+}
+
+/// What a command does in the terminal interface: a call, at once or after
+/// a yes, or a workload restart.
+fn command_action(label: &str, command: &Command) -> Option<LineAction> {
+    match command {
+        Command::Call { confirm, .. } => {
+            serde_json::to_value(command)
+                .ok()
+                .map(|json| LineAction::Call {
+                    label: clean(label),
+                    command: json,
+                    confirm: confirm.as_deref().map(clean),
+                })
+        }
+        _ => command
+            .restart_target()
+            .map(|(kind, workload)| LineAction::Restart { kind, workload }),
+    }
+}
+
+/// A button of a card or a table cell as a line, with what pressing it does.
+fn command_line(label: &str, command: &Command) -> Line {
+    let action = command_action(label, command);
+    let mark = if matches!(action, Some(LineAction::Call { .. })) {
+        "▶"
+    } else {
+        "↻"
+    };
+    Line {
+        spans: vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
+        action,
+    }
 }
 
 /// One table cell as spans, and the action it carries.
@@ -336,29 +423,8 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
-            let action = match command {
-                Command::Call { confirm, .. } => {
-                    serde_json::to_value(command)
-                        .ok()
-                        .map(|json| LineAction::Call {
-                            label: clean(label),
-                            command: json,
-                            confirm: confirm.as_deref().map(clean),
-                        })
-                }
-                _ => command
-                    .restart_target()
-                    .map(|(kind, workload)| LineAction::Restart { kind, workload }),
-            };
-            let mark = if matches!(action, Some(LineAction::Call { .. })) {
-                "▶"
-            } else {
-                "↻"
-            };
-            (
-                vec![Span::new(format!("{mark} {}", clean(label)), Role::Accent)],
-                action,
-            )
+            let line = command_line(label, command);
+            (line.spans, line.action)
         }
         _ => one("–".to_string(), Role::Muted),
     }
@@ -507,10 +573,20 @@ fn rows(cards: &[Card], columns: usize, texts: Option<&Texts>, out: &mut Vec<Lin
                 .spans
                 .push(Span::new(format!("{}{said}", " ".repeat(gap)), Role::Plain));
         }
-        title.action = card_action(card);
+        title.action = row_command(card).or_else(|| card_action(card));
         out.push(title);
         card_details(card, out);
     }
+}
+
+/// A row whose round mark is its button: a to-do or done mark with a command
+/// answers Enter with that command, asking first when it asks.
+fn row_command(card: &Card) -> Option<LineAction> {
+    if !matches!(card.mark, Some(Mark::Todo | Mark::Done)) {
+        return None;
+    }
+    let asked = card.command.as_ref()?;
+    command_action(&asked.label, &asked.command)
 }
 
 /// The shape of a day of a board.
@@ -608,6 +684,21 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
     card_details(card, out);
 }
 
+/// The moment `at`, RFC 3339, on the clock of this computer, to the minute.
+pub(crate) fn here(at: &str) -> Option<String> {
+    let at: jiff::Timestamp = at.parse().ok()?;
+    let here = at.to_zoned_datetime(jiff::tz::TimeZone::system());
+    Some(here.strftime("%Y-%m-%d %H:%M").to_string())
+}
+
+/// Since when it is so, with the moment on the clock of this computer.
+fn told_here(since: &Since) -> String {
+    match here(&since.at) {
+        Some(moment) => since.text.replace(&timestamp(&since.at), &moment),
+        None => since.text.clone(),
+    }
+}
+
 /// The lines of a card under its first.
 fn card_details(card: &Card, out: &mut Vec<Line>) {
     if let Some(subtitle) = &card.subtitle {
@@ -615,6 +706,12 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
     }
     for line in &card.lines {
         out.push(Line::of(format!("  {}", clean(line)), Role::Plain));
+    }
+    if let Some(since) = &card.since {
+        out.push(Line::of(
+            format!("  {}", clean(&told_here(since))),
+            Role::Plain,
+        ));
     }
     // A picture is its words here, a private one too.
     let shows = card.picture.as_ref().map(|picture| clean(&picture.alt));
@@ -647,10 +744,19 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
         out.push(Line::of(format!("  {}", clean(url)), Role::Code));
     }
     if let Some(action) = &card.action {
-        out.push(Line::of(
-            format!("  ↗ {}: {}", clean(&action.label), clean(&action.url)),
-            Role::Accent,
-        ));
+        let line = if action.url.starts_with('/') {
+            format!("  ↗ {}", clean(&action.label))
+        } else {
+            format!("  ↗ {}: {}", clean(&action.label), clean(&action.url))
+        };
+        out.push(Line::of(line, Role::Accent));
+    }
+    for asked in card.command.iter().chain(&card.more) {
+        let mut line = command_line(&asked.label, &asked.command);
+        if let Some(first) = line.spans.first_mut() {
+            first.text.insert_str(0, "  ");
+        }
+        out.push(line);
     }
 }
 
@@ -681,12 +787,94 @@ fn fit(points: &[Option<f64>], times: usize, room: usize, range: (f64, f64)) -> 
         .collect()
 }
 
+/// Bars with values below zero: rows above and below a labelled zero line,
+/// those below hatched and in the bad role, so colour is not the only sign.
+#[allow(clippy::cast_precision_loss)]
+fn bars_around_zero(
+    heights: &[Option<f64>],
+    range: (f64, f64),
+    label: &str,
+    label_width: usize,
+    unit: &str,
+    out: &mut Vec<Line>,
+) {
+    const ROWS: usize = 4;
+    let rows = ROWS as f64;
+    let shown = heights.len();
+    let prefix = |with_label: bool| {
+        if with_label {
+            format!("  {}  ", pad(label, label_width, false))
+        } else {
+            " ".repeat(label_width + 4)
+        }
+    };
+    let zero_at = height(0.0, range);
+    // Above zero, top row first.
+    if range.1 > 0.0 {
+        let span = (1.0 - zero_at).max(f64::EPSILON);
+        for row in 0..ROWS {
+            let mut line = Line::default();
+            line.spans.push(Span::new(prefix(row == 0), Role::Muted));
+            for point in heights {
+                let filled = point
+                    .filter(|value| value.is_finite())
+                    .is_some_and(|value| {
+                        let part = ((value - zero_at) / span).clamp(0.0, 1.0);
+                        part * rows > (ROWS - 1 - row) as f64
+                    });
+                line.spans.push(Span::new(
+                    if filled { "█" } else { " " },
+                    if filled { Role::Accent } else { Role::Plain },
+                ));
+            }
+            out.push(line);
+        }
+    }
+    // The zero line, with its value.
+    let mut zero_line = Line::default();
+    zero_line
+        .spans
+        .push(Span::new(prefix(range.1 <= 0.0), Role::Muted));
+    zero_line
+        .spans
+        .push(Span::new("─".repeat(shown), Role::Muted));
+    let zero = if unit.is_empty() {
+        "0".to_string()
+    } else {
+        format!("0 {}", clean(unit))
+    };
+    zero_line
+        .spans
+        .push(Span::new(format!(" {zero}"), Role::Plain));
+    out.push(zero_line);
+    // Below zero, starting under the line.
+    let span = zero_at.max(f64::EPSILON);
+    for row in 0..ROWS {
+        let mut line = Line::default();
+        line.spans.push(Span::new(prefix(false), Role::Muted));
+        for point in heights {
+            let filled = point
+                .filter(|value| value.is_finite())
+                .is_some_and(|value| {
+                    let part = ((zero_at - value) / span).clamp(0.0, 1.0);
+                    part * rows > row as f64
+                });
+            line.spans.push(Span::new(
+                if filled { "▒" } else { " " },
+                if filled { Role::Bad } else { Role::Plain },
+            ));
+        }
+        out.push(line);
+    }
+}
+
 /// A chart in a terminal `columns` wide: its numbers in words, then a line
-/// for each series, all on one scale.
+/// for each series, all on one scale; bars with values below zero are drawn
+/// in rows around a labelled zero line.
 fn chart(
     title: &str,
     note: Option<&str>,
-    style: ChartStyle,
+    (unit, style): (&str, ChartStyle),
     series: &[Series],
     summary: &str,
     (axis, columns): (Option<&Axis>, usize),
@@ -713,7 +901,19 @@ fn chart(
     let label_width = labels.iter().map(|l| width(l)).max().unwrap_or(0);
     // The indent, the gap, and the border and marker of the full screen.
     let room = columns.saturating_sub(label_width + 8).clamp(8, CHART_MAX);
+    let below = style == ChartStyle::Bars && range.0 < 0.0;
     for (label, one) in labels.iter().zip(series) {
+        if below {
+            bars_around_zero(
+                &fit(&one.points, times, room, range),
+                range,
+                label,
+                label_width,
+                unit,
+                out,
+            );
+            continue;
+        }
         out.push(Line {
             spans: vec![
                 Span::new(
@@ -1093,6 +1293,7 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
             Block::Chart {
                 title,
                 note,
+                unit,
                 style,
                 series,
                 summary,
@@ -1101,7 +1302,7 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
             } => chart(
                 title,
                 note.as_deref(),
-                *style,
+                (unit, *style),
                 series,
                 summary,
                 (axis.as_ref(), columns),
@@ -1257,6 +1458,20 @@ pub(crate) mod tests {
     use paapeos_core::presentation::ui::{Column, Fact, Meter, Status};
 
     #[test]
+    fn a_moment_with_its_zone_is_read_in_the_readers_hour_and_only_that() {
+        let shown = local_moments("since 2026-12-13 03:20 UTC, checked");
+        assert!(shown.starts_with("since 2026-12-1"), "{shown}");
+        assert!(
+            shown.ends_with(", checked") && !shown.contains("UTC"),
+            "{shown}"
+        );
+        // Shown again it is the same, and a time without a zone is not touched.
+        assert_eq!(local_moments(&shown), shown);
+        let log = "café 2026-12-13 03:20 started";
+        assert_eq!(local_moments(log), log);
+    }
+
+    #[test]
     fn a_form_of_an_app_says_which_command_asks_for_the_same() {
         use paapeos_core::presentation::ui::FieldKind;
         let form = |action: &str| Block::Form {
@@ -1389,6 +1604,61 @@ pub(crate) mod tests {
              ◉ Ativo  Dormir\n\
              ◌ Aguardando  Consulta  sexta\n"
         );
+    }
+
+    #[test]
+    fn a_todo_or_done_row_runs_its_command_and_asks_when_it_asks() {
+        let card = |title: &str, mark: Mark, command: Command| Card {
+            title: title.into(),
+            mark: Some(mark),
+            command: Some(paapeos_core::presentation::ui::CardCommand {
+                label: "Done".into(),
+                command,
+            }),
+            ..Card::default()
+        };
+        let list = Block::Cards {
+            title: String::new(),
+            style: CardStyle::Row,
+            cards: vec![
+                card(
+                    "Walk",
+                    Mark::Todo,
+                    Command::call("app.goals.tick", serde_json::json!({})),
+                ),
+                card(
+                    "Read",
+                    Mark::Done,
+                    Command::call("app.goals.undo", serde_json::json!({}))
+                        .confirmed("Undo the reading?"),
+                ),
+                card(
+                    "Sleep",
+                    Mark::Active,
+                    Command::call("app.goals.finish", serde_json::json!({})),
+                ),
+            ],
+        };
+        let lines = drawn(std::slice::from_ref(&list), 80, None);
+        let action = |text: &str| {
+            lines
+                .iter()
+                .find(|line| line.plain().contains(text))
+                .and_then(|line| line.action.clone())
+        };
+        let Some(LineAction::Call { label, confirm, .. }) = action("Walk") else {
+            panic!("a call on the todo row: {lines:?}")
+        };
+        assert_eq!((label.as_str(), confirm), ("Done", None));
+        let Some(LineAction::Call { label, confirm, .. }) = action("Read") else {
+            panic!("a call on the done row: {lines:?}")
+        };
+        assert_eq!(
+            (label.as_str(), confirm.as_deref()),
+            ("Done", Some("Undo the reading?"))
+        );
+        // An active mark carries no command as its circle.
+        assert!(action("Sleep").is_none(), "{lines:?}");
     }
 
     #[test]
@@ -1535,6 +1805,49 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn bars_below_zero_go_down_with_another_role_and_fill() {
+        let chart = Block::Chart {
+            title: String::new(),
+            note: Some("A note".into()),
+            unit: "€".into(),
+            style: ChartStyle::Bars,
+            start: 0,
+            step: 60,
+            series: vec![Series {
+                label: String::new(),
+                points: vec![Some(-2.0), Some(3.0)],
+                ..Series::default()
+            }],
+            summary: "Now 3.".into(),
+            axis: None,
+            range: None,
+            named: Vec::new(),
+        };
+        let lines = blocks_in(std::slice::from_ref(&chart), 80);
+        assert_eq!(
+            Paint { color: false }.lines(&lines),
+            "A note\nNow 3.\n     █\n     █\n     █\n     █\n    ── 0 €\n    ▒\n    ▒\n    ▒\n    ▒\n"
+        );
+        assert!(lines[2]
+            .spans
+            .iter()
+            .any(|span| span.text == "█" && span.role == Role::Accent));
+        assert!(lines[6].plain().contains("0 €"));
+        assert!(lines[7]
+            .spans
+            .iter()
+            .any(|span| span.text == "▒" && span.role == Role::Bad));
+        // All below zero: the zero line is still there, with no bars above.
+        let mut down = chart;
+        if let Block::Chart { series, .. } = &mut down {
+            series[0].points = vec![Some(-2.0), Some(-1.0)];
+        }
+        let text = Paint { color: false }.lines(&blocks_in(&[down], 80));
+        assert!(text.contains("\n    ── 0 €\n"), "{text}");
+        assert!(!text.contains('█'), "{text}");
+    }
+
     fn sample() -> Screen {
         Screen {
             module: Module::Infra,
@@ -1665,6 +1978,56 @@ Vault
     }
 
     #[test]
+    fn a_card_lists_every_command_with_what_pressing_it_does() {
+        use paapeos_core::presentation::ui::CardCommand;
+        let asked = |label: &str, hours: Option<u64>| CardCommand {
+            label: label.into(),
+            command: Command::call(
+                "attention_stop",
+                hours.map_or_else(
+                    || serde_json::json!({ "id": "alert-1" }),
+                    |hours| serde_json::json!({ "id": "alert-1", "hours": hours }),
+                ),
+            )
+            .confirmed("Stop?"),
+        };
+        let block = Block::Cards {
+            title: "Alerts".into(),
+            style: CardStyle::Alert,
+            cards: vec![Card {
+                title: "Disk".into(),
+                command: Some(asked("Stopped on purpose", None)),
+                more: vec![
+                    asked("Stopped for 1 hour", Some(1)),
+                    asked("Stopped for 1 day", Some(24)),
+                ],
+                ..Card::default()
+            }],
+        };
+        let lines = blocks_in(&[block], 80);
+        for label in [
+            "  ▶ Stopped on purpose",
+            "  ▶ Stopped for 1 hour",
+            "  ▶ Stopped for 1 day",
+        ] {
+            let line = lines
+                .iter()
+                .find(|line| line.plain() == label)
+                .unwrap_or_else(|| panic!("{label}: {lines:?}"));
+            let Some(LineAction::Call {
+                label: said,
+                confirm,
+                ..
+            }) = &line.action
+            else {
+                panic!("{label}: {:?}", line.action);
+            };
+            assert_eq!(confirm.as_deref(), Some("Stop?"));
+            assert!(!said.is_empty());
+        }
+    }
+
+    #[test]
     fn colour_is_added_only_when_asked_and_the_symbol_stays() {
         let line = Line::of("● Up", Role::Good);
         assert_eq!(Paint { color: true }.line(&line), "\x1b[32m● Up\x1b[0m");
@@ -1684,9 +2047,14 @@ Vault
     }
 
     #[test]
-    fn meters_are_clamped_and_coloured_by_level() {
-        assert_eq!(meter(Some(150.0), None).0, "██████████ 100%");
-        assert_eq!(meter(Some(80.0), None).1, Role::Warn);
+    fn meters_are_clamped_and_only_a_limit_asks_for_attention() {
+        assert_eq!(
+            meter(Some(150.0), None),
+            ("██████████ 100%".into(), Role::Plain)
+        );
+        // Progress has no limit and is never an alarm.
+        assert_eq!(meter(Some(80.0), None).1, Role::Plain);
+        assert_eq!(meter(Some(100.0), None).1, Role::Plain);
         assert_eq!(meter(None, Some(85.0)).0, "–");
         assert_eq!(meter(Some(f64::NAN), None).0, "–");
         // Its own limit says when it asks for attention, in the bar too.

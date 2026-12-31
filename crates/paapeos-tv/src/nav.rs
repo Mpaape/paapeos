@@ -7,10 +7,12 @@
 //!
 //! The bar holds what is done on a television: watch, ask for a title, play.
 //! What else paapeOS has is on its other clients. It offers only what the
-//! signed-in account may open ([`Account`]).
+//! signed-in account may open ([`Account`]), in the order of the menu the
+//! server gives when it has one.
 
 use crate::focus::Position;
 use paapeos_core::model::Role;
+use paapeos_core::shell::menu::{MenuPlace, MenuView};
 use serde::Deserialize;
 
 /// A place the bar offers.
@@ -28,6 +30,34 @@ pub enum Entry {
     Request,
     /// This television: who is signed in, the house, signing out.
     ThisTv,
+}
+
+impl Entry {
+    /// Every place of the bar, in the order before the server has a menu.
+    const ALL: [Entry; 6] = [
+        Entry::Home,
+        Entry::Library,
+        Entry::Games,
+        Entry::Requests,
+        Entry::Request,
+        Entry::ThisTv,
+    ];
+
+    /// Whether `place` speaks for this one: the media places for the media
+    /// module, the games for its section. This television is always there.
+    fn is_in(self, place: &MenuPlace) -> bool {
+        let slug = |name: &str| place.stands_for.iter().any(|slug| slug == name);
+        match self {
+            Entry::Home | Entry::Library | Entry::Request => {
+                slug("media") || place.key == "m:media" || place.key == "sys:titles"
+            }
+            Entry::Games => slug("games") || place.key == "s:games",
+            Entry::Requests => {
+                slug("media") || place.key == "m:media" || place.key == "sys:requests"
+            }
+            Entry::ThisTv => false,
+        }
+    }
 }
 
 /// The answer of `GET /api/v1/whoami`, as far as the television needs it.
@@ -70,6 +100,7 @@ impl Whoami {
 pub struct Account {
     who: Option<Whoami>,
     refused: Vec<Entry>,
+    menu: Option<MenuView>,
 }
 
 impl Account {
@@ -91,26 +122,51 @@ impl Account {
         }
     }
 
+    /// Takes the person's menu (`GET /api/v1/menu`): the places its answer
+    /// has on, in the order it gives, are the bar.
+    pub fn takes_menu(&mut self, menu: MenuView) {
+        self.menu = Some(menu);
+    }
+
+    /// The menu the server gave, when it has one.
+    #[must_use]
+    pub fn menu(&self) -> Option<&MenuView> {
+        self.menu.as_ref()
+    }
+
     /// Whether `entry` is offered.
     #[must_use]
     pub fn may_open(&self, entry: Entry) -> bool {
         !self.refused.contains(&entry)
     }
 
-    /// The bar of places, on top of every screen but a film's.
+    /// The bar of places, on top of every screen but a film's. Before the
+    /// server has a menu, every place is there in its own order; with one,
+    /// only the places whose place in it is on, in its order, and this
+    /// television at the end.
     #[must_use]
     pub fn bar(&self) -> Vec<Entry> {
-        [
-            Entry::Home,
-            Entry::Library,
-            Entry::Games,
-            Entry::Requests,
-            Entry::Request,
-            Entry::ThisTv,
-        ]
-        .into_iter()
-        .filter(|entry| self.may_open(*entry))
-        .collect()
+        let Some(menu) = &self.menu else {
+            return Entry::ALL
+                .into_iter()
+                .filter(|entry| self.may_open(*entry))
+                .collect();
+        };
+        let mut bar = Vec::new();
+        for (_, place) in menu.shown() {
+            for entry in Entry::ALL
+                .into_iter()
+                .filter(|entry| *entry != Entry::ThisTv)
+            {
+                if self.may_open(entry) && !bar.contains(&entry) && entry.is_in(place) {
+                    bar.push(entry);
+                }
+            }
+        }
+        if self.may_open(Entry::ThisTv) {
+            bar.push(Entry::ThisTv);
+        }
+        bar
     }
 }
 
@@ -299,6 +355,58 @@ mod tests {
                 "{role}"
             );
         }
+    }
+
+    #[test]
+    fn the_menu_orders_the_bar_and_leaves_out_what_is_off() {
+        let menu = |json: &str| serde_json::from_str::<MenuView>(json).unwrap();
+        let mut account = Account::default();
+        account.takes_menu(menu(
+            r#"{"groups":[{"id":"media","name":"Media","places":[
+                {"key":"s:games","name":"Games","on":true,"stands_for":["games"]},
+                {"key":"m:media","name":"Media","on":true,"stands_for":["media"]},
+                {"key":"m:ml","name":"Models","on":true,"stands_for":["ml"]}
+            ]}]}"#,
+        ));
+        assert_eq!(
+            account.bar(),
+            [
+                Entry::Games,
+                Entry::Home,
+                Entry::Library,
+                Entry::Requests,
+                Entry::Request,
+                Entry::ThisTv,
+            ]
+        );
+        // The media module turned off takes the places it serves with it.
+        account.takes_menu(menu(
+            r#"{"groups":[{"id":"media","name":"Media","places":[
+                {"key":"m:media","name":"Media","on":false,"stands_for":["media"]},
+                {"key":"s:games","name":"Games","on":true,"stands_for":["games"]}
+            ]}]}"#,
+        ));
+        assert_eq!(account.bar(), [Entry::Games, Entry::ThisTv]);
+        // Games turned off leaves the media places.
+        account.takes_menu(menu(
+            r#"{"groups":[{"id":"media","name":"Media","places":[
+                {"key":"m:media","name":"Media","on":true,"stands_for":["media"]},
+                {"key":"s:games","name":"Games","on":false,"stands_for":["games"]}
+            ]}]}"#,
+        ));
+        assert_eq!(
+            account.bar(),
+            [
+                Entry::Home,
+                Entry::Library,
+                Entry::Requests,
+                Entry::Request,
+                Entry::ThisTv,
+            ]
+        );
+        // A refusal still stands.
+        account.refuse(Entry::Request);
+        assert!(!account.bar().contains(&Entry::Request));
     }
 
     #[test]

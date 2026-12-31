@@ -23,16 +23,48 @@
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = () => os.classList.contains('mobile');
 
+  /* the moments the server writes (YYYY-MM-DD HH:MM UTC), in the reader's zone and language */
+  const DT = new Intl.DateTimeFormat(DATA.lang, { day: 'numeric', month: 'short' });
+  const TM = new Intl.DateTimeFormat(DATA.lang, { hour: '2-digit', minute: '2-digit' });
+  const FD = new Intl.DateTimeFormat(DATA.lang, { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const RT = new Intl.RelativeTimeFormat(DATA.lang, { style: 'short' });
+  const RD = new Intl.RelativeTimeFormat(DATA.lang, { style: 'short', numeric: 'auto' });
+  const AT = /(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC\b/g;
+  function showAt(d, now) {
+    const ms = now - d.getTime();
+    if (ms >= 0 && ms < 3600000) return RT.format(-Math.max(1, Math.floor(ms / 60000)), 'minute');
+    if (d.toDateString() === new Date(now).toDateString()) return RD.format(0, 'day') + ' ' + TM.format(d);
+    return DT.format(d) + ' ' + TM.format(d);
+  }
+  function moment(text, el) {
+    const titles = [];
+    const out = String(text).replace(AT, (all, y, m, d, h, mi) => {
+      const at = Date.UTC(+y, +m - 1, +d, +h, +mi), date = new Date(at), now = Date.now();
+      if (date.toISOString().slice(0, 16) !== `${y}-${m}-${d}T${h}:${mi}`) return all;
+      titles.push(FD.format(date));
+      return showAt(date, now);
+    });
+    if (titles.length && el) {
+      const was = el.getAttribute('title');
+      el.setAttribute('title', was ? was + ' \u00b7 ' + titles.join(' \u00b7 ') : titles.join(' \u00b7 '));
+    }
+    return out;
+  }
   /* h('div', {class: 'x'}, 'text', child): an element with text nodes only */
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
       if (v == null || v === false) continue;
       if (k === 'class') el.className = v;
-      else if (k === 'text') el.textContent = v;
+      else if (k === 'text') el.textContent = moment(v, el);
       else el.setAttribute(k, v === true ? '' : String(v));
     }
-    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    for (const kid of kids.flat()) if (kid != null && kid !== false) {
+      if (kid instanceof Node) {
+        el.append(kid);
+        if (kid.nodeType === 3) kid.nodeValue = moment(kid.nodeValue, el);
+      } else el.append(document.createTextNode(moment(String(kid), el)));
+    }
     return el;
   }
   const svgNS = 'http://www.w3.org/2000/svg';
@@ -266,8 +298,31 @@
     if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
     /* a group that holds the place of its name is told by it, and the others in it by their own */
     const told = b => { const own = document.getElementById('group-' + b.dataset.group); return !!own && [...own.content.querySelectorAll('.gi')].some(a => a.dataset.name === b.querySelector('.nm').textContent); };
-    $$('#pages [data-group]').filter(b => !told(b)).forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
+    $$('#pages [data-group]').filter(b => !told(b)).forEach(b => {
+      const name = b.querySelector('.nm').textContent;
+      if (!out.some(e => e.kind === 'app' && norm(e.name) === norm(name))) out.push({ kind: 'group', key: 'group:' + b.dataset.group, name, words: '', el: b });
+    });
     DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
+    const set = document.getElementById('settings');
+    if (set) {
+      const root = set.content, add = e => out.push(Object.assign({ kind: 'setting', icon: 'sliders', words: T.settings }, e));
+      root.querySelectorAll('.sb[data-cat],.sb[data-place]').forEach(b => {
+        const name = (b.lastElementChild || b).textContent.trim();
+        if (b.dataset.cat) add({ key: 'set:cat:' + b.dataset.cat, name, cat: b.dataset.cat });
+        else add({ key: 'set:place:' + b.dataset.place, name, place: b.dataset.place });
+      });
+      const pane = root.querySelector('[data-pane="appearance"]');
+      if (pane) pane.querySelectorAll(':scope>.fld').forEach((fld, at) => {
+        const label = fld.querySelector(':scope>span,:scope>label');
+        if (label) add({ key: 'set:fld:' + at, name: label.textContent.trim(), cat: 'appearance', field: at });
+        fld.querySelectorAll('.tm[data-theme]').forEach(b => add({ key: 'set:theme:' + b.dataset.theme, name: (b.querySelector('.tn') || b).textContent.trim(), theme: b.dataset.theme }));
+        for (const [k, sel] of [['accent', '[data-accent]'], ['wall', '[data-wall]'], ['tr', '[data-tr]']]) fld.querySelectorAll(sel).forEach(b => {
+          const name = (b.getAttribute('aria-label') || b.textContent).trim();
+          if (name) add({ key: 'set:' + k + ':' + b.dataset[k], name, cat: 'appearance', field: at });
+        });
+        fld.querySelectorAll('a[href^="/lang/"]').forEach(a => add({ key: 'set:lang:' + a.getAttribute('href'), name: a.textContent.trim(), cat: 'appearance', field: at }));
+      });
+    }
     return out;
   }
   /* a value against its limit: what passes it is hatched */
@@ -276,9 +331,23 @@
     const v = Math.max(0, Math.min(100, value));
     return h('span', { class: 'vb', 'aria-hidden': 'true' }, part('on', 0, Math.min(v, limit)), v > limit ? part('hatch', limit, v) : null, part('tick', limit, limit));
   }
-  function score(entry, words) {
+  const near = (a, b) => {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, off = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; }
+      else if (++off > 1) return false;
+      else if (a.length > b.length) i++;
+      else if (a.length < b.length) j++;
+      else { i++; j++; }
+    }
+    return off + a.length - i + b.length - j <= 1;
+  };
+  function score(entry, words, loose) {
     const name = norm(entry.name), all = name + ' ' + norm(entry.words);
-    if (!words.every(w => all.includes(w))) return 0;
+    const ok = w => all.includes(w) || (loose && name.split(' ').some(t => t.length >= 6 && near(w, t)));
+    if (!words.every(ok)) return 0;
     /* its whole name comes before any that only holds it */
     return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), name === words.join(' ') ? 10 : 0);
   }
@@ -294,7 +363,7 @@
     const box = sheet('find', T.search, h('div', {}, h('label', { class: 'q' }, glyph('#b-search svg'), input), res), from);
     let entries = index();
     readPools().then(some => { if (some && box.isConnected) { entries = index(); if (input.value.trim()) draw(sel); } });
-    let rows = [], sel = 0;
+    let rows = [], sel = 0, grown = new Set();
     const select = i => {
       if (!rows.length) return;
       sel = (i + rows.length) % rows.length;
@@ -319,28 +388,36 @@
       if (!words.length) {
         const recent = recents().map(k => entries.find(e => e.key === k)).filter(Boolean).slice(0, 3);
         const suggested = entries.filter(e => e.kind === 'action' && !recent.includes(e)).slice(0, 3);
-        groups = [[T.recent, recent], [T.suggested, suggested]];
+        groups = [[T.recent, null, recent], [T.suggested, null, suggested]];
       } else {
         /* what an icon opens is no action beside it */
         const icon = e => e.kind === 'action' && entries.some(x => x.key === 'sys:' + e.id);
-        const found = entries.filter(e => !icon(e)).map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
-        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
-        let left = 8;
-        groups = groups.map(([t, l]) => { const cut = l.slice(0, left); left -= cut.length; return [t, cut]; });
+        const pool = entries.filter(e => !icon(e));
+        const pick = loose => pool.map(e => [score(e, words, loose), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+        let found = pick(false);
+        if (!found.length) found = pick(true);
+        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action'], [T.settings, 'setting']].map(([t, k]) => [t, k, found.filter(e => e.kind === k)]);
       }
-      for (const [title, list] of groups) {
+      for (const [title, kind, list] of groups) {
         if (!list.length) continue;
         res.append(h('h3', { 'aria-hidden': 'true' }, title));
-        list.forEach(e => { const r = row(e, rows.length); rows.push(r); res.append(r); });
+        const shown = !kind || grown.has(kind) ? list : list.slice(0, 3);
+        shown.forEach(e => { const r = row(e, rows.length); rows.push(r); res.append(r); });
+        if (kind && shown.length < list.length) {
+          const more = h('button', { class: 'lnk', type: 'button', role: 'option', id: 'sr-' + rows.length, 'aria-selected': 'false', tabindex: '-1' }, T.show_more.replace('{count}', list.length - shown.length));
+          more.addEventListener('click', () => { const at = rows.indexOf(more); grown.add(kind); draw(at); input.focus({ preventScroll: true }); });
+          rows.push(more); res.append(more);
+        }
       }
-      if (!rows.length && words.length) {
+      if (words.length) {
+        if (!rows.length) res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim())));
         const all = h('button', { class: 'lnk' }, T.see_apps);
         all.addEventListener('click', () => openLauncher(from));
-        res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim())), all);
+        res.append(all);
       }
       select(Number.isInteger(keep) ? keep : 0);
     }
-    input.addEventListener('input', () => draw());
+    input.addEventListener('input', () => { grown.clear(); draw(); });
     input.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); }
@@ -349,12 +426,36 @@
     draw();
     input.focus({ preventScroll: true });
   }
+  /* where a setting opens: its pane, a server part, or the field of appearance */
+  function openSetting(entry, from) {
+    if (entry.theme) { savePrefs(p => { p.theme = entry.theme; }).then(ok => { if (ok) reloadTheme(); }); return; }
+    if (!SHELL.open || !SHELL.open('settings', null, from)) { location.href = '/shell#settings'; return; }
+    let win = SHELL.window && SHELL.window.W.get('sys:settings'), root = win && win.el.querySelector('.cfg');
+    if (!root && win) {
+      SHELL.window.closeWin(win, true);
+      SHELL.open('settings', null, from);
+      win = SHELL.window && SHELL.window.W.get('sys:settings');
+      root = win && win.el.querySelector('.cfg');
+    }
+    if (!root) return;
+    if (entry.place) { const b = root.querySelector(`.sb[data-place="${CSS.escape(entry.place)}"]`); if (b) b.click(); return; }
+    const tab = root.querySelector(`.sb[data-cat="${CSS.escape(entry.cat || 'appearance')}"]`);
+    if (tab) tab.click();
+    if (entry.field != null) {
+      const pane = root.querySelector('[data-pane="appearance"]'), fld = pane && pane.querySelectorAll(':scope>.fld')[entry.field];
+      if (!fld) return;
+      fld.scrollIntoView({ block: 'center' });
+      const control = fld.querySelector('button,a,input,select,textarea');
+      if (control) control.focus({ preventScroll: true });
+    }
+  }
   /* goes to what was found, from `from` */
   function run(entry, from) {
     remember(entry.key);
     closeLayer(false);
     if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
     else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
+    else if (entry.kind === 'setting') openSetting(entry, from);
     else action(entry.id, from);
   }
 
@@ -374,6 +475,7 @@
     if (id === 'add-device' && SHELL.addDevice) return SHELL.addDevice(from);
     if (id === 'invite-user' && SHELL.inviteUser) return SHELL.inviteUser(from);
     if (id === 'edit' && SHELL.edit) return SHELL.edit(from);
+    if (id === 'organize' && SHELL.organize) return SHELL.organize(from);
     if (id === 'settings' && SHELL.open && SHELL.open('settings', null, from)) return;
     if (id === 'services' && SHELL.open && SHELL.open('services', null, from)) return;
     if (id.startsWith('place:') && SHELL.open && SHELL.open(id, null, from)) return;
@@ -479,9 +581,12 @@
     if (more) more.addEventListener('click', () => { const rest = $$('.hl[hidden]', box); rest.forEach(row => { row.hidden = false; }); more.remove(); rest[0].focus(); });
     (box.querySelector('a') || box).focus({ preventScroll: true });
     const rows = $$('.hl[data-title]', box);
+    $$('.hl time[datetime]', box).forEach(t => { t.textContent = hour(Date.parse(t.dateTime)); });
     if (DATA.centre && rows.length) api('GET', '/api/v1/notifications?limit=50').then(r => {
       const last = matters((r.ok && r.body && r.body.notifications) || []).filter(m => m.to == null);
       for (const row of rows) {
+        /* its source said when it began: that is when, whenever it was told */
+        if (row.querySelector('time').dateTime) continue;
         const one = last.find(m => m.n.event.title === row.dataset.title && m.n.event.module === row.dataset.module);
         if (one) { const time = row.querySelector('time'); time.textContent = hour(one.from); time.dateTime = new Date(one.from).toISOString(); }
       }
@@ -936,22 +1041,28 @@
     const bottom = Math.min(low, 0), top = Math.max(high, 0);
     return bottom < top ? [bottom, top] : [0, 1];
   }
-  function plotPath(points, index, count, times, style, [bottom, top]) {
-    const y = v => 100 - Math.max(0, Math.min(1, (v / 2 - bottom / 2) / (top / 2 - bottom / 2) || 0)) * 100;
-    const slot = 300 / Math.max(1, times);
+  function plotPath(points, times, y) {
     let d = '', run = 0;
     points.forEach((v, at) => {
       if (!Number.isFinite(v)) { run = 0; return; }
-      if (style === 'bars') {
-        const bar = slot * 0.8 / count, x = slot * (at + 0.1) + bar * index, base = y(0).toFixed(2);
-        d += `M${x.toFixed(2)} ${base}V${y(v).toFixed(2)}h${bar.toFixed(2)}V${base}Z`;
-        return;
-      }
       const x = times > 1 ? at * 300 / (times - 1) : 150;
       d += `${run ? 'L' : 'M'}${x.toFixed(2)} ${y(v).toFixed(2)}`;
       /* a value alone between two holes is a dot */
       if (!run && !Number.isFinite(points[at + 1])) d += 'h0';
       run += 1;
+    });
+    return d;
+  }
+  function barPath(points, index, count, times, y, base, side) {
+    const slot = 300 / Math.max(1, times);
+    const zero = y(0) - base;
+    let d = '';
+    points.forEach((v, at) => {
+      if (!Number.isFinite(v)) return;
+      if (side === 'up' && v < 0) return;
+      if (side === 'down' && v >= 0) return;
+      const bar = slot * 0.8 / count, x = slot * (at + 0.1) + bar * index;
+      d += `M${x.toFixed(2)} ${zero.toFixed(2)}V${(y(v) - base).toFixed(2)}h${bar.toFixed(2)}V${zero.toFixed(2)}Z`;
     });
     return d;
   }
@@ -962,23 +1073,44 @@
     return h('div', { class: 'chart-times' + (each ? ' each' : '') + (each && times > 7 ? ' many' : '') }, names.map(name => h('span', {}, name)));
   }
   function plot(b) {
-    const series = b.series || [], range = scale(series, b.style);
+    const series = b.series || [], range = scale(series, b.style), bars = b.style === 'bars';
     if (!range) return null;
     const times = Math.max(...series.map(s => (s.points || []).length));
     const value = v => (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(S.DATA.lang, { maximumFractionDigits: Math.abs(v) < 1 ? 2 : 1, useGrouping: false }) + (b.unit ? ' ' + b.unit : '');
     const time = at => { const d = new Date((b.start + at * b.step) * 1000); return isNaN(d) ? '' : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; };
+    const y = v => { const [bottom, top] = range; return 100 - Math.max(0, Math.min(1, (v / 2 - bottom / 2) / (top / 2 - bottom / 2) || 0)) * 100; };
     const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    for (const [k, v] of Object.entries({ viewBox: '0 0 300 100', preserveAspectRatio: 'none', class: b.style === 'bars' ? 'plot bars' : 'plot', role: 'img', 'aria-label': b.summary })) svg.setAttribute(k, v);
-    series.forEach((s, i) => {
-      const path = document.createElementNS(ns, 'path');
-      path.setAttribute('class', 'ser' + i);
-      path.setAttribute('d', plotPath(s.points || [], i, series.length, times, b.style, range));
-      svg.append(path);
-    });
-    return h('figure', { class: 'chart' },
+    const part = (cls, height, label, d) => {
+      const svg = document.createElementNS(ns, 'svg');
+      const attrs = { viewBox: `0 0 300 ${height}`, height: `${height}%`, preserveAspectRatio: 'none', class: cls };
+      if (label) { attrs.role = 'img'; attrs['aria-label'] = label; } else attrs['aria-hidden'] = 'true';
+      for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+      series.forEach((s, i) => {
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('class', 'ser' + i);
+        path.setAttribute('d', d(s.points || [], i));
+        svg.append(path);
+      });
+      return svg;
+    };
+    const mixed = bars && range[0] < 0 && range[1] > 0;
+    const downOnly = bars && range[1] <= 0 && range[0] < 0;
+    let area;
+    if (mixed) {
+      const zero = y(0);
+      const up = part('plot bars', zero.toFixed(2), b.summary, (points, i) => barPath(points, i, series.length, times, y, 0, 'up'));
+      const down = part('plot bars down', (100 - zero).toFixed(2), null, (points, i) => barPath(points, i, series.length, times, y, zero, 'down'));
+      area = h('div', { class: 'plot-area mixed' }, up, h('div', { class: 'plot-zero' }, h('span', {}, value(0))), down);
+    } else {
+      const cls = bars ? (downOnly ? 'plot bars down' : 'plot bars') : 'plot';
+      const one = part(cls, '100', b.summary, (points, i) => bars
+        ? barPath(points, i, series.length, times, y, 0, 'all')
+        : plotPath(points, times, y));
+      area = h('div', { class: bars && downOnly ? 'plot-area down' : 'plot-area' }, one);
+    }
+    return h('figure', { class: 'chart' + (bars ? ' bars' : '') },
       series.length > 1 ? h('ul', { class: 'chart-key' }, series.map((s, i) => h('li', { class: 'ser' + i }, h('span', {}, s.label)))) : null,
-      h('span', {}, value(range[1])), svg, h('span', {}, value(range[0])),
+      h('span', {}, value(range[1])), area, h('span', {}, value(range[0])),
       chartTimes(b, times, [time(0), time(Math.max(0, times - 1))]));
   }
   function cell(c, ctx, subject) {
@@ -1003,17 +1135,24 @@
     const linked = S.phone() && ctx && ctx.key?.startsWith('app:') && b.rows?.length &&
       b.rows.every(row => row.length === 4 && row[0]?.type === 'link' &&
         row[1]?.type === 'text' && row[2]?.type === 'text' && row[3]?.type === 'command');
-    const t = h('table', {});
-    t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
+    const choices = b.rows?.length && b.rows.every(row => row.length && row.every(c => c && c.type === 'command'));
+    const columns = b.columns || [];
+    const stateAt = columns.findIndex((_, i) => (b.rows || []).some(row => row[i] && row[i].type === 'status'));
+    const t = h('table', { class: stateAt >= 0 ? 'state' : null });
+    if (!choices) t.append(h('thead', {}, h('tr', {}, columns.map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
     const body = h('tbody');
     for (const row of b.rows || []) {
       const subject = cellText(row[0]);
-      body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
+      body.append(h('tr', {}, row.map((c, i) => {
+        const column = columns[i] || {};
+        const cls = [column.numeric ? 'num' : null, i === stateAt ? 'st' : null].filter(Boolean).join(' ') || null;
+        return h(i === 0 ? 'th' : 'td', { class: cls, scope: i === 0 ? 'row' : null, 'data-label': column.label || null }, cell(c, ctx, subject));
+      })));
     }
     t.append(body);
-    const box = h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
+    const box = h('div', { class: (linked ? 'tw linked-results' : choices ? 'tw btns' : stateAt >= 0 ? 'tw state' : 'tw'), tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
     /* whether columns are hidden past its edge, which fades then */
-    const more = () => box.classList.toggle('more', box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+    const more = () => box.classList.toggle('more', !(stateAt >= 0 && S.phone()) && box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
     box.addEventListener('scroll', more, { passive: true });
     wides.observe(box); box.more = more;
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, box);
@@ -1103,14 +1242,29 @@
     return el;
   }
   const isRow = c => !!(c.icon || c.mark || c.value);
-  function row(c) {
+  /* A row whose round mark is the button of its command: only to do and done marks carry it. */
+  const isMarkAction = c => (c.mark === 'todo' || c.mark === 'done')
+    && !!c.command && !!c.command.command && c.command.command.action !== 'unknown';
+  function markCommandButton(mark, asked, ctx, subject) {
+    const b = h('button', { class: 'sg mkbtn', type: 'button', 'aria-label': asked.label },
+      svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]));
+    return bindCommand(b, asked.command, asked.label, ctx, subject);
+  }
+  function row(c, ctx, open) {
     const mark = Object.hasOwn(MARKS, c.mark || '') ? c.mark : null;
+    const asButton = !!mark && isMarkAction(c);
+    const sign = asButton ? markCommandButton(mark, c.command, ctx, c.title)
+      : mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark])
+      : c.icon ? rowIcon(c.icon) : null;
+    const title = open ? h('button', { class: 'ct row-open', type: 'button' }, c.title)
+      : h('strong', { class: 'ct' }, c.title);
+    if (open) title.addEventListener('click', open);
     const [first, ...more] = c.meters || [];
     const far = first && typeof first.percent === 'number' && isFinite(first.percent) ? Math.round(first.percent) + '%' : '–';
     return [
-      mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]) : c.icon ? rowIcon(c.icon) : null,
-      mark ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
-      h('strong', { class: 'ct' }, c.title),
+      sign,
+      mark && !asButton ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
+      title,
       c.value ? h('span', { class: 'cv' }, c.value) : null,
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
@@ -1138,24 +1292,88 @@
     }
     return [longest ? grid : null, longest ? h('ul', { class: 'dk' }, ['done', 'rest', 'none'].map(state => h('li', {}, day(state), T['days_' + state]))) : null, h('p', { class: 'note' }, b.summary)];
   }
+  /* since when it is so: the moment in the reader's time zone, and how long that is by now, counted again while it is
+     on the screen */
+  function tellSince(el) {
+    const at = Date.parse(el.dateTime), min = Math.max(1, Math.floor(Math.abs(Date.now() - at) / 6e4)), days = Math.round(min / 1440);
+    const [text, count] = min < 90 ? [T.lasts_minutes, min] : min < 2880 ? [T.lasts_hours, Math.round(min / 60)] : [days === 1 ? T.lasts_day : T.lasts_days, days];
+    const day = new Date(at).toDateString() === new Date().toDateString() ? {} : { day: 'numeric', month: 'short' };
+    const when = new Date(at).toLocaleString(S.DATA.lang, { ...day, hour: '2-digit', minute: '2-digit' });
+    el.textContent = el.dataset.since.replace('{time}', text.replace('{count}', count)).replace('{at}', when);
+  }
+  function sinceOf(c) {
+    if (!c.since || !c.since.pattern || isNaN(Date.parse(c.since.at))) return null;
+    const el = h('time', { class: 'cl', datetime: c.since.at, 'data-since': c.since.pattern });
+    tellSince(el);
+    return el;
+  }
+  setInterval(() => document.querySelectorAll('time[data-since]').forEach(tellSince), 30000);
+  /* A card's commands: the first is a small button, the others stand in a menu of the shell. */
+  function cardCommands(c, ctx, host, marked) {
+    const all = [marked ? null : c.command, ...(c.more || [])].filter(one => one && one.command);
+    if (!all.length) return null;
+    const first = command(all[0].command, all[0].label, ctx, c.title);
+    if (all.length === 1) return first;
+    const more = h('button', { class: 'btn sm moreb', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': T.more_options, title: T.more_options },
+      lineSvg('M5 12h.01M12 12h.01M19 12h.01'));
+    more.addEventListener('click', () => openCommandsMenu(all.slice(1), more, ctx, c.title, host));
+    return h('div', { class: 'cacts' }, first, more);
+  }
+  function openCommandsMenu(all, opener, ctx, subject, host) {
+    const items = all.map(one => {
+      const cmd = one.command, label = one.label;
+      if (!cmd || cmd.action === 'unknown') return h('button', { role: 'menuitem', type: 'button', disabled: true }, label);
+      const b = h('button', { role: 'menuitem', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+      const what = b.what = JSON.stringify(cmd);
+      b.addEventListener('click', e => {
+        if (strayed(ctx, b, what, e)) return;
+        S.closeLayer(false);
+        if (ctx) ctx.held = opener;
+        const from = opener || host;
+        if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, from); return; }
+        question(ask(cmd, label, subject), host, from, () => run(cmd, {}, ctx, from), ctx);
+      });
+      return b;
+    });
+    const box = S.layer('menu glass cm', h('div', { role: 'menu' }, items), opener, { role: 'presentation' });
+    const r = opener.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(innerWidth - 260, r.left)) + 'px';
+    box.style.top = Math.max(50, Math.min(innerHeight - box.offsetHeight - 10, r.bottom + 6)) + 'px';
+    const list = $$('[role="menuitem"]', box).filter(one => !one.disabled);
+    box.addEventListener('keydown', e => {
+      const i = list.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    });
+    if (list.length) list[0].focus();
+  }
   function card(c, ctx, drawn) {
-    const kids = drawn ? row(c) : [
+    const markAction = drawn && isMarkAction(c);
+    const href = safeHref(c.url);
+    const open = markAction && (c.target ? () => openPlace(c.target, ctx)
+      : c.module ? el => S.open('module:' + c.module, el, el)
+      : href ? () => window.open(href, '_blank', 'noopener,noreferrer') : null);
+    const kids = drawn ? row(c, ctx, open) : [
       cardPicture(c),
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       h('strong', { class: 'ct' }, c.title),
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
+      sinceOf(c),
       ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
-    if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    if (markAction) el = h('div', { class: 'card' }, kids);
+    else if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
-    else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
+    else if (href) el = h('a', { class: 'card', href, target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
     el = covered(c, el);
-    if (c.command && c.command.command) el = h('div', { class: 'cw' }, el, command(c.command.command, c.command.label, ctx, c.title));
+    const wrap = h('div', { class: 'cw' }, el);
+    const acts = cardCommands(c, ctx, wrap, markAction);
+    if (acts) { wrap.append(acts); el = wrap; }
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
   }
@@ -1167,13 +1385,15 @@
   const plainRow = c => c && !['empty', 'unknown'].includes(c.type);
   function drawnRow(r, win) {
     const bad = r.status && r.status.health !== 'up' && r.status;
-    const sign = bad ? svgOf('hg', '0 0 24 24') : r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]);
+    const byMark = !bad && r.markAction && r.done ? markCommandButton(r.done, r.markAction, win, r.name) : null;
+    const sign = bad ? svgOf('hg', '0 0 24 24') : byMark || (r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]));
     if (bad) sign.append(...S.signOf(wordOf(bad.health)));
     /* one that says more under its name has its mark before it */
-    const kids = [h('span', { class: 'rl' }, r.under || r.tight ? [sign, h('b', {}, r.name)] : [h('b', {}, r.name), sign], (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), r.under && h('span', { class: 'ru' }, r.under), ...r.drawn()];
-    const el = h(r.open || r.rest.length ? 'button' : 'div', { class: 'rw' + (r.under || r.tight ? ' ud' : '') + (r.under && bad ? ' w-' + wordOf(bad.health) : ''), 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
-    if (r.rest.length) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
-    if (r.open || r.rest.length) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
+    const kids = [h('span', { class: 'rl' }, r.under || r.tight ? [sign, h('b', {}, r.name)] : [h('b', {}, r.name), sign], !byMark && (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), r.under && h('span', { class: 'ru' }, r.under), ...r.drawn()];
+    const opens = !byMark && (r.open || r.rest.length);
+    const el = h(opens ? 'button' : 'div', { class: 'rw' + (r.under || r.tight ? ' ud' : '') + (r.under && bad ? ' w-' + wordOf(bad.health) : ''), 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
+    if (r.rest.length && !byMark) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
+    if (opens) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
     return el;
   }
   function tableRows(b, win) {
@@ -1200,17 +1420,23 @@
   }
   function cardRows(b, win) {
     return b.cards.map(c => {
-      const act = c.command && c.command.command, href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
+      const act = c.command && c.command.command, markAction = isMarkAction(c) ? c.command : null;
+      const href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
       const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
-      const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act && !link;
-      return drawnRow({
-        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under: c.subtitle, tight: true, target: c.target, open: alone && goes,
+      const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act;
+      /* a row that opens its thing at a touch keeps its second way beside it; any other holds it inside */
+      const beside = link && alone;
+      const under = [c.subtitle, c.footer].filter(Boolean).join(' · ') || null;
+      const row = drawnRow({
+        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes, markAction,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
-        rest: [covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
-          link && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
+        rest: [c.since && (() => h('p', { class: 'nt' }, sinceOf(c))), covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
           !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
-          act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win)))].filter(Boolean),
+          link && !beside && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
+          act && !markAction && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
+          ...(c.more || []).filter(one => one.command).map(one => () => h('div', { class: 'ract' }, command(one.command, one.label, win)))].filter(Boolean),
       }, win);
+      return beside ? h('div', { class: 'cw' }, row, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label)) : row;
     });
   }
   /* a block of the list: its things as drawn rows; what has none, as anywhere */
@@ -2194,18 +2420,21 @@
     const row = was && named(was) && nth('tbody tr', tr => named(tr) === named(was), was);
     return row ? { row, button: row.querySelectorAll('button')[[...was.querySelectorAll('button')].indexOf(b)] } : null;
   }
-  function command(cmd, label, ctx, subject) {
-    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
-    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+  function bindCommand(b, cmd, label, ctx, subject) {
     const what = b.what = JSON.stringify(cmd);
     b.addEventListener('click', e => {
       if (strayed(ctx, b, what, e)) return;
       if (ctx) ctx.held = b;
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      question(ask(cmd, label, subject), b.closest('td,th,.cw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
+      question(ask(cmd, label, subject), b.closest('td,th,.cw,.card,.rw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
     });
     return b;
+  }
+  function command(cmd, label, ctx, subject) {
+    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
+    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+    return bindCommand(b, cmd, label, ctx, subject);
   }
   /* the question `a` at the end of `host`, in the window `win`; its answer
      yes does `go`, and either gives the focus back to `from` */
@@ -2382,7 +2611,13 @@
     markRow(win, null);
   }
   /* where the window draws now, and the view under what stands over it */
-  const area = win => win.box ? win.box.body : win.body;
+  const host = win => win.stage || win.body;
+  const area = win => win.box ? win.box.body : host(win);
+  /* puts the view in the stage; a window with a stage lets go of what it kept there first */
+  function put(win, ...nodes) {
+    if (!win.box && win.park) win.park();
+    area(win).replaceChildren(...nodes);
+  }
   const under = win => win.views.filter(v => !v.over).pop();
   const rowTo = (win, target) => [...win.body.querySelectorAll('[data-kind=app_screen]')].find(row => samePlace(row.place, target));
   function markRow(win, target) {
@@ -2445,8 +2680,8 @@
   function dress(win, v) {
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
-    // So is the window of an app, by its own name.
-    win.title.textContent = win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
+    // So is the window of an app, by its own name; Settings keeps its name.
+    win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -2472,13 +2707,8 @@
     // One with a figure has no window round it.
     win.el.classList.toggle('fw', (base || v).node.classList.contains('fr'));
     if (base && !base.node.isConnected) win.body.prepend(base.node);
-    if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
-    // The tabs of the network stand on the line of the title, where a page that scrolls does not take them along.
-    if (win.key === NET && !S.phone()) {
-      const top = (base || v).node, held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
-      if (held && (bar || held.of !== top)) held.remove();
-      if (bar) { bar.of = top; win.title.after(bar); }
-    }
+    if (v.over || host(win).firstChild !== v.node || host(win).childNodes.length > 1) put(win, v.node);
+    tabsUp(win, (base || v).node);
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
     // A tab further on in a bar that slides is brought in sight.
@@ -2491,12 +2721,20 @@
     }
     foot(win);
     if (!v.node.querySelector(':scope>.fig')) land();
+    if (win.cfg) win.cfg.dataset.view = S.phone() && win.views.length <= 1 ? 'list' : 'page';
     // On a phone the app fills the screen: back is always there, and at
     // the first view it closes the app.
     win.back.hidden = !S.phone() && (win.views.length < 2 || v.over);
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     if (head && focus) head.focus({ preventScroll: true });
+  }
+  /* The tabs of the network stand on the line of the title, where a page that scrolls does not take them along. */
+  function tabsUp(win, top) {
+    if (win.key !== NET || S.phone()) return;
+    const held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
+    if (held && (bar || held.of !== top)) held.remove();
+    if (bar) { bar.of = top; win.title.after(bar); }
   }
   /* A view read from the server is read again: when its window comes to the
      front and it is older than STALE, every EVERY while it is in front (OFTEN
@@ -2562,6 +2800,7 @@
     if (stood && topView(win) === v && !stand(win, stood.dataset.tray, true) && S.phone()) S.dropStep();
     v.title = sc.title || v.title;
     old.replaceWith(v.node);
+    if (!v.over) tabsUp(win, v.node);
     const head = dress(win, v);
     if (win.box && win.box.panel) markRow(win, topView(win).target);
     area.scrollTop = scroll;
@@ -2593,13 +2832,13 @@
      being read. In a sheet or a panel, the words alone. */
   function quietLine(win, text) {
     const line = h('p', { class: 'note', role: 'status' }, text);
-    if (win.box) { area(win).replaceChildren(line); return; }
+    if (win.box) { put(win, line); return; }
     win.el.classList.remove('fw');
     if (!win.title.textContent && win.name !== win.key) win.title.textContent = win.name;
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 390 390'); svg.setAttribute('class', 'waits'); svg.setAttribute('aria-hidden', 'true');
     for (const [cls, d] of [['hole', 'M55 195a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z'], ['goes', 'M195 55A140 140 0 0 1 335 195'], ['dot', 'M335 195h.01']]) { const p = document.createElementNS(ns, 'path'); p.setAttribute('class', cls); p.setAttribute('d', d); svg.append(p); }
-    area(win).replaceChildren(svg, line);
+    put(win, svg, line);
   }
   /* what is read, in the words of the place when it has some */
   const reading = win => { const [, own] = /^(?:m|s|place):(.+)/.exec(win.key) || [], { tab } = win.going || {}, id = tab === 'machines' ? 'infra' : own; return (win.views.length < 1 && S.DATA.reading[id]) || T.loading; };
@@ -2641,7 +2880,7 @@
     if (!win.box) win.el.classList.remove('fw');
     win.back.hidden = !S.phone() && !under;
     if (!r.status) S.poll();
-    if (!f) { if (!r.status) S.readFailures(); area(win).replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
+    if (!f) { if (!r.status) S.readFailures(); put(win, h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
     const words = S.failures().do;
     const at = new Date().toISOString();
     const does = {
@@ -2671,7 +2910,7 @@
       keys[(at + by + keys.length) % keys.length].focus();
     });
     foot(win);
-    area(win).replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
+    put(win, h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
       h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
     if (held && !win.quiet) keys[0].focus({ preventScroll: true });
   }
@@ -3016,6 +3255,22 @@
     if (at && at !== document.body && !win.el.contains(at)) return;
     goBack(win);
   };
+  /* Study: space shows the answer and 1 to 4 grade the card, while no field has the focus. */
+  document.addEventListener('keydown', e => {
+    const at = document.activeElement;
+    if (e.ctrlKey || e.metaKey || e.altKey || S.layered() || (at && (/^(input|textarea|select)$/i.test(at.tagName || '') || at.isContentEditable))) return;
+    const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on')).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (!win) return;
+    const node = win.box ? win.box.body : topView(win) ? topView(win).node : win.body;
+    const click = b => { if (b) { e.preventDefault(); b.click(); return true; } return false; };
+    const by = { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' }[e.key];
+    const find = match => [...node.querySelectorAll('button')].find(b => {
+      let c; try { c = JSON.parse(b.what || 'null'); } catch (_) { return false; }
+      return c && match(c);
+    });
+    if (by) return void click(find(c => c.action === 'call' && c.id === 'study_review' && c.arguments && c.arguments.grade === by));
+    if (e.key === ' ' || e.key === 'Spacebar') click(find(c => c.action === 'open' && c.target && c.target.kind === 'study_review' && c.target.card != null));
+  });
 })();
 
 /* ---------- Settings: Appearance and the theme editor ----------
@@ -3044,10 +3299,13 @@
   function sync(root) {
     const p = S.prefs();
     root.querySelectorAll('[data-pane="appearance"] .tm').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === p.theme)));
-    root.querySelectorAll('[data-accent]').forEach(b => b.setAttribute('aria-pressed', String((p.accent || '') === b.dataset.accent)));
-    root.querySelectorAll('[data-wall]').forEach(b => b.setAttribute('aria-pressed', String(p.wallpaper === b.dataset.wall)));
+    const accent = p.accent || '';
+    root.querySelectorAll('[data-accent]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.accent === 'theme' ? !accent : accent === b.dataset.accent)));
+    const pick = root.querySelector('[data-accent-pick]');
+    if (pick && accent && pick.value.toLowerCase() !== accent.toLowerCase()) pick.value = accent;
+    root.querySelectorAll('[data-wall]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wall === 'theme' ? !p.wallpaper : p.wallpaper === b.dataset.wall)));
     const tr = p.transparency;
-    root.querySelectorAll('[data-tr]').forEach(b => b.setAttribute('aria-pressed', String(tr != null && +b.dataset.tr === tr)));
+    root.querySelectorAll('[data-tr]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tr === 'theme' ? tr == null : tr != null && +b.dataset.tr === tr)));
     const fine = root.querySelector('#tr-fine');
     const shown = getComputedStyle(document.documentElement).getPropertyValue('--ga');
     if (fine) fine.value = tr != null ? tr : Math.round((1 - parseFloat(shown || '0.5')) / 0.62 * 100);
@@ -3068,23 +3326,53 @@
   S.settings = win => {
     const node = $('#settings').content.cloneNode(true);
     const root = node.querySelector('.cfg');
-    const panes = [...root.querySelectorAll('[data-pane]')];
+    const pane = root.querySelector('.pane');
+    const rest = h('div', { class: 'cfg-rest', hidden: true });
+    root.append(rest);
+    const panes = new Map();
+    [...pane.querySelectorAll(':scope>[data-pane]')].forEach(p => {
+      p.hidden = false;
+      panes.set(p.dataset.pane, p);
+      rest.append(p);
+    });
+    win.body.replaceChildren(root);
+    win.stage = pane;
+    win.cfg = root;
+    win.park = () => { for (const p of panes.values()) if (p.parentNode === pane) rest.append(p); };
+    const current = button => root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b === button)));
     const showPane = name => {
-      panes.forEach(p => { p.hidden = p.dataset.pane !== name; });
-      root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b.dataset.cat === name || (name === 'themes' && b.dataset.cat === 'appearance'))));
-      const head = root.querySelector(`[data-pane="${name}"] .h1`);
-      if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
+      const view = panes.get(name);
+      if (!view) return;
+      const button = name === 'themes' ? root.querySelector('.sb[data-cat="appearance"]') : root.querySelector(`.sb[data-cat="${CSS.escape(name)}"]`);
+      if (button) current(button);
+      if (!S.phone()) win.views.length = 0;
+      S.window.show(win, T.settings, view, !S.phone());
+      if (name === 'appearance') sync(root);
     };
     root.querySelectorAll('.sb[data-cat]').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
     // The server's settings: each part is a place it draws, in this window.
-    root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => S.window.openPlace({ kind: 'settings', part: b.dataset.place }, win)));
-    const app = root.querySelector('[data-pane="appearance"]');
+    root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => {
+      current(b);
+      const target = { kind: 'settings', part: b.dataset.place };
+      if (S.phone()) S.window.openPlace(target, win);
+      else { win.views.length = 0; S.window.openPlace(target, win, true); }
+    }));
+    const app = panes.get('appearance');
     app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
-    app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.accent = p.accent === b.dataset.accent ? null : b.dataset.accent; })) sync(root); }));
+    app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => {
+      const choice = b.dataset.accent;
+      if (await save(p => { p.accent = choice === 'theme' ? null : p.accent === choice ? null : choice; })) sync(root);
+    }));
     const pick = app.querySelector('[data-accent-pick]');
     pick.addEventListener('change', async () => { if (await save(p => { p.accent = pick.value; })) sync(root); });
-    app.querySelectorAll('[data-wall]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.wallpaper = b.dataset.wall; })) sync(root); }));
-    app.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.transparency = +b.dataset.tr; })) sync(root); }));
+    app.querySelectorAll('[data-wall]').forEach(b => b.addEventListener('click', async () => {
+      const choice = b.dataset.wall;
+      if (await save(p => { p.wallpaper = choice === 'theme' ? null : choice; })) sync(root);
+    }));
+    app.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', async () => {
+      const choice = b.dataset.tr;
+      if (await save(p => { p.transparency = choice === 'theme' ? null : +choice; })) sync(root);
+    }));
     const fine = app.querySelector('#tr-fine');
     fine.addEventListener('change', async () => { if (await save(p => { p.transparency = +fine.value; })) sync(root); });
     app.querySelector('[data-act="themes"]').addEventListener('click', () => showPane('themes'));
@@ -3094,12 +3382,15 @@
       const doc = r.body.theme;
       if (await save(p => { const id = nextId(p); p.themes = [...(p.themes || []), { id, doc }]; p.theme = id; p.accent = null; p.wallpaper = null; p.transparency = null; })) location.reload();
     });
-    root.querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
-    root.querySelector('[data-act="restore"]').addEventListener('click', async () => {
+    panes.get('home').querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
+    const organize = panes.get('home').querySelector('[data-act="organize"]');
+    if (organize) organize.addEventListener('click', () => { if (S.organize) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.organize(); } });
+    panes.get('home').querySelector('[data-act="restore"]').addEventListener('click', async () => {
       if (await S.savePrefs(p => { p.arrangement = {}; })) { S.toast(T.restored); setTimeout(() => location.reload(), 600); }
     });
     editor(root);
-    S.window.show(win, T.settings, root, true);
+    if (S.phone()) S.window.show(win, T.settings, h('div', { class: 'cfg-list' }), true);
+    else S.window.show(win, T.settings, panes.get('appearance'), true);
     sync(root);
   };
 
@@ -3266,8 +3557,8 @@
     for (const sel of ['#glasses', '#everyday']) { const fresh = doc.querySelector(sel), old = $(sel); if (old && fresh) old.replaceWith(document.adoptNode(fresh)); else if (old) old.remove(); else if (fresh) $('.page-heading').before(document.adoptNode(fresh)); }
     $('.page-heading').hidden = !$('#pages [data-group]');
     os.dataset.home = doc.querySelector('#os').dataset.home;
-    $$('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => t.remove());
-    doc.querySelectorAll('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
+    $$('template[id^="group-"], template#launcher, template#organize, template#found, template#same, template#health').forEach(t => t.remove());
+    doc.querySelectorAll('template[id^="group-"], template#launcher, template#organize, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
     if (S.dressed) S.dressed();
     if (S.drawDots) S.drawDots();

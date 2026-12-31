@@ -506,6 +506,8 @@ pub(crate) fn line(name: &str) -> Html {
             r#"<path d="M12 3.5 5 6v5.5c0 4.3 2.8 7.3 7 9 4.2-1.7 7-4.7 7-9V6z"/><path d="m9 11.8 2.2 2.2 4-4.2"/>"#
         }
         "back" => r#"<path d="m15 5-7 7 7 7"/>"#,
+        "up" => r#"<path d="m5 15 7-7 7 7"/>"#,
+        "down" => r#"<path d="m5 9 7 7 7-7"/>"#,
         "x" => r#"<path d="M6 6l12 12M18 6 6 18"/>"#,
         "minus" => r#"<path d="M5 12h14"/>"#,
         "check" => r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#,
@@ -711,9 +713,27 @@ mod tests {
 
     #[test]
     fn each_part_of_the_settings_has_a_glyph_of_its_own() {
-        for name in ["people", "history", "interface"] {
-            assert_eq!(glyph(name).0, name);
+        let mut seen = std::collections::BTreeSet::new();
+        for name in [
+            "studio",
+            "group",
+            "overview",
+            "services",
+            "network",
+            "security",
+            "people",
+            "vault",
+            "messages",
+            "interface",
+            "monitoring",
+            "history",
+        ] {
+            let (canonical, inside) = glyph(name);
+            assert_eq!(canonical, name);
+            assert_ne!(inside, glyph("neutral").1, "{name}");
+            assert!(seen.insert(canonical), "{name}");
         }
+        assert_eq!(glyph("palette").0, "studio");
     }
 
     #[test]

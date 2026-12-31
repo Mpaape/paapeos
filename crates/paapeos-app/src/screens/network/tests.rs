@@ -293,7 +293,7 @@ fn a_read_only_tailnet_shows_when_keys_end_and_what_is_offered_and_offers_no_but
             json.contains("Key ends") && json.contains("never"),
             "{json}"
         );
-        assert!(json.contains("ended 1970-01-01T00:16:40Z"), "{json}");
+        assert!(json.contains("ended 1970-01-01 00:16 UTC"), "{json}");
         assert!(
             json.contains("exit node, 192.0.2.0/24 (waiting for approval)"),
             "one exit node for both families: {json}"

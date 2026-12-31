@@ -114,7 +114,16 @@ fn draw_search(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         .found()
         .into_iter()
         .map(|found| match found {
-            Found::Tab(tab) => (app.tab_name(tab), key(tab).unwrap_or_default()),
+            Found::Tab(tab) => {
+                // Beside its number, its group of the menu once it is known.
+                let key = key(tab).unwrap_or_default();
+                let beside = match app.group_of(tab) {
+                    Some(group) if key.is_empty() => group.to_string(),
+                    Some(group) => format!("{group}  {key}"),
+                    None => key,
+                };
+                (app.tab_name(tab), beside)
+            }
             Found::Thing { name, tab, .. } => (name, app.tab_name(tab)),
             Found::Act { label, action } => {
                 let mark = if matches!(action, LineAction::Restart { .. }) {

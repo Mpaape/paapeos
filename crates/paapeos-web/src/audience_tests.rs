@@ -42,6 +42,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/files/{source}"),
     ("GET", "/messages/{inbox}/thread"),
     ("GET", "/study/decks/{deck}"),
+    ("GET", "/study/decks/{deck}/manage"),
+    ("GET", "/study/decks/{deck}/cards/{card}"),
     ("GET", "/study/decks/{deck}/review"),
     ("GET", "/notifications"),
     ("GET", "/sections/{id}"),
@@ -136,6 +138,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("PUT", "/api/v1/notifications/subscriptions"),
     // The visual shell (ADR 27): a member arranges their own screen, and
     // sees in it only what is in their audience.
+    // The menu (ADR 92) holds only the places its reader is shown.
+    ("GET", "/api/v1/menu"),
     ("GET", "/api/v1/shell/prefs"),
     ("PUT", "/api/v1/shell/prefs"),
     ("GET", "/api/v1/shell/themes"),
@@ -208,6 +212,7 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/api/v1/study/decks/{id}/due"),
     ("GET", "/api/v1/study/decks/{id}/due/ui"),
     ("POST", "/api/v1/study/cards/{id}/review"),
+    ("PUT", "/api/v1/study/cards/{id}"),
     ("DELETE", "/api/v1/study/cards/{id}"),
     ("POST", "/mcp"),
     ("GET", "/shell"),

@@ -3,8 +3,8 @@
 //! of the configuration that says it is the one that is read. How each source
 //! answered is said apart, as before.
 
-use paapeos_core::api::{Attention, NetSource};
-use paapeos_core::model::{Alert, Bandwidth, Disk, Filesystem, Machine, Pool};
+use paapeos_core::api::{Attention, AttentionKind, NetSource};
+use paapeos_core::model::{time, Alert, Bandwidth, Disk, Filesystem, Machine, Pool};
 use paapeos_core::Section;
 use std::collections::BTreeSet;
 
@@ -30,9 +30,10 @@ fn own(machine: &Machine) -> (String, String) {
     (machine.name.clone(), machine.instance.clone())
 }
 
-/// The alerts, each by its name and all its labels.
+/// The alerts, each by its name and its labels, but for those that only say
+/// which of a pair speaks.
 pub(crate) fn alerts(section: &mut Section<Vec<Alert>>) {
-    first_of(section, |one| (one.name.clone(), one.labels.clone()));
+    first_of(section, crate::alerts::telling);
 }
 
 /// The pools, each by its machine and its name.
@@ -65,11 +66,50 @@ pub(crate) fn bandwidth(sources: &mut Vec<NetSource<Bandwidth>>) {
     });
 }
 
-/// What needs attention, without what another source said in the same words.
-/// Each source is still followed apart for the notices.
+/// Whether `a` and `b` are one failure that two sources tell, or two kinds of
+/// look at one thing: its check, its alert and its own address. A source of
+/// data that fails is said apart: it is not known how its things are.
+fn same_failure(a: &Attention, b: &Attention) -> bool {
+    let provider = |one: &Attention| one.kind == AttentionKind::Provider;
+    !a.id.is_empty()
+        && a.id == b.id
+        && !provider(a)
+        && !provider(b)
+        && a.known_until.is_some() == b.known_until.is_some()
+        && (a.kind != b.kind || a.source != b.source)
+}
+
+/// `into` with what `from` says of the same failure: as bad as the worse of
+/// them, since the earlier, by every name it was told.
+fn absorb(into: &mut Attention, from: Attention) {
+    into.severity = into.severity.worst(from.severity);
+    let since = |one: &Option<String>| one.as_deref().and_then(time::unix);
+    let earlier = match (since(&into.since), since(&from.since)) {
+        (Some(own), Some(other)) => other < own,
+        (own, _) => own.is_none(),
+    };
+    if earlier {
+        into.since = from.since;
+    }
+    // An alert says what is wrong; a check or an app, only where it is.
+    if from.kind == AttentionKind::Alert && !from.detail.is_empty() {
+        into.detail = from.detail;
+    }
+    into.suggestion = into.suggestion.take().or(from.suggestion);
+    let names = from.told_by.into_iter().chain([from.title]);
+    for name in names {
+        if name != into.title && !into.told_by.contains(&name) {
+            into.told_by.push(name);
+        }
+    }
+}
+
+/// What needs attention, without what another source said in the same words,
+/// and with one item for each failure, whoever tells it. Each source is still
+/// followed apart for the notices.
 pub(crate) fn attention(items: &mut Vec<Attention>) {
     let mut kept: Vec<Attention> = Vec::with_capacity(items.len());
-    for item in items.drain(..) {
+    for mut item in items.drain(..) {
         let said = kept.iter().any(|one| {
             one.source != item.source
                 && one.kind == item.kind
@@ -77,8 +117,17 @@ pub(crate) fn attention(items: &mut Vec<Attention>) {
                 && one.title == item.title
                 && one.detail == item.detail
         });
-        if !said {
-            kept.push(item);
+        if said {
+            continue;
+        }
+        match kept.iter_mut().find(|one| same_failure(one, &item)) {
+            // What was looked at says more of it than the alert about it.
+            Some(one) if one.kind == AttentionKind::Alert && item.kind != AttentionKind::Alert => {
+                std::mem::swap(one, &mut item);
+                absorb(one, item);
+            }
+            Some(one) => absorb(one, item),
+            None => kept.push(item),
         }
     }
     *items = kept;
@@ -127,6 +176,7 @@ mod tests {
             summary: String::new(),
             since: String::new(),
             labels: [("instance".to_string(), instance.to_string())].into(),
+            ..Alert::default()
         };
         let mut section = Section::Ready(vec![alert("alfa"), alert("beta"), alert("alfa")]);
         alerts(&mut section);

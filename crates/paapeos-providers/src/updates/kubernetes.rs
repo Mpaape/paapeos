@@ -8,6 +8,7 @@ use crate::kubernetes::continue_token;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::WorkloadRef;
 use paapeos_core::ports::{ProviderError, ProviderResult};
+use paapeos_core::updates::products::{chart_name, ProductHint, ProductLabel};
 use paapeos_core::updates::{
     Caution, ImageRef, Installed, InstalledItem, Inventory, ItemHealth, ItemKind, ItemRef, Traits,
     Updater,
@@ -434,6 +435,58 @@ impl Myself {
     }
 }
 
+/// The first text under `key` in `objects` that is not empty.
+fn first_text<'a>(objects: [Option<&'a Value>; 2], key: &str) -> Option<&'a str> {
+    objects
+        .into_iter()
+        .flatten()
+        .filter_map(|object| object.get(key))
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+}
+
+/// What the workload's labels and annotations say of the product it belongs
+/// to: a Helm release or chart, else a label shared by its workloads.
+fn product_hint(workload: &Value) -> Option<ProductHint> {
+    let labels = workload.pointer("/metadata/labels");
+    let template = workload.pointer("/spec/template/metadata/labels");
+    let annotations = workload.pointer("/metadata/annotations");
+    let template_annotations = workload.pointer("/spec/template/metadata/annotations");
+    let label = |key: &str| first_text([labels, template], key);
+    let annotation = |key: &str| first_text([annotations, template_annotations], key);
+    let chart = label("helm.sh/chart").map(|text| chart_name(text).to_string());
+    let helm = chart.is_some()
+        || label("app.kubernetes.io/managed-by")
+            .is_some_and(|value| value.eq_ignore_ascii_case("helm"));
+    let release = annotation("meta.helm.sh/release-name")
+        .or_else(|| helm.then(|| label("app.kubernetes.io/instance")).flatten())
+        .map(str::to_string);
+    let common = if release.is_none() && chart.is_none() {
+        [
+            "app.kubernetes.io/part-of",
+            "app.kubernetes.io/instance",
+            "app.kubernetes.io/name",
+            "k8s-app",
+            "app",
+        ]
+        .iter()
+        .find_map(|key| {
+            label(key).map(|value| ProductLabel {
+                key: (*key).to_string(),
+                value: value.to_string(),
+            })
+        })
+    } else {
+        None
+    };
+    (release.is_some() || chart.is_some() || common.is_some()).then_some(ProductHint {
+        release,
+        chart,
+        label: common,
+    })
+}
+
 /// The items of the workloads of `resource`, with the digests their pods run.
 #[must_use]
 pub fn items_of(
@@ -473,6 +526,7 @@ pub fn items_of(
                 .pointer("/spec/podManagementPolicy")
                 .and_then(Value::as_str)
                 != Some("Parallel");
+        let product = product_hint(workload);
         let containers = workload
             .pointer("/spec/template/spec/containers")
             .and_then(Value::as_array)
@@ -522,6 +576,7 @@ pub fn items_of(
                 },
                 health: Some(health_of(resource, workload, &pods, text)),
                 installed: Installed::Image { image, running },
+                product: product.clone(),
             });
         }
     }
@@ -862,6 +917,59 @@ mod tests {
             &by_image,
         );
         assert_eq!(me[0].traits.caution, Some(Caution::RunsPaapeos));
+    }
+
+    #[test]
+    fn a_workload_says_its_product_by_helm_or_a_common_label() {
+        let image = "registry.example.org/lab/site:1.0.0";
+        let hinted = |labels: Value, annotations: Value| {
+            let mut deployment = deployment(image, 2, 1, 1);
+            if !labels.is_null() {
+                deployment["metadata"]["labels"] = labels;
+            }
+            if !annotations.is_null() {
+                deployment["metadata"]["annotations"] = annotations;
+            }
+            let mut items = items_of(
+                "cluster",
+                "deployments",
+                &[deployment],
+                &[],
+                &Myself::default(),
+            );
+            items.swap_remove(0).product
+        };
+        let helm = hinted(
+            json!({
+                "helm.sh/chart": "longhorn-1.6.2",
+                "app.kubernetes.io/instance": "longhorn"
+            }),
+            json!({
+                "meta.helm.sh/release-name": "longhorn",
+                "meta.helm.sh/release-namespace": "storage"
+            }),
+        )
+        .unwrap();
+        assert_eq!(helm.release.as_deref(), Some("longhorn"));
+        assert_eq!(helm.chart.as_deref(), Some("longhorn"));
+        let chart = hinted(
+            json!({"helm.sh/chart": "cert-manager-v1.12.0"}),
+            Value::Null,
+        )
+        .unwrap();
+        assert_eq!(chart.release, None);
+        assert_eq!(chart.chart.as_deref(), Some("cert-manager"));
+        let common = hinted(
+            json!({"app.kubernetes.io/part-of": "grafana", "app": "grafana"}),
+            Value::Null,
+        )
+        .unwrap();
+        assert_eq!(common.release, None);
+        assert_eq!(common.chart, None);
+        let label = common.label.unwrap();
+        assert_eq!(label.key, "app.kubernetes.io/part-of");
+        assert_eq!(label.value, "grafana");
+        assert_eq!(hinted(Value::Null, Value::Null), None);
     }
 
     #[test]

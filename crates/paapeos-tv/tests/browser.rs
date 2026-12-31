@@ -43,6 +43,10 @@ enum Media {
     /// An older server with more libraries than the bar has room for, which
     /// has games and follows requests too.
     Libraries,
+    /// A house whose menu puts Games before the media, both on.
+    Menu,
+    /// The same menu with the media module turned off.
+    MenuWithoutMedia,
     /// A server of today in a house without a media server: its home has no
     /// shelves, and its catalogue takes its time.
     Bare,
@@ -429,6 +433,14 @@ fn answer(
             house::games(path).or_else(|| house::answer(path))
         }
         _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
+        _ if matches!(media, Media::Menu | Media::MenuWithoutMedia) => match path {
+            "/api/v1/menu" if media == Media::Menu => Some(house::menu()),
+            "/api/v1/menu" => Some(house::menu_without_media()),
+            "/api/v1/media/requests" => {
+                Some(r#"{"can_request":true,"items":[],"errors":[]}"#.to_owned())
+            }
+            _ => house::games(path).or_else(|| house::answer(path)),
+        },
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
             house::answer(path).or_else(|| watching(path, &sent).map(str::to_owned))
@@ -1952,6 +1964,38 @@ fn a_house_is_walked_with_the_remote_alone() {
     // No screen the server has for its other clients was asked for.
     let asked = asked.lock().expect("what was asked");
     assert!(asked.is_empty(), "{asked:?}");
+}
+
+/// The bar follows the person's menu: the places it has on, in its order.
+#[test]
+fn the_bar_follows_the_persons_menu() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(&dist), Media::Menu);
+    let mut browser = Browser::start(&chromium, "menu");
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+    browser.wait_for("the home", |document| {
+        document.contains("Continue watching")
+    });
+    eventually("the order of the menu", || {
+        (bar(&mut browser) == "Games|Home|Series|Films|Requests|Search|This television")
+            .then_some(())
+    });
+
+    // A module turned off leaves the bar.
+    let (port, _) = serve(PathBuf::from(&dist), Media::MenuWithoutMedia);
+    browser.open(&format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
+    ));
+    browser.wait_for("the home again", |document| {
+        document.contains("Continue watching")
+    });
+    eventually("the media turned off", || {
+        (bar(&mut browser) == "Games|This television").then_some(())
+    });
 }
 
 /// A library there is no room for in the bar is one step further, and the

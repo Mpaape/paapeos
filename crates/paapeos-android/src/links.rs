@@ -372,6 +372,8 @@ mod tests {
             },
             health: Health::Up,
             found: Default::default(),
+            checked_at: None,
+            on_purpose: false,
         }
     }
 
@@ -409,6 +411,7 @@ mod tests {
                 health: Health::Up,
                 sign_in: None,
                 found: Default::default(),
+                checked_at: None,
             }],
         }
     }

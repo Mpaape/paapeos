@@ -20,7 +20,7 @@ use paapeos_core::comms::{DeliveryState, Message, MessageKind, Priority, Recipie
 use paapeos_core::events::EventKind;
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::{toml_string, Lab, LabOptions, TempDir};
@@ -480,8 +480,6 @@ async fn a_route_is_changed_from_the_page_and_undone_from_history() {
 #[derive(Default)]
 struct House {
     site_down: AtomicBool,
-    /// How many times the site was asked how it is: once a sample.
-    asked: AtomicUsize,
     metrics_down: AtomicBool,
     /// The metrics server is there, and answers no query.
     queries_fail: AtomicBool,
@@ -497,9 +495,7 @@ fn status(down: &AtomicBool) -> StatusCode {
 }
 
 async fn site(State(house): State<Arc<House>>) -> StatusCode {
-    let answer = status(&house.site_down);
-    house.asked.fetch_add(1, Ordering::SeqCst);
-    answer
+    status(&house.site_down)
 }
 
 async fn metrics(State(house): State<Arc<House>>) -> StatusCode {
@@ -550,19 +546,23 @@ impl House {
         });
         port
     }
+}
 
-    /// Waits until `samples` more were taken, each with the house as it is
-    /// now, and told of.
-    async fn sampled(&self, samples: usize) {
-        let wanted = self.asked.load(Ordering::SeqCst) + samples;
-        until("a sample", Duration::from_secs(90), || async {
-            self.asked.load(Ordering::SeqCst) >= wanted
-        })
-        .await;
-        // The sample is told a moment after its last answer, and the next
-        // is ten seconds away.
-        tokio::time::sleep(Duration::from_secs(3)).await;
-    }
+/// Waits until `samples` more were taken, each with the house as it is now,
+/// and told of. They are counted by the history of the site, which has each
+/// once: the site itself is asked for the Security screen as well.
+async fn sampled(lab: &Lab, samples: usize) {
+    let taken = || async {
+        let history = lab.operator.history("site", 100).await.unwrap();
+        history.ready().map_or(0, Vec::len)
+    };
+    let wanted = taken().await + samples;
+    until("a sample", Duration::from_secs(90), || async {
+        taken().await >= wanted
+    })
+    .await;
+    // A sample is kept once it is told, and the next is ten seconds away.
+    tokio::time::sleep(Duration::from_secs(1)).await;
 }
 
 /// What the webhook was sent, as recipient, kind, priority and subject.
@@ -666,18 +666,18 @@ to = ["operator", "viewer"]
     lab.restart().await;
 
     // Everything is well, then the site fails one probe: nobody is told.
-    house.sampled(2).await;
+    sampled(&lab, 2).await;
     house.site_down.store(true, Ordering::SeqCst);
-    house.sampled(1).await;
+    sampled(&lab, 1).await;
     house.site_down.store(false, Ordering::SeqCst);
-    house.sampled(1).await;
+    sampled(&lab, 1).await;
     assert!(changes(&lab.operator).await.is_empty());
     assert!(sent(&receiver).is_empty(), "{}", lab.server_log());
 
     // It stays down, and a disk starts to fail.
     house.site_down.store(true, Ordering::SeqCst);
     house.disk_failing.store(true, Ordering::SeqCst);
-    house.sampled(2).await;
+    sampled(&lab, 2).await;
     let begun = ["nas · sdb begun", "site down"];
     assert_eq!(changes(&lab.operator).await, begun);
     // Who may not read the metrics is not told of what they report.
@@ -713,12 +713,12 @@ to = ["operator", "viewer"]
     lab.kill().await;
     house.queries_fail.store(true, Ordering::SeqCst);
     lab.restart().await;
-    house.sampled(4).await;
+    sampled(&lab, 4).await;
     let refusing = ["metrics begun", "nas · sdb begun", "site down"];
     assert_eq!(changes(&lab.operator).await, refusing);
     assert_eq!(changes(&lab.viewer).await, ["site down"]);
     house.queries_fail.store(false, Ordering::SeqCst);
-    house.sampled(2).await;
+    sampled(&lab, 2).await;
     let answering = [
         "metrics begun",
         "metrics over",
@@ -742,7 +742,7 @@ to = ["operator", "viewer"]
     // Both are well again: one quiet notice each.
     house.site_down.store(false, Ordering::SeqCst);
     house.disk_failing.store(false, Ordering::SeqCst);
-    house.sampled(2).await;
+    sampled(&lab, 2).await;
     expected.extend([
         line("operator", "notice", "low", "Terminou: nas · sdb"),
         line("operator", "notice", "low", "site: No ar"),
@@ -758,7 +758,7 @@ to = ["operator", "viewer"]
     house.site_down.store(true, Ordering::SeqCst);
     house.metrics_down.store(true, Ordering::SeqCst);
     lab.restart().await;
-    house.sampled(3).await;
+    sampled(&lab, 3).await;
     expected.extend([
         line("operator", "alert", "urgent", "metrics: Fora do ar"),
         line("operator", "alert", "urgent", "site: Fora do ar"),

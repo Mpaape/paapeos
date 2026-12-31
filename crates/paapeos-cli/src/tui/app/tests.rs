@@ -250,6 +250,42 @@ fn the_search_finds_tabs_things_and_actions() {
 }
 
 #[test]
+fn the_search_finds_settings_and_takes_one_letter_off() {
+    use paapeos_core::settings::SettingsPart;
+    let mut app = machines();
+    app.update(key(KeyCode::Char('/')));
+    for c in "pessoaz".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    let found = app.found();
+    let people = found.iter().any(|one| match one {
+        Found::Thing {
+            name,
+            target:
+                Target::Settings {
+                    part: SettingsPart::People,
+                    ..
+                },
+            ..
+        } => name == "Pessoas",
+        _ => false,
+    });
+    assert!(people, "{found:?}");
+    // A name with one letter off still finds its tab.
+    let mut app = machines();
+    app.update(key(KeyCode::Char('/')));
+    for c in "máquinaz".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    let found = app.found();
+    let infra = found.iter().any(|one| match one {
+        Found::Tab(tab) => app.tabs[*tab] == Tab::Module(Module::Infra),
+        _ => false,
+    });
+    assert!(infra, "{found:?}");
+}
+
+#[test]
 fn a_meter_eases_to_its_new_value_and_rests() {
     use crate::tui::fixtures;
     let memory = |app: &App| match app.page().unwrap().drawn().unwrap().as_ref() {
@@ -603,6 +639,58 @@ fn a_call_runs_at_once_or_after_a_yes_when_it_asks() {
     assert!(matches!(effects.as_slice(), [Effect::Call(call)] if call.label == "Unlock"));
 }
 
+#[test]
+fn enter_on_a_todo_row_runs_its_command_and_asks_first_when_it_asks() {
+    let row = |title: &str, mark: paapeos_core::presentation::ui::Mark, command: Command| {
+        paapeos_core::presentation::ui::Card {
+            title: title.into(),
+            mark: Some(mark),
+            command: Some(paapeos_core::presentation::ui::CardCommand {
+                label: "Done".into(),
+                command,
+            }),
+            ..paapeos_core::presentation::ui::Card::default()
+        }
+    };
+    let screen = Screen {
+        module: Module::Infra,
+        title: "Today".into(),
+        blocks: vec![Block::Cards {
+            title: String::new(),
+            style: paapeos_core::presentation::ui::CardStyle::Row,
+            cards: vec![
+                row(
+                    "Walk",
+                    paapeos_core::presentation::ui::Mark::Todo,
+                    Command::call("app.goals.tick", serde_json::json!({ "goal": "walk" })),
+                ),
+                row(
+                    "Read",
+                    paapeos_core::presentation::ui::Mark::Todo,
+                    Command::call("app.goals.tick", serde_json::json!({ "goal": "read" }))
+                        .confirmed("Mark the reading as done?"),
+                ),
+            ],
+        }],
+    };
+    let mut app = app();
+    app.update(Msg::Screen(Module::Infra, Ok(screen)));
+    app.focus = Focus::Panel;
+    highlight(&mut app, "Walk");
+    let effects = app.update(key(KeyCode::Enter));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Call(call)] if call.label == "Done"),
+        "{effects:?}"
+    );
+    assert!(app.asking.is_none());
+    highlight(&mut app, "Read");
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
+    assert_eq!(
+        app.asking.as_ref().and_then(|call| call.confirm.as_deref()),
+        Some("Mark the reading as done?")
+    );
+}
+
 const DECK: Target = Target::StudyDeck { deck: 3 };
 
 fn chat(conversation: &str) -> Target {
@@ -932,4 +1020,84 @@ fn the_places_of_an_app_open_by_number_and_a_row_opens_its_detail() {
     assert_eq!(app.update(key(KeyCode::Enter)).len(), 1);
     app.update(key(KeyCode::Esc));
     assert_eq!(app.view(), View::Place(Place::Files));
+}
+
+/// The tabs are in the order of the person's menu, the list says the group of
+/// each, and a module they turned off is in no list and is passed by.
+#[test]
+fn the_tabs_follow_the_persons_menu_and_leave_out_what_is_off() {
+    use paapeos_core::shell::menu::{MenuGroup, MenuPlace};
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Module(Module::Overview),
+    );
+    app.update(Msg::Sections(Ok(vec![("money".into(), "Money".into())])));
+    let all = app.ordered().len();
+    let place = |key: &str, on: bool, stands_for: &[&str]| MenuPlace {
+        key: key.into(),
+        name: key.into(),
+        on,
+        does: None,
+        stands_for: stands_for.iter().map(|slug| (*slug).to_string()).collect(),
+    };
+    let group = |id: &str, name: &str, places: Vec<MenuPlace>| MenuGroup {
+        id: id.into(),
+        name: name.into(),
+        places,
+    };
+    let network = ["infra", "network", "networking", "monitoring"];
+    let menu = |network_on: bool| MenuView {
+        groups: vec![
+            group(
+                "personal",
+                "Personal",
+                vec![place("s:money", true, &["money"])],
+            ),
+            group(
+                "media",
+                "Media",
+                // A program has no tab here, and one of a newer server none.
+                vec![
+                    place("m:media", true, &["media"]),
+                    place("svc:plex", true, &[]),
+                    place("s:newer", true, &["of-a-newer-server"]),
+                ],
+            ),
+            group(
+                "network",
+                "Network and security",
+                vec![place("sys:network", network_on, &network)],
+            ),
+        ],
+    };
+    app.update(Msg::Menu(menu(false)));
+    let slugs = |app: &App| -> Vec<&'static str> {
+        let order = app.ordered().iter();
+        order.map(|at| app.tabs[*at].slug()).collect()
+    };
+    let now = slugs(&app);
+    // The overview, where the terminal begins, then the menu, then the rest.
+    assert_eq!(&now[..3], ["overview", "sections", "media"]);
+    assert!(network.iter().all(|off| !now.contains(off)), "{now:?}");
+    assert_eq!(now.len(), all - network.len());
+    let money = app.ordered()[1];
+    assert_eq!(app.group_of(money), Some("Personal"));
+    assert_eq!(app.group_of(app.ordered()[0]), None);
+    // The next tab is the next of the menu, and what is off is passed by.
+    app.update(key(KeyCode::Char(']')));
+    assert_eq!(app.tab(), Tab::Section(0));
+    app.update(key(KeyCode::Char(']')));
+    assert_eq!(app.tab(), Tab::Module(Module::Media));
+    for _ in 0..all {
+        app.update(key(KeyCode::Char(']')));
+        assert!(!network.contains(&app.tab().slug()), "{:?}", app.tab());
+    }
+    // Turned on again, its tabs are back, in its group.
+    app.update(Msg::Menu(menu(true)));
+    let back = slugs(&app);
+    assert_eq!(back.len(), all);
+    assert_eq!(&back[3..7], network);
+    let infra = app.ordered()[3];
+    assert_eq!(app.group_of(infra), Some("Network and security"));
 }

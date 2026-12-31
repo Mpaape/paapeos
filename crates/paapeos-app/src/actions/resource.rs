@@ -77,6 +77,7 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | MESSAGES_REPLY
         | STUDY_NEW_DECK
         | STUDY_ADD
+        | STUDY_UPDATE_CARD
         | STUDY_REVIEW
         | STUDY_DELETE_DECK
         | STUDY_DELETE_CARD
@@ -96,6 +97,9 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | NOTIFICATIONS_CHOOSE
         | NOTIFICATIONS_CHOOSE_APP
         | MEDIA_REQUEST_CANCEL => About::Nothing,
+        // It may name a service, whose own rule the use case asks by what
+        // the caller sees.
+        ATTENTION_STOP | ATTENTION_RESUME => About::Nothing,
         // Updates as a whole: the scan, the calendar, the indexes, the
         // programs kept.
         // The use case reads only the repositories the caller may read.

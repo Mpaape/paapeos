@@ -196,11 +196,62 @@ fn the_roadmap_leads_with_the_open_milestone_due_first() {
         milestone("0.11", ItemState::Closed, None),
         milestone("Someday", ItemState::Open, Some("2027-03-01T00:00:00Z")),
     ]);
+    // One issue still open in Someday: what is done is not everything.
+    read.issues.items[0].milestone = Some("Someday".into());
     let project = Project::from_read(read, DECISION_LABEL);
     let titles: Vec<&str> = project.roadmap.iter().map(|m| m.title.as_str()).collect();
     assert_eq!(titles, ["Someday", "0.12", "1.0", "0.11", "0.9"]);
     assert_eq!(project.current().unwrap().title, "Someday");
     assert_eq!(project.summary().milestone.as_deref(), Some("Someday"));
+    // 0.12 has all three of its done issues and no open one left.
+    assert!(project.roadmap[1].complete());
+}
+
+#[test]
+fn a_complete_milestone_is_not_current_even_when_the_host_keeps_it_open() {
+    let mut read = read();
+    read.milestones = Listed::whole(vec![
+        milestone("0.13", ItemState::Open, None),
+        Milestone {
+            done: Some(1),
+            ..milestone("0.14", ItemState::Open, None)
+        },
+    ]);
+    read.issues.items[0].milestone = Some("0.14".into());
+    read.releases = Listed::whole(vec![Release {
+        tag: "v0.14.0".into(),
+        name: None,
+        url: None,
+        published: None,
+        prerelease: false,
+    }]);
+    let project = Project::from_read(read.clone(), DECISION_LABEL);
+    assert!(project.roadmap[0].complete());
+    assert!(!project.roadmap[1].complete());
+    assert_eq!(project.current().unwrap().title, "0.14");
+    assert_eq!(project.summary().milestone.as_deref(), Some("0.14"));
+    assert_eq!(
+        project.latest_release().map(|release| release.tag.as_str()),
+        Some("v0.14.0")
+    );
+    // With every open milestone complete, none is current.
+    read.issues.items[0].milestone = None;
+    let project = Project::from_read(read.clone(), DECISION_LABEL);
+    assert!(project.roadmap.iter().all(Milestone::complete));
+    assert!(project.current().is_none());
+    assert_eq!(project.summary().milestone, None);
+    // A closed milestone with all its issues done is complete too; one
+    // without its counts is not.
+    let closed = Milestone {
+        state: ItemState::Closed,
+        ..project.roadmap[0].clone()
+    };
+    assert!(closed.complete());
+    assert!(!Milestone {
+        done: None,
+        ..closed
+    }
+    .complete());
 }
 
 #[test]
