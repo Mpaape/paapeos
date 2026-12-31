@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-31
+
+The menu is six groups by what one does, arranged by each person, the same on
+the page, the phone and the terminal. Every moment is told in the reader's own
+hour, an alert says since when, what failed comes first, and the search finds
+the settings and every result.
+
 ### Added
 
 - **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **Stopped for 1 hour** or **Stopped for 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
@@ -1494,7 +1501,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/Mpaape/paapeos/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/Mpaape/paapeos/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Mpaape/paapeos/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/Mpaape/paapeos/compare/v0.23.0...v0.24.0
