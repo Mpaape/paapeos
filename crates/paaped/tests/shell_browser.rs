@@ -1122,7 +1122,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         if phone {
             let page = browser.eval(
                 "(() => { const c = document.querySelector('#wins .cfg'); const pane = c.querySelector('.pane'); \
-                 const h = pane.querySelector('.scr>.h1, .scr .hero .eb') || pane.querySelector('.h1'); \
+                 const h = pane.querySelector('.scr>.h1, .scr .hero .eb') || pane.querySelector('.h1, .cab .h'); \
                  const r = h ? h.getBoundingClientRect() : null; \
                  return [c.dataset.view, getComputedStyle(c.querySelector('.side')).display === 'none', \
                    !!r && r.left >= 0 && r.right <= innerWidth && h.scrollWidth <= h.clientWidth + 1, \
