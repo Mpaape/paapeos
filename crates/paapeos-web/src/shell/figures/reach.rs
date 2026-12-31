@@ -369,7 +369,8 @@ mod tests {
         // before it.
         all.extend(["estante", "cofre"].map(astray));
         all.push(beyond("painel", Extent::Network, Extent::Outside));
-        let drawing = drawing(&drawn(&all));
+        let svg = drawn(&all);
+        let drawing = drawing(&svg);
         assert!(drawing.contains(">painel<") && !drawing.contains(">legendas<"));
     }
 
