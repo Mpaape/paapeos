@@ -1292,6 +1292,45 @@
     return el;
   }
   setInterval(() => document.querySelectorAll('time[data-since]').forEach(tellSince), 30000);
+  /* A card's commands: the first is a small button, the others stand in a menu of the shell. */
+  function cardCommands(c, ctx, host) {
+    const all = [c.command, ...(c.more || [])].filter(one => one && one.command);
+    if (!all.length) return null;
+    const first = command(all[0].command, all[0].label, ctx, c.title);
+    if (all.length === 1) return first;
+    const more = h('button', { class: 'btn sm moreb', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': T.more_options, title: T.more_options },
+      lineSvg('M5 12h.01M12 12h.01M19 12h.01'));
+    more.addEventListener('click', () => openCommandsMenu(all.slice(1), more, ctx, c.title, host));
+    return h('div', { class: 'cacts' }, first, more);
+  }
+  function openCommandsMenu(all, opener, ctx, subject, host) {
+    const items = all.map(one => {
+      const cmd = one.command, label = one.label;
+      if (!cmd || cmd.action === 'unknown') return h('button', { role: 'menuitem', type: 'button', disabled: true }, label);
+      const b = h('button', { role: 'menuitem', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+      const what = b.what = JSON.stringify(cmd);
+      b.addEventListener('click', e => {
+        if (strayed(ctx, b, what, e)) return;
+        S.closeLayer(false);
+        if (ctx) ctx.held = opener;
+        const from = opener || host;
+        if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, from); return; }
+        question(ask(cmd, label, subject), host, from, () => run(cmd, {}, ctx, from), ctx);
+      });
+      return b;
+    });
+    const box = S.layer('menu glass cm', h('div', { role: 'menu' }, items), opener, { role: 'presentation' });
+    const r = opener.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(innerWidth - 260, r.left)) + 'px';
+    box.style.top = Math.max(50, Math.min(innerHeight - box.offsetHeight - 10, r.bottom + 6)) + 'px';
+    const list = $$('[role="menuitem"]', box).filter(one => !one.disabled);
+    box.addEventListener('keydown', e => {
+      const i = list.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    });
+    if (list.length) list[0].focus();
+  }
   function card(c, ctx, drawn) {
     const kids = drawn ? row(c) : [
       cardPicture(c),
@@ -1310,8 +1349,9 @@
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
     el = covered(c, el);
-    const acts = [c.command, ...(c.more || [])].filter(one => one && one.command).map(one => command(one.command, one.label, ctx, c.title));
-    if (acts.length) el = h('div', { class: 'cw' }, el, acts.length > 1 ? h('div', { class: 'cacts' }, acts) : acts[0]);
+    const wrap = h('div', { class: 'cw' }, el);
+    const acts = cardCommands(c, ctx, wrap);
+    if (acts) { wrap.append(acts); el = wrap; }
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
   }

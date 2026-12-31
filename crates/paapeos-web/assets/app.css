@@ -362,6 +362,13 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 .many input { flex: none; width: 20px; height: 20px; margin: 0; }
 .card-act { margin-top: auto; }
 .card-act .confirm-pop { position: static; width: auto; margin-top: var(--sp-2); }
+.more-acts { position: relative; display: inline-block; }
+.more-acts > summary { list-style: none; }
+.more-acts > summary::-webkit-details-marker { display: none; }
+.more-acts[open] > summary { background: var(--surface-3); color: var(--ink); }
+.more-acts .confirm-pop { left: 0; right: auto; }
+.more-acts .confirm-pop .confirm-pop { position: static; width: auto; margin-top: var(--sp-2); }
+.more-acts .card-act { margin-top: 0; }
 .form legend { padding: 0 var(--sp-2) 0 0; font-weight: 800; color: var(--ink); }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field:has(textarea) { grid-column: 1 / -1; }

@@ -19,8 +19,8 @@ use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Axis, Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries, DayState, Field,
-    FieldKind, FileKind, LogLine, Picture, Screen, Series, Stream, Target, Tone,
+    Axis, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries,
+    DayState, Field, FieldKind, FileKind, LogLine, Picture, Screen, Series, Stream, Target, Tone,
 };
 
 /// The currencies that have a sign in the reader's language; any other shows
@@ -508,11 +508,28 @@ fn since(card: &Card, class: &str) -> Html {
     }
 }
 
-/// The buttons of a card, the first one first.
+/// The commands of a card, the first one first.
 fn asked_of(cx: &Ctx, card: &Card) -> Html {
+    let mut commands = card.command.iter().chain(&card.more);
+    let Some(first) = commands.next() else {
+        return html! {};
+    };
+    let rest: Vec<&CardCommand> = commands.collect();
+    let ask = |asked: &CardCommand| command(cx, &asked.label, Some(&card.title), &asked.command);
+    let first = html! { div class="card-act" { (ask(first)) } };
+    if rest.is_empty() {
+        return first;
+    }
+    let more = cx.t("shell.more_options");
     html! {
-        @for asked in card.command.iter().chain(&card.more) {
-            div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
+        (first)
+        details class="more-acts" {
+            summary class="button small" aria-label=(more) title=(more) { (icon("more")) }
+            div class="confirm-pop" role="group" aria-label=(more) {
+                @for asked in &rest {
+                    div class="card-act" { (ask(asked)) }
+                }
+            }
         }
     }
 }
@@ -520,7 +537,7 @@ fn asked_of(cx: &Ctx, card: &Card) -> Html {
 /// Something that needs a person: it leads where it is looked at, and under
 /// it stand its buttons, which are no part of the link.
 fn alert(cx: &Ctx, card: &Card) -> Html {
-    if card.command.is_none() {
+    if card.command.is_none() && card.more.is_empty() {
         return alert_card(card);
     }
     html! {
@@ -2146,6 +2163,63 @@ mod tests {
         .into_string();
         assert!(html.contains("role=\"alert\""));
         assert!(!html.contains("<h2>"));
+    }
+
+    #[test]
+    fn a_card_keeps_its_other_commands_in_one_menu() {
+        let asked = |label: &str, hours: Option<u64>| {
+            let arguments = hours.map_or_else(
+                || serde_json::json!({ "id": "alert-1" }),
+                |hours| serde_json::json!({ "id": "alert-1", "hours": hours }),
+            );
+            CardCommand {
+                label: label.to_string(),
+                command: Command::call("attention_stop", arguments).confirmed("Stop?"),
+            }
+        };
+        let card = |more: Vec<CardCommand>| Card {
+            title: "Disk".to_string(),
+            command: Some(asked("Stopped on purpose", None)),
+            more,
+            ..Card::default()
+        };
+        let single = with_cx(Some("token"), |cx| panel(cx, &card(Vec::new()))).into_string();
+        assert!(single.contains("Stopped on purpose"), "{single}");
+        assert!(!single.contains("more-acts"), "{single}");
+
+        let html = with_cx(Some("token"), |cx| {
+            panel(
+                cx,
+                &card(vec![
+                    asked("Stopped for 1 hour", Some(1)),
+                    asked("Stopped for 1 day", Some(24)),
+                ]),
+            )
+        })
+        .into_string();
+        let (first, menu) = html
+            .split_once("<details class=\"more-acts\">")
+            .expect("the menu");
+        assert!(first.contains("Stopped on purpose"), "{html}");
+        assert!(!first.contains("Stopped for 1 hour"), "{html}");
+        assert!(menu.contains("aria-label=\"More options\""), "{html}");
+        assert!(menu.contains("Stopped for 1 hour"), "{html}");
+        assert!(menu.contains("Stopped for 1 day"), "{html}");
+
+        let alert_html = with_cx(Some("token"), |cx| {
+            alert(
+                cx,
+                &card(vec![
+                    asked("Stopped for 1 hour", Some(1)),
+                    asked("Stopped for 1 day", Some(24)),
+                ]),
+            )
+        })
+        .into_string();
+        assert!(
+            alert_html.contains("<details class=\"more-acts\">"),
+            "{alert_html}"
+        );
     }
 
     #[test]

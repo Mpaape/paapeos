@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
 - **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
 - Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
+- **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
 
 ### Fixed
 
@@ -52,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
+- **An alert card shows its severity once**, in its coloured state and not also above the title.
 
 ## [0.26.0] - 2026-12-30
 
