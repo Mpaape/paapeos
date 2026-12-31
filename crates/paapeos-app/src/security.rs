@@ -142,6 +142,13 @@ impl SecurityPart {
     }
 }
 
+/// How many seconds ago `at` was, when a reading made then is no longer a
+/// fresh one.
+fn too_old(at: Instant) -> Option<u64> {
+    let ago = at.elapsed();
+    (ago >= VIEW_TTL).then_some(ago.as_secs())
+}
+
 /// The refusal of a change to a service that is only shown.
 fn not_operated() -> ExposureError {
     ExposureError::Refused {
@@ -464,6 +471,29 @@ impl Service {
             .await
     }
 
+    /// The same for a screen: the last reading at once, however old, with how
+    /// many seconds ago it was made when it is no longer a fresh one. Only
+    /// whoever comes before the first reading, or after a change, waits for
+    /// one. It is read again by [`Service::read_security_again`].
+    pub(crate) async fn security_shown(&self) -> (Arc<View>, Option<u64>) {
+        match self.security.cache.peek_at(None) {
+            Some((at, view)) => (view, too_old(at)),
+            None => (self.security().await, None),
+        }
+    }
+
+    /// How many seconds old the last reading of the Security screen is, when
+    /// it is no longer a fresh one: it is then read again in a task of its
+    /// own, for the next who asks.
+    pub fn read_security_again(self: &Arc<Self>) -> Option<u64> {
+        let (at, _) = self.security.cache.peek_at(None)?;
+        let ago = too_old(at)?;
+        let service = self.clone();
+        // One reads at a time: the others are given what there is.
+        tokio::spawn(async move { service.security().await });
+        Some(ago)
+    }
+
     /// One service's reach in detail, or `None` for a service that is not
     /// in the registry.
     pub async fn security_service_screen(
@@ -471,7 +501,7 @@ impl Service {
         id: &str,
         tx: &crate::screens::Texts<'_>,
     ) -> Option<paapeos_core::presentation::ui::Screen> {
-        let view = self.security().await;
+        let (view, ago) = self.security_shown().await;
         let declares = self.may_change_reach(tx.caller, id);
         // Applying writes in what publishes the service: whoever a rule keeps
         // from acting there is not offered it.
@@ -480,7 +510,21 @@ impl Service {
         let applies = declares
             && (whole.providers.enforcers.is_empty() || !self.providers.enforcers.is_empty())
             && (whole.enforcer_of(routes).is_err() || self.enforcer_of(routes).is_ok());
-        crate::screens::security::service_by(tx, &view, id, declares, applies)
+        let mut screen = crate::screens::security::service_by(tx, &view, id, declares, applies)?;
+        if let Some(ago) = ago {
+            let text = tx.read_ago(ago);
+            screen.blocks.insert(
+                1.min(screen.blocks.len()),
+                paapeos_core::presentation::ui::Block::Notice {
+                    title: String::new(),
+                    tone: paapeos_core::presentation::ui::Tone::Empty,
+                    text,
+                    detail: None,
+                    code: None,
+                },
+            );
+        }
+        Some(screen)
     }
 
     /// Trust this device, with the steps for `system` first.

@@ -62,7 +62,7 @@
         if (lost) throw Object.assign(new Error(said), { name: lost === 'slow' ? 'TimeoutError' : 'NetworkError' });
         let json = null;
         try { json = JSON.parse(said); } catch (e) { }
-        return { status: r.status, ok: r.ok, body: json, said };
+        return { status: r.status, ok: r.ok, body: json, said, age: Number(r.headers.get('age')) || 0 };
       });
   }
 
@@ -2450,7 +2450,8 @@
     // What is shown stays when the reading fails, and the foot says so.
     v.lost = !r.body || !Array.isArray(r.body.blocks);
     if (!v.lost) {
-      v.at = Date.now();
+      v.at = Date.now() - (r.age || 0) * 1000;
+      v.old = r.age > 0;
       const sig = JSON.stringify(r.body);
       if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); if (!age) redrawn(win); } else flow(figOf(v));
     }
@@ -2497,7 +2498,8 @@
   /* a moment later, so that the click that brought it forward lands first */
   const came = win => setTimeout(() => reread(win, STALE), 300);
   setInterval(() => {
-    const win = front(), v = win && topView(win), every = win && win.soon > Date.now() ? OFTEN : EVERY;
+    /* one shown from its last reading is being read again on the server: the new one is asked for soon */
+    const win = front(), v = win && topView(win), every = win && (win.soon > Date.now() || (v && v.old)) ? OFTEN : EVERY;
     if (v && Date.now() - (v.tried || v.at) >= every) reread(win, every);
   }, OFTEN);
   document.addEventListener('visibilitychange', () => { const win = front(); if (win && document.visibilityState === 'visible') came(win); });
@@ -2538,7 +2540,7 @@
       show(win, r.body.title, screen(r.body, win, !!win.box), replace, unasked);
       if (!unasked) redrawn(win);
       // How it was read, to read it again.
-      Object.assign(topView(win), { ask, at: Date.now(), tried: 0, sig: JSON.stringify(r.body) });
+      Object.assign(topView(win), { ask, at: Date.now() - (r.age || 0) * 1000, old: r.age > 0, tried: 0, sig: JSON.stringify(r.body) });
       foot(win);
       if (was) S.poll();
       return;

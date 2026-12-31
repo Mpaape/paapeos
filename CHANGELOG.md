@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Security opens at once** from its last reading, with how long ago that was made ("Read 12 min ago, and being read again"), and the new one takes its place when it is there: it asks every service, and took seconds each time. The server makes the first reading by itself, a few seconds after it starts. `GET /api/v1/ui/security` carries the age of such an answer in the header `Age`.
+- The headline of Security names the thing and the problem in a few words ("8 programs answer without a sign-in"). The address stays in its row.
+
 ### Fixed
 
+- **A picture that does not come is a cover with the name of its title**, of the same shape and size, where the browser's sign of a broken picture stood: in the drawing of Media, on the covers and on the pages of titles, also when a picture fails after its page was drawn. While a picture is on its way its place is filled.
+- When a request manager serves no pictures, **Settings > Services** says so and names the option that turns them on (Enable Image Caching, in Seerr). The refusal is remembered for one minute, no longer for ten.
+- A declaration or a reach applied while Security was being read could be followed by the reading from before it.
 - **The Escape key, and every other step, no longer waits for an animation.** The passage from one screen to the next begins with a picture of the page that the browser takes, and when it took none the key was lost for good. The page now changes at the latest 0.7 s later, without the passage. Escape is also heard while the next screen is still being read: it gives that screen up and shows the one before it.
 
 ## [0.25.0] - 2026-12-30

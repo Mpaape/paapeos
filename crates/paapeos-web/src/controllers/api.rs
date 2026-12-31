@@ -134,7 +134,28 @@ pub(crate) async fn api_ui(
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
-    Json(state.service.screen(module, &texts).await).into_response()
+    let ago = read_again(&state, module);
+    aged(
+        ago,
+        Json(state.service.screen(module, &texts).await).into_response(),
+    )
+}
+
+/// How many seconds old what `module` shows is, when it is shown from its
+/// last reading: it is read again behind the answer.
+pub(crate) fn read_again(state: &Shared, module: Module) -> Option<u64> {
+    (module == Module::Security)
+        .then(|| state.service.read_security_again())
+        .flatten()
+}
+
+/// `answer` with the `Age` of what it says, when it has one: whoever draws it
+/// asks again soon.
+fn aged(ago: Option<u64>, mut answer: Response) -> Response {
+    if let Some(ago) = ago {
+        answer.headers_mut().insert(header::AGE, ago.into());
+    }
+    answer
 }
 
 /// What [`api_qr`] draws.
@@ -212,8 +233,15 @@ pub(crate) async fn api_open(
         let screen = state.service.programs_screen(&texts, reader, shell).await;
         return Json(screen).into_response();
     }
+    let ago = match &target {
+        paapeos_core::presentation::ui::Target::Module { module } => read_again(&state, *module),
+        paapeos_core::presentation::ui::Target::SecurityService { .. } => {
+            read_again(&state, Module::Security)
+        }
+        _ => None,
+    };
     match crate::controllers::pages::place_screen(&state, &caller, &texts, &target).await {
-        Some((status, screen)) => (status, Json(screen)).into_response(),
+        Some((status, screen)) => aged(ago, (status, Json(screen)).into_response()),
         None => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "this server does not know that place" })),

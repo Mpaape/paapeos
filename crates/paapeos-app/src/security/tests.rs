@@ -1177,6 +1177,74 @@ async fn a_service_that_is_not_http_is_not_asked_for_a_page() {
     assert_eq!(pages.asked.load(Ordering::SeqCst), 0);
 }
 
+/// Asking every service takes seconds. The last reading is shown at once with
+/// its age, and read again behind it; a change leaves none to show.
+#[tokio::test]
+async fn an_old_reading_is_shown_at_once_with_its_age_and_read_again_behind_it() {
+    use paapeos_core::model::Module;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+    const SLOW: Duration = Duration::from_millis(300);
+
+    let pages = Arc::new(Pages {
+        sign_in: true,
+        slow: Some(SLOW),
+        ..Pages::default()
+    });
+    let route = route(Some(true), Some(true));
+    let service = Arc::new(lab(false, route, pages.clone(), false).service);
+    let i18n = I18n::load().unwrap();
+    let tx = crate::screens::Texts {
+        i18n: &i18n,
+        lang: Lang::En,
+        site: "lab",
+        adapters: &[],
+        caller: None,
+        asker: &paapeos_core::people::NOBODY,
+    };
+    let shown = || async {
+        let from = Instant::now();
+        let screen = service.screen(Module::Security, &tx).await;
+        (from.elapsed(), serde_json::to_string(&screen).unwrap())
+    };
+    const AGE: &str = "Read 5 min ago, and being read again.";
+
+    // Nothing was read yet: whoever comes first waits for it.
+    assert_eq!(service.read_security_again(), None);
+    let (took, screen) = shown().await;
+    assert!(took >= SLOW && !screen.contains("being read again"));
+    let (took, _) = shown().await;
+    assert!(took < SLOW, "a fresh reading is shown at once: {took:?}");
+    assert_eq!(service.read_security_again(), None, "it is a fresh one");
+    assert_eq!(pages.asked.load(Ordering::SeqCst), 1);
+
+    // Five minutes later.
+    let view = service.security().await;
+    let then = Instant::now()
+        .checked_sub(Duration::from_secs(300))
+        .expect("the clock goes that far back");
+    service.security.cache.store(then, view);
+    assert_eq!(service.read_security_again(), Some(300));
+    let (took, screen) = shown().await;
+    assert!(took < SLOW, "nobody waits for the next reading: {took:?}");
+    assert!(screen.contains(AGE), "{screen}");
+    let one = service
+        .security_service_screen("player", &tx)
+        .await
+        .unwrap();
+    assert!(serde_json::to_string(&one).unwrap().contains(AGE));
+    let started = Instant::now();
+    while service.read_security_again().is_some() {
+        assert!(started.elapsed() < Duration::from_secs(20), "never read");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!shown().await.1.contains("being read again"));
+    assert_eq!(pages.asked.load(Ordering::SeqCst), 2, "one reading for all");
+
+    // What was changed is never shown as it was.
+    service.security.cache.clear();
+    assert!(shown().await.0 >= SLOW);
+}
+
 /// Signs by putting a mark before the profile, or cannot.
 struct Marks(bool);
 

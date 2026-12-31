@@ -246,7 +246,10 @@ A window stays true. What it read from the server is read again when the
 window comes to the front and is older than 15 seconds, every 30 seconds
 while it is in front and the page is visible, and at once after a button
 that names no other place, so a light turned on shows as on where it was
-turned on. The foot of the window says when it was read; when reading again
+turned on. A place shown from an earlier reading while the server reads it
+again (Security, which takes seconds) says how long ago that was, and is
+asked for every 3 seconds until the new one is there. The foot of the window
+says when it was read; when reading again
 fails, what is shown stays and the foot says so. It is never read again
 while a form in it has been touched, while a question is open, or when it
 holds a secret. The scroll and the focus stay where they were.

@@ -206,6 +206,7 @@ impl Runtime {
 
     /// Serves `state` from now on.
     pub fn serve(&self, state: AppState) {
+        read_ahead(&state.service);
         if let Ok(mut current) = self.current.write() {
             *current = Some(state.service.clone());
         }
@@ -366,4 +367,21 @@ impl Apply for Applier {
             },
         })
     }
+}
+
+/// How long after a start, or after the settings changed, what takes seconds
+/// to read is read: what a machine starts beside this server is up by then.
+const READ_AHEAD: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Makes the first reading of the Security screen before anybody opens it:
+/// it asks every service, and whoever came first waited for all of them. A
+/// service that is no longer served by then reads nothing.
+pub fn read_ahead(service: &Arc<Service>) {
+    let service = Arc::downgrade(service);
+    tokio::spawn(async move {
+        tokio::time::sleep(READ_AHEAD).await;
+        if let Some(service) = service.upgrade() {
+            service.security().await;
+        }
+    });
 }

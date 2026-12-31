@@ -986,6 +986,14 @@ of data in it is a [section](#sections). `/api/v1/ui/{module}` takes the
 module's slug: `overview`, `apps`, `media`, `code`, `agents`, `infra`,
 `storage`, `network`, `monitoring`, `ml`, `vault` or `services`.
 
+`security` takes seconds to read, so its screen, and the one of a service
+under it, is answered at once from the last reading while the server reads
+again. When that reading is older than 30 seconds the screen says how long
+ago it was made and the answer carries its age in seconds in the header
+`Age`: ask again a few seconds later. After a start, a change of the
+settings or of a reach there is no last reading, and the first answer waits
+for one; the server makes the first by itself, a few seconds after it starts.
+
 ## Infrastructure topology
 
 `GET /api/v1/infra/topology` returns a snapshot of the
