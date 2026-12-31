@@ -1137,7 +1137,9 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             assert_eq!(
                 browser.eval(
                     "[...document.querySelectorAll('#wins .cfg .pane tbody th')] \
-                     .filter(t => { const r = t.getBoundingClientRect(); return r.width < 70 && r.height > 110; }) \
+                     .filter(t => { const r = document.createRange(); r.selectNodeContents(t); \
+                       const lines = new Set([...r.getClientRects()].filter(b => b.width).map(b => Math.round(b.top))).size; \
+                       return lines > 3 && t.textContent.length < lines * 3; }) \
                      .map(t => t.textContent)"
                 ),
                 serde_json::json!([]),
