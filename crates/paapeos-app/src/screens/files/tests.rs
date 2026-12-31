@@ -145,7 +145,7 @@ fn a_folder_draws_hostile_names_on_one_line_and_pages() {
             .collect();
         assert!(texts.iter().all(|text| !text.contains('\n')), "{texts:?}");
         assert!(texts.iter().any(|text| text.contains("line\\nbreak.txt")));
-        assert!(matches!(&rows[1][1], Cell::Text { text } if text == "2026-12-17 10:20"));
+        assert!(matches!(&rows[1][1], Cell::Text { text } if text == "2026-12-17 10:20 UTC"));
         // The entry itself keeps its real path.
         assert!(
             matches!(&rows[2][0], Cell::Open { target: Target::File { path, .. }, .. } if path.as_str() == "docs/line\nbreak.txt")

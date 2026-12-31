@@ -540,7 +540,7 @@ mod tests {
         assert!(matches!(&blocks[1], Block::Hero { headline, facts, .. }
             if headline == "Nothing to review until tomorrow"
                 && (facts[0].value.as_str(), facts[0].label.as_str()) == ("3", "done today")));
-        let Block::Cards { cards, .. } = &blocks[4] else {
+        let Block::Cards { cards, .. } = &blocks[2] else {
             panic!("{blocks:?}");
         };
         assert_eq!(cards[0].subtitle.as_deref(), Some("0 cards to review"));
