@@ -203,6 +203,7 @@ fn a_section_of_one_app_is_that_app() {
 #[test]
 fn a_private_section_no_service_feeds_is_its_app() {
     let mut finance = catalog().get("finance").unwrap().clone();
+    finance.audience = paapeos_core::model::Audience::Member;
     finance.shows = Some(Capability::Finance);
     finance.readers = Some(toml::from_str("people = [\"ana\"]").unwrap());
     let sections = SectionCatalog::new(vec![finance]).unwrap();
