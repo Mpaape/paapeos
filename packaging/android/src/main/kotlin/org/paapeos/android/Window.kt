@@ -27,13 +27,14 @@ private fun own(address: String?) = address == null || address == "about:blank" 
  * the web view is as recent as version 139. So the space is left here, the same
  * for every version, in the colour of the window (`page_ground`). Only the
  * client's own pages have a picture that goes on behind the upper bar: they keep
- * the rest below it themselves (gate.rs).
+ * the rest below it themselves (gate.rs). A service's screen always stays below
+ * it, since the client's own bar stands above the service's page.
  */
 internal fun WryActivity.fit(webView: WebView) {
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { ground: View, insets ->
         val bars = insets.getInsets(Type.systemBars() or Type.displayCutout())
         val keyboard = insets.getInsets(Type.ime())
-        val top = if (own(webView.url)) 0 else bars.top
+        val top = if (this !is ServiceActivity && own(webView.url)) 0 else bars.top
         ground.setPadding(bars.left, top, bars.right, maxOf(bars.bottom, keyboard.bottom))
         WindowInsetsCompat.CONSUMED
     }

@@ -27,7 +27,7 @@ use paapeos_desktop::attempt::Owed;
 use paapeos_desktop::download::{self, Saved};
 use paapeos_desktop::failure::Desk;
 use paapeos_desktop::links::{sign_in_asked, sign_in_elsewhere, DeclaredApp, Pace, Shown};
-use paapeos_desktop::page::{read_message, Message};
+use paapeos_desktop::page::{bar_action, read_message, service_bar, BarAction, Message};
 use paapeos_desktop::proxy::Texts;
 use paapeos_desktop::signin::{AsksCode, SignedOut, Standing, TypedCode, Wake};
 use std::cell::{Cell, RefCell};
@@ -78,6 +78,8 @@ enum ShellEvent {
     Gate(gate::Message),
     /// An address the screen was asked to show and does not show itself.
     Link(String),
+    /// The bar of a service's screen asked to return to paapeOS or to close it.
+    ServiceBar(WindowId, BarAction),
     /// The application of a service's screen sent it to sign in here.
     SignIn(WindowId, DeclaredApp, ApplicationSignIn),
     /// Where that screen goes on to; without an answer, the page it was
@@ -1400,6 +1402,13 @@ fn run_shell() {
                     enter(screen, shown, answer, state.text("android.link.open"));
                 }
             }
+            Event::UserEvent(ShellEvent::ServiceBar(id, _)) => {
+                if let Some((screen, _, _)) = services.get(&id) {
+                    screen.handle().exec(|env, activity, _| {
+                        let _ = env.call_method(activity, "finish", "()V", &[]);
+                    });
+                }
+            }
             Event::UserEvent(ShellEvent::Listed(attempt, listing)) if attempt == state.attempt => {
                 let address = state.reading.ended();
                 match listing {
@@ -1475,6 +1484,7 @@ fn run_shell() {
         }
         let open = service.zip(current(&state.session));
         if let Some(((app, address), session)) = open {
+            let bar = service_bar(&state.i18n, state.lang);
             let opened = WindowBuilder::new()
                 .with_title(&app.name)
                 .with_activity_name("ServiceActivity".to_owned())
@@ -1482,10 +1492,19 @@ fn run_shell() {
                 .map_err(|error| error.to_string())
                 .and_then(|window| {
                     let (id, proxy) = (window.id(), state.proxy.clone());
+                    let bar_id = window.id();
+                    let bar_proxy = proxy.clone();
                     let shown = Arc::new(Shown::new(&address));
                     let seen = shown.clone();
                     let screen = WebViewBuilder::new()
                         .with_url(address.as_str())
+                        .with_initialization_script(bar.as_str())
+                        .with_ipc_handler(move |request: wry::http::Request<String>| {
+                            if let Some(action) = bar_action(request.body()) {
+                                let event = ShellEvent::ServiceBar(bar_id, action);
+                                let _ = bar_proxy.send_event(event);
+                            }
+                        })
                         .with_navigation_handler(move |to| {
                             if let Some(asked) = sign_in_asked(&app, &to, &session.server) {
                                 let _ =

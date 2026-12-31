@@ -19,8 +19,8 @@ use paapeos_desktop::links::{
     Pace, Shown, Step,
 };
 use paapeos_desktop::page::{
-    message_from, native_navigation, progress, render, take_native_navigation, Download, Message,
-    Play, Screen, OWN_PAGE,
+    bar_action, message_from, native_navigation, progress, render, service_bar,
+    take_native_navigation, BarAction, Download, Message, Play, Screen, OWN_PAGE,
 };
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::profile;
@@ -93,6 +93,8 @@ enum UserEvent {
     FromService(Destination),
     /// A service's logo, found for its window.
     Logo(WindowId, Vec<u8>),
+    /// The bar of a service's window asked to return to paapeOS or to close it.
+    ServiceBar(WindowId, BarAction),
     /// The application of a service's window sent it to sign in here.
     SignIn(WindowId, DeclaredApp, ApplicationSignIn),
     /// Where that window goes on to; without an answer, the page it was
@@ -894,6 +896,13 @@ impl App {
                     app.window.set_window_icon(Some(logo));
                 }
             }
+            UserEvent::ServiceBar(id, action) => {
+                self.apps.remove(&id);
+                if action == BarAction::Back {
+                    self.window.set_minimized(false);
+                    self.window.set_focus();
+                }
+            }
             UserEvent::SignIn(id, app, asked) => self.sign_in_window(id, app, asked),
             UserEvent::Entrance(id, answer) => self.enter(id, answer),
             UserEvent::Play(page, next) => {
@@ -1448,7 +1457,17 @@ impl App {
                 return;
             }
         };
+        let id = window.id();
+        let bar_id = window.id();
+        let bar = service_bar(&self.i18n, self.lang);
+        let bar_events = self.shared.clone();
         let builder = WebViewBuilder::new_with_web_context(&mut self.services)
+            .with_initialization_script(bar.as_str())
+            .with_ipc_handler(move |request: http::Request<String>| {
+                if let Some(action) = bar_action(request.body()) {
+                    bar_events.send(UserEvent::ServiceBar(bar_id, action));
+                }
+            })
             .with_permission_handler(refuse_permission)
             .with_devtools(cfg!(debug_assertions));
         let shown = Arc::new(Shown::new(address));
@@ -1456,7 +1475,6 @@ impl App {
         // program asks it itself; elsewhere through `wry`, which does not say.
         #[cfg(not(windows))]
         let builder = {
-            let id = window.id();
             let navigation = self.shared.clone();
             let popups = self.shared.clone();
             let this = (app.clone(), shown.clone());
@@ -1491,7 +1509,6 @@ impl App {
         };
         #[cfg(windows)]
         {
-            let id = window.id();
             let shared = self.shared.clone();
             let this = (app.clone(), shown.clone());
             let watched = crate::gesture::watch(&webview, move |url, ask| {
@@ -1506,7 +1523,6 @@ impl App {
             eprintln!("paapeos-desktop: cannot open {}: {error}", app.name);
             return;
         }
-        let id = window.id();
         self.apps.insert(
             id,
             AppWindow {

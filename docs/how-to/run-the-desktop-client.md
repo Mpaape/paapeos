@@ -162,7 +162,9 @@ the device was let in for you; else it opens in your browser. It also does when 
 client knows the server by another address than `server.public_url`. Any other service's own sign-in is its own: its window keeps its
 cookies, and paapeOS's credential is never sent to it.
 
-A service's window has no address bar. paapeOS asks for your password in one
+A service's window has no address bar. Above its page stands a slim bar of
+paapeOS, 44 pixels high, with **Back to paapeOS** and **Close**; it takes its
+own room and never covers the page. paapeOS asks for your password in one
 place: its own window, before the shell opens, with your server's address over
 the fields. A service's window that asks for one is the service's own, or is
 imitating paapeOS.

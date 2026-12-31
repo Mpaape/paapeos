@@ -385,6 +385,45 @@ fn a_files_name_is_text_never_markup() {
 }
 
 #[test]
+fn a_service_bar_has_the_way_back_and_close_above_the_page() {
+    for (lang, back, close) in [
+        (Lang::En, "Back to paapeOS", "Close"),
+        (Lang::Es, "Volver a paapeOS", "Cerrar"),
+        (Lang::Pt, "Voltar ao paapeOS", "Fechar"),
+    ] {
+        let script = service_bar(&i18n(), lang);
+        for part in [
+            "paapeos-service-bar",
+            "height:44px",
+            "setProperty(\"padding-top\",\"44px\",\"important\")",
+            "service_back",
+            "service_close",
+            back,
+            close,
+        ] {
+            assert!(script.contains(part), "{lang:?} {part}: {script}");
+        }
+    }
+    assert_eq!(
+        bar_action(r#"{"kind":"service_back"}"#),
+        Some(BarAction::Back)
+    );
+    assert_eq!(
+        bar_action(r#"{"kind":"service_close"}"#),
+        Some(BarAction::Close)
+    );
+    for other in [
+        "",
+        "{}",
+        r#"{"kind":"back"}"#,
+        r#"{"kind":"service_close","x":1}"#,
+        r#"{"kind":"address","value":"x"}"#,
+    ] {
+        assert_eq!(bar_action(other), None, "{other}");
+    }
+}
+
+#[test]
 fn only_the_messages_the_pages_send_are_read() {
     assert_eq!(
         read_message(r#"{"kind":"address","value":"paapeos.homelab.example"}"#),

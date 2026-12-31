@@ -133,7 +133,9 @@ asked for opens in the system's browser and the empty window closes; a window
 that already showed a page opens nothing by itself.
 A service's window has no address bar, so the person cannot see where it
 is: a service, or a page it lets in, can draw a screen that imitates a
-sign-in, paapeOS's own included. paapeOS asks for a password in its own window
+sign-in, paapeOS's own included. A slim bar of the client stands above the
+page, 44 pixels high, with **Back to paapeOS** and **Close**; it takes its own
+room and never covers the page. paapeOS asks for a password in its own window
 alone, before the shell opens, never in a service's, and the how-to
 says so. Windows and browser tabs open at a bounded pace (five in ten
 seconds), counted separately for the shell and service windows. Opening

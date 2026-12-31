@@ -243,6 +243,80 @@ enum Wire {
     DownloadSend,
 }
 
+/// What the bar of a declared service's screen asks the client to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarAction {
+    /// Leave the service's screen and return to paapeOS.
+    Back,
+    /// Close the service's screen.
+    Close,
+}
+
+/// Reads what the bar of [`service_bar`] sent, or `None` for anything else
+/// a service page sends.
+#[must_use]
+pub fn bar_action(text: &str) -> Option<BarAction> {
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", deny_unknown_fields)]
+    enum Wire {
+        #[serde(rename = "service_back")]
+        Back,
+        #[serde(rename = "service_close")]
+        Close,
+    }
+    Some(match serde_json::from_str::<Wire>(text).ok()? {
+        Wire::Back => BarAction::Back,
+        Wire::Close => BarAction::Close,
+    })
+}
+
+/// The script that draws the client's bar above a declared service's page:
+/// 44 pixels high, with **Back to paapeOS** and **Close**, and with the page
+/// kept below it. It runs before the page's own scripts and is added again
+/// when the page replaces it.
+#[must_use]
+pub fn service_bar(i18n: &I18n, lang: Lang) -> String {
+    let back = serde_json::to_string(i18n.t(lang, "desktop.play.back")).unwrap_or_default();
+    let close = serde_json::to_string(i18n.t(lang, "shell.close")).unwrap_or_default();
+    const SCRIPT: &str = r#"(function(){
+if(window.top!==window.self)return;
+var id="paapeos-service-bar",d=document;
+function add(){
+  var root=d.documentElement,body=d.body;
+  if(!root||!body)return;
+  root.style.setProperty("padding-top","44px","important");
+  root.style.setProperty("box-sizing","border-box","important");
+  if(d.getElementById(id))return;
+  var bar=d.createElement("div");
+  bar.id=id;
+  bar.setAttribute("role","toolbar");
+  bar.style.cssText="position:fixed;top:0;left:0;right:0;height:44px;box-sizing:border-box;display:flex;align-items:center;gap:4px;padding:0 4px;margin:0;background:#111318;color:#e8eaee;border-bottom:1px solid #3a3f4a;font:14px/1 system-ui,sans-serif;z-index:2147483647;direction:ltr;";
+  var button=function(label,kind,last){
+    var b=d.createElement("button");
+    b.type="button";
+    b.textContent=label;
+    b.setAttribute("aria-label",label);
+    b.style.cssText="height:44px;min-width:44px;margin:0;padding:0 12px;border:0;border-radius:0;background:transparent;color:#e8eaee;font:inherit;cursor:pointer;";
+    if(last)b.style.marginLeft="auto";
+    b.addEventListener("click",function(){window.ipc.postMessage(JSON.stringify({kind:kind}));});
+    return b;
+  };
+  bar.appendChild(button(__BACK__,"service_back",false));
+  bar.appendChild(button(__CLOSE__,"service_close",true));
+  root.appendChild(bar);
+  if(d.defaultView&&d.defaultView.MutationObserver){
+    new d.defaultView.MutationObserver(function(){if(!d.getElementById(id))add();}).observe(root,{childList:true});
+  }
+}
+if(d.readyState==="loading")d.addEventListener("DOMContentLoaded",add);
+else add();
+if(d.documentElement)add();
+})();"#;
+    SCRIPT
+        .replace("__BACK__", &back)
+        .replace("__CLOSE__", &close)
+}
+
 /// The message a page sent, or `None` for anything else.
 #[must_use]
 pub fn read_message(text: &str) -> Option<Message> {

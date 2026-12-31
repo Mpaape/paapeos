@@ -249,6 +249,11 @@ person tapped it. For the same reason a page of your own server could open the
 browser or a service without a tap, within that limit. When the list cannot be read, the service is not declared
 or nothing on the phone opens a link, a short message says so.
 
+A service's screen has a slim bar of paapeOS above the page, 44 pixels high,
+with **Back to paapeOS** and **Close**; it takes its own room and never covers
+the page. Android's Back goes back through the service's own pages and, at the
+first one, returns to paapeOS.
+
 ## Play a gaming computer
 
 The Games section lists the computers that stream games

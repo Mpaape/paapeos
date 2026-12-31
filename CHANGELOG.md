@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A service's screen on the Android client has a slim bar above the page, 44 pixels high, with Back to paapeOS and Close**, and Android's Back goes back through the service's own pages before returning to paapeOS.
+- **A service's window in the desktop client has the same bar above the page**, with Back to paapeOS and Close, taking its own room and never covering the page.
+
 ## [0.30.0] - 2026-12-31
 
 What needs a person is said in the same words everywhere, with what stopped and

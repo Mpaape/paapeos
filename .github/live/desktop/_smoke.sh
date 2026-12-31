@@ -83,6 +83,12 @@ smoke_signed_in() { [ -n "$(smoke_devices)" ]; }
 smoke_shell_shown() { desk_texts | grep -qxF "All apps"; }
 smoke_gone() { ! desk_pid; }
 smoke_service_window() { desk_titles | grep -qxF "$SMOKE_SERVICE"; }
+smoke_service_bar() {
+  local texts
+  texts=$(desk_texts)
+  printf '%s\n' "$texts" | grep -qxF "Back to paapeOS" &&
+    printf '%s\n' "$texts" | grep -qxF "Close"
+}
 
 # Approves the code the window shows, through the forms of the server's
 # pages, as crates/paapeos-desktop/tests/signin.rs does: whoever approves
@@ -197,6 +203,7 @@ smoke() {
   desk_search "$SMOKE_SERVICE"
   live_until 60 "the service's window" smoke_service_window
   live_until 60 "the service's page in it" grep -q 'GET /opened.svg' "$LIVE_DIR/service.log"
+  live_until 60 "the service's bar" smoke_service_bar
   desk_titles | tee -a "$SMOKE_OUT/titles.txt"
   sleep 2
   smoke_picture 4-service
