@@ -38,7 +38,8 @@ pub struct Step {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StepKind {
-    /// To trust the certificate the repository is served with.
+    /// To trust the certificate the repository is served with, or the key
+    /// its packages are signed with.
     Trust,
     /// To sign in.
     SignIn,

@@ -371,10 +371,20 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "forgejo",
-        summary: "Repositories of a Forgejo or Gitea server, and the projects of the ones options.repositories names",
-        capabilities: &[Capability::Code, Capability::Projects],
+        summary: "Repositories of a Forgejo or Gitea server, the projects of the ones options.repositories names, and the images and packages of the owner options.packages names",
+        capabilities: &[Capability::Code, Capability::Projects, Capability::Packages],
         needs_url: true,
-        options: &["repositories", "decision_label"],
+        options: &[
+            "repositories",
+            "decision_label",
+            "packages",
+            "distribution",
+            "component",
+            "rpm_group",
+            "public_url",
+            "limit_gb",
+            "warn_percent",
+        ],
         token: TokenUse::Optional,
         accounts: Accounts::Own,
         build: forgejo,
@@ -388,6 +398,26 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Optional,
         accounts: Accounts::Own,
         build: github,
+    },
+    Adapter {
+        name: "oci",
+        summary: "Images of a container registry, at any address (OCI distribution API), read only",
+        capabilities: &[Capability::Packages],
+        needs_url: true,
+        options: &["images", "username", "public_url", "limit_gb", "warn_percent"],
+        token: TokenUse::Optional,
+        accounts: Accounts::Unknown,
+        build: oci,
+    },
+    Adapter {
+        name: "nuget",
+        summary: "Packages of a NuGet feed, which Chocolatey installs from (versions 2 and 3), read only",
+        capabilities: &[Capability::Packages],
+        needs_url: true,
+        options: &["names", "username", "public_url", "limit_gb", "warn_percent"],
+        token: TokenUse::Optional,
+        accounts: Accounts::Unknown,
+        build: nuget,
     },
     Adapter {
         name: "plex",
@@ -1093,6 +1123,31 @@ fn forgejo(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             entry.token_file.clone(),
         ))),
         projects,
+        packages: crate::packages::forgejo::ForgejoPackages::new(
+            cx.client.clone(),
+            entry,
+            cx.http,
+        )?
+        .map(|packages| Arc::new(packages) as Arc<dyn PackageRepository>),
+        ..Plug::default()
+    })
+}
+
+fn oci(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        packages: Some(Arc::new(crate::packages::registry::RegistryPackages::new(
+            entry, cx.http,
+        )?)),
+        ..Plug::default()
+    })
+}
+
+fn nuget(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        packages: Some(Arc::new(crate::packages::feed::Feed::new(
+            cx.client.clone(),
+            entry,
+        )?)),
         ..Plug::default()
     })
 }

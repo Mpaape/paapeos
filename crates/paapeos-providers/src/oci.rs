@@ -1,6 +1,7 @@
-//! Container registries over the OCI distribution API: tags, digests,
-//! manifests and blobs, with anonymous pull tokens, `ETag` caching and
-//! respect for rate limits.
+//! The client of container registries, over the OCI distribution API: names,
+//! tags, digests, manifests and blobs, with pull tokens, `ETag` caching and
+//! respect for rate limits. The updates (ADR 34) and the packages (ADR 91)
+//! read registries through it.
 
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::updates::settings::RegistryEntry;
@@ -27,10 +28,14 @@ const MANIFEST_MAX: usize = 4 * 1024 * 1024;
 /// How long a rate limit stops a registry when it gives no time.
 const DEFAULT_PAUSE: Duration = Duration::from_secs(15 * 60);
 
-#[derive(Clone)]
-struct Host {
-    token_file: Option<PathBuf>,
-    allow_http: bool,
+/// How one registry is asked.
+#[derive(Clone, Default)]
+pub(crate) struct Host {
+    /// Who the secret of `token_file` belongs to; without it the file says
+    /// `user:password`, or holds a bearer token.
+    pub(crate) user: Option<String>,
+    pub(crate) token_file: Option<PathBuf>,
+    pub(crate) allow_http: bool,
 }
 
 /// The registry adapter.
@@ -119,6 +124,34 @@ impl OciRegistry {
     ///
     /// When the HTTP client cannot be built.
     pub fn new(entries: &[RegistryEntry], timeout: Duration) -> ProviderResult<OciRegistry> {
+        let hosts = entries.iter().map(|e| {
+            let host = Host {
+                user: None,
+                token_file: e.token_file.clone(),
+                allow_http: e.allow_http,
+            };
+            (e.host.clone(), host)
+        });
+        OciRegistry::with(hosts.collect(), timeout, &[])
+    }
+
+    /// The adapter for the one registry `name`, asked as `host` says, that
+    /// trusts the certificate authorities of `http` too.
+    pub(crate) fn one(
+        name: &str,
+        host: Host,
+        http: &crate::http::HttpSettings,
+    ) -> ProviderResult<OciRegistry> {
+        let timeout = Duration::from_secs(http.timeout_seconds.max(10));
+        let hosts = HashMap::from([(name.to_string(), host)]);
+        OciRegistry::with(hosts, timeout, &http.extra_ca_files)
+    }
+
+    fn with(
+        hosts: HashMap<String, Host>,
+        timeout: Duration,
+        authorities: &[PathBuf],
+    ) -> ProviderResult<OciRegistry> {
         // Registries send blobs from another host (a storage bucket):
         // redirects are followed, to HTTPS only; reqwest drops the
         // `Authorization` header when the host changes.
@@ -144,24 +177,14 @@ impl OciRegistry {
             .read_timeout(timeout)
             .redirect(policy)
             .user_agent(concat!("paapeos/", env!("CARGO_PKG_VERSION")))
-            .no_proxy()
+            .no_proxy();
+        let client = crate::http::trust_extra_cas(client, authorities)?
             .build()
             .map_err(|e| ProviderError::Invalid(format!("registry client: {e}")))?;
         Ok(OciRegistry {
             client,
             timeout,
-            hosts: entries
-                .iter()
-                .map(|e| {
-                    (
-                        e.host.clone(),
-                        Host {
-                            token_file: e.token_file.clone(),
-                            allow_http: e.allow_http,
-                        },
-                    )
-                })
-                .collect(),
+            hosts,
             tokens: Mutex::new(HashMap::new()),
             cache: Mutex::new(HashMap::new()),
             paused: Mutex::new(HashMap::new()),
@@ -169,10 +192,7 @@ impl OciRegistry {
     }
 
     fn host(&self, registry: &str) -> Host {
-        self.hosts.get(registry).cloned().unwrap_or(Host {
-            token_file: None,
-            allow_http: false,
-        })
+        self.hosts.get(registry).cloned().unwrap_or_default()
     }
 
     /// The base URL of a registry's API.
@@ -190,12 +210,18 @@ impl OciRegistry {
         format!("{scheme}://{api}")
     }
 
-    /// The operator's credential for a registry: `user:password` is sent as
-    /// basic authentication, anything else as a bearer token.
+    /// The operator's credential for a registry: a secret with its user, or
+    /// `user:password`, is sent as basic authentication, anything else as a
+    /// bearer token.
     async fn credential(&self, registry: &str) -> ProviderResult<Option<String>> {
-        match &self.host(registry).token_file {
+        let host = self.host(registry);
+        match &host.token_file {
             Some(path) => {
                 let secret = crate::http::secret(path, "registry token").await?;
+                let secret = match &host.user {
+                    Some(user) => format!("{user}:{secret}"),
+                    None => secret,
+                };
                 Ok(Some(if secret.contains(':') {
                     use base64::Engine;
                     format!(
@@ -349,16 +375,62 @@ impl OciRegistry {
         accept: &str,
         limit: usize,
     ) -> ProviderResult<Answer> {
+        let scope = format!("repository:{repository}:pull");
+        let about = (repository, scope.as_str());
+        self.scoped(method, registry, about, path, accept, limit)
+            .await
+    }
+
+    /// A page of the names of the registry's repositories, those after
+    /// `after`, and whether there are more.
+    ///
+    /// `/v2/_catalog` is older than the distribution specification and not in
+    /// it: a registry may refuse it, or not have it.
+    pub(crate) async fn catalog(
+        &self,
+        registry: &str,
+        after: Option<&str>,
+        count: usize,
+    ) -> ProviderResult<(Vec<String>, bool)> {
+        #[derive(serde::Deserialize)]
+        struct Catalog {
+            repositories: Option<Vec<String>>,
+        }
+        let mut path = format!("/v2/_catalog?n={count}");
+        if let Some(after) = after {
+            path.push_str("&last=");
+            path.extend(url::form_urlencoded::byte_serialize(after.as_bytes()));
+        }
+        let about = ("the list of its repositories", "registry:catalog:*");
+        let json = "application/json";
+        let answer = self
+            .scoped(Method::GET, registry, about, &path, json, MANIFEST_MAX)
+            .await?;
+        let body: Catalog = serde_json::from_slice(&answer.body)
+            .map_err(|e| ProviderError::Invalid(format!("registry {registry}: its list: {e}")))?;
+        let more = crate::http::next_link(&answer.headers).is_some();
+        Ok((body.repositories.unwrap_or_default(), more))
+    }
+
+    /// One request to `registry` under a scope, which is about `what`.
+    async fn scoped(
+        &self,
+        method: Method,
+        registry: &str,
+        (what, scope): (&str, &str),
+        path: &str,
+        accept: &str,
+        limit: usize,
+    ) -> ProviderResult<Answer> {
         self.check_paused(registry)?;
         let url = format!("{}{path}", self.base(registry));
-        let scope = format!("repository:{repository}:pull");
         let cached_token = {
             let tokens = self
                 .tokens
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             tokens
-                .get(&(registry.to_string(), scope.clone()))
+                .get(&(registry.to_string(), scope.to_string()))
                 .filter(|(_, until)| *until > Instant::now())
                 .map(|(token, _)| format!("Bearer {token}"))
         };
@@ -386,7 +458,7 @@ impl OciRegistry {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
             if let Some(params) = challenge(header) {
-                let token = self.fetch_token(registry, &params, &scope).await?;
+                let token = self.fetch_token(registry, &params, scope).await?;
                 authorization = Some(format!("Bearer {token}"));
                 response = self
                     .send(&method, &url, accept, authorization.as_deref(), etag)
@@ -411,12 +483,12 @@ impl OciRegistry {
         }
         if status == StatusCode::NOT_FOUND {
             return Err(ProviderError::NotFound(format!(
-                "registry {registry}: {repository} has no such tag or manifest"
+                "registry {registry}: {what} has nothing there"
             )));
         }
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(ProviderError::Unauthorized(format!(
-                "registry {registry} refused {repository}: {status}"
+                "registry {registry} refused {what}: {status}"
             )));
         }
         if !status.is_success() {
@@ -455,6 +527,18 @@ impl OciRegistry {
         image: &ImageRef,
         reference: &str,
     ) -> ProviderResult<(Value, String)> {
+        let (body, digest) = self.manifest_bytes(image, reference).await?;
+        let value = serde_json::from_slice(&body)
+            .map_err(|e| ProviderError::Invalid(format!("registry: a manifest: {e}")))?;
+        Ok((value, digest))
+    }
+
+    /// The same as the registry keeps it, byte for byte.
+    pub(crate) async fn manifest_bytes(
+        &self,
+        image: &ImageRef,
+        reference: &str,
+    ) -> ProviderResult<(Vec<u8>, String)> {
         let answer = self
             .request(
                 Method::GET,
@@ -472,9 +556,7 @@ impl OciRegistry {
                 image.registry
             )));
         }
-        let value = serde_json::from_slice(&answer.body)
-            .map_err(|e| ProviderError::Invalid(format!("registry: a manifest: {e}")))?;
-        Ok((value, digest))
+        Ok((answer.body, digest))
     }
 
     /// The URL and authorization to read a blob, for the reader of layers.

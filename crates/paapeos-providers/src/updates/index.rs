@@ -14,7 +14,7 @@
 //! reasons of a failure may name an address inside the network, so only
 //! operators see them, as with a mirror of the releases (ADR 43).
 
-use super::oci::hex;
+use crate::oci::hex;
 use crate::http::{capped_body, describe, trust_extra_cas, HttpSettings};
 use crate::releases::{own_repository, source_of};
 use paapeos_core::pool::Releases;

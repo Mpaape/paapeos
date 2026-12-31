@@ -1,4 +1,5 @@
-//! The adapters of updates (ADR 34): container registries, OSV.dev, CISA's
+//! The adapters of updates (ADR 34): container registries (through
+//! [`crate::oci`]), OSV.dev, CISA's
 //! known exploited catalogue, EPSS, the images of Kubernetes clusters, their
 //! change and the snapshots of their volumes before it, the images of Docker
 //! Compose services and their change, change requests in Forgejo or Gitea,
@@ -13,7 +14,6 @@ pub mod forge;
 pub mod index;
 pub mod kubernetes;
 pub mod layers;
-pub mod oci;
 pub mod osv;
 pub mod signals;
 pub mod snapshots;
@@ -163,7 +163,7 @@ pub fn build(
     let timeout = Duration::from_secs(http.timeout_seconds.max(10));
     if settings.sources.registries || settings.sources.image_contents {
         let registry = Arc::new(
-            oci::OciRegistry::new(&settings.registries, timeout).map_err(|e| e.to_string())?,
+            crate::oci::OciRegistry::new(&settings.registries, timeout).map_err(|e| e.to_string())?,
         );
         if settings.sources.image_contents {
             built.contents = Some(Arc::new(layers::LayerReader::new(

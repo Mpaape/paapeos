@@ -59,6 +59,10 @@ flate2.workspace = true
 tar.workspace = true
 futures.workspace = true
 percent-encoding = "2"
+# The packages (ADR 91): the descriptions of an image, and the digits of a
+# checksum a feed says.
+oci-spec = { version = "0.10", default-features = false, features = ["image"] }
+data-encoding = { version = "2", default-features = false, features = ["alloc"] }
 paapeos-core.workspace = true
 # Gaming computers (ADR 50): Sunshine's XML, and the magic packet that wakes
 # one.
