@@ -1343,6 +1343,7 @@ mod tests {
                 url: url.map(str::to_string),
                 runs_on: None,
                 health_url: None,
+                url_is_page: true,
             },
             health: Health::Up,
             found: Default::default(),

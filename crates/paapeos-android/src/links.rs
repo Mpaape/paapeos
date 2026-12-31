@@ -369,6 +369,7 @@ mod tests {
                 url: address.map(Into::into),
                 runs_on: None,
                 health_url: None,
+                url_is_page: true,
             },
             health: Health::Up,
             found: Default::default(),

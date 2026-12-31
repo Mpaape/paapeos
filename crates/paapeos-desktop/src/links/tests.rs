@@ -18,6 +18,7 @@ fn service(id: &str, name: &str, adapter: &str, address: Option<&str>) -> Servic
             url: address.map(Into::into),
             runs_on: None,
             health_url: None,
+            url_is_page: true,
         },
         health: Health::Up,
         found: Default::default(),

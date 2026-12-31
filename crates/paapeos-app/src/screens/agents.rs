@@ -46,6 +46,16 @@ fn value(tx: &Texts, agent: &Agent) -> String {
     }
 }
 
+/// Where an agent's card leads: the detail of its workload inside paapeOS,
+/// when the workload is known. Its `url` is asked only to know whether it
+/// answers, and is never a page a person opens.
+fn detail(agent: &Agent) -> Option<String> {
+    agent
+        .workload
+        .as_ref()
+        .map(|workload| workload.reference().page_path())
+}
+
 /// The agents screen: every declared AI agent and whether it answers.
 pub fn agents(tx: &Texts, data: &Section<Vec<Agent>>) -> Screen {
     let bare = || Figure::Workers {
@@ -91,7 +101,7 @@ fn known(tx: &Texts, agents: &[Agent]) -> Vec<Block> {
         waits: false,
         note: (!agent.role.is_empty()).then(|| agent.role.clone()),
         value: Some(value(tx, agent)),
-        opens: agent.url.is_some(),
+        opens: detail(agent).is_some(),
     };
     let figure = Figure::Workers {
         workers: order.iter().map(worker).collect(),
@@ -106,7 +116,7 @@ fn known(tx: &Texts, agents: &[Agent]) -> Vec<Block> {
         subtitle: (!agent.role.is_empty()).then(|| agent.role.clone()),
         value: Some(value(tx, agent)),
         status: (agent.health != Health::Up).then(|| tx.status(agent.health)),
-        url: agent.url.clone(),
+        url: detail(agent),
         ..Card::default()
     };
     let title = tx.count("agents.count", agents.len() as u64);
@@ -237,5 +247,73 @@ mod tests {
         let screen = screen(Health::Down, 0, 1);
         assert_eq!(value(&screen), "stopped · 0 of 1 up");
         assert_eq!(note(&screen), "Its workload has 0 of 1 up.");
+    }
+
+    #[test]
+    fn a_card_leads_to_its_workload_and_never_to_its_health_address() {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let agent = |name: &str, url: Option<&str>, found: bool| Agent {
+            name: name.into(),
+            role: String::new(),
+            url: url.map(Into::into),
+            workload_ref: found.then(|| "ai/memory".into()),
+            workload: found.then(|| Workload {
+                source: "cluster".into(),
+                scope: "ai".into(),
+                name: "memory".into(),
+                kind: WorkloadKind::Replicated,
+                ready: 1,
+                desired: 1,
+                verbs: Vec::new(),
+                rollout: None,
+            }),
+            health: Health::Up,
+            checked_at: None,
+        };
+        let data = Section::Ready(vec![
+            agent("Memory", Some("http://example.org/healthz"), true),
+            agent("Code", None, true),
+            agent("Probe", Some("http://example.org/healthz"), false),
+        ]);
+        let screen = agents(&tx, &data);
+        let cards: Vec<&Card> = screen
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Cards { cards, .. } => Some(cards.iter().collect()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(cards.len(), 3);
+        for card in &cards[..2] {
+            assert_eq!(card.url.as_deref(), Some("/workloads/cluster/ai/memory"));
+        }
+        assert_eq!(cards[2].url, None);
+        let workers = screen
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Figure {
+                    figure: Figure::Workers { workers },
+                    ..
+                } => Some(workers),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            workers
+                .iter()
+                .map(|worker| worker.opens)
+                .collect::<Vec<_>>(),
+            [true, true, false]
+        );
     }
 }

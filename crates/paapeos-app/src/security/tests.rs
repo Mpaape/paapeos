@@ -205,6 +205,7 @@ fn lab(apply: bool, route: Route, pages: Arc<Pages>, breaks: bool) -> Lab {
             url: Some("https://player.home.example.org".into()),
             runs_on: None,
             health_url: None,
+            url_is_page: true,
         }])
         .with_audit(store.clone())
         .with_action_limit(ActionLimit {
@@ -1171,6 +1172,7 @@ async fn a_service_that_is_not_http_is_not_asked_for_a_page() {
             url: Some("smb://192.0.2.40/family".into()),
             runs_on: None,
             health_url: None,
+            url_is_page: true,
         }])
         .with_security(part);
     let _ = service.security().await;

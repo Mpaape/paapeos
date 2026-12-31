@@ -656,7 +656,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `id` | string | yes | Short and unique: lowercase letters, digits and hyphens. Names the service in the API and in the health history. |
 | `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `libvirt`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `oci`, `nuget`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `gbs-control`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
-| `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
+| `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. In an adapter whose address is an API or metrics endpoint and not a page for people, the icon opens the service's page in paapeOS and this address is asked only to check health. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. The machine is [found by itself](../explanation/visual-shell.md#where-a-service-runs): when this names another one, Settings > Services says so. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
@@ -763,7 +763,7 @@ and, when a `url` is given, the URL answers.
 |---|---|---|---|
 | `name` | string | yes | Its name. |
 | `role` | string | no | What it is for, in your words. |
-| `url` | string | no | Where it answers. |
+| `url` | string | no | Where it answers for the health check. It is never opened as a page: the card leads to the workload's detail in paapeOS. |
 | `workload` | string | no | `namespace/name` of the cluster workload that runs it; needs a `kubernetes` service. |
 
 ## `[[inventory]]`

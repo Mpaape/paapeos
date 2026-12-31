@@ -432,6 +432,29 @@ pub fn is_folder(capabilities: &[Capability]) -> bool {
     capabilities == [Capability::Files]
 }
 
+/// The module whose one place a service with these capabilities is: one that
+/// is a single installation and feeds a module of its own, such as the vault.
+/// The module stands for the service; the service is no second icon.
+///
+/// ```
+/// use paapeos_core::model::Module;
+/// use paapeos_core::service::Capability;
+/// use paapeos_core::shell::launcher::module_of_service;
+///
+/// assert_eq!(module_of_service(&[Capability::Vault]), Some(Module::Vault));
+/// assert_eq!(module_of_service(&[Capability::Media]), None);
+/// ```
+#[must_use]
+pub fn module_of_service(capabilities: &[Capability]) -> Option<Module> {
+    let [only] = capabilities else {
+        return None;
+    };
+    let [module] = only.modules() else {
+        return None;
+    };
+    (!only.many() && of_module(*module).is_some()).then_some(*module)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +543,18 @@ mod tests {
             let module = section.module.expect("a built-in section is a module");
             assert_eq!(area_of_section(&section), area_of_module(module));
         }
+    }
+
+    #[test]
+    fn a_service_of_its_own_module_stands_with_it() {
+        assert_eq!(module_of_service(&[Capability::Vault]), Some(Module::Vault));
+        assert_eq!(module_of_service(&[Capability::Media]), None);
+        assert_eq!(module_of_service(&[Capability::Home]), None);
+        assert_eq!(
+            module_of_service(&[Capability::Vault, Capability::Files]),
+            None
+        );
+        assert_eq!(module_of_service(&[Capability::Unknown]), None);
     }
 
     #[test]

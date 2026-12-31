@@ -425,7 +425,8 @@ fn watch(items: &mut [Item], src: &Sources<'_>) {
     for item in items.iter_mut() {
         if let Open::Module(module) = item.open {
             let feeds = |one: &ServiceStatus| one.service.modules.contains(&module);
-            if item.key.starts_with("m:") && src.services.iter().any(feeds) {
+            if item.key.starts_with("m:") && item.health.is_none() && src.services.iter().any(feeds)
+            {
                 item.health = Some(read);
             }
         }
@@ -682,7 +683,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                     .find(|app| app.url.trim_end_matches('/') == url)?;
                 section_of_category(src.sections, &app.category).filter(reachable)
             });
-        let open = match url {
+        let page = url.filter(|_| info.url_is_page);
+        let open = match page {
             _ if folder && theirs => Open::Folder(info.id.clone()),
             Some(url) => Open::Url(url.to_string()),
             None if lab => Open::Service(info.id.clone()),

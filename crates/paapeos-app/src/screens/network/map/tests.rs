@@ -60,6 +60,7 @@ fn service(id: &str, runs_on: Option<&str>, health: Health) -> ServiceStatus {
             runs_on: runs_on.map(Into::into),
             place: None,
             health_url: None,
+            url_is_page: true,
         },
         health,
         found: Default::default(),

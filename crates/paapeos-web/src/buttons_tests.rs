@@ -670,6 +670,7 @@ fn reach_lab() -> (Router, Arc<Proxy>) {
             url: Some("https://player.home.example.org".into()),
             runs_on: None,
             health_url: None,
+            url_is_page: true,
         }])
         .with_audit(store.clone())
         .with_security(part);
