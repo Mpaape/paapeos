@@ -30,6 +30,11 @@ fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
     let lab = Lab::with_pictures("served");
     let mut browser = Browser::start(&chromium);
     let browser = &mut browser;
+    // A browser keeps a picture for a day, and would not ask for it again.
+    browser.call(
+        "Network.setCacheDisabled",
+        serde_json::json!({ "cacheDisabled": true }),
+    );
     browser.emulate(1440, 900, false, true);
     sign_in(browser, &lab.url, &lab.token);
     for (size, width, height, phone) in
