@@ -46,7 +46,7 @@ enum Media {
     /// A house whose menu puts Games before the media, both on.
     Menu,
     /// The same menu with the media module turned off.
-    MenuWithoutMedia,
+    MenuNoFilms,
     /// A server of today in a house without a media server: its home has no
     /// shelves, and its catalogue takes its time.
     Bare,
@@ -433,7 +433,7 @@ fn answer(
             house::games(path).or_else(|| house::answer(path))
         }
         _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
-        _ if matches!(media, Media::Menu | Media::MenuWithoutMedia) => match path {
+        _ if matches!(media, Media::Menu | Media::MenuNoFilms) => match path {
             "/api/v1/menu" if media == Media::Menu => Some(house::menu()),
             "/api/v1/menu" => Some(house::menu_without_media()),
             "/api/v1/media/requests" => {
@@ -1986,7 +1986,7 @@ fn the_bar_follows_the_persons_menu() {
     });
 
     // A module turned off leaves the bar.
-    let (port, _) = serve(PathBuf::from(&dist), Media::MenuWithoutMedia);
+    let (port, _) = serve(PathBuf::from(&dist), Media::MenuNoFilms);
     browser.open(&format!(
         "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}"
     ));
