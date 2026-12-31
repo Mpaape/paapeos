@@ -572,6 +572,13 @@ impl Browser {
         self.wait_for("a blank page", "location.href === 'about:blank'");
     }
 
+    /// Ends every session of this browser, once the page that has one is left:
+    /// a page asks its server every few seconds, and would be refused.
+    fn forget(&mut self) {
+        self.leave();
+        self.call("Network.clearBrowserCookies", serde_json::json!({}));
+    }
+
     /// Clicks the element `selector` finds, as a person would.
     fn click(&mut self, what: &str, selector: &str) {
         let selector = serde_json::to_string(selector).expect("a string");
@@ -1686,7 +1693,7 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
 /// Signs in with `token` as a person does, whoever was signed in before, and
 /// goes to the shell: the overview at `/` is not for members.
 fn sign_in(browser: &mut Browser, base: &str, token: &str) {
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.open(&format!("{base}/login?with=token&next=/shell"));
     browser.wait_for("the sign-in form", "document.querySelector('#token')");
     let token = serde_json::to_string(token).expect("a string");
@@ -2415,10 +2422,7 @@ fn walk_app_form(browser: &mut Browser) {
 /// The page opened as the desktop application's proxy does: a bearer
 /// credential and no cookie.
 fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
-    // The page of the person asks who waits every few seconds: it goes before
-    // its session does, or it is refused as the program it is not.
-    browser.leave();
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.call(
         "Network.setBypassServiceWorker",
         serde_json::json!({"bypass": true}),
@@ -2486,6 +2490,8 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
         "document.querySelector('#toast').textContent !== ''",
     );
     assert_eq!(browser.eval(sent), before, "a command was sent");
+    // Without the credential its page would be refused too.
+    browser.leave();
     browser.call(
         "Network.setExtraHTTPHeaders",
         serde_json::json!({"headers": {}}),
@@ -5732,7 +5738,7 @@ fn walk_letting_in(
     let (width, _) = size;
     let name = format!("Bo {width}");
     browser.speak("pt");
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.open(&format!("{base}/login"));
     if width == 360 {
         // Nobody signed in to this server yet: it asks by itself.
@@ -5752,7 +5758,7 @@ fn walk_letting_in(
         browser.shot("360-setup");
     }
     sign_in(browser, base, token);
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.open(&format!("{base}/login"));
     browser.wait_for(
         "the sign-in page",
@@ -5869,7 +5875,7 @@ fn no_page_is_wider_than_a_phone() {
     };
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, false);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         for (path, shown) in [
             ("/login?with=token", "#token"),
             ("/device", ".panel"),
@@ -6020,7 +6026,7 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
     let ready = "document.readyState === 'complete'";
     for (size, width, height, phone) in SIZES {
         browser.emulate(width, height, phone, false);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         for (path, shown) in [
             ("/login", "input[name=name]"),
             ("/login?with=token", "#token"),
@@ -6197,7 +6203,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     sign_in(&mut browser, base, &lab.token);
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, true);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         let look = |browser: &mut Browser, name: &str| {
             assert_eq!(sticking_out(browser), "", "{name} at {width}");
             browser.shot(&format!("{width}-forward-{name}"));
@@ -6842,7 +6848,7 @@ fn signing_in_with_an_account_fits_a_phone() {
     let ready = "document.readyState === 'complete'";
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, true);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         let look = |browser: &mut Browser, what: &str| {
             assert_eq!(sticking_out(browser), "", "{what} at {width}");
             browser.shot(&format!("{width}-account-{what}"));
@@ -7129,7 +7135,7 @@ fn walk_a_request(
     size: (u32, u32),
     phone: bool,
 ) {
-    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.forget();
     // As the installed home does, which opens on the shell itself.
     other.open(&format!("{base}/login?with=device&next=/shell"));
     other.wait_for(
@@ -7254,7 +7260,7 @@ fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)
     assert_eq!(title, "Adicionar dispositivo");
     panel_in_sight(home, "add", size);
     let address = given(home);
-    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.forget();
     other.open(&address);
     // Nothing is typed there: it asks at once.
     let code = code_shown(other);
@@ -7305,8 +7311,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     panel_in_sight(home, "invited", size);
     // It stays there until somebody uses it.
     let link = given(home);
-    other.call("Network.clearBrowserCookies", serde_json::json!({}));
-    other.leave();
+    other.forget();
     other.open(&link);
     other.wait_for(
         "their own name",
