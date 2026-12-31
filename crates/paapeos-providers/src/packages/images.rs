@@ -121,13 +121,16 @@ pub(crate) async fn contents(
             if manifests.len() > DESCRIPTIONS_MAX {
                 return Err(invalid("an image of more platforms than this build reads"));
             }
-            let each = manifests.iter().map(|one| async {
+            let platforms = manifests.iter().filter_map(|one| one.platform.as_ref());
+            let platforms = platforms.filter_map(platform).collect();
+            let image = &image;
+            let each = manifests.into_iter().map(|one| async move {
                 let named = one.digest.as_str();
-                let (body, _) = registry.manifest_bytes(&image, named).await?;
+                let (body, _) = registry.manifest_bytes(image, named).await?;
                 match read(&body)? {
                     Manifest::Image { config, layers, .. } => {
                         let mut parts = blobs(&config, &layers);
-                        parts.push(part(PartRole::Manifest, one));
+                        parts.push(part(PartRole::Manifest, &one));
                         Ok(parts)
                     }
                     Manifest::Index { .. } => Err(invalid("a list of images inside another")),
@@ -139,10 +142,9 @@ pub(crate) async fn contents(
                 .buffered(AT_ONCE)
                 .try_collect()
                 .await?;
-            let platforms = manifests.iter().filter_map(|one| one.platform.as_ref());
             let contents = Contents {
                 parts: each.into_iter().flatten().collect(),
-                platforms: platforms.filter_map(platform).collect(),
+                platforms,
             };
             (contents, media_type)
         }

@@ -41,7 +41,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 36] = [
+pub const TOOLS: [Tool; 37] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",

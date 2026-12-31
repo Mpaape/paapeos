@@ -416,10 +416,11 @@ impl PackageRepository for Feed {
             } else {
                 None
             };
-            let each = names.iter().map(|name| async {
-                match &services {
-                    Some(services) => self.versions(services, name).await,
-                    None => self.versions_v2(name).await,
+            let services = services.as_deref();
+            let each = names.clone().into_iter().map(|name| async move {
+                match services {
+                    Some(services) => self.versions(services, &name).await,
+                    None => self.versions_v2(&name).await,
                 }
             });
             let each: Vec<Vec<Entry>> = futures::stream::iter(each)
