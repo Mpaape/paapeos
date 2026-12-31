@@ -20,7 +20,12 @@ fn go_to_the_covers(browser: &mut Browser, base: &str) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "module:media");
-    browser.wait_for("the covers", "document.querySelector('#wins .ci')");
+    // The figure comes after the rest, and moves what is under it.
+    browser.wait_for(
+        "the figure and the covers",
+        "document.querySelector('#wins .fig>svg') && document.querySelector('#wins .ci')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
     browser.eval("document.querySelector('#wins .ci').scrollIntoView({ block: 'nearest' })");
 }
 
