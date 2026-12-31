@@ -1046,7 +1046,7 @@ A grant is one of these words, each including the ones before it, or
 | Word | Lets them |
 |---|---|
 | `none` | Nothing. For one person, takes them out of what the household has. |
-| `discover` | Know it is there: its name and its state. |
+| `discover` | Know it is there: its name and its state, never an address, nor the host a [reverse proxy](#forward_auth) serves it at. |
 | `open` | Have its address. |
 | `read` | Read in paapeOS what it holds. |
 | `operate` | Carry out its actions, whatever their role. |
@@ -1118,7 +1118,7 @@ identity_headers = true
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `pass_hours` | integer | `12` | How long a browser's pass to one application lasts, 1 to 720. It never outlives the session, and is renewed when a page is opened in its second half. |
-| `asked_at` | list of strings | `[]` | The addresses at which a reverse proxy asks this server, when they are not under `server.public_url`, each ending in `/forward-auth`, without query. `<public_url>/forward-auth` always counts. A route counts as asking this server only when it asks one of these, and the lines of the settings page are filled with the first ([what is seen](../adr/0085-forward-authentication.md#what-is-seen)). |
+| `asked_at` | list of strings | `[]` | The addresses at which a reverse proxy asks this server, when they are not under `server.public_url`, each written whole and ending in `/forward-auth`, without a query, a user or a space. `<public_url>/forward-auth` always counts. A route counts as asking this server only when it asks one of these, and the lines of the settings page are filled with the first ([what is seen](../adr/0085-forward-authentication.md#what-is-seen)). |
 
 One table `[forward_auth.apps.<name>]` for each application. A host that no
 table names is refused:
@@ -1126,7 +1126,7 @@ table names is refused:
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `host` | string | required | Its host, exact and in lowercase: no port, no wildcard. The proxy serves it by `https` on port 443. |
-| `name` | string | the host | Its name on the sign-in page, 1 to 60 characters. People who have not signed in read it. |
+| `name` | string | the host | Its name on the sign-in page, 1 to 60 characters. People who have not signed in read it. Without it, the settings show the host to whoever may open the application, and to anybody else the name of the link or the service, or the id of the app. |
 | `link`, `service`, `app` | string | exactly one | Whose rule of [`[access]`](#access) decides: the slug of an `[[apps]]` entry, the id of a service, or the id of an installed app. Whoever is granted `open` or more gets in. An `app` must have its rule, `[access.apps.<id>]`, written. |
 | `skip` | list of strings | `[]` | Paths the application checks by itself, such as `["/api/"]`: each starts and ends with `/`. **They are let through for anybody.** `"/"` alone is refused. |
 | `identity_headers` | boolean | `false` | Tell the application who asks: `Remote-User` (the name), `Remote-Name` (the name people read) and `Remote-Groups` (`operator`, `viewer` or `member`), and `Remote-Email` for who has an account at the identity provider. What is not ASCII is percent-encoded. |
