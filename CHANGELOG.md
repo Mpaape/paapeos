@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
+
+### Fixed
+
+- **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so from 0.24.0 to 0.27.0.
+- **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
+- **The application on a telephone or a computer no longer says that paapeOS is restarting when it cannot reach it**, as without a network or away from home: it says since when there is no data.
+- **A wrong code while two-step verification is turned on is told where it is seen**: with the QR code on the page of a telephone, the sentence was scrolled away above the keyboard and only the red places were left.
+- The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
+- The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
+
 ## [0.27.0] - 2026-12-31
 
 The menu is six groups by what one does, arranged by each person, the same on
@@ -21,7 +34,6 @@ the settings and every result.
 
 ### Changed
 
-- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
 - **Study cards open on their front and back, with Edit and Remove**: editing a card changes what it asks and answers and keeps its review schedule and history; removing a card asks first.
 - **A study deck is removed in a menu of its own**, away from its cards, and still asks first.
 - `PUT /api/v1/study/cards/{id}`, the action `study_update_card`, the MCP tool `study_update_card` and `paapeos study update-card` (also `edit-card`) change a card's front and back, keeping its schedule and its owner check.
@@ -61,15 +73,6 @@ the settings and every result.
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
-
-### Fixed
-
-- **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so from 0.24.0 to 0.26.0.
-- **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
-- **The application on a telephone or a computer no longer says that paapeOS is restarting when it cannot reach it**, as without a network or away from home: it says since when there is no data.
-- **A wrong code while two-step verification is turned on is told where it is seen**: with the QR code on the page of a telephone, the sentence was scrolled away above the keyboard and only the red places were left.
-- The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
-- The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
 
 ## [0.26.0] - 2026-12-30
 
