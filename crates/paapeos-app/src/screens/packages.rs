@@ -167,10 +167,10 @@ fn largest_row(tx: &Texts, one: &Largest, whose: Option<&str>) -> Card {
 /// The place of the packages.
 #[must_use]
 pub fn packages(tx: &Texts, view: &Packages) -> Screen {
-    screen(tx, tx.t("packages.title"), packages_blocks(tx, view))
+    screen(tx.t("packages.title"), packages_blocks(tx, view))
 }
 
-fn screen(_: &Texts, title: String, blocks: Vec<Block>) -> Screen {
+fn screen(title: String, blocks: Vec<Block>) -> Screen {
     Screen {
         module: Module::Infra,
         title,
@@ -236,7 +236,8 @@ fn percent(read: &[&RepositoryView]) -> Option<f64> {
         limit = limit.saturating_add(one.room.limit_bytes?);
     }
     #[allow(clippy::cast_precision_loss)]
-    (limit > 0).then(|| taken as f64 * 100.0 / limit as f64)
+    let percent = taken as f64 * 100.0 / limit.max(1) as f64;
+    (limit > 0).then_some(percent)
 }
 
 /// None was read yet: either the first time has not come, or none answers.
@@ -307,7 +308,7 @@ pub fn repository(tx: &Texts, held: &RepositoryContents) -> Screen {
     if one.read.is_none() {
         let mut blocks = unread(tx, std::slice::from_ref(one));
         blocks.extend(address(tx, one));
-        return screen(tx, one.name.clone(), blocks);
+        return screen(one.name.clone(), blocks);
     }
     let sum: u64 = held.packages.iter().map(|package| package.bytes).sum();
     let to = |package: &PackageView| place(Some(&one.id), Some(thing(package.kind, &package.name)));
@@ -349,7 +350,7 @@ pub fn repository(tx: &Texts, held: &RepositoryContents) -> Screen {
     let title = tx.count("packages.things", one.packages);
     blocks.extend(rows(title, list.collect()));
     blocks.extend(address(tx, one));
-    screen(tx, one.name.clone(), blocks)
+    screen(one.name.clone(), blocks)
 }
 
 /// Where a repository is, and what of it is not shown.
@@ -429,7 +430,7 @@ pub fn package(tx: &Texts, held: &RepositoryContents, package: &str) -> Option<S
         .iter()
         .map(|version| version_row(tx, version));
     blocks.extend(rows(title, list.collect()));
-    Some(screen(tx, found.name.clone(), blocks))
+    Some(screen(found.name.clone(), blocks))
 }
 
 /// A tag or a version as it is; of a digest, its first digits.
@@ -514,7 +515,7 @@ pub fn ways(tx: &Texts, ways: &RepositoryWays) -> Screen {
         blocks.extend(rows(tx.t("packages.certificate"), vec![trust]));
     }
     let title = tx.with("packages.use_title", &[("name", &ways.name)]);
-    screen(tx, title, blocks)
+    screen(title, blocks)
 }
 
 /// A screen that says there is no such repository or thing.
@@ -527,7 +528,7 @@ pub fn not_found(tx: &Texts) -> Screen {
         detail: Some(tx.t("packages.not_found_note")),
         code: None,
     }];
-    screen(tx, tx.t("packages.title"), blocks)
+    screen(tx.t("packages.title"), blocks)
 }
 
 #[cfg(test)]
