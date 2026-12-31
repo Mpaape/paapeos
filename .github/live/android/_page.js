@@ -24,7 +24,9 @@
     const button = element.matches("button, summary, a[href], [role=button], [role=tab]");
     const text = [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.data.trim());
     if (!(field || button || text || element.ariaLabel)) continue;
-    if (element.closest("[inert]") || !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    // The field of six digits is transparent, over the places that show them.
+    const drawn = field && element.closest(".digits.drawn");
+    if (element.closest("[inert]") || !element.checkVisibility({ opacityProperty: !drawn, visibilityProperty: true })) continue;
 
     const whole = element.getBoundingClientRect();
     let left = Math.max(whole.left, view.offsetLeft);

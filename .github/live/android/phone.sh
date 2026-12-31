@@ -25,12 +25,20 @@ phone_end() {
   # Only what the client said, and what the system said of it.
   if [ -s "$LIVE_DIR/log/logcat" ]; then python3 "$here/_phone.py" log "$LIVE_DIR/log/logcat" > "$out/application.log"; fi
   cp "$LIVE_DIR/log/emulator" "$out/emulator.log"
+  # Where the emulator was, when it ended by itself.
+  for core in "$LIVE_DIR"/core.*; do
+    if [ -s "$core" ]; then stack "$core" > "$out/emulator-ended.log" 2>&1; fi
+  done
   # shellcheck disable=SC2046
   kill $(jobs -p) 2> /dev/null
   docker rm -f phone-proxy > /dev/null 2>&1
   return "$status"
 }
 trap phone_end EXIT
+stack() {
+  command -v gdb > /dev/null || sudo apt-get install -qy --no-install-recommends gdb > /dev/null
+  gdb -batch -ex 'info threads' -ex 'bt 40' "$(find "$sdk/emulator/qemu" -name 'qemu-system-x86_64-headless')" "$1"
+}
 
 # ------------------------------------------------------------ the telephone
 
@@ -67,12 +75,11 @@ phone_install > "$LIVE_DIR/log/sdk" 2>&1 || { tail -n 40 "$LIVE_DIR/log/sdk"; li
 # The telephone asks this computer for names: the server's is at its own
 # address for the computer it runs on.
 echo "10.0.2.2 $name" | sudo tee -a /etc/hosts > /dev/null
-telephone_starts() {
-  emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
-    -camera-back none -camera-front none "$@" >> "$LIVE_DIR/log/emulator" 2>&1 &
-  said "the telephone starts"
-}
-telephone_starts
+echo "$LIVE_DIR/core.%e" | sudo tee /proc/sys/kernel/core_pattern > /dev/null
+ulimit -c unlimited
+emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu "${PHONE_GPU:-swiftshader_indirect}" \
+  -camera-back none -camera-front none > "$LIVE_DIR/log/emulator" 2>&1 &
+said "the telephone starts"
 
 # ----------------------------------------------- the packages and the server
 
@@ -267,14 +274,6 @@ telephone_is_ready() {
 export PHONE_OUT=$out PHONE_SERVER=$name PHONE_PACKAGES=$packages PHONE_SECRETS=$LIVE_DIR PHONE_PAAPED=$paaped
 export PHONE_TEXTS=$root/locales/pt.toml PHONE_VERSION=$version PHONE_BEFORE=${before#v}
 telephone_is_ready
-walked=0
-python3 "$here/_phone.py" walk || walked=$?
-if [ "$walked" = 3 ]; then
-  # The emulator ended, which says nothing of the client: a new telephone, once.
-  telephone_starts -wipe-data
-  telephone_is_ready
-  walked=0
-  python3 "$here/_phone.py" walk || walked=$?
-fi
-[ "$walked" = 0 ] || exit "$walked"
+# Once: what passes only when it is tried again is a fault to be explained.
+python3 "$here/_phone.py" "${PHONE_WALK:-walk}"
 said "walked"

@@ -16,6 +16,9 @@ DIRECTORY has a file `newer`, the server hands out a newer client than any, and
 while it has one `far`, the pictures take as long as on a slow network.
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -43,12 +46,14 @@ FAR, NEWER = 16, "99.0.0"
 # connected anew: to one that was there before, a browser may tell only a part of
 # a page that came since.
 ANEW = 8
-# How the walk ends when there is no telephone any more (phone.sh).
-GONE = 3
 
 
 class Failed(Exception):
     """A step did not come to what a person expects."""
+
+
+class Gone(Exception):
+    """There is no telephone any more: the emulator ended, which is no answer of the client's."""
 
 
 # ------------------------------------------------------------- the telephone
@@ -56,6 +61,11 @@ class Failed(Exception):
 
 def adb(*args, binary=False, timeout=60):
     done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+    # Said by adb itself, and not by what it ran. It once passed for the
+    # number of a process: "the client to end" then waited for a telephone
+    # that had ended.
+    if done.returncode and re.search(rb"^(adb|error): (no devices|device .*(not found|offline))", done.stderr, re.M):
+        raise Gone(done.stderr.decode(errors="replace").strip())
     return done.stdout if binary else (done.stdout + done.stderr).decode(errors="replace")
 
 
@@ -115,6 +125,8 @@ class Eyes:
         except (BrokenPipeError, json.JSONDecodeError):
             pass
         self.close()
+        # An empty screen, or no telephone: `adb` tells which.
+        shell("true")
         return "", []
 
 
@@ -338,6 +350,35 @@ def drag(x0, y0, x1, y1, steps=8):
     shell("; ".join(f"input motionevent {kind} {x} {y}" for kind, (x, y) in moves))
 
 
+# ----------------------------------------------------- the authenticator app
+
+
+class Authenticator:
+    """The application that a person adds the key to: six digits, new every thirty seconds (RFC 6238)."""
+
+    def __init__(self, key):
+        self.key = base64.b32decode(key)
+        self.used = 0
+
+    def at(self, step):
+        digest = hmac.new(self.key, step.to_bytes(8, "big"), hashlib.sha1).digest()
+        start = digest[-1] & 15
+        return f"{(int.from_bytes(digest[start : start + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06}"
+
+    def shows(self):
+        """A code that was not used yet, with most of its time ahead: each is good once."""
+        while (step := int(time.time()) // 30) <= self.used or time.time() % 30 > 10:
+            time.sleep(0.5)
+        self.used = step
+        return self.at(step)
+
+    def another(self):
+        """Six digits that it shows at no time near this one."""
+        now = int(time.time()) // 30
+        near = {self.at(step) for step in range(now - 5, now + 20)}
+        return next(code for code in ("482913", "482914", "482915") if code not in near)
+
+
 # ------------------------------------------------------- the client, by hand
 
 
@@ -352,7 +393,8 @@ class Walk:
             self.texts = tomllib.load(texts)
         self.began = time.monotonic()
         self.pictures = 0
-        self.told = []
+        # Of Ana, once she turned the two steps on.
+        self.authenticator, self.recovery = None, []
 
     def t(self, key):
         return self.texts[key]
@@ -367,7 +409,6 @@ class Walk:
 
     def tell(self, text):
         print(f"   {text}", flush=True)
-        self.told.append(text)
 
     # What is on the screen.
 
@@ -400,7 +441,35 @@ class Walk:
         found = fields(nodes)
         return (*found, button) if button and len(found) == 2 else None
 
+    def code_page(self):
+        """The field and the button of the page that asks for a code after the password."""
+        nodes = look()
+        button = find(nodes, self.t("auth.title"), kind="Button")
+        found = fields(nodes)
+        return (*found, button) if button and len(found) == 1 and find(nodes, self.t("second.title")) else None
+
+    def offer(self):
+        """What is asked once after signing in: whether the two steps are turned on. Its two answers."""
+        nodes = look()
+        answers = [find(nodes, self.t(key), kind="Button") for key in ("second.offer.now", "second.offer.later")]
+        return answers if all(answers) else None
+
     # What the hand does.
+
+    def home_after_the_offer(self, name):
+        """The first sign-in of a person: they are asked once about the two steps, and leave them for later."""
+        inside(*until("the offer of the two steps", self.offer, 90))
+        self.picture(name)
+        tap(until("the offer to stand still", still(lambda: (page := self.offer()) and page[1]), 20))
+        return self.home()
+
+    def type_code(self, field, code):
+        """Types a code of the authenticator. The page sends it by itself at the last digit."""
+        fill(field, code[:-1])
+        write(code[-1])
+
+    def sign_in_with_a_code(self):
+        self.type_code(lambda: (page := self.code_page()) and page[0], self.authenticator.shows())
 
     def open_slowly(self):
         """Opened, with its window made only after the server answered.
@@ -475,11 +544,14 @@ class Walk:
 
     def way_out(self):
         """The settings of the shell, the person's own page, Sign out of this device."""
+        self.the_persons_page()
+        self.reach(self.t("shell.client.sign_out"))
+
+    def the_persons_page(self):
+        """The settings of the shell, and in them what is the person's own."""
         tap(until("the list of applications", self.all_applications, 20))
         self.reach(self.t("shell.settings"))
-        self.way_out_from_the_settings()
 
-    def way_out_from_the_settings(self):
         def person():
             nodes = look()
             own = seen(find(nodes, "Ana", "Bo", kind="Button"))
@@ -491,7 +563,6 @@ class Walk:
             return own
 
         tap(until("the person's own page in the settings", still(person), 45))
-        self.reach(self.t("shell.client.sign_out"))
 
     def reach(self, *texts, seconds=45):
         """Touches what may be further down."""
@@ -538,7 +609,10 @@ class Walk:
 
 
     def sign_in_whatever_it_asks(self):
-        """Into a client of another release, whose words are its own: by what it asks for."""
+        """Into a client of another release, whose words are its own: by what it asks for.
+
+        One that is older than what the server hands out asks, once it is in, whether to update.
+        """
         asked = set()
         ends = time.monotonic() + 180
         while time.monotonic() < ends:
@@ -556,6 +630,12 @@ class Walk:
             elif len(into) == 2 and "password" not in asked:
                 asked.add("password")
                 self.type_password("ana", self.secret("ana"))
+            elif len(into) == 1 and "password" in asked and "digits" not in asked:
+                if find(nodes, self.t("second.title")):
+                    asked.add("digits")
+                    self.sign_in_with_a_code()
+            elif later := find(nodes, self.t("android.update.later"), kind="Button"):
+                tap(later)
             elif code and "code" not in asked:
                 asked.add("code")
                 self.approve(code)
@@ -661,7 +741,7 @@ def wrong_password(w):
 def right_password(w):
     fill(lambda: (page := w.sign_in()) and page[1], w.secret("ana"))
     tap(until("the button over the keyboard", lambda: (page := w.sign_in()) and seen(page[2]), 20))
-    w.tell(f"the home after {w.home():.0f} s")
+    w.tell(f"the home after {w.home_after_the_offer('two-steps-offered'):.0f} s")
     w.picture("home")
 
 
@@ -778,6 +858,64 @@ def network(w):
     w.home(20)
 
 
+@step("the two steps, turned on from the settings")
+def two_steps(w):
+    """Ana has no authenticator app on this telephone: she reads the key, and types it in another device's."""
+    w.the_persons_page()
+    w.reach(w.t("second.title"))
+
+    def the_way_to_the_key():
+        nodes = look()
+        if opens := find(nodes, w.t("second.open")):
+            return opens
+        if begins := find(nodes, w.t("second.offer.now"), kind="Button"):
+            tap(begins)
+            time.sleep(2)
+        elif find(nodes, w.t("second.password.lead")) and fields(nodes):
+            # Typed too long ago to count here.
+            fill(lambda: next(iter(fields(look())), None), w.secret("ana"))
+            tap(until("the button over the keyboard", lambda: seen(find(look(), w.t("device.continue"), kind="Button")), 20))
+            time.sleep(2)
+        return None
+
+    until("the page of the authenticator app", the_way_to_the_key, 90)
+    w.picture("two-steps-application")
+    # Nothing on this telephone takes the key: the page says so.
+    tap(until("the button", still(lambda: seen(find(look(), w.t("second.open")))), 20))
+    see(w.t("second.none.lead"))
+    w.picture("two-steps-no-application")
+    w.reach(w.t("second.app.elsewhere"))
+
+    def key_of_the_page():
+        told = [n for n in look() if re.fullmatch("[A-Z2-7]{4}", n.text)]
+        told = "".join(n.text for n in sorted(told, key=lambda n: (n.top, n.left)))
+        return told if len(told) == 32 else None
+
+    w.authenticator = Authenticator(until("the key", key_of_the_page, 30))
+    w.picture("two-steps-key")
+
+    def digits():
+        """Further down than the key."""
+        field = seen(next(iter(fields(look())), None))
+        if not field and not keyboard():
+            swipe(540, 1700, 540, 1100, 400)
+            time.sleep(1)
+        return field
+
+    until("the field of the digits", still(digits), 45)
+    w.type_code(lambda: next(iter(fields(look())), None), w.authenticator.another())
+    see(w.t("second.wrong"))
+    w.picture("two-steps-wrong-code")
+    w.type_code(lambda: next(iter(fields(look())), None), w.authenticator.shows())
+    see(w.t("second.codes.on"))
+    w.recovery = until(
+        "the recovery codes", lambda: [n.text for n in look() if re.fullmatch("[A-Za-z]{4}-[A-Za-z]{4}", n.text)], 20
+    )
+    w.picture("recovery-codes")
+    w.reach(w.t("second.done"))
+    w.home(30)
+
+
 @step("signed out, and in again by the link of the server's page")
 def signed_out(w):
     w.way_out()
@@ -798,7 +936,7 @@ def signed_out(w):
     tap(button)
     until("the name and the password", w.sign_in)
     w.type_password("bo", w.secret("bo"))
-    w.home()
+    w.home_after_the_offer("two-steps-offered-to-a-member")
     w.picture("home-of-a-member")
     w.leave()
 
@@ -856,6 +994,35 @@ def another_device(w):
     w.leave()
 
 
+@step("a password and a code, and a password and a recovery code")
+def with_a_code(w):
+    def asked():
+        """Up to the page of the code."""
+        tap(until("the question of the server", w.address)[1])
+        until("the name and the password", w.sign_in)
+        w.type_password("ana", w.secret("ana"))
+        until("the page of the code", w.code_page)
+
+    asked()
+    inside(*w.code_page())
+    w.picture("code-asked")
+    w.type_code(lambda: (page := w.code_page()) and page[0], w.authenticator.another())
+    see(w.t("second.wrong"))
+    w.picture("code-wrong")
+    w.sign_in_with_a_code()
+    w.tell(f"the home after {w.home():.0f} s, and no second offer")
+    w.leave()
+
+    asked()
+    w.reach(w.t("second.use_recovery"))
+    see(w.t("second.recovery_code"))
+    fill(lambda: (page := w.code_page()) and page[0], w.recovery.pop())
+    w.picture("recovery-code-typed")
+    tap(until("the button over the keyboard", lambda: (page := w.code_page()) and seen(page[1]), 20))
+    w.home()
+    w.leave()
+
+
 @step("the keyboard on the smallest screen")
 def smallest(w):
     shell("wm size 720x1280; wm density 320")
@@ -879,6 +1046,10 @@ def smallest(w):
     until("what is wrong, the field and the button", lambda: (page := w.sign_in()) and all(map(seen, page[1:])), 20)
     w.picture("smallest-wrong-keyboard")
     tap(w.sign_in()[2])
+    until("the page of the code", w.code_page)
+    fill(lambda: (page := w.code_page()) and page[0], "1")
+    w.picture("smallest-code-keyboard")
+    w.sign_in_with_a_code()
     w.home()
     w.picture("smallest-home")
     shell("wm size reset; wm density reset")
@@ -913,15 +1084,16 @@ def walk():
         began = time.monotonic()
         print(f"-- {number} of {len(STEPS)}: {name}", flush=True)
         try:
-            run(w)
-        except (Failed, subprocess.TimeoutExpired) as error:
-            if adb("get-state").strip() != "device":
-                print(f"::warning::phone: step {number}, {name}: the emulator itself ended")
-                sys.exit(GONE)
-            w.picture("FAILED")
-            screen = "\n".join(f"      {node}" for node in look() if node.text or node.name or node.kind == "EditText")
-            print(f"   in front: {front()}; on the screen:\n{screen}", flush=True)
-            sys.exit(f"::error::phone: step {number}, {name}: {error}")
+            try:
+                run(w)
+            except (Failed, subprocess.TimeoutExpired) as error:
+                w.picture("FAILED")
+                screen = "\n".join(f"      {node}" for node in look() if node.text or node.name or node.kind == "EditText")
+                print(f"   in front: {front()}; on the screen:\n{screen}", flush=True)
+                sys.exit(f"::error::phone: step {number}, {name}: {error}")
+        except Gone as error:
+            print(f"::error::phone: step {number}, {name}: the emulator itself ended, not the client: {error}", flush=True)
+            sys.exit(1)
         print(f"   {time.monotonic() - began:.0f} s", flush=True)
 
 
