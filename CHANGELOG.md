@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Security opens at once** from its last reading, with how long ago that was made ("Read 12 min ago, and being read again"), and the new one takes its place when it is there: it asks every service, and took seconds each time. The server makes the first reading by itself, a few seconds after it starts. `GET /api/v1/ui/security` carries the age of such an answer in the header `Age`.
+- **Security opens at once** from its last reading, with how long ago that was made ("Read 12 min ago, and being read again"), and the new one takes its place when it is there: it asks every service, and took seconds each time. The server makes the first reading by itself, a few seconds after it starts, and for whoever sees only part of the services when their home is opened. `GET /api/v1/ui/security` carries the age of such an answer in the header `Age`.
 - The headline of Security names the thing and the problem in a few words ("8 programs answer without a sign-in"). The address stays in its row.
 
 ### Fixed

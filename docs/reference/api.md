@@ -992,7 +992,8 @@ again. When that reading is older than 30 seconds the screen says how long
 ago it was made and the answer carries its age in seconds in the header
 `Age`: ask again a few seconds later. After a start, a change of the
 settings or of a reach there is no last reading, and the first answer waits
-for one; the server makes the first by itself, a few seconds after it starts.
+for one; the server makes the first by itself, a few seconds after it starts
+and, for whoever sees only part of the services, behind their first page.
 `GET /api/v1/security` says no age: it answers from a reading of the last 30
 seconds, or waits for one.
 
