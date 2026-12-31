@@ -172,7 +172,7 @@ fn row_mark_shape(mark: Mark) -> Html {
         "row-mark-shape todo"
     };
     let check = match mark {
-        Mark::Done => html! { span class="row-mark-check" },
+        Mark::Done => html! { span class="row-mark-check" {} },
         _ => html! {},
     };
     html! { span class=(class) aria-hidden="true" { (check) } }
@@ -1995,7 +1995,7 @@ mod tests {
                 mark: Some(Mark::Todo),
                 ..Card::default()
             };
-            row(cx, &card).into_string()
+            row(cx, &card)
         });
         assert!(plain.contains(">To do</span>"), "{plain}");
     }
