@@ -2,7 +2,7 @@
 //! it (ADR 88).
 
 use crate::screens::history::Thing;
-use crate::screens::machines::{self, Day, Kept, One};
+use crate::screens::machines::{self, AgentState, Day, Kept, One};
 use crate::screens::Texts;
 use crate::{joined, Service};
 use futures::future::join_all;
@@ -12,8 +12,26 @@ use paapeos_core::model::{
 use paapeos_core::ports::Measure;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::Section;
+use std::collections::HashMap;
 
 impl Service {
+    /// The machines of the pool that report whether an agent hears from them.
+    pub(crate) async fn pool_agents(&self) -> Vec<AgentState> {
+        let Some(pool) = self.pool() else {
+            return Vec::new();
+        };
+        let Ok(list) = pool.machines().await else {
+            return Vec::new();
+        };
+        list.machines
+            .into_iter()
+            .map(|view| AgentState {
+                name: view.machine.name,
+                connectivity: view.connectivity,
+            })
+            .collect()
+    }
+
     /// The last day of `machine`, up to `now`.
     async fn day_of(&self, machine: &str, now: u64) -> Day {
         let kept = self.measures_at(now);
@@ -69,28 +87,58 @@ impl Service {
         name: &str,
         measure: Option<&str>,
     ) -> Option<Screen> {
-        let (infra, memory) = tokio::join!(self.infra(), self.workload_memory());
-        let machine = infra
-            .machines
-            .ready()?
+        let (infra, memory, agents) =
+            tokio::join!(self.infra(), self.workload_memory(), self.pool_agents());
+        let machines = infra.machines.ready().map_or(&[][..], Vec::as_slice);
+        let nodes = infra.nodes.ready().map_or(&[][..], Vec::as_slice);
+        let known = machines
             .iter()
-            .find(|machine| machine.name == name)?;
+            .any(|machine| machine.name.eq_ignore_ascii_case(name))
+            || nodes
+                .iter()
+                .any(|node| node.name.eq_ignore_ascii_case(name))
+            || agents
+                .iter()
+                .any(|agent| agent.name.eq_ignore_ascii_case(name));
+        if !known {
+            return None;
+        }
         let now = time::now_unix();
         let kept = self.measures_at(now);
         let (day, month) = tokio::join!(
             self.day_of(name, now),
             kept.month(Thing::Machine(name), Measure::Disk)
         );
+        let days = HashMap::from([(name.to_string(), day.clone())]);
+        let kept_day = Kept { days, now };
+        let known = machines::gather(machines, nodes, &agents, &kept_day)
+            .into_iter()
+            .find(|known| known.name.eq_ignore_ascii_case(name))?;
+        let state = known.state();
+        let machine = known.monitor.clone().unwrap_or_else(|| Machine {
+            name: name.to_string(),
+            instance: name.to_string(),
+            up: false,
+            cpu_percent: None,
+            memory_percent: None,
+            memory_total_bytes: None,
+            root_avail_bytes: None,
+            root_size_bytes: None,
+        });
         let one = One {
-            machine,
+            machine: &machine,
             day: &day,
             month: month.as_deref().unwrap_or_default(),
             memory: &memory,
             workloads: infra.workloads.ready().map_or(&[], Vec::as_slice),
             now,
         };
-        Some(machines::machine(tx, &one, measure, &|workload| {
-            self.restarts(tx.caller, workload)
-        }))
+        Some(machines::machine_with(
+            tx,
+            &one,
+            measure,
+            &|workload| self.restarts(tx.caller, workload),
+            Some(state),
+        ))
     }
 }

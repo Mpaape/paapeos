@@ -10,8 +10,9 @@ use crate::{Infra, Network, Overview};
 use paapeos_core::cron;
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::model::{
-    App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer, Machine, Module,
-    Principal, SignInMark, Workload, WorkloadKind, WorkloadVerb,
+    service_state, time, App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs,
+    LoadBalancer, Machine, Module, Principal, ServiceFacts, SignInMark, Workload, WorkloadKind,
+    WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -279,14 +280,6 @@ fn robustness_health(robustness: &str) -> Health {
     }
 }
 
-fn up_or_down(up: bool) -> Health {
-    if up {
-        Health::Up
-    } else {
-        Health::Down
-    }
-}
-
 /// A mark in a table: what is open beside stands out, and says where.
 fn sign_in_cell(tx: &Texts, mark: &SignInMark) -> Cell {
     let (state, sentence) = crate::sign_in::words(tx.i18n, tx.lang, mark);
@@ -341,56 +334,62 @@ fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
     })
 }
 
-fn machine_card(tx: &Texts, machine: &Machine) -> Card {
+fn machine_card(tx: &Texts, known: &machines::Known) -> Card {
+    let machine = known.monitor.as_ref();
+    let values = known.values();
+    let state = known.state();
+    let (health, label) = machines::state_words(tx, known);
+    let free = machine.filter(|_| state.health == Health::Up && !state.unmeasured);
     Card {
-        title: machine.name.clone(),
-        status: Some(tx.status(up_or_down(machine.up))),
+        title: known.name.clone(),
+        status: Some(Status { health, label }),
         meters: vec![
             Meter {
                 label: tx.t("infra.cpu"),
-                percent: machine.cpu_percent,
+                percent: values[0],
                 limit: Some(ui::PROCESSOR_LIMIT),
                 ..Meter::default()
             },
             Meter {
                 label: tx.t("infra.memory"),
-                percent: machine.memory_percent,
+                percent: values[1],
                 limit: Some(ui::MEMORY_LIMIT),
                 ..Meter::default()
             },
         ],
-        footer: Some(match (machine.root_avail_bytes, machine.root_size_bytes) {
-            (Some(avail), Some(size)) => format!(
-                "{} {} {}",
-                format::bytes(tx.lang, avail),
-                tx.t("storage.free_of"),
-                format::bytes(tx.lang, size)
-            ),
-            _ => tx.t("common.no_data"),
-        }),
+        footer: Some(
+            match free.map(|machine| (machine.root_avail_bytes, machine.root_size_bytes)) {
+                Some((Some(avail), Some(size))) => format!(
+                    "{} {} {}",
+                    format::bytes(tx.lang, avail),
+                    tx.t("storage.free_of"),
+                    format::bytes(tx.lang, size)
+                ),
+                _ => tx.t("common.no_data"),
+            },
+        ),
         ..Card::default()
     }
 }
 
-fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
-    tx.section(
-        tx.t("infra.machines"),
-        data,
-        tx.hint_for(Capability::Machines),
-        |title, machines| {
-            if machines.is_empty() {
-                return tx.empty(title);
-            }
-            Block::Cards {
-                title,
-                style: CardStyle::Panel,
-                cards: machines
-                    .iter()
-                    .map(|machine| machine_card(tx, machine))
-                    .collect(),
-            }
-        },
-    )
+fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>, known: &[machines::Known]) -> Block {
+    let title = tx.t("infra.machines");
+    if known.is_empty() && data.ready().is_none() {
+        return tx.section(
+            title,
+            data,
+            tx.hint_for(Capability::Machines),
+            |_, _| unreachable!(),
+        );
+    }
+    if known.is_empty() {
+        return tx.empty(title);
+    }
+    Block::Cards {
+        title,
+        style: CardStyle::Panel,
+        cards: known.iter().map(|known| machine_card(tx, known)).collect(),
+    }
 }
 
 /// The overview screen: a headline with the overall health, what needs
@@ -422,6 +421,22 @@ fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn overview(tx: &Texts, data: &Overview) -> Screen {
+    let now = time::now_unix();
+    let kept = machines::Kept {
+        days: HashMap::new(),
+        now,
+    };
+    let known = machines::gather(
+        data.machines.ready().map_or(&[], Vec::as_slice),
+        &[],
+        &[],
+        &kept,
+    );
+    overview_with(tx, data, &known)
+}
+
+/// [`overview`], with the machines as the whole server knows them.
+pub(crate) fn overview_with(tx: &Texts, data: &Overview, known: &[machines::Known]) -> Screen {
     let headline = if data.attention.is_empty() {
         tx.t("overview.all_good")
     } else {
@@ -434,12 +449,15 @@ pub fn overview(tx: &Texts, data: &Overview) -> Screen {
             label: tx.t("overview.checks_ok"),
         });
     }
-    if let Some(machines) = data.machines.ready() {
+    if data.machines.ready().is_some() || !known.is_empty() {
         facts.push(Fact {
             value: format!(
                 "{}/{}",
-                machines.iter().filter(|machine| machine.up).count(),
-                machines.len()
+                known
+                    .iter()
+                    .filter(|known| known.state().health == Health::Up)
+                    .count(),
+                known.len()
             ),
             label: tx.t("overview.machines_up"),
         });
@@ -467,7 +485,7 @@ pub fn overview(tx: &Texts, data: &Overview) -> Screen {
     }
     blocks.extend(monitoring::on_purpose(tx, &data.on_purpose));
     blocks.push(apps_block(tx, tx.t("nav.apps"), &data.apps));
-    blocks.push(machines_block(tx, &data.machines));
+    blocks.push(machines_block(tx, &data.machines, known));
     tx.screen(Module::Overview, blocks)
 }
 
@@ -942,36 +960,23 @@ pub fn infra(
     kept: &machines::Kept,
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Screen {
-    let nodes = tx.section(
-        tx.t("infra.cluster_nodes"),
-        &data.nodes,
-        tx.hint_for(Capability::Cluster),
-        |title, nodes| {
-            if nodes.is_empty() {
-                return tx.empty(title);
-            }
-            Block::Table {
-                title,
-                note: None,
-                columns: vec![
-                    Column::text(tx.t("infra.name")),
-                    Column::text(tx.t("infra.roles")),
-                    Column::text(tx.t("infra.version")),
-                    Column::text(tx.t("infra.state")),
-                ],
-                rows: nodes
-                    .iter()
-                    .map(|node| {
-                        vec![
-                            Cell::text(node.name.as_str()),
-                            Cell::text(node.roles.join(", ")),
-                            Cell::text(node.version.as_str()),
-                            tx.status_cell(up_or_down(node.ready)),
-                        ]
-                    })
-                    .collect(),
-            }
-        },
+    infra_with(tx, data, kept, restartable, &[])
+}
+
+/// [`infra`], with the machines of the pool that report whether an agent
+/// hears from them.
+pub fn infra_with(
+    tx: &Texts,
+    data: &Infra,
+    kept: &machines::Kept,
+    restartable: &dyn Fn(&Workload) -> bool,
+    agents: &[machines::AgentState],
+) -> Screen {
+    let known = machines::gather(
+        data.machines.ready().map_or(&[], Vec::as_slice),
+        data.nodes.ready().map_or(&[], Vec::as_slice),
+        agents,
+        kept,
     );
     let title = tx.t("infra.workloads");
     let workloads = match &data.workloads {
@@ -992,11 +997,20 @@ pub fn infra(
             ..Card::default()
         }],
     };
-    let mut blocks = match &data.machines {
-        Section::Ready(machines) => machines::overview(tx, machines, kept),
-        other => machines::unread(tx, other),
+    let mut blocks = if known.is_empty() && data.machines.ready().is_none() {
+        if data.machines.failure().is_some() || data.nodes.ready().is_none() {
+            machines::unread(tx, &data.machines)
+        } else {
+            machines::overview_known(tx, &known, kept)
+        }
+    } else {
+        machines::overview_known(tx, &known, kept)
     };
-    blocks.push(nodes);
+    if data.machines.ready().is_some() || !known.is_empty() {
+        if let Some(error) = data.nodes.failure() {
+            blocks.push(tx.failed(tx.t("infra.cluster_nodes"), error));
+        }
+    }
     blocks.extend(workloads);
     blocks.extend(jobs_blocks(tx, &data.jobs));
     blocks.push(map);
@@ -1164,6 +1178,41 @@ fn service_address(status: &ServiceStatus) -> Option<&str> {
     status.found.address(own).or(own.filter(|_| !web))
 }
 
+/// How one service is shown: its one state, or that nothing checks it.
+fn service_cell(tx: &Texts, status: &ServiceStatus) -> Cell {
+    if status.on_purpose && status.health != Health::Up {
+        return Cell::Status {
+            health: Health::Unknown,
+            label: tx.t("attention.stopped"),
+        };
+    }
+    let state = service_state(ServiceFacts {
+        reading: Some(status.health),
+        check: None,
+        workload: None,
+        now: time::now_unix(),
+    });
+    if state.health != Health::Unknown {
+        return tx.status_cell(state.health);
+    }
+    match status.checked_at.as_deref() {
+        Some(at) => match time::unix(at) {
+            Some(unix) => Cell::Status {
+                health: Health::Unknown,
+                label: tx.with(
+                    "services.unknown_since",
+                    &[("time", &format::clock(&time::rfc3339(unix)))],
+                ),
+            },
+            None => tx.status_cell(Health::Unknown),
+        },
+        None => Cell::Status {
+            health: Health::Unknown,
+            label: tx.t("services.no_check"),
+        },
+    }
+}
+
 /// The service map: every registered service, its adapter, the modules it
 /// feeds, whether it answers and, when a history is kept, its latest health
 /// samples (`trends`, by service id, oldest first).
@@ -1232,14 +1281,7 @@ pub fn services(
                         } else {
                             status.found.machines.join(", ")
                         }),
-                        if status.on_purpose && status.health != Health::Up {
-                            Cell::Status {
-                                health: Health::Unknown,
-                                label: tx.t("attention.stopped"),
-                            }
-                        } else {
-                            tx.status_cell(status.health)
-                        },
+                        service_cell(tx, status),
                     ];
                     if marked {
                         row.push(

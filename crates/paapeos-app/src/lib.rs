@@ -8,9 +8,9 @@ use paapeos_core::config::{
 };
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{
-    time, Agent, App, AppSource, AuditEvent, AuditOutcome, DnsAnswer, DnsName, DnsOutcome,
-    DnsResolver, Health, HealthSample, Module, NetHealthStatus, PortStatus, Principal,
-    ProbeOutcome, Workload, WorkloadKind, WorkloadRef,
+    service_state, time, Agent, App, AppSource, AuditEvent, AuditOutcome, Check, DnsAnswer,
+    DnsName, DnsOutcome, DnsResolver, Health, HealthSample, Machine, Module, NetHealthStatus,
+    PortStatus, Principal, ProbeOutcome, ServiceFacts, Workload, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::ports::{
     AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
@@ -700,6 +700,43 @@ async fn all_workloads(
         },
     )
     .await
+}
+
+/// A name as people write it: letters and digits, lowercase.
+fn folded_name(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// How well `candidate` names `service`: its id, its name or its adapter.
+fn service_name_rank(service: &ServiceInfo, candidate: &str, offset: u8) -> Option<u8> {
+    let candidate = folded_name(candidate);
+    if candidate.is_empty() {
+        return None;
+    }
+    for (at, own) in [&service.id, &service.name, &service.adapter]
+        .into_iter()
+        .enumerate()
+    {
+        if !own.is_empty() && folded_name(own) == candidate {
+            return u8::try_from(at).ok().map(|at| offset + at);
+        }
+    }
+    None
+}
+
+/// How well a check of monitoring names `service`: its name, then its group.
+fn check_rank(service: &ServiceInfo, check: &Check) -> Option<u8> {
+    service_name_rank(service, &check.name, 0)
+        .or_else(|| service_name_rank(service, &check.group, 10))
+}
+
+/// How well a workload names `service`: its name, then its scope.
+fn workload_rank(service: &ServiceInfo, workload: &Workload) -> Option<u8> {
+    service_name_rank(service, &workload.name, 0)
+        .or_else(|| service_name_rank(service, &workload.scope, 10))
 }
 
 impl Service {
@@ -1643,12 +1680,15 @@ impl Service {
 
     /// The overview module, reused for a few seconds so that every reader shares one load.
     pub async fn overview(&self) -> Overview {
-        let cache = &self.caches.overview;
-        let (read, looked) = cache.read(|| self.load_overview()).await;
+        let (read, looked) = self.overview_looked().await;
         Overview {
             read,
             ..looked.overview
         }
+    }
+
+    async fn overview_looked(&self) -> (Option<ReadAt>, attention::Looked) {
+        self.caches.overview.read(|| self.load_overview()).await
     }
 
     async fn load_overview(&self) -> attention::Looked {
@@ -1656,6 +1696,7 @@ impl Service {
         let limit = self.limit;
         let (
             machines,
+            nodes,
             alerts,
             checks,
             (apps_at, probed),
@@ -1667,8 +1708,10 @@ impl Service {
             (workloads_at, workloads, workload_parts),
             (issuers_at, issuers),
             (sign_ins_at, sign_ins),
+            pool_agents,
         ) = tokio::join!(
             asked(&p.machines, limit, |m| m.machines()),
+            asked(&p.cluster, limit, |c| c.nodes()),
             asked(&p.alerts, limit, |a| a.alerts()),
             asked(&p.checks, limit, |c| c.checks()),
             self.apps_cache.get_at(PROBE_TTL, || self.probe_apps()),
@@ -1680,8 +1723,23 @@ impl Service {
             self.unhealthy_workloads(),
             self.issuers_at(),
             self.sign_ins_at(),
+            self.pool_agents(),
         );
         let (at, now) = (Instant::now(), time::now_unix());
+        let (mut joined_machines, mut sources) = join("machines", machines.clone());
+        told_once::machines(&mut joined_machines);
+        let (joined_nodes, from_nodes) = join("nodes", nodes.clone());
+        let kept = self.kept_of(&joined_machines).await;
+        let agent_pairs: Vec<(String, paapeos_core::pool::Connectivity)> = pool_agents
+            .iter()
+            .map(|agent| (agent.name.clone(), agent.connectivity))
+            .collect();
+        let known_machines = crate::screens::machines::gather(
+            joined_machines.ready().map_or(&[], Vec::as_slice),
+            joined_nodes.ready().map_or(&[], Vec::as_slice),
+            &pool_agents,
+            &kept,
+        );
         let apps = probed.apps;
         let disks = self.with_counts(disks, now).await;
         let marks = self.marks(now).await;
@@ -1694,8 +1752,6 @@ impl Service {
             self.access.rule(&link).is_some()
         };
 
-        let (mut joined_machines, mut sources) = join("machines", machines.clone());
-        told_once::machines(&mut joined_machines);
         let (joined_checks, from_checks) = join("checks", checks.clone());
         let known = alerts::Known {
             services: &self.services,
@@ -1713,6 +1769,7 @@ impl Service {
         watched.extend(from_checks.iter().cloned());
         sources.extend(from_alerts);
         sources.extend(from_checks);
+        sources.extend(from_nodes);
         sources.extend(join("jobs", jobs.clone()).1);
         sources.extend(join("pools", pools.clone()).1);
         sources.extend(join("disks", disks.clone()).1);
@@ -1728,7 +1785,12 @@ impl Service {
         list.failed_apps(&apps, p.cluster.iter().map(|one| one.source.as_str()));
         list.alerts(&alerts, at);
         list.lost(&lost);
-        list.machines(&machines, at);
+        list.machines_with(
+            &machines,
+            joined_nodes.ready().map_or(&[], Vec::as_slice),
+            &agent_pairs,
+            at,
+        );
         list.checks(&checks, now, at);
         list.apps(&apps, probed.discovered, discoverer, apps_at, ruled);
         list.partial_failures(&sources, |part| match part {
@@ -1800,12 +1862,43 @@ impl Service {
         if let Section::Ready(alerts) = &mut monitoring.alerts {
             alerts.retain(|alert| !marks.iter().any(|mark| mark.id == alert.id));
         }
+        let overview_machines = match &joined_machines {
+            Section::Failed(error) => Section::Failed(error.clone()),
+            Section::NotConfigured if known_machines.is_empty() => Section::NotConfigured,
+            _ => Section::Ready(
+                known_machines
+                    .iter()
+                    .map(|known| {
+                        let state = known.state();
+                        let mut machine = known.monitor.clone().unwrap_or_else(|| Machine {
+                            name: known.name.clone(),
+                            instance: known.name.clone(),
+                            up: false,
+                            cpu_percent: None,
+                            memory_percent: None,
+                            memory_total_bytes: None,
+                            root_avail_bytes: None,
+                            root_size_bytes: None,
+                        });
+                        machine.up = state.health == Health::Up;
+                        if state.unmeasured || state.health != Health::Up {
+                            machine.cpu_percent = None;
+                            machine.memory_percent = None;
+                            machine.memory_total_bytes = None;
+                            machine.root_avail_bytes = None;
+                            machine.root_size_bytes = None;
+                        }
+                        machine
+                    })
+                    .collect(),
+            ),
+        };
         attention::Looked {
             overview: Overview {
                 health,
                 attention,
                 checks,
-                machines: joined_machines,
+                machines: overview_machines,
                 apps,
                 sources,
                 on_purpose: marks,
@@ -1815,6 +1908,7 @@ impl Service {
             found: Arc::new(found),
             parts: Arc::new(parts),
             measured: Arc::new(measured),
+            machines: known_machines,
         }
     }
 
@@ -2349,7 +2443,10 @@ impl Service {
     /// The screen of `module` from its own data, without installed apps.
     async fn module_screen(&self, module: Module, tx: &screens::Texts<'_>) -> Screen {
         match module {
-            Module::Overview => screens::overview(tx, &self.overview().await),
+            Module::Overview => {
+                let (_, looked) = self.overview_looked().await;
+                screens::overview_with(tx, &looked.overview, &looked.machines)
+            }
             Module::Apps => screens::apps(tx, &self.apps().await),
             Module::Media => {
                 let titles = self.has_titles(tx.asker);
@@ -2391,9 +2488,9 @@ impl Service {
             Module::Agents => screens::agents::agents(tx, &self.agents().await),
             Module::Infra => {
                 let restartable = |workload: &Workload| self.restarts(tx.caller, workload);
-                let infra = self.infra().await;
+                let (infra, agents) = tokio::join!(self.infra(), self.pool_agents());
                 let kept = self.kept_of(&infra.machines).await;
-                screens::infra(tx, &infra, &kept, &restartable)
+                screens::infra_with(tx, &infra, &kept, &restartable, &agents)
             }
             Module::Storage => screens::storage(tx, &self.storage().await),
             Module::Network => {
@@ -2503,36 +2600,68 @@ impl Service {
         if let Some(read) = self.viewed_statuses() {
             return read.await;
         }
-        let probes = self.services.iter().map(|service| async move {
-            // A source of files answers when its root lists: it has no page
-            // to ask for, whatever its address (`smb://`, or none).
-            let files = self
-                .providers
-                .files
+        let (checks, workloads) = tokio::join!(
+            joined(&self.providers.checks, "checks", self.limit, |c| c.checks()),
+            all_workloads(&self.providers, self.limit),
+        );
+        let checks = checks.0.ready().map_or(&[][..], Vec::as_slice);
+        let workloads = workloads.0.ready().map_or(&[][..], Vec::as_slice);
+        let now = time::now_unix();
+        let probes = self.services.iter().map(|service| {
+            let check = checks
                 .iter()
-                .find(|source| source.service == service.id);
-            let health = match (files, &service.health_url, &self.providers.prober) {
-                (Some(source), _, _) => {
-                    let root = paapeos_core::files::RelPath::root();
-                    let listed = source.library.list(&root, 0, 1);
-                    match tokio::time::timeout(self.limit, listed).await {
-                        Ok(Ok(_)) => Health::Up,
-                        _ => Health::Down,
+                .filter_map(|check| Some((check_rank(service, check)?, check)))
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, check)| check);
+            let workload = workloads
+                .iter()
+                .filter_map(|workload| Some((workload_rank(service, workload)?, workload)))
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, workload)| workload);
+            async move {
+                // A source of files answers when its root lists: it has no page
+                // to ask for, whatever its address (`smb://`, or none).
+                let files = self
+                    .providers
+                    .files
+                    .iter()
+                    .find(|source| source.service == service.id);
+                let reading = match (files, &service.health_url, &self.providers.prober) {
+                    (Some(source), _, _) => {
+                        let root = paapeos_core::files::RelPath::root();
+                        let listed = source.library.list(&root, 0, 1);
+                        Some(match tokio::time::timeout(self.limit, listed).await {
+                            Ok(Ok(_)) => Health::Up,
+                            _ => Health::Down,
+                        })
                     }
+                    (None, Some(url), Some(prober)) => Some(
+                        tokio::time::timeout(self.limit, prober.probe(url))
+                            .await
+                            .unwrap_or(Health::Down),
+                    ),
+                    _ => None,
+                };
+                let state = service_state(ServiceFacts {
+                    reading,
+                    check,
+                    workload,
+                    now,
+                });
+                let checked_at = if check.is_some() {
+                    state.checked_at.clone()
+                } else if reading.is_some() {
+                    Some(time::rfc3339(now))
+                } else {
+                    None
+                };
+                ServiceStatus {
+                    service: service.clone(),
+                    health: state.health,
+                    found: Default::default(),
+                    checked_at,
+                    on_purpose: false,
                 }
-                (None, Some(url), Some(prober)) => {
-                    tokio::time::timeout(self.limit, prober.probe(url))
-                        .await
-                        .unwrap_or(Health::Down)
-                }
-                _ => Health::Unknown,
-            };
-            ServiceStatus {
-                service: service.clone(),
-                health,
-                found: Default::default(),
-                checked_at: Some(time::rfc3339(time::now_unix())),
-                on_purpose: false,
             }
         });
         bounded(probes, PARALLEL).await

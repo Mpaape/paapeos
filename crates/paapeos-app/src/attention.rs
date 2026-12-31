@@ -16,9 +16,10 @@ use paapeos_core::exposure::certs::{Issued, IssuedState, ENDS_SOON};
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::exposure::Certificates;
 use paapeos_core::model::{
-    time, Agent, Alert, App, AppSource, Check, Disk, DnsOutcome, Health, Jobs, LostAlert, Machine,
-    Module, Pool,
+    machine_state, time, Agent, Alert, App, AppSource, Check, ClusterNode, Disk, DnsOutcome,
+    Health, Jobs, LostAlert, Machine, MachineFacts, Module, Pool,
 };
+use paapeos_core::pool::Connectivity;
 use paapeos_core::ports::{Measure, MeasureKey};
 use paapeos_core::section::SourceOutcome;
 use paapeos_core::service::ServiceInfo;
@@ -74,6 +75,9 @@ pub(crate) struct Looked {
     /// The alerts and the checks of the same reading: what is over leaves
     /// the overview and the monitoring together.
     pub monitoring: paapeos_core::api::Monitoring,
+    /// The machines once, with what every source of the same reading says of
+    /// each.
+    pub machines: Vec<crate::screens::machines::Known>,
 }
 
 /// The share of `size` that `free` leaves in use, from 0 to 100.
@@ -453,9 +457,37 @@ impl<'a> List<'a> {
     }
 
     pub fn machines(&mut self, asked: &Asked<Vec<Machine>>, at: Instant) {
+        self.machines_with(asked, &[], &[], at);
+    }
+
+    /// The machines that are down, with what the cluster and the pool know of
+    /// each: a machine that is up in the cluster or through its agent is not
+    /// down because its measures are missing.
+    pub fn machines_with(
+        &mut self,
+        asked: &Asked<Vec<Machine>>,
+        nodes: &[ClusterNode],
+        agents: &[(String, Connectivity)],
+        at: Instant,
+    ) {
         self.parts_of("machines", asked, at);
         for (source, machines) in asked {
-            for machine in machines.ready().into_iter().flatten().filter(|m| !m.up) {
+            for machine in machines.ready().into_iter().flatten() {
+                let facts = MachineFacts {
+                    monitor: Some(machine.reading_health()),
+                    node: nodes
+                        .iter()
+                        .find(|node| node.name.eq_ignore_ascii_case(&machine.name))
+                        .map(|node| node.ready),
+                    agent: agents
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(&machine.name))
+                        .map(|(_, connectivity)| *connectivity),
+                    reading_age: None,
+                };
+                if machine_state(facts).health != Health::Down {
+                    continue;
+                }
                 self.add(
                     Attention {
                         kind: AttentionKind::Machine,
