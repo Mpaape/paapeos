@@ -248,9 +248,7 @@ fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Option
     if *buttons >= BUTTONS_MAX {
         return None;
     }
-    let Some((declared, command)) = own_call(command, Given::All, reader) else {
-        return None;
-    };
+    let (declared, command) = own_call(command, Given::All, reader)?;
     *buttons += 1;
     Some(CardCommand {
         label: label_of(declared, reader),
