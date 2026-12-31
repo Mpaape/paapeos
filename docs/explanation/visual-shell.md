@@ -189,7 +189,9 @@ The same page, drawn for a narrow screen: the bar keeps the time, the state of
 the system (over an app always; on the home the ring says it, or without the ring
 the bar when something needs attention), the control centre
 and the bell (the system menu is not there: Settings holds what it
-offers, Sign out included, in About). The first eight places of every day are on the
+offers, in About). Signing out is the person's: it is in the control centre and
+in Settings, at every size, and never among the applications; the search finds
+it. The first eight places of every day are on the
 home, over the dock, which therefore holds only what you put there, between search and
 All apps; with nothing of yours in it, the search takes its room. A screen under 780
 high has one row of glasses. Groups of your own stand in the place of the places, on

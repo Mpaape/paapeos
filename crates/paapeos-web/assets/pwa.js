@@ -1,6 +1,6 @@
 // paapeOS: the only script a page loads; every page works the same without
 // it, but for the page of a device invitation, which needs it to read the
-// link. It does four small things:
+// link. It does five small things:
 //
 // 1. Installs the service worker, so the interface can be installed as an
 //    app and shows a page of its own when the server cannot be reached
@@ -23,6 +23,8 @@
 // 4. On the page a phone's enrolment code opens (/pool/phone), puts the
 //    token of the link's fragment into the line to copy, takes it off the
 //    address and enables the copy button. The token is never sent.
+// 5. On the page shown while the server does not answer, asks it again every
+//    few seconds and then loads the address asked for.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -367,4 +369,28 @@ if ("serviceWorker" in navigator) {
     write(null);
     show("");
   }, left);
+})();
+
+(function () {
+  // The page the service worker shows while the server does not answer: it
+  // asks by itself, and loads the address it stands at once the server is
+  // back. Opened at its own address, it only says what it is.
+  if (!document.querySelector("[data-restarting]") || window.location.pathname === "/offline") {
+    return;
+  }
+  function ask() {
+    window
+      .fetch("/healthz", { cache: "no-store" })
+      .then(function (answer) {
+        if (answer.ok && answer.headers.has("x-paapeos")) {
+          window.location.reload();
+          return;
+        }
+        window.setTimeout(ask, 3000);
+      })
+      .catch(function () {
+        window.setTimeout(ask, 3000);
+      });
+  }
+  window.setTimeout(ask, 3000);
 })();

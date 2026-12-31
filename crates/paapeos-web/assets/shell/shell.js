@@ -367,7 +367,7 @@
     if (id === 'password') { location.href = '/password'; return; }
     if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
-      const form = $('#menu').content.querySelector('form[action="/logout"]');
+      const form = $('#control').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
       return;
     }
@@ -447,9 +447,29 @@
     if (open === 'none') return; // a name and a state alone
     remember(el.dataset.key);
     if (open === 'page') { location.href = el.getAttribute('href'); return; }
-    if (open === 'url') { window.open(el.getAttribute('href'), '_blank', 'noopener,noreferrer'); return; }
+    if (open === 'url') {
+      if (el.dataset.stopped !== undefined) { openStopped(el, from); return; }
+      window.open(el.getAttribute('href'), '_blank', 'noopener,noreferrer'); return;
+    }
     if (SHELL.open && SHELL.open(open, el, from)) return;
     location.href = el.getAttribute('href');
+  }
+
+  /* ---------- what is stopped: said before a tab that would fail is opened ---------- */
+  /* how long ago `since`, in seconds, was: "2 hr. ago" */
+  function ago(since) {
+    const seconds = Math.max(60, Date.now() / 1000 - since);
+    const [unit, size] = seconds < 3600 ? ['minute', 60] : seconds < 86400 ? ['hour', 3600] : ['day', 86400];
+    return new Intl.RelativeTimeFormat(DATA.lang, { style: 'short' }).format(-Math.floor(seconds / size), unit);
+  }
+  function openStopped(el, from) {
+    const since = Number(el.dataset.stopped);
+    const go = h('a', { class: 'btn acc wide', href: el.getAttribute('href'), target: '_blank', rel: 'noopener noreferrer' }, T.open_anyway);
+    /* once the tab is open: a link taken off the page opens nothing */
+    go.addEventListener('click', () => setTimeout(closeLayer));
+    const said = h('p', { class: 'note', role: 'status' }, since ? T.stopped_when.replace('{when}', ago(since)) : T.is_stopped);
+    const box = sheet('hb stop', el.dataset.name, h('div', {}, said, h('div', { class: 'acts' }, go)), from);
+    box.focus({ preventScroll: true });
   }
 
   /* ---------- the state of the system in sentences, each with the hour it began, when it was told ---------- */
@@ -638,7 +658,11 @@
       if (!quiet) { quiet = true; os.dataset.health = 'unknown'; }
       const off = $('#offline');
       if (ended) off.replaceChildren(T.signed_out + ' ', h('a', { href: '/login?next=/shell&why=ended' }, T.sign_in));
-      else off.textContent = T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
+      else {
+        /* the device has a network and the server, or what stands before it, gave no answer of its own */
+        const restarting = navigator.onLine && (!o || (o.status >= 502 && o.status <= 504));
+        off.textContent = (restarting ? T.restarting + ' ' : '') + T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
+      }
       off.hidden = false;
       os.classList.add('quiet');
       healthIcon('unknown');

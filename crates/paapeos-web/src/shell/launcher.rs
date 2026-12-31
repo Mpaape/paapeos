@@ -7,7 +7,7 @@
 use super::folder;
 use super::home::{Home, Item, Open, Stand, TOOLS};
 use super::icons::line;
-use super::page::{app, place, sign_out, PageInput, Tx};
+use super::page::{app, place, PageInput, Tx};
 use maud::{html, Html};
 use paapeos_core::model::Module;
 use paapeos_core::shell::launcher::{rank, Shelf};
@@ -89,11 +89,7 @@ pub(super) fn draw(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             item.is_place() || item.is_tool() || item.key == TOOLS && folder::count(home) > 0;
         !shown && item.stand != Stand::Same
     };
-    let last = html! {
-        (folder::icon(tx, home))
-        // The system's menu has no button on a phone.
-        (sign_out(tx, input.csrf))
-    };
+    let last = folder::icon(tx, home);
     html! {
         template id="launcher" {
             div class="grab" aria-hidden="true" { i {} }

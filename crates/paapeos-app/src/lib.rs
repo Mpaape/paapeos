@@ -1405,6 +1405,13 @@ impl Service {
         )
     }
 
+    /// Since when the service `id`, which is down, has been so, in seconds
+    /// since 1970; `None` when the history kept does not say.
+    pub async fn stopped_since(&self, id: &str) -> Option<u64> {
+        let samples = self.history(id, DAY_SAMPLES).await?;
+        HealthSample::stopped_since(samples.ready()?)
+    }
+
     /// The kind of program the service `id` is: the adapter that reads it.
     fn program_of(&self, id: &str) -> Option<String> {
         let service = self.services.iter().find(|service| service.id == id)?;
