@@ -33,9 +33,9 @@ fills them. A module shows data only when a provider supplies it.
 - **Needs** a token the server accepts, kept in a file. No page and no answer holds it, nor the address of the server: pictures are served by paapeOS.
 - **Does not** play in a browser, nor transcode anywhere. A television or a phone of the house plays in the media server's own application ([ADR 62](../adr/0062-the-house-around-the-players.md)).
 
-## Code: "Where are my repositories?"
+## Code: "How is my work going, and where are my repositories?"
 
-- **Shows:** the repositories of a Forgejo or Gitea server, most recently updated first, with visibility and open issues, each linking to the code host.
+- **Shows:** first, the active projects the owner follows and what is in progress; then, in its own tab, the repositories of a Forgejo or Gitea server, most recently updated first, with visibility, open issues and a filter, each with a button to the code host.
 - **Needs** a read-only access token to list private repositories. Without one only public repositories appear.
 
 ## Agents: "Are my AI agents running?"

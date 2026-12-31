@@ -18,7 +18,7 @@ use paapeos_core::pool::TaskId;
 use paapeos_core::presentation::forms;
 use paapeos_core::presentation::i18n::{Lang, TextKey};
 use paapeos_core::presentation::ui::{Screen, Target};
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 
 /// Every module page is the same three steps: ask the kernel for the screen,
 /// in the reader's language, and draw its blocks.
@@ -95,12 +95,53 @@ pub(crate) async fn media(
     show(&state, &headers, &caller, Module::Media).await
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct CodeQuery {
+    #[serde(default)]
+    q: Option<String>,
+}
+
+/// `GET /code`: the active projects, and the tabs of the code.
 pub(crate) async fn code(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
 ) -> Response {
-    show(&state, &headers, &caller, Module::Code).await
+    code_page(&state, &caller, &headers, CodeTab::Projects, None).await
+}
+
+/// `GET /code/repositories?q=`: every repository, filtered by `q`.
+pub(crate) async fn code_repositories(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<CodeQuery>,
+) -> Response {
+    code_page(
+        &state,
+        &caller,
+        &headers,
+        CodeTab::Repositories,
+        query.q.as_deref(),
+    )
+    .await
+}
+
+async fn code_page(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    tab: CodeTab,
+    q: Option<&str>,
+) -> Response {
+    let cx = state.ctx(headers, caller, Some(Module::Code));
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
+    let Some(mut screen) = state.service.code_tab(tab, q, &tx).await else {
+        return (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response();
+    };
+    screen.title = tx.t(&format!("code.tab.{}", tab.slug()));
+    page(render::screen(&cx, &screen)).into_response()
 }
 
 pub(crate) async fn agents(
@@ -270,6 +311,13 @@ pub(crate) async fn place_screen(
     if let Target::Network { tab } = target {
         let place = state.service.network_place(*tab, &state.config, tx);
         return Some((StatusCode::OK, Box::pin(place).await));
+    }
+    if let Target::Code { tab, q } = target {
+        return state
+            .service
+            .code_place(*tab, q.as_deref(), tx)
+            .await
+            .map(|screen| (StatusCode::OK, screen));
     }
     if let Target::Programs = target {
         // What the reader reads it on is in the request, not here: `/get`
@@ -1162,22 +1210,13 @@ pub(crate) async fn network_filter(
     .await
 }
 
-/// `GET /projects`: the projects (ADR 37).
+/// `GET /projects`: the projects (ADR 37), at the address they kept.
 pub(crate) async fn projects(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
 ) -> Response {
-    let cx = state.ctx(&headers, &caller, None);
-    let asker = caller.asker();
-    let tx = state.texts_as(cx.lang, &asker);
-    match state.service.projects_for(&asker).await {
-        Some(view) => {
-            let screen = paapeos_app::screens::projects::projects(&tx, &view);
-            page(render::screen(&cx, &screen)).into_response()
-        }
-        None => (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response(),
-    }
+    code_page(&state, &caller, &headers, CodeTab::Projects, None).await
 }
 
 /// `GET /projects/{service}/{owner}/{name}`: one project.

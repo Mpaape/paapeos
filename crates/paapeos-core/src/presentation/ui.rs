@@ -1247,6 +1247,16 @@ pub enum Target {
         #[serde(default)]
         tab: crate::shell::launcher::NetworkTab,
     },
+    /// The code in one place: the owner's active projects and every
+    /// repository, each a tab of it.
+    Code {
+        /// The tab that is read; the projects when absent.
+        #[serde(default)]
+        tab: crate::shell::launcher::CodeTab,
+        /// The text the repositories are filtered by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        q: Option<String>,
+    },
     /// One machine: what fills the measure that is shown (ADR 88).
     Machine {
         /// Its name, as the Infra screen says it.
@@ -1317,6 +1327,12 @@ impl Target {
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,
+            // The projects' tab is for whoever may read the projects; the
+            // repositories keep the audience of the Code module.
+            Target::Code {
+                tab: crate::shell::launcher::CodeTab::Projects,
+                ..
+            } => crate::model::Audience::Member,
             // The use case admits whoever browses media, each in their own
             // view (ADR 49, 64).
             Target::MediaHome

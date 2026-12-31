@@ -40,7 +40,7 @@ use paapeos_core::model::{Module, Principal};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::palette::Rgb;
 use paapeos_core::presentation::ui::{Screen, Target};
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use paapeos_core::shell::prefs::{Prefs, PrefsError, SERVER_THEME};
 use paapeos_core::shell::theme::{self, Base, Role, Theme, ThemeError, WallpaperName};
 use serde::Deserialize;
@@ -684,6 +684,8 @@ pub(crate) struct FigureQuery {
     /// One repository of packages (ADR 91), and one thing of it.
     repository: Option<String>,
     package: Option<String>,
+    /// A tab of the code.
+    code: Option<CodeTab>,
     /// A section of the system, such as the updates.
     section: Option<String>,
     #[serde(default)]
@@ -718,6 +720,9 @@ impl FigureQuery {
                 repository: self.repository,
                 package: self.package,
             });
+        }
+        if let Some(tab) = self.code {
+            return Some(Target::Code { tab, q: None });
         }
         match (self.module, self.app, self.screen, self.machine) {
             (Some(module), None, None, None) => Some(Target::Module {

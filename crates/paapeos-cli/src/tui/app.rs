@@ -69,22 +69,19 @@ pub enum Place {
     Files,
     /// Updates of the lab (ADR 34).
     Updates,
-    /// The projects (ADR 37).
-    Projects,
     /// The packages and images (ADR 91).
     Packages,
 }
 
 impl Place {
     /// Every place, in sidebar order, after the modules.
-    pub const ALL: [Place; 8] = [
+    pub const ALL: [Place; 7] = [
         Place::Home,
         Place::Messages,
         Place::Games,
         Place::Study,
         Place::Files,
         Place::Updates,
-        Place::Projects,
         Place::Packages,
     ];
 
@@ -98,7 +95,6 @@ impl Place {
             Place::Study => "study",
             Place::Files => "files",
             Place::Updates => "updates",
-            Place::Projects => "projects",
             Place::Packages => "packages",
         }
     }
@@ -113,7 +109,6 @@ impl Place {
             Place::Study => "study.title",
             Place::Files => "files.title",
             Place::Updates => "updates.title",
-            Place::Projects => "projects.title",
             Place::Packages => "packages.title",
         }
     }
@@ -128,7 +123,6 @@ impl Place {
             Place::Study => "api/v1/study/ui",
             Place::Files => "api/v1/files/ui",
             Place::Updates => "api/v1/updates/ui",
-            Place::Projects => "api/v1/projects/ui",
             Place::Packages => "api/v1/packages/ui",
         }
     }
@@ -172,6 +166,8 @@ impl Tab {
             Some(Tab::Studio)
         } else if slug == SETTINGS {
             Some(Tab::Settings)
+        } else if slug == "projects" {
+            Some(Tab::Module(Module::Code))
         } else {
             Module::from_slug(slug).map(Tab::of)
         }
@@ -403,6 +399,7 @@ fn place_command(target: &Target) -> String {
         Target::StudyCard { deck, .. } => format!("paapeos study cards {deck}"),
         Target::StudyReview { deck, .. } => format!("paapeos study review {deck}"),
         Target::Converter { .. } => "paapeos games".to_string(),
+        Target::Code { .. } => "paapeos code".to_string(),
         Target::GamePlay { game, computer } => {
             let mut command = format!("paapeos actions run gaming_play game={}", word(game));
             if let Some(computer) = computer {
@@ -979,6 +976,18 @@ impl App {
         effects
     }
 
+    /// Opens the `nth` place of the screen: a tab of a module opens over it,
+    /// and a place of an opened app takes the place of what is open of it.
+    fn choose_place(&mut self, nth: usize) -> Vec<Effect> {
+        if matches!(self.view(), View::Opened(_)) {
+            return self.turn_to(nth);
+        }
+        let Some(target) = self.page().and_then(|page| page.places.get(nth)).cloned() else {
+            return Vec::new();
+        };
+        self.go_to(target)
+    }
+
     /// Shows the `nth` place of the app whose screen is open, in the place
     /// of whatever is open of that app.
     fn turn_to(&mut self, nth: usize) -> Vec<Effect> {
@@ -986,7 +995,9 @@ impl App {
             return Vec::new();
         };
         let of = |target: &Target| match target {
-            Target::AppScreen { app, .. } => Some(app.clone()),
+            Target::AppScreen { app, .. } => Some(("app", app.clone())),
+            Target::Code { tab, .. } => Some(("code", tab.slug().to_string())),
+            Target::Network { tab } => Some(("network", tab.slug().to_string())),
             _ => None,
         };
         let same = |opened: &Opened| of(&opened.target) == of(&target);
@@ -1236,10 +1247,23 @@ impl App {
             }
             Msg::Screen(module, result) => {
                 let read = result.is_ok();
+                let places = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|screen| match screen.blocks.first() {
+                        Some(Block::Places { places, .. }) => {
+                            Some(places.iter().map(|link| link.target.clone()).collect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_default();
                 self.loaded(
                     View::Module(module),
                     result.map(|screen| Loaded::of(&screen, None)),
                 );
+                if let Some(page) = self.pages.get_mut(&View::Module(module)) {
+                    page.places = places;
+                }
                 if read && module == Module::Overview && self.on_overview() {
                     self.glances(false)
                 } else {
@@ -1588,11 +1612,11 @@ impl App {
             KeyCode::Home | KeyCode::Char('g') => self.cursor = 0,
             KeyCode::End | KeyCode::Char('G') => self.move_cursor(isize::MAX),
             KeyCode::Enter => return self.enter(),
-            // The screens of an app have their numbers; elsewhere the areas.
+            // The screens with places have their numbers; elsewhere the areas.
             KeyCode::Char(digit @ '0'..='9') => {
                 if self.page().is_some_and(|page| !page.places.is_empty()) {
                     let nth = usize::from(digit as u8 - b'0').checked_sub(1);
-                    return nth.map_or_else(Vec::new, |nth| self.turn_to(nth));
+                    return nth.map_or_else(Vec::new, |nth| self.choose_place(nth));
                 }
                 return self.open_number(digit);
             }

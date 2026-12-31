@@ -8,8 +8,11 @@ use crate::Code;
 use paapeos_core::model::{time, Health, Module, Repository};
 use paapeos_core::presentation::figure::Figure;
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::{Axis, Block, Card, Every, Fact, Named, Screen};
+use paapeos_core::presentation::ui::{
+    Action, Axis, Block, Card, Command, Every, Fact, Field, FieldKind, Named, Screen, Target,
+};
 use paapeos_core::service::Capability;
+use paapeos_core::shell::launcher::CodeTab;
 
 const DAY: u64 = 86_400;
 /// How many days have a bar.
@@ -18,10 +21,10 @@ const DAYS: usize = 30;
 const NAMES: usize = 3;
 const NAME: usize = 16;
 
-/// A repository, the program of its host, and how long ago it changed.
+/// A repository, its host, and how long ago it changed.
 struct Seen<'a> {
     repository: &'a Repository,
-    program: Option<&'a str>,
+    host: &'a str,
     ago: Option<u64>,
 }
 
@@ -32,7 +35,32 @@ fn short(name: &str) -> &str {
 
 /// The code screen: the repositories of every code host, as of `now`.
 pub fn code(tx: &Texts, data: &Code, now: u64) -> Screen {
-    tx.screen(Module::Code, blocks(tx, data, now))
+    repositories(tx, data, now, "")
+}
+
+/// The repositories of every code host, filtered by `q` when it is not
+/// empty, as of `now`.
+pub fn repositories(tx: &Texts, data: &Code, now: u64, q: &str) -> Screen {
+    tx.screen(Module::Code, blocks(tx, data, now, q))
+}
+
+/// The filter of the whole list of repositories.
+fn search(tx: &Texts, q: &str) -> Block {
+    let mut field = Field::new("q", tx.t("code.filter_label"), FieldKind::Text);
+    field.value = q.to_owned();
+    Block::Form {
+        title: String::new(),
+        note: None,
+        command: Command::Open {
+            target: Box::new(Target::Code {
+                tab: CodeTab::Repositories,
+                q: None,
+            }),
+        },
+        fields: vec![field],
+        submit: tx.t("code.filter"),
+        error: None,
+    }
 }
 
 fn bare() -> Figure {
@@ -53,7 +81,7 @@ fn trace(days: Vec<Option<f64>>, axis: Option<Axis>, named: Vec<Named>) -> Figur
     }
 }
 
-fn blocks(tx: &Texts, data: &Code, now: u64) -> Vec<Block> {
+fn blocks(tx: &Texts, data: &Code, now: u64, q: &str) -> Vec<Block> {
     if data.hosts.is_empty() {
         let (none, note) = (tx.t("code.none"), tx.t("code.none_note"));
         let mut blocks = tx.nothing(bare(), none, note, true);
@@ -73,14 +101,14 @@ fn blocks(tx: &Texts, data: &Code, now: u64) -> Vec<Block> {
             Some(Module::Code),
         );
     }
-    let mut seen: Vec<Seen> = data
+    let all: Vec<Seen> = data
         .hosts
         .iter()
         .flat_map(|host| {
             let all = host.repositories.ready().map_or(&[][..], Vec::as_slice);
             all.iter().map(move |repository| Seen {
                 repository,
-                program: host.program.as_deref(),
+                host: host.name.as_str(),
                 ago: repository
                     .updated_at
                     .as_deref()
@@ -89,17 +117,35 @@ fn blocks(tx: &Texts, data: &Code, now: u64) -> Vec<Block> {
             })
         })
         .collect();
-    seen.sort_by_key(|one| one.ago.unwrap_or(u64::MAX));
     let silent: Vec<Card> = failed
         .iter()
         .map(|(name, failure)| tx.silent_row(name, failure))
         .collect();
+    if all.is_empty() {
+        let mut blocks = vec![search(tx, q)];
+        blocks.extend(tx.nothing(bare(), tx.t("code.empty"), String::new(), false));
+        blocks.extend(rows(String::new(), silent));
+        return blocks;
+    }
+    let needle = q.trim().to_lowercase();
+    let mut seen: Vec<Seen> = all
+        .into_iter()
+        .filter(|one| {
+            needle.is_empty()
+                || one.repository.full_name.to_lowercase().contains(&needle)
+                || one.repository.description.to_lowercase().contains(&needle)
+                || one.host.to_lowercase().contains(&needle)
+        })
+        .collect();
+    seen.sort_by_key(|one| one.ago.unwrap_or(u64::MAX));
     if seen.is_empty() {
-        let mut blocks = tx.nothing(bare(), tx.t("code.empty"), String::new(), false);
+        let mut blocks = vec![search(tx, q)];
+        blocks.extend(tx.nothing(bare(), tx.t("code.none_match"), String::new(), false));
         blocks.extend(rows(String::new(), silent));
         return blocks;
     }
     let mut blocks = vec![figure(tx, &seen, now), answer(tx, &seen, data.hosts.len())];
+    blocks.push(search(tx, q));
     blocks.extend(rows(String::new(), silent));
     blocks.extend(groups(tx, &seen));
     blocks
@@ -210,21 +256,28 @@ fn groups(tx: &Texts, seen: &[Seen]) -> Vec<Block> {
 
 fn row(tx: &Texts, one: &Seen) -> Card {
     let Seen {
-        repository, ago, ..
+        repository,
+        host,
+        ago,
     } = one;
     let said = [
         repository.private.then(|| tx.t("code.private")),
         Some(repository.description.trim().to_string()).filter(|text| !text.is_empty()),
     ];
     let said: Vec<String> = said.into_iter().flatten().collect();
+    let url = Some(repository.url.clone()).filter(|url| !url.is_empty());
+    let action = url.as_ref().map(|url| Action {
+        label: tx.t("code.open_in").replace("{host}", host),
+        url: url.clone(),
+    });
     Card {
         title: repository.full_name.clone(),
-        icon: Some(one.program.unwrap_or("code").to_string()),
         eyebrow: (repository.open_issues > 0)
             .then(|| tx.count("code.open", repository.open_issues)),
         subtitle: (!said.is_empty()).then(|| said.join(" · ")),
         value: ago.map(|ago| tx.with("time.ago", &[("time", &tx.lasting(ago))])),
-        url: Some(repository.url.clone()).filter(|url| !url.is_empty()),
+        url,
+        action,
         ..Card::default()
     }
 }
@@ -351,13 +404,68 @@ mod tests {
         };
         assert_eq!(of("portal").eyebrow.as_deref(), Some("9 open"));
         assert_eq!(of("portal").subtitle.as_deref(), Some("The system"));
-        assert_eq!(of("portal").icon.as_deref(), Some("forgejo"));
+        assert_eq!(of("portal").icon, None);
+        let action = of("portal").action.clone().expect("open in the host");
+        assert_eq!(action.label, "Open in Git");
+        assert_eq!(action.url, "https://git.example.org/example/portal");
         assert_eq!(of("lab").subtitle.as_deref(), Some("Private"));
         let old = of("old");
         assert_eq!((&old.eyebrow, &old.subtitle), (&None, &None));
         assert_eq!(old.value.as_deref(), Some("60 days ago"));
         // Its time is not known, and is not made up.
         assert_eq!(of("undated").value, None);
+    }
+
+    #[test]
+    fn the_whole_list_can_be_filtered_by_name_or_description() {
+        let screen = {
+            let i18n = I18n::load().unwrap();
+            let tx = Texts {
+                i18n: &i18n,
+                lang: Lang::En,
+                site: "lab",
+                adapters: &[],
+                caller: None,
+                asker: &paapeos_core::people::NOBODY,
+            };
+            repositories(
+                &tx,
+                &Code {
+                    hosts: vec![host("Git", some())],
+                    read: None,
+                },
+                NOW,
+                "the system",
+            )
+        };
+        let Block::Form {
+            command: Command::Open { target },
+            fields,
+            ..
+        } = screen
+            .blocks
+            .iter()
+            .find(|block| matches!(block, Block::Form { .. }))
+            .cloned()
+            .expect("a filter")
+        else {
+            panic!("a filter")
+        };
+        assert!(matches!(
+            target.as_ref(),
+            Target::Code {
+                tab: CodeTab::Repositories,
+                ..
+            }
+        ));
+        assert_eq!(fields[0].name, "q");
+        assert_eq!(fields[0].value, "the system");
+        assert_eq!(group(&screen, "Last 24"), ["example/portal"]);
+        assert!(screen
+            .blocks
+            .iter()
+            .all(|block| !matches!(block, Block::Cards { cards, .. }
+                if cards.iter().any(|card| card.title == "example/server"))));
     }
 
     #[test]

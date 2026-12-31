@@ -188,6 +188,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn code_place_opens_the_projects_tab_with_its_tabs_bar() {
+        let (service, host) = service();
+        let viewer = person(Role::Viewer);
+        let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: paapeos_core::presentation::i18n::Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: viewer.principal(),
+            asker: &viewer,
+        };
+        let screen = service
+            .code_place(paapeos_core::shell::launcher::CodeTab::Projects, None, &tx)
+            .await
+            .unwrap();
+        assert!(matches!(
+            &screen.blocks[0],
+            paapeos_core::presentation::ui::Block::Places { places, .. }
+                if places.len() == 2 && places[0].current && places[0].title == "Projects"
+                    && !places[1].current && places[1].title == "Repositories"
+        ));
+        assert!(screen.blocks.iter().any(|block| matches!(
+            block,
+            paapeos_core::presentation::ui::Block::Cards { cards, .. }
+                if cards.iter().any(|card| card.title == "example/site")
+        )));
+        assert_eq!(host.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn a_member_reads_projects_only_through_a_declared_section() {
         let (service, host) = service();
         let member = person(Role::Member);

@@ -133,6 +133,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/apps", "apps", Tui::Module("apps")),
     entry("GET", "/media", "media", Tui::Module("media")),
     entry("GET", "/code", "code", Tui::Module("code")),
+    entry(
+        "GET",
+        "/code/repositories",
+        "code",
+        Tui::Module("code"),
+    ),
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
@@ -199,7 +205,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/packages", "packages", Tui::Module("packages")),
     entry("GET", "/packages/{repository}", "packages show", Tui::Gap(PACKAGES)),
     entry("GET", "/packages/{repository}/use", "packages use", Tui::Gap(PACKAGES)),
-    entry("GET", "/projects", "projects", Tui::Module("projects")),
+    entry("GET", "/projects", "projects", Tui::Module("code")),
     entry(
         "GET",
         "/projects/{service}/{owner}/{name}",
@@ -1044,8 +1050,8 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/packages/ui", "packages", Tui::Module("packages")),
     entry("GET", "/api/v1/packages/repositories/{repository}", "packages show", Tui::Gap(PACKAGES)),
     entry("GET", "/api/v1/packages/repositories/{repository}/ways", "packages use", Tui::Gap(PACKAGES)),
-    entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
-    entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
+    entry("GET", "/api/v1/projects", "projects", Tui::Module("code")),
+    entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("code")),
     entry(
         "GET",
         "/api/v1/projects/{service}/{owner}/{name}",

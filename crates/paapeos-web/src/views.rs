@@ -21,7 +21,7 @@ use paapeos_core::presentation::ui::Block;
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::session::SessionKind;
 use paapeos_core::session::SessionList;
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use paapeos_core::Section;
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -421,6 +421,38 @@ fn network_bar(cx: &Ctx) -> Html {
     }
 }
 
+/// The bar of the code's tabs, over a page of one of them; nothing over any
+/// other page.
+fn code_bar(cx: &Ctx) -> Html {
+    let path = asked().path;
+    let path = path.split('?').next().unwrap_or_default();
+    let path = if path == "/projects" { "/code" } else { path };
+    let under = |tab: CodeTab| {
+        let own = crate::routes::code_path(tab)?;
+        let rest = path.strip_prefix(own)?;
+        (rest.is_empty() || rest.starts_with('/')).then_some((own.len(), tab, rest.is_empty()))
+    };
+    let here = CodeTab::ALL.into_iter().filter_map(under);
+    let Some((_, here, exact)) = here.max_by_key(|(length, ..)| *length) else {
+        return html! {};
+    };
+    html! {
+        nav class="place-bar code-bar" aria-label=(cx.t("nav.code")) {
+            ul {
+                @for tab in CodeTab::ALL {
+                    @if let Some(path) = crate::routes::code_path(tab) {
+                        li {
+                            a href=(path) aria-current=[(tab == here).then_some(if exact { "page" } else { "true" })] {
+                                (cx.i18n.t(cx.lang, &format!("code.tab.{}", tab.slug())))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The page of a module that must not reload by itself: a form, whose
 /// typing a refresh would lose, or the answer to a form.
 pub(crate) fn still(cx: &Ctx, heading: &str, body: Html) -> Html {
@@ -435,9 +467,13 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
     let network = shown
         .iter()
         .any(|section| section.module == Some(Module::Network));
+    let code = shown
+        .iter()
+        .any(|section| section.module == Some(Module::Code));
     let entries: Vec<_> = shown
         .iter()
         .filter(|section| !(network && section.module.is_some_and(within_network)))
+        .filter(|section| !(code && section.id.as_str() == "projects"))
         .collect();
     let content = html! {
         a class="skip" href="#main" { (cx.t("a11y.skip")) }
@@ -464,6 +500,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
                     }
                 }
                 (network_bar(cx))
+                (code_bar(cx))
                 (body)
                 footer class="page-foot" {
                     // Pages with a refresh of their own (loading, not found)

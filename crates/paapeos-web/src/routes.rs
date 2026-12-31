@@ -16,7 +16,7 @@ use paapeos_app::openid::paths;
 use paapeos_core::media_catalog::valid_id;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::Target;
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use serde_json::{json, Value};
 
 /// What a route is for.
@@ -235,6 +235,17 @@ pub fn network_path(tab: NetworkTab) -> Option<&'static str> {
     }
 }
 
+/// The address of a tab of the code: the projects at `/code`, the
+/// repositories at `/code/repositories`.
+#[must_use]
+pub fn code_path(tab: CodeTab) -> Option<&'static str> {
+    match tab {
+        CodeTab::Projects => Some("/code"),
+        CodeTab::Repositories => Some("/code/repositories"),
+        CodeTab::Unknown => None,
+    }
+}
+
 /// The address of a place inside paapeOS that a screen leads to; `None`
 /// for a place this build does not know, which is drawn as plain text.
 ///
@@ -281,6 +292,17 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
         Target::Network { tab } => network_path(*tab).map(str::to_string),
+        Target::Code { tab, q } => {
+            let path = code_path(*tab)?;
+            let pairs = q
+                .as_deref()
+                .filter(|q| !q.is_empty())
+                .map(|q| format!("q={}", query_value(q)));
+            Some(match pairs {
+                Some(pair) => format!("{path}?{pair}"),
+                None => path.to_string(),
+            })
+        }
         Target::Machine { machine, measure } => (!machine.is_empty()).then(|| {
             let path = format!("/infra/machines/{}", query_value(machine));
             let asked = measure
@@ -682,8 +704,15 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/code",
             Page,
-            "Repositories on the code host",
+            "Code: the owner's active projects, and the repositories in a tab of their own",
             || get(pages::code),
+        ),
+        route(
+            "GET",
+            "/code/repositories",
+            Page,
+            "Every repository of every code host, with a filter (?q=)",
+            || get(pages::code_repositories),
         ),
         route(
             "GET",
