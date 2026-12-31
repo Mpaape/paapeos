@@ -989,6 +989,37 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             &format!("document.querySelector('#wins .tm[data-theme=\"{theme}\"][aria-pressed=\"true\"]')"),
         );
     }
+    // Colour, wallpaper and transparency start from the theme, and the person can return to it.
+    for (choice, theme, name) in [
+        (
+            "#wins [data-accent]:not([data-accent='theme'])",
+            "#wins [data-accent='theme']",
+            "color",
+        ),
+        (
+            "#wins [data-wall]:not([data-wall='theme'])",
+            "#wins [data-wall='theme']",
+            "wallpaper",
+        ),
+        (
+            "#wins [data-tr]:not([data-tr='theme'])",
+            "#wins [data-tr='theme']",
+            "transparency",
+        ),
+    ] {
+        let pressed = |selector: &str, on: bool| {
+            format!(
+                "document.querySelector({:?}).getAttribute('aria-pressed') === '{}'",
+                selector, on
+            )
+        };
+        browser.wait_for(&format!("{name} from the theme"), &pressed(theme, true));
+        browser.click(&format!("a {name} choice"), choice);
+        browser.wait_for(&format!("the {name} choice"), &pressed(choice, true));
+        browser.wait_for(&format!("{name} off the theme"), &pressed(theme, false));
+        browser.click("the theme's own choice", theme);
+        browser.wait_for(&format!("{name} back on the theme"), &pressed(theme, true));
+    }
     browser.nothing_went_wrong(&format!("{size}: Settings"));
 
     // Every part of the server's settings, each drawn in Settings' window.

@@ -160,6 +160,7 @@
 "shell.theme" = "Theme"
 "shell.theme_server" = "Default of this server"
 "shell.automatic" = "Automatic"
+"shell.from_theme" = "From the theme"
 "shell.color" = "Color"
 "shell.other_color" = "Another color"
 "shell.wallpaper" = "Wallpaper"

@@ -3003,10 +3003,13 @@
   function sync(root) {
     const p = S.prefs();
     root.querySelectorAll('[data-pane="appearance"] .tm').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === p.theme)));
-    root.querySelectorAll('[data-accent]').forEach(b => b.setAttribute('aria-pressed', String((p.accent || '') === b.dataset.accent)));
-    root.querySelectorAll('[data-wall]').forEach(b => b.setAttribute('aria-pressed', String(p.wallpaper === b.dataset.wall)));
+    const accent = p.accent || '';
+    root.querySelectorAll('[data-accent]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.accent === 'theme' ? !accent : accent === b.dataset.accent)));
+    const pick = root.querySelector('[data-accent-pick]');
+    if (pick && accent && pick.value.toLowerCase() !== accent.toLowerCase()) pick.value = accent;
+    root.querySelectorAll('[data-wall]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wall === 'theme' ? !p.wallpaper : p.wallpaper === b.dataset.wall)));
     const tr = p.transparency;
-    root.querySelectorAll('[data-tr]').forEach(b => b.setAttribute('aria-pressed', String(tr != null && +b.dataset.tr === tr)));
+    root.querySelectorAll('[data-tr]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tr === 'theme' ? tr == null : tr != null && +b.dataset.tr === tr)));
     const fine = root.querySelector('#tr-fine');
     const shown = getComputedStyle(document.documentElement).getPropertyValue('--ga');
     if (fine) fine.value = tr != null ? tr : Math.round((1 - parseFloat(shown || '0.5')) / 0.62 * 100);
@@ -3039,11 +3042,20 @@
     root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => S.window.openPlace({ kind: 'settings', part: b.dataset.place }, win)));
     const app = root.querySelector('[data-pane="appearance"]');
     app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
-    app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.accent = p.accent === b.dataset.accent ? null : b.dataset.accent; })) sync(root); }));
+    app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => {
+      const choice = b.dataset.accent;
+      if (await save(p => { p.accent = choice === 'theme' ? null : p.accent === choice ? null : choice; })) sync(root);
+    }));
     const pick = app.querySelector('[data-accent-pick]');
     pick.addEventListener('change', async () => { if (await save(p => { p.accent = pick.value; })) sync(root); });
-    app.querySelectorAll('[data-wall]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.wallpaper = b.dataset.wall; })) sync(root); }));
-    app.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.transparency = +b.dataset.tr; })) sync(root); }));
+    app.querySelectorAll('[data-wall]').forEach(b => b.addEventListener('click', async () => {
+      const choice = b.dataset.wall;
+      if (await save(p => { p.wallpaper = choice === 'theme' ? null : choice; })) sync(root);
+    }));
+    app.querySelectorAll('[data-tr]').forEach(b => b.addEventListener('click', async () => {
+      const choice = b.dataset.tr;
+      if (await save(p => { p.transparency = choice === 'theme' ? null : +choice; })) sync(root);
+    }));
     const fine = app.querySelector('#tr-fine');
     fine.addEventListener('change', async () => { if (await save(p => { p.transparency = +fine.value; })) sync(root); });
     app.querySelector('[data-act="themes"]').addEventListener('click', () => showPane('themes'));
