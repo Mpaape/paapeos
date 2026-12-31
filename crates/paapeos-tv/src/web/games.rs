@@ -206,13 +206,17 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
         });
         pages = library(&server, token, held.flatten().unwrap_or(0)).await;
     }
+    let title = match &games {
+        Ok(games) if !games.title.is_empty() => games.title.clone(),
+        _ => tr().games.to_owned(),
+    };
     let sign_in = with(|app| {
         if app.shown != shown {
             return false;
         }
-        let title = tr().games;
         let bands = match games {
             Ok(games) => {
+                app.title.clone_from(&title);
                 let bands = rules::place(
                     &games,
                     favourites.as_ref(),
@@ -223,7 +227,7 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
                 );
                 if bands.is_empty() {
                     let words = tr().no_games_here_yet;
-                    vec![message(title, words, None, false)]
+                    vec![message(&title, words, None, false)]
                 } else {
                     let held = rules::titles(&pages).len();
                     let (next, _) = rules::end(pages.last(), held, tr());
