@@ -29,6 +29,8 @@
 mod example_app;
 #[path = "support/provider.rs"]
 mod provider;
+#[path = "shell_browser/restart.rs"]
+mod restart;
 #[path = "support/test_dir.rs"]
 mod test_dir;
 #[path = "shell_browser/two_steps.rs"]
@@ -5951,7 +5953,7 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
             ("/login", "input[name=name]"),
             ("/login?with=token", "#token"),
             ("/trust", ".line code"),
-            ("/offline", "a[href='/'].button"),
+            ("/offline", "a[href=''].button"),
             ("/nowhere", "a[href='/login']"),
         ] {
             browser.open(&format!("{base}{path}"));

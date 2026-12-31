@@ -638,7 +638,11 @@
       if (!quiet) { quiet = true; os.dataset.health = 'unknown'; }
       const off = $('#offline');
       if (ended) off.replaceChildren(T.signed_out + ' ', h('a', { href: '/login?next=/shell&why=ended' }, T.sign_in));
-      else off.textContent = T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
+      else {
+        /* the device has a network and the server, or what stands before it, gave no answer of its own */
+        const restarting = navigator.onLine && (!o || (o.status >= 502 && o.status <= 504));
+        off.textContent = (restarting ? T.restarting + ' ' : '') + T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
+      }
       off.hidden = false;
       os.classList.add('quiet');
       healthIcon('unknown');

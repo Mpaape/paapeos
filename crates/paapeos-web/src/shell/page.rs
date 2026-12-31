@@ -382,6 +382,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("recent", "shell.recent"),
         ("suggested", "shell.suggested"),
         ("no_data_since", "shell.no_data_since"),
+        ("restarting", "shell.restarting"),
         ("signed_out", "failure.sign_in.title"),
         ("sign_in", "auth.sign_in"),
         ("nothing_new", "shell.nothing_new"),
