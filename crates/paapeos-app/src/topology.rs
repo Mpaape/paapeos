@@ -794,6 +794,7 @@ mod tests {
                 part: "machines".into(),
                 section: Section::Failed("offline".into()),
             }],
+            read: None,
         };
         let mut map = Graph::base(&config, infra).finish();
         assert_eq!(map.sources[0].section.error(), Some("offline"));

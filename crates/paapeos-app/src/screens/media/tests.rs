@@ -19,6 +19,7 @@ fn nothing() -> Media {
         requests: Vec::new(),
         indexers: Vec::new(),
         subtitles: Vec::new(),
+        read: None,
     }
 }
 

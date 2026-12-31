@@ -74,6 +74,8 @@ impl Condition {
             module: self.module,
             source: self.source.clone(),
             over,
+            since: None,
+            about: None,
         }
     }
 }
@@ -381,6 +383,7 @@ mod tests {
                 module: Module::Storage,
                 suggestion: None,
                 source: Some("metrics".into()),
+                ..Attention::default()
             }),
             outage_of: None,
             machine: None,
@@ -558,6 +561,8 @@ mod tests {
                 module: Module::Storage,
                 source: Some("metrics".into()),
                 over: false,
+                since: None,
+                about: None,
             }]
         );
         for _ in 0..3 {

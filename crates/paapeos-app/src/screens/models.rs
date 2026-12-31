@@ -402,6 +402,7 @@ mod tests {
                 models: Section::Ready(models),
                 transfers,
             }],
+            read: None,
         }
     }
 
@@ -585,6 +586,7 @@ mod tests {
                 models: Section::Failed(failed()),
                 transfers: Section::Failed(failed()),
             }],
+            read: None,
         };
         let screen = with(Lang::Pt, |tx| machine_learning(tx, &data));
         let json = serde_json::to_string(&screen).unwrap();
@@ -618,6 +620,7 @@ mod tests {
                 tx,
                 &MachineLearning {
                     sources: Vec::new(),
+                    read: None,
                 },
             )
         });

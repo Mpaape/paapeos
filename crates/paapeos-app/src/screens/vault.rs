@@ -233,7 +233,7 @@ mod tests {
             asker: &paapeos_core::people::NOBODY,
         };
         let kept = Kept::of(NOW, Some("vaultwarden".into()), samples);
-        vault(&tx, &Vault { status }, &kept, services)
+        vault(&tx, &Vault { status, read: None }, &kept, services)
     }
 
     fn ready() -> Section<VaultStatus> {

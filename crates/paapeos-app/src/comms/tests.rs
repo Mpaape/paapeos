@@ -1239,6 +1239,8 @@ async fn what_is_down_is_louder_than_what_came_back() {
         module: paapeos_core::model::Module::Storage,
         source: Some("metrics".into()),
         over,
+        since: None,
+        about: None,
     };
     let task = EventKind::TaskFinished {
         task: 7,
@@ -1342,6 +1344,8 @@ fn every_event_is_described_whole_in_every_language() {
             module: paapeos_core::model::Module::Network,
             source: None,
             over: true,
+            since: None,
+            about: None,
         },
         bill(),
         asked("asked"),

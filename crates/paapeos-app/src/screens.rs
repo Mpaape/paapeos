@@ -438,6 +438,8 @@ fn machines_block(tx: &Texts, data: &Section<Vec<Machine>>) -> Block {
 ///     machines: Section::Ready(Vec::new()),
 ///     apps: Section::Ready(Vec::new()),
 ///     sources: Vec::new(),
+///     on_purpose: Vec::new(),
+///     read: None,
 /// };
 /// let screen = overview(&tx, &data);
 /// assert_eq!(screen.module, Module::Overview);
@@ -1223,6 +1225,8 @@ mod tests {
                         machines: Section::NotConfigured,
                         apps: Section::NotConfigured,
                         sources: Vec::new(),
+                        on_purpose: Vec::new(),
+                        read: None,
                     },
                 ),
                 apps(tx, &Section::NotConfigured),
@@ -1236,6 +1240,7 @@ mod tests {
                             requests: Vec::new(),
                             indexers: Vec::new(),
                             subtitles: Vec::new(),
+                            read: None,
                         },
                         followed: &[],
                         home: None,
@@ -1243,7 +1248,14 @@ mod tests {
                         requests: false,
                     },
                 ),
-                code::code(tx, &Code { hosts: Vec::new() }, 0),
+                code::code(
+                    tx,
+                    &Code {
+                        hosts: Vec::new(),
+                        read: None,
+                    },
+                    0,
+                ),
                 agents::agents(tx, &Section::NotConfigured),
                 network(
                     tx,
@@ -1255,6 +1267,7 @@ mod tests {
                         filters: Vec::new(),
                         access: Vec::new(),
                         firewalls: Vec::new(),
+                        read: None,
                     },
                 ),
                 networking::screen(tx, &Networking::default()),
@@ -1266,6 +1279,7 @@ mod tests {
                         workloads: Section::NotConfigured,
                         jobs: Section::NotConfigured,
                         sources: Vec::new(),
+                        read: None,
                     },
                     &machines::Kept::default(),
                     &|_| false,
@@ -1279,6 +1293,7 @@ mod tests {
                         claims: Section::NotConfigured,
                         volumes: Section::NotConfigured,
                         sources: Vec::new(),
+                        read: None,
                     },
                 ),
                 monitoring(
@@ -1287,18 +1302,23 @@ mod tests {
                         alerts: Section::NotConfigured,
                         checks: Section::NotConfigured,
                         sources: Vec::new(),
+                        not_known: Vec::new(),
+                        on_purpose: Vec::new(),
+                        read: None,
                     },
                 ),
                 models::machine_learning(
                     tx,
                     &MachineLearning {
                         sources: Vec::new(),
+                        read: None,
                     },
                 ),
                 vault::vault(
                     tx,
                     &Vault {
                         status: Section::NotConfigured,
+                        read: None,
                     },
                     &vault::Kept::default(),
                     &[],
@@ -1374,6 +1394,8 @@ mod tests {
                         machines: Section::NotConfigured,
                         apps: Section::NotConfigured,
                         sources: Vec::new(),
+                        on_purpose: Vec::new(),
+                        read: None,
                     },
                 )
             });
@@ -1531,6 +1553,7 @@ mod tests {
             healthy: true,
             response_ms: None,
             checked_at: None,
+            every_seconds: None,
         };
         let checks = vec![check("a", "1"), check("a", "2"), check("b", "3")];
         let groups = grouped(&checks);
@@ -1579,6 +1602,7 @@ mod tests {
                     claims: Section::Ready(vec![claim]),
                     volumes: Section::NotConfigured,
                     sources: Vec::new(),
+                    read: None,
                 },
             )
         });
@@ -1625,6 +1649,7 @@ mod tests {
                     workloads: Section::NotConfigured,
                     jobs: Section::Ready(jobs),
                     sources: Vec::new(),
+                    read: None,
                 },
                 &machines::Kept::default(),
                 &|_| false,
@@ -1656,6 +1681,7 @@ mod tests {
                     filters: Vec::new(),
                     access: Vec::new(),
                     firewalls: Vec::new(),
+                    read: None,
                 },
             )
         });

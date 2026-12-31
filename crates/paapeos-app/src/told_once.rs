@@ -127,6 +127,7 @@ mod tests {
             summary: String::new(),
             since: String::new(),
             labels: [("instance".to_string(), instance.to_string())].into(),
+            ..Alert::default()
         };
         let mut section = Section::Ready(vec![alert("alfa"), alert("beta"), alert("alfa")]);
         alerts(&mut section);

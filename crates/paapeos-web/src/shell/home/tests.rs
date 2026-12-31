@@ -89,6 +89,7 @@ fn attention(module: Module, severity: Health, source: Option<&str>) -> Attentio
         module,
         suggestion: None,
         source: source.map(Into::into),
+        ..Attention::default()
     }
 }
 

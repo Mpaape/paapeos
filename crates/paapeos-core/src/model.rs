@@ -215,18 +215,61 @@ pub struct Filesystem {
 }
 
 /// An alert that is firing.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Its words were written by its source when it began: how long it lasts is
+/// counted from [`since`](Alert::since), never read from them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Alert {
     /// The alert's name, such as `NodeDown`.
     pub name: String,
     /// Its severity in the alert manager's own words, such as `critical`.
     pub severity: String,
-    /// One sentence on what is wrong.
+    /// One sentence on what is wrong. The kernel takes the durations out of
+    /// it before anybody is given it: they were true when it began.
     pub summary: String,
     /// When it started firing, RFC 3339.
     pub since: String,
     /// Every label of the alert.
     pub labels: BTreeMap<String, String>,
+    /// What stopped or is wrong, by the name people know it by, when the
+    /// labels say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// The source's own sentence, as it was when the alert began, when it
+    /// tells a duration that [`summary`](Alert::summary) leaves out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrote: Option<String>,
+    /// What names it in `attention_stop`; empty from an older server.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+}
+
+/// An alert whose source no longer answers: nobody knows whether it still
+/// fires or is over.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LostAlert {
+    /// The alert as it was last read.
+    pub alert: Alert,
+    /// The `[[services]]` id of its source.
+    pub source: String,
+    /// When its source last answered, RFC 3339: not known since then.
+    pub known_until: String,
+}
+
+/// Something an operator said was stopped on purpose: it does not alarm.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct OnPurpose {
+    /// What names it in `attention_resume`.
+    pub id: String,
+    /// What it is, by the name people know it by.
+    pub title: String,
+    /// Who said so.
+    pub by: String,
+    /// When, RFC 3339.
+    pub at: String,
+    /// Until when, RFC 3339; `None` until it comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
 }
 
 /// One health check, as reported by a health-check provider.
@@ -242,6 +285,37 @@ pub struct Check {
     pub response_ms: Option<u64>,
     /// When it last ran, RFC 3339.
     pub checked_at: Option<String>,
+    /// How often it runs, in seconds, when its runs say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_seconds: Option<u64>,
+}
+
+impl Check {
+    /// How long ago it last ran, in seconds, when that is over two of its
+    /// periods at `now`: what it said is then not known to be so any more.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::Check;
+    ///
+    /// let check = Check {
+    ///     group: "media".into(),
+    ///     name: "films".into(),
+    ///     healthy: true,
+    ///     response_ms: None,
+    ///     checked_at: Some("2027-01-01T00:00:00Z".into()),
+    ///     every_seconds: Some(60),
+    /// };
+    /// assert_eq!(check.old(1_798_761_600 + 120), None);
+    /// assert_eq!(check.old(1_798_761_600 + 600), Some(600));
+    /// ```
+    #[must_use]
+    pub fn old(&self, now: u64) -> Option<u64> {
+        let every = self.every_seconds?;
+        let age = now.saturating_sub(time::unix(self.checked_at.as_deref()?)?);
+        (age > every.saturating_mul(2).saturating_add(60)).then_some(age)
+    }
 }
 
 /// A node of the container cluster.
@@ -467,7 +541,7 @@ impl Pool {
 }
 
 /// A disk of a machine, as its SMART self-assessment reports it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Disk {
     /// The machine it is in.
     pub machine: String,
@@ -483,25 +557,57 @@ pub struct Disk {
     pub temperature_celsius: Option<f64>,
     /// Sectors it has moved to spare space.
     pub reallocated_sectors: Option<u64>,
-    /// Sectors waiting to be moved.
+    /// Sectors it could not read once and waits to try again: read well the
+    /// next time they are fine, and until then nothing is known to be lost.
     pub pending_sectors: Option<u64>,
     /// Hours it has been powered on.
     pub power_on_hours: Option<u64>,
+    /// Since when [`pending_sectors`](Disk::pending_sectors) is that number,
+    /// RFC 3339, as far as this server has seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_since: Option<String>,
+    /// How many were pending before, while they grew within the last day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_before: Option<u64>,
+    /// When its report was written, RFC 3339, when whoever writes it is not
+    /// who serves it (a file read later): the report may be old.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
 }
+
+/// How old a disk's report may be before it is told with its age, in seconds.
+pub const DISK_REPORT_STANDS: u64 = 2 * 3600;
 
 impl Disk {
     /// Down when SMART failed, degraded when it passed but sectors were
-    /// reallocated or are pending, up when it passed, unknown otherwise.
+    /// reallocated or more of them are pending than before, up when it passed,
+    /// unknown otherwise. A count of pending sectors that stands still is no
+    /// failure: it is said of the disk, and nothing more.
     #[must_use]
     pub fn health(&self) -> Health {
-        let worn =
-            self.reallocated_sectors.unwrap_or(0) > 0 || self.pending_sectors.unwrap_or(0) > 0;
+        let worn = self.reallocated_sectors.unwrap_or(0) > 0 || self.pending_grew();
         match self.smart_passed {
             Some(false) => Health::Down,
             Some(true) if worn => Health::Degraded,
             Some(true) => Health::Up,
             None => Health::Unknown,
         }
+    }
+
+    /// Whether more sectors are pending than before, within the last day.
+    #[must_use]
+    pub fn pending_grew(&self) -> bool {
+        self.pending_before
+            .zip(self.pending_sectors)
+            .is_some_and(|(before, now)| now > before)
+    }
+
+    /// How old its report is at `now`, in seconds, when that is too old to
+    /// be told as of now.
+    #[must_use]
+    pub fn old(&self, now: u64) -> Option<u64> {
+        let age = now.saturating_sub(time::unix(self.read_at.as_deref()?)?);
+        (age > DISK_REPORT_STANDS).then_some(age)
     }
 }
 
@@ -1987,8 +2093,16 @@ mod tests {
             reallocated_sectors: Some(0),
             pending_sectors: None,
             power_on_hours: None,
+            ..Disk::default()
         };
         assert_eq!(disk.health(), Health::Up);
+        let pending = |before| Disk {
+            pending_sectors: Some(16),
+            pending_before: before,
+            ..disk.clone()
+        };
+        assert_eq!(pending(None).health(), Health::Up, "it stands still");
+        assert_eq!(pending(Some(8)).health(), Health::Degraded);
         let worn = Disk {
             reallocated_sectors: Some(8),
             ..disk.clone()

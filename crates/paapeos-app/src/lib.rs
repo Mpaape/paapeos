@@ -1652,6 +1652,8 @@ impl Service {
                 machines: joined_machines,
                 apps,
                 sources,
+                on_purpose: Vec::new(),
+                read: None,
             },
             found: Arc::new(found),
             parts: Arc::new(parts),
@@ -1825,6 +1827,7 @@ impl Service {
             bandwidth,
             speed_tests,
             builtin_speedtest,
+            read: None,
         }
     }
 
@@ -1850,6 +1853,7 @@ impl Service {
             filters: self.filter_views().await,
             access: self.access_views().await,
             firewalls: self.firewall_views().await,
+            read: None,
         }
     }
 
@@ -2006,6 +2010,7 @@ impl Service {
             workloads,
             jobs,
             sources,
+            read: None,
         }
     }
 
@@ -2043,6 +2048,7 @@ impl Service {
             claims,
             volumes,
             sources,
+            read: None,
         }
     }
 
@@ -2063,6 +2069,9 @@ impl Service {
             alerts,
             checks,
             sources,
+            not_known: Vec::new(),
+            on_purpose: Vec::new(),
+            read: None,
         }
     }
 
@@ -2088,7 +2097,10 @@ impl Service {
             }
         }))
         .await;
-        MachineLearning { sources }
+        MachineLearning {
+            sources,
+            read: None,
+        }
     }
 
     /// Any module as a screen: generic blocks, in the reader's language,
@@ -2347,7 +2359,7 @@ impl Service {
             }
         }))
         .await;
-        Code { hosts }
+        Code { hosts, read: None }
     }
 
     /// The media module, reused for a few seconds so that every reader shares one load.
@@ -2422,6 +2434,7 @@ impl Service {
             requests,
             indexers,
             subtitles,
+            read: None,
         }
     }
 
@@ -2437,6 +2450,7 @@ impl Service {
                 self.limit,
             )
             .await,
+            read: None,
         }
     }
 }
@@ -2738,6 +2752,7 @@ mod tests {
             healthy,
             response_ms: None,
             checked_at: None,
+            every_seconds: None,
         }
     }
 
@@ -3322,6 +3337,7 @@ mod tests {
             reallocated_sectors: None,
             pending_sectors: None,
             power_on_hours: None,
+            ..Disk::default()
         }
     }
 
@@ -3402,6 +3418,7 @@ mod tests {
             healthy,
             response_ms: Some(14),
             checked_at: None,
+            every_seconds: None,
         };
         let build = |retention| {
             let providers = Providers {
@@ -4087,6 +4104,7 @@ mod tests {
                 reallocated_sectors: None,
                 pending_sectors: None,
                 power_on_hours: None,
+                ..Disk::default()
             }])
         }
     }

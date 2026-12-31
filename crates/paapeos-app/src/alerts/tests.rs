@@ -37,6 +37,7 @@ fn failing_check(began: u64) -> Alert {
         summary: "wiki is failing the health check for 3 min".into(),
         since: time::rfc3339(began),
         labels: [("name".to_string(), "wiki".to_string())].into(),
+        ..Alert::default()
     }
 }
 

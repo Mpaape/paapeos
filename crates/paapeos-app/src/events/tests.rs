@@ -660,6 +660,8 @@ async fn what_needs_attention_is_told_to_who_reads_its_source() {
         module: paapeos_core::model::Module::Storage,
         source: source.map(str::to_string),
         over: false,
+        since: None,
+        about: None,
     };
     for source in [Some("diary"), Some("nas"), Some("wiki"), None] {
         bus.publish(attention(source)).await.unwrap();

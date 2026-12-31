@@ -269,6 +269,7 @@ impl<'a> List<'a> {
                 [(only, _)] => Some(only.clone()),
                 _ => None,
             },
+            ..Attention::default()
         });
     }
 
@@ -298,6 +299,7 @@ impl<'a> List<'a> {
                 [only] => Some((*only).to_string()),
                 _ => None,
             },
+            ..Attention::default()
         });
     }
 
@@ -329,6 +331,7 @@ impl<'a> List<'a> {
                 module: module_of(&outcome.part),
                 suggestion: None,
                 source: Some(outcome.source.clone()),
+                ..Attention::default()
             });
         }
     }
@@ -362,6 +365,7 @@ impl<'a> List<'a> {
                 module,
                 suggestion: None,
                 source: Some(source.to_string()),
+                ..Attention::default()
             });
             self.found.push(Found {
                 key: key(AttentionKind::Provider, source, &part, ""),
@@ -395,6 +399,7 @@ impl<'a> List<'a> {
                         module: Module::Monitoring,
                         suggestion: None,
                         source: Some(source.clone()),
+                        ..Attention::default()
                     },
                     Origin {
                         part: part_id("alerts", source),
@@ -419,6 +424,7 @@ impl<'a> List<'a> {
                         module: Module::Infra,
                         suggestion: None,
                         source: Some(source.clone()),
+                        ..Attention::default()
                     },
                     Origin {
                         part: part_id("machines", source),
@@ -443,6 +449,7 @@ impl<'a> List<'a> {
                         module: Module::Monitoring,
                         suggestion: None,
                         source: Some(source.clone()),
+                        ..Attention::default()
                     },
                     Origin {
                         part: part_id("checks", source),
@@ -507,6 +514,7 @@ impl<'a> List<'a> {
                         module: Module::Apps,
                         suggestion: None,
                         source,
+                        ..Attention::default()
                     },
                     origin,
                 ),
@@ -529,6 +537,7 @@ impl<'a> List<'a> {
                 module: Module::Agents,
                 suggestion: None,
                 source: None,
+                ..Attention::default()
             });
         }
         for agent in agents.ready().into_iter().flatten() {
@@ -567,6 +576,7 @@ impl<'a> List<'a> {
                         module: Module::Agents,
                         suggestion: None,
                         source,
+                        ..Attention::default()
                     },
                     origin,
                 ),
@@ -600,6 +610,7 @@ impl<'a> List<'a> {
                         module: Module::Network,
                         suggestion: None,
                         source: None,
+                        ..Attention::default()
                     },
                     origin("resolver"),
                 ),
@@ -638,6 +649,7 @@ impl<'a> List<'a> {
                     module: Module::Network,
                     suggestion: None,
                     source: None,
+                    ..Attention::default()
                 },
                 origin("name"),
             );
@@ -673,6 +685,7 @@ impl<'a> List<'a> {
                         module: Module::Infra,
                         suggestion: None,
                         source: Some(source.clone()),
+                        ..Attention::default()
                     },
                     Origin {
                         part: part_id("jobs", source),
@@ -764,6 +777,7 @@ impl<'a> List<'a> {
                         module: Module::Storage,
                         suggestion: None,
                         source: Some(storage.source.to_string()),
+                        ..Attention::default()
                     },
                     origin,
                 );
@@ -811,6 +825,7 @@ impl<'a> List<'a> {
                         module: Module::Infra,
                         suggestion: Some(suggestion),
                         source: Some(source),
+                        ..Attention::default()
                     },
                     origin,
                 ),
@@ -848,6 +863,7 @@ impl<'a> List<'a> {
                             Of::Service(id) => Some(id.clone()),
                             _ => None,
                         },
+                        ..Attention::default()
                     },
                     origin,
                 ),
@@ -895,6 +911,7 @@ impl<'a> List<'a> {
                         module: Module::Security,
                         suggestion: None,
                         source: Some(issuer.id.clone()),
+                        ..Attention::default()
                     },
                     origin,
                 );

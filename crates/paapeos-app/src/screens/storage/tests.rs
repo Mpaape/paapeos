@@ -54,6 +54,7 @@ fn disk(machine: &str, device: &str, size: u64, smart: Option<bool>) -> Disk {
         reallocated_sectors: None,
         pending_sectors: None,
         power_on_hours: None,
+        ..Disk::default()
     }
 }
 
@@ -77,6 +78,7 @@ fn day() -> Storage {
         claims: Section::NotConfigured,
         volumes: Section::NotConfigured,
         sources: Vec::new(),
+        read: None,
     }
 }
 
@@ -88,6 +90,7 @@ fn nothing(filesystems: Section<Vec<Filesystem>>) -> Storage {
         claims: Section::NotConfigured,
         volumes: Section::NotConfigured,
         sources: Vec::new(),
+        read: None,
     }
 }
 
