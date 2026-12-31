@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Study shows each deck as a card and a review as one large card**: the deck's card opens its review, with the cards due, the total and when the next review is ("today", "tomorrow" or the day in the reader's language), and a smaller way to manage it; a review shows the front, then the answer in the same card and the four grades in one row with when each card comes back; space shows the answer and 1 to 4 grade it on the page and in the command.
+- **Settings > History** writes each moment in the reader's words, names what changed instead of leaving internal keys, and asks for confirmation with the list of what going back undoes.
 
 ## [0.26.0] - 2026-12-30
 
