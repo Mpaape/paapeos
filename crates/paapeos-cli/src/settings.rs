@@ -9,9 +9,10 @@ use crate::render;
 use crate::text::clean;
 use crate::CliError;
 use paapeos_client::Client;
-use paapeos_core::presentation::ui::Target;
+use paapeos_core::presentation::ui::{Block, Command, Screen, Target};
 use paapeos_core::settings::SettingsPart;
 use serde_json::{json, Map, Value};
+use std::io::IsTerminal;
 
 /// Runs `paapeos settings`.
 ///
@@ -194,11 +195,23 @@ pub(crate) async fn run(
             ("settings_interface_set", fields, plain)
         }
         SettingsCommand::Reset { key } => ("settings_reset", object(json!({ "key": key })), plain),
-        SettingsCommand::Restore { to, yes } => (
-            "settings_restore",
-            object(json!({ "to": to })),
-            RunOptions { yes: *yes, ..plain },
-        ),
+        SettingsCommand::Restore { to, yes } => {
+            if !*yes {
+                if !std::io::stdin().is_terminal() {
+                    return Err(CliError::Usage(ctx.t("cli.actions.needs_tty")));
+                }
+                let question = restore_question(client, *to, ctx).await;
+                let question = format!("{} [y/N] ", clean(&question));
+                if !crate::commands::confirm(&question)? {
+                    return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+                }
+            }
+            (
+                "settings_restore",
+                object(json!({ "to": to })),
+                RunOptions { yes: true, ..plain },
+            )
+        }
     };
     let mut arguments = arguments;
     let version = match expected_version {
@@ -262,27 +275,91 @@ async fn show(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     Ok(())
 }
 
+/// The confirmation question for going back to `to`, with what it undoes.
+async fn restore_question(client: &Client, to: u64, ctx: &Ctx<'_>) -> String {
+    let opened = client
+        .open(&Target::Settings {
+            part: SettingsPart::History,
+            item: None,
+        })
+        .await
+        .ok();
+    if let Some(question) = opened.and_then(|opened| restore_question_of(&opened.screen, to)) {
+        return question;
+    }
+    ctx.texts
+        .fill("settings.ask_restore", &[("name", &to.to_string())])
+}
+
+fn restore_question_of(screen: &Screen, to: u64) -> Option<String> {
+    screen.blocks.iter().find_map(|block| {
+        let Block::Cards { cards, .. } = block else {
+            return None;
+        };
+        cards.iter().find_map(|card| {
+            let Some(command) = &card.command else {
+                return None;
+            };
+            match &command.command {
+                Command::Call {
+                    action,
+                    arguments,
+                    confirm: Some(question),
+                    ..
+                } if action.as_str() == "settings_restore"
+                    && arguments.get("to").and_then(Value::as_u64) == Some(to) =>
+                {
+                    Some(question.clone())
+                }
+                _ => None,
+            }
+        })
+    })
+}
+
 /// `paapeos settings history`.
 async fn history(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
-    let history = client.get_json("api/v1/settings/history").await?;
     if ctx.json {
+        let history = client.get_json("api/v1/settings/history").await?;
         return ctx.json_value(&history);
     }
-    for version in history["versions"].as_array().into_iter().flatten() {
-        let keys: Vec<String> = version["keys"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(clean)
-            .collect();
-        ctx.write(&format!(
-            "{}  {}  {}  {}",
-            version["version"],
-            version["at"].as_str().map(clean).unwrap_or_default(),
-            version["by"].as_str().map(clean).unwrap_or_default(),
-            keys.join(", ")
-        ))?;
+    let opened = client
+        .open(&Target::Settings {
+            part: SettingsPart::History,
+            item: None,
+        })
+        .await?;
+    ctx.lines(&render::screen(&opened.screen))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_restore_question_names_what_it_undoes() {
+        let command = Command::call("settings_restore", json!({ "to": 1 }))
+            .confirmed("Go back to version 1? This undoes: Appearance.");
+        let screen = Screen {
+            module: paapeos_core::model::Module::Overview,
+            title: "History".into(),
+            blocks: vec![Block::Cards {
+                title: "Today".into(),
+                style: paapeos_core::presentation::ui::CardStyle::News,
+                cards: vec![paapeos_core::presentation::ui::Card {
+                    title: "Appearance".into(),
+                    command: Some(paapeos_core::presentation::ui::CardCommand {
+                        label: "Go back".into(),
+                        command,
+                    }),
+                    ..Default::default()
+                }],
+            }],
+        };
+        assert_eq!(
+            restore_question_of(&screen, 1).as_deref(),
+            Some("Go back to version 1? This undoes: Appearance.")
+        );
+        assert_eq!(restore_question_of(&screen, 2), None);
     }
-    Ok(())
 }

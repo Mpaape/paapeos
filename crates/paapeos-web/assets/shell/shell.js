@@ -4862,6 +4862,40 @@
             return out;
           };
           const groups = Array.isArray(r.body.groups) && r.body.groups.length ? r.body.groups : grouped(sessions);
+          const revoke = async (ids, button) => {
+            button.disabled = true;
+            for (const id of ids) {
+              const answer = await api('DELETE', '/api/v1/sessions/' + encodeURIComponent(id)).catch(() => null);
+              if (!answer || !answer.ok) {
+                button.disabled = false;
+                S.toast((answer && answer.body && answer.body.error) || T.sessions_revoke_failed);
+                return false;
+              }
+            }
+            return true;
+          };
+          const idle = sessions.filter(session => {
+            const at = Date.parse(session.last_used_at);
+            return !session.current && !Number.isNaN(at) && Date.now() - at >= 7 * 86400000;
+          });
+          if (idle.length) {
+            const question = T.sessions_revoke_idle_question.replace('{count}', String(idle.length));
+            const open = h('button', { class: 'btn danger', type: 'button' }, T.sessions_revoke_idle);
+            const yes = h('button', { class: 'btn danger', type: 'button' }, T.sessions_revoke_yes);
+            const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
+            const box = h('div', { class: 'confirm', role: 'alertdialog', hidden: true, 'aria-label': question },
+              h('p', { class: 'cq' }, question),
+              h('div', { class: 'acts' }, yes, no));
+            open.addEventListener('click', () => { box.hidden = false; open.disabled = true; yes.focus(); });
+            no.addEventListener('click', () => { box.hidden = true; open.disabled = false; open.focus(); });
+            yes.addEventListener('click', async () => {
+              yes.disabled = true;
+              no.disabled = true;
+              if (await revoke(idle.map(session => session.id), yes)) load();
+              else { yes.disabled = false; no.disabled = false; }
+            });
+            section.append(h('div', { class: 'idle' }, open, box));
+          }
           const rows = h('div', { class: 'rows' });
           for (const group of groups) {
             const one = (group.sessions || [])[0] || {};
@@ -4878,20 +4912,11 @@
               acts.append(out);
             }
             if (others.length) {
-              const revoke = h('button', { class: 'btn', type: 'button' }, T.sessions_revoke);
-              revoke.addEventListener('click', async () => {
-                revoke.disabled = true;
-                for (const session of others) {
-                  const answer = await api('DELETE', '/api/v1/sessions/' + encodeURIComponent(session.id)).catch(() => null);
-                  if (!answer || !answer.ok) {
-                    revoke.disabled = false;
-                    S.toast((answer && answer.body && answer.body.error) || T.sessions_revoke_failed);
-                    return;
-                  }
-                }
-                load();
+              const button = h('button', { class: 'btn', type: 'button' }, T.sessions_revoke);
+              button.addEventListener('click', async () => {
+                if (await revoke(others.map(session => session.id), button)) load();
               });
-              acts.append(revoke);
+              acts.append(button);
             }
             rows.append(h('div', { class: 'rw' }, info, acts));
           }

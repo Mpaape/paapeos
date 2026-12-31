@@ -66,7 +66,52 @@ pub(crate) async fn run(
             force,
             offset,
             length,
+            zip,
         }) => {
+            if *zip {
+                if offset.is_some() || length.is_some() {
+                    return Err(CliError::Usage(ctx.t("cli.files.zip_parts")));
+                }
+                let chosen: Vec<(String, String)> = places
+                    .iter()
+                    .map(|text| place(text.as_str()))
+                    .collect::<Result<_, _>>()?;
+                if output.as_deref() == Some(std::path::Path::new("-")) {
+                    let mut buffered = std::io::BufWriter::new(std::io::stdout());
+                    client.files_archive(&chosen, &mut buffered).await?;
+                    return buffered
+                        .flush()
+                        .map_err(|error| CliError::Usage(error.to_string()));
+                }
+                let target = output
+                    .clone()
+                    .unwrap_or_else(|| std::path::PathBuf::from("files.zip"));
+                let written = save(
+                    client,
+                    ctx,
+                    Download::Archive(&chosen),
+                    &target,
+                    *force,
+                    false,
+                )
+                .await?;
+                if ctx.json {
+                    return ctx.json_value(&serde_json::json!({
+                        "file": target.display().to_string(),
+                        "bytes": written,
+                    }));
+                }
+                return ctx.lines(&[Line::of(
+                    ctx.texts.fill(
+                        "cli.files.saved",
+                        &[
+                            ("bytes", &written.to_string()),
+                            ("file", &clean(&target.display().to_string())),
+                        ],
+                    ),
+                    Role::Good,
+                )]);
+            }
             let bytes =
                 (offset.is_some() || length.is_some()).then(|| (offset.unwrap_or(0), *length));
             let mut asked = Vec::with_capacity(places.len());
@@ -91,8 +136,19 @@ pub(crate) async fn run(
                 if output.is_none() && name.starts_with('.') {
                     return Err(CliError::Usage(ctx.t("cli.files.hidden_name")));
                 }
-                let written =
-                    save(client, ctx, source, path, &target, *force, bytes, false).await?;
+                let written = save(
+                    client,
+                    ctx,
+                    Download::File {
+                        source,
+                        path,
+                        part: bytes,
+                    },
+                    &target,
+                    *force,
+                    false,
+                )
+                .await?;
                 if ctx.json {
                     return ctx.json_value(&serde_json::json!({
                         "file": target.display().to_string(),
@@ -166,8 +222,19 @@ pub(crate) async fn run(
                 for name in relative.components() {
                     target.push(name);
                 }
-                let written =
-                    save(client, ctx, &source, &path, &target, *force, None, true).await?;
+                let written = save(
+                    client,
+                    ctx,
+                    Download::File {
+                        source: &source,
+                        path: &path,
+                        part: None,
+                    },
+                    &target,
+                    *force,
+                    true,
+                )
+                .await?;
                 saved.push((target, written));
             }
             if ctx.json {
@@ -218,18 +285,25 @@ fn cannot_write(
     ))
 }
 
+/// What a download asks for: one file, part of it, or a zip of places.
+enum Download<'a> {
+    File {
+        source: &'a str,
+        path: &'a str,
+        part: Option<(u64, Option<u64>)>,
+    },
+    Archive(&'a [(String, String)]),
+}
+
 /// Writes one file beside its target under a name of its own, and puts it in
 /// its place only once whole: a download that fails leaves the file that was
 /// there as it was, with or without `force`.
-#[allow(clippy::too_many_arguments)]
 async fn save(
     client: &Client,
     ctx: &Ctx<'_>,
-    source: &str,
-    path: &str,
+    what: Download<'_>,
     target: &std::path::Path,
     force: bool,
-    part: Option<(u64, Option<u64>)>,
     parents: bool,
 ) -> Result<u64, CliError> {
     if parents {
@@ -250,7 +324,12 @@ async fn save(
         .open(&partial)
         .map_err(|error| cannot_write(ctx, target, &error))?;
     let mut writer = std::io::BufWriter::new(file);
-    let downloaded = download(client, source, path, part, &mut writer).await;
+    let downloaded = match &what {
+        Download::File { source, path, part } => {
+            download(client, *source, *path, *part, &mut writer).await
+        }
+        Download::Archive(places) => client.files_archive(places, &mut writer).await,
+    };
     let flushed = std::io::Write::flush(&mut writer);
     drop(writer);
     let written = match (downloaded, flushed) {

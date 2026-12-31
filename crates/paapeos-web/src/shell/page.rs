@@ -648,6 +648,12 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("sessions_expires", "sessions.expires"),
         ("sessions_revoke", "sessions.revoke"),
         ("sessions_revoke_failed", "sessions.revoke_failed"),
+        ("sessions_revoke_idle", "sessions.revoke_idle"),
+        (
+            "sessions_revoke_idle_question",
+            "sessions.revoke_idle_question",
+        ),
+        ("sessions_revoke_yes", "sessions.revoke_yes"),
         ("sessions_this", "sessions.this_device"),
         ("sessions_unknown", "sessions.unknown_device"),
         ("sessions_none", "sessions.none"),

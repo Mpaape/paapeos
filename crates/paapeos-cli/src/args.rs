@@ -154,6 +154,15 @@ fn parse_lang(text: &str) -> Result<Lang, String> {
     Lang::parse(text).ok_or_else(|| format!("{text:?} is not one of en, es, pt"))
 }
 
+fn parse_code_tab(text: &str) -> Result<paapeos_core::shell::launcher::CodeTab, String> {
+    use paapeos_core::shell::launcher::CodeTab;
+    match text.trim().to_ascii_lowercase().as_str() {
+        "projects" => Ok(CodeTab::Projects),
+        "repositories" => Ok(CodeTab::Repositories),
+        _ => Err(format!("{text:?} is not one of projects, repositories")),
+    }
+}
+
 /// Every command.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
@@ -173,8 +182,15 @@ pub enum Command {
     Monitoring,
     /// Media libraries, playback, downloads and requests.
     Media,
-    /// Repositories on the code hosts.
-    Code,
+    /// Repositories on the code hosts, or one tab of them with a filter.
+    Code {
+        /// The tab to read: `projects` (the default) or `repositories`.
+        #[arg(long, value_parser = parse_code_tab, value_name = "TAB")]
+        tab: Option<paapeos_core::shell::launcher::CodeTab>,
+        /// Only repositories whose name contains this text.
+        #[arg(long, value_name = "TEXT")]
+        filter: Option<String>,
+    },
     /// Models served and published.
     Ml,
     /// Whether the password vault answers. Never secrets.
@@ -971,6 +987,13 @@ pub enum SessionsAction {
         /// The session's id, as `paapeos devices list` shows it.
         id: String,
     },
+    /// Sign out every session not used for seven days, keeping this one.
+    /// Asks first. Audited.
+    RevokeIdle {
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos pool` does.
@@ -1312,6 +1335,9 @@ pub enum FilesCommand {
         /// Only this many bytes.
         #[arg(long, value_name = "BYTES")]
         length: Option<u64>,
+        /// Download the places as one zip file.
+        #[arg(long)]
+        zip: bool,
     },
     /// Send a file, in parts: it goes on by itself after the connection
     /// falls, and with --resume after the command was stopped.
@@ -2531,6 +2557,14 @@ pub enum NotificationsCommand {
         /// The notification's id; every one when absent.
         id: Option<u64>,
     },
+    /// It was not me: end the access a device approval let in. Asks first.
+    NotMe {
+        /// The approval's id, as the access notice gives it.
+        id: String,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// Remove your notifications of one group, or every one.
     Clear {
         /// The group, as the place of notifications names it: `asking`,
@@ -2929,7 +2963,7 @@ impl Command {
             Command::Storage => Module::Storage,
             Command::Monitoring => Module::Monitoring,
             Command::Media => Module::Media,
-            Command::Code => Module::Code,
+            Command::Code { .. } => Module::Code,
             Command::Ml => Module::Ml,
             Command::Vault => Module::Vault,
             Command::Agents { command: None } => Module::Agents,
@@ -3268,7 +3302,46 @@ mod tests {
             } => assert_eq!(id, "0123abcd"),
             other => panic!("unexpected {other:?}"),
         }
+        assert!(matches!(
+            parse(&["sessions", "revoke-idle"]).command,
+            Command::Sessions {
+                action: Some(SessionsAction::RevokeIdle { yes: false })
+            }
+        ));
+        assert!(matches!(
+            parse(&["sessions", "revoke-idle", "--yes"]).command,
+            Command::Sessions {
+                action: Some(SessionsAction::RevokeIdle { yes: true })
+            }
+        ));
         assert!(Cli::try_parse_from(["paapeos", "sessions", "revoke"]).is_err());
+    }
+
+    #[test]
+    fn code_and_files_and_notifications_take_the_new_options() {
+        let Command::Code { tab, filter } =
+            parse(&["code", "--tab", "repositories", "--filter", "notes"]).command
+        else {
+            panic!("not code");
+        };
+        assert_eq!(
+            tab,
+            Some(paapeos_core::shell::launcher::CodeTab::Repositories)
+        );
+        assert_eq!(filter.as_deref(), Some("notes"));
+        assert!(Cli::try_parse_from(["paapeos", "code", "--tab", "other"]).is_err());
+        assert!(matches!(
+            parse(&["files", "get", "ana:docs", "--zip", "-o", "docs.zip"]).command,
+            Command::Files {
+                command: Some(FilesCommand::Get { zip: true, .. })
+            }
+        ));
+        assert!(matches!(
+            parse(&["notifications", "not-me", "appr-1", "--yes"]).command,
+            Command::Notifications {
+                command: Some(NotificationsCommand::NotMe { yes: true, .. })
+            }
+        ));
     }
 
     #[test]
