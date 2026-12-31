@@ -1742,6 +1742,37 @@ pub struct HealthSample {
     pub health: Health,
 }
 
+impl HealthSample {
+    /// Since when a service that is down now has been so, in seconds since
+    /// 1970, from its samples, newest first: the oldest of the samples that
+    /// say down without a break. `None` when they do not say when it stopped:
+    /// the newest is not down, or nothing before the first of them shows it
+    /// answering.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::model::{time::rfc3339, Health, HealthSample};
+    ///
+    /// let at = |unix, health| HealthSample { at: rfc3339(unix), health };
+    /// let samples = [at(30, Health::Down), at(20, Health::Down), at(10, Health::Up)];
+    /// assert_eq!(HealthSample::stopped_since(&samples), Some(20));
+    /// // It was down as far back as is kept: when it stopped is not known.
+    /// assert_eq!(HealthSample::stopped_since(&samples[..2]), None);
+    /// assert_eq!(HealthSample::stopped_since(&samples[2..]), None);
+    /// ```
+    #[must_use]
+    pub fn stopped_since(samples: &[HealthSample]) -> Option<u64> {
+        let stopped = samples
+            .iter()
+            .take_while(|sample| sample.health == Health::Down)
+            .count();
+        let answered = matches!(samples.get(stopped)?.health, Health::Up | Health::Degraded);
+        let first = samples[..stopped].last()?;
+        answered.then(|| time::unix(&first.at)).flatten()
+    }
+}
+
 /// Time as paapeOS writes it down: RFC 3339, UTC, whole seconds.
 pub mod time {
     use std::time::{SystemTime, UNIX_EPOCH};

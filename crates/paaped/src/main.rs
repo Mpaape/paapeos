@@ -939,6 +939,7 @@ async fn serve(
     if let Ok(mut current) = runtime.current.write() {
         *current = Some(state.service.clone());
     }
+    compose::read_ahead(&state.service);
     tokio::spawn(detector.run(Arc::new(paapeos_probe::Here::default())));
     tokio::spawn(renew_certificates(runtime.clone()));
     tokio::spawn(follow_arrivals(runtime.clone()));

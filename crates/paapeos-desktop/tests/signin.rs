@@ -257,11 +257,8 @@ async fn a_server_with_no_sign_in_is_opened_as_it_is() {
 async fn an_unreachable_server_keeps_the_credential() {
     let vault = Arc::new(MemoryVault::default());
     let keeper = Keeper::new(Box::new(SharedVault(vault.clone())));
-    // A port nothing listens on.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
-    let config = config(&url);
+    // Nothing listens there: a port just freed may be another test's next.
+    let config = config("http://127.0.0.1:1");
     let server = config.base().as_str().to_string();
     vault.store(&server, "paapeos_device_kept").unwrap();
     assert!(signin::start(&config, &keeper).await.is_err());

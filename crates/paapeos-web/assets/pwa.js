@@ -23,7 +23,9 @@
 // 4. On the page a phone's enrolment code opens (/pool/phone), puts the
 //    token of the link's fragment into the line to copy, takes it off the
 //    address and enables the copy button. The token is never sent.
-// 5. Writes the moments a page tells in the time zone of its reader; without
+// 5. On the page shown while the server does not answer, asks it again every
+//    few seconds and then loads the address asked for.
+// 6. Writes the moments a page tells in the time zone of its reader; without
 //    it they say that they are in UTC.
 "use strict";
 if ("serviceWorker" in navigator) {
@@ -298,7 +300,10 @@ if ("serviceWorker" in navigator) {
 
   each("form[data-enrol]", function (form) {
     form.addEventListener("submit", function () {
-      write({ ticket: held.ticket, seen: held.seen, name: held.name, sent: true });
+      // Kept in `held` too: the name may still be on its way, and is written
+      // with the rest when it comes.
+      held.sent = true;
+      write(held);
     });
   });
 })();
@@ -377,4 +382,28 @@ if ("serviceWorker" in navigator) {
     write(null);
     show("");
   }, left);
+})();
+
+(function () {
+  // The page the service worker shows while the server does not answer: it
+  // asks by itself, and loads the address it stands at once the server is
+  // back. Opened at its own address, it only says what it is.
+  if (!document.querySelector("[data-restarting]") || window.location.pathname === "/offline") {
+    return;
+  }
+  function ask() {
+    window
+      .fetch("/healthz", { cache: "no-store" })
+      .then(function (answer) {
+        if (answer.ok && answer.headers.has("x-paapeos")) {
+          window.location.reload();
+          return;
+        }
+        window.setTimeout(ask, 3000);
+      })
+      .catch(function () {
+        window.setTimeout(ask, 3000);
+      });
+  }
+  window.setTimeout(ask, 3000);
 })();

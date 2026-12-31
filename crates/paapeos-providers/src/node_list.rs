@@ -398,12 +398,6 @@ mod tests {
         url
     }
 
-    /// An address nothing listens on.
-    fn closed() -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().to_string()
-    }
-
     #[test]
     fn wrong_and_duplicate_entries_are_refused() {
         for wrong in [
@@ -472,8 +466,8 @@ mod tests {
         let port = url.trim_start_matches("http://").to_string();
         let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let answering = open.local_addr().unwrap();
-        let gone = closed();
-        let silent = closed();
+        // Nothing listens there: a port just freed may be another test's next.
+        let (gone, silent) = ("127.0.0.1:1", "127.0.0.1:2");
         let nodes = list(&[
             format!("alpha={url}"),
             format!("beta=http://{gone}"),

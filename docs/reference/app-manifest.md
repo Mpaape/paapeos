@@ -96,7 +96,7 @@ notify = "opt_in"
 | `summary` | text | no | 1 to 200 characters. |
 | `summaries` | translations | no | Same rule. |
 | `section` | slug | yes | A section of the installation (`GET /api/v1/sections`): a built-in one or one in `[[sections]]`. In a built-in section the app's card and section widgets follow the module's own blocks on its page (`/media` for `media`); in a declared one they make the page `/sections/{id}`. |
-| `icon` | slug | yes | A name of the front end's icon set; an unknown name is drawn as a neutral shape. |
+| `icon` | slug | yes | A name of the front end's [icon set](blocks.md#the-icons-of-a-row), such as `board` for a board of tasks; an unknown name is drawn as a neutral shape. Name what the app is: `code`, the terminal, is also the icon of the place Code. |
 | `places` | list of local ids | no | The app's [places](#places): 1 to 4 widgets with `placement = "screen"`, no repeats, in the order of the bar. The first is where the app opens. A paapeOS older than 0.16.0 refuses a manifest with this key: say so in `paapeos`. |
 | `levels` | list | yes | Not empty, no repeats; see [levels](#levels). |
 | `paapeos` | text | no | The core versions it works with: comparators `>=`, `>`, `<=`, `<`, `=` separated by commas (`>=0.10.0, <0.11`). |

@@ -250,6 +250,9 @@ pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html 
 fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
+    // What opens in a tab of its own and is stopped says so first: the value
+    // is since when, or empty.
+    let stopped = (outside && mark == Some(Health::Down)).then(|| since(home, &item.key));
     let label = format!(
         "{}{}{}",
         item.name,
@@ -262,12 +265,20 @@ fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html
     );
     html! {
         a class=(class) href=(link) data-key=(item.key) data-open=(opens(&item.open))
-            data-name=(item.name) data-words=(item.words.join(" ")) data-in=[within(home, item)] aria-label=(label)
+            data-name=(item.name) data-words=(item.words.join(" ")) data-in=[within(home, item)] data-stopped=[stopped] aria-label=(label)
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (icon) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
         }
     }
+}
+
+/// Since when `key` is stopped, in seconds since 1970; empty when not known.
+fn since(home: &Home, key: &str) -> String {
+    home.stopped
+        .get(key)
+        .map(u64::to_string)
+        .unwrap_or_default()
 }
 
 /// The place an item is a part of, which the search names beside it.
@@ -386,6 +397,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("lasts_hours", "figure.hours"),
         ("lasts_day", "figure.days.one"),
         ("lasts_days", "figure.days.other"),
+        ("restarting", "shell.restarting"),
+        ("is_stopped", "shell.is_stopped"),
+        ("stopped_when", "shell.stopped_when"),
+        ("open_anyway", "shell.open_anyway"),
         ("signed_out", "failure.sign_in.title"),
         ("sign_in", "auth.sign_in"),
         ("nothing_new", "shell.nothing_new"),
@@ -810,15 +825,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             }
                             @if input.csrf.is_some() {
                                 a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
-                                form method="post" action="/logout" {
-                                    input type="hidden" name="csrf" value=[input.csrf];
-                                    button role="menuitem" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }
-                                    @if input.devices.as_ref().is_some_and(|devices| devices.remembered) {
-                                        button role="menuitem" type="submit" name="forget" value="on" { span { (tx.t("out.sign_out_forget")) } (line("out")) }
-                                    }
-                                }
                             }
-                            @for (path, key, icon) in client_links(input) {
+                            // Signing out is the person's: it is in the control centre.
+                            @for (path, key, icon) in client_links(input).into_iter().filter(|one| one.1 != CLIENT_SIGN_OUT) {
                                 a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
                             }
                         }
@@ -843,29 +852,21 @@ fn password_key(has: bool) -> &'static str {
     }
 }
 
-/// Signing out, as one of the system's in "All apps". Nothing where nobody
-/// holds a session.
-pub(super) fn sign_out(tx: &Tx<'_>, csrf: Option<&str>) -> Html {
-    html! {
-        @if let Some(csrf) = csrf {
-            form method="post" action="/logout" {
-                input type="hidden" name="csrf" value=(csrf);
-                button class="gi" type="submit" { (tile(&icons::Icon::Glyph("sign-out".into()))) span class="nm" { (tx.t("shell.sign_out")) } }
-            }
-        }
-    }
-}
+/// The words of signing a client out.
+pub(super) const CLIENT_SIGN_OUT: &str = "shell.client.sign_out";
 
 /// The links a client with a credential of its own answers itself, in place of
 /// the form that ends a browser's session: signing the device out and using
 /// another server. Nothing is served at their paths, which are those of
 /// `paapeos_desktop::links`, and a browser never sees them.
-fn client_links(input: &PageInput<'_>) -> Vec<(&'static str, &'static str, &'static str)> {
+pub(super) fn client_links(
+    input: &PageInput<'_>,
+) -> Vec<(&'static str, &'static str, &'static str)> {
     if !input.bearer {
         return Vec::new();
     }
     vec![
-        ("/shell/client/sign-out", "shell.client.sign_out", "out"),
+        ("/shell/client/sign-out", CLIENT_SIGN_OUT, "out"),
         ("/shell/client/server", "shell.client.server", "arrow"),
     ]
 }
@@ -1021,7 +1022,9 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let health = item.health.unwrap_or(Health::Unknown);
                             @let mark = super::home::worst(std::iter::once(health));
                             @let (link, _) = href(&item.open);
+                            @let stopped = (health == Health::Down).then(|| since(input.home, &item.key));
                             a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item)) data-m=[runs_on(&item.key, None)]
+                                data-open=[stopped.as_ref().map(|_| "url")] data-stopped=[stopped.as_deref()]
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
                                 (tile_of(&item.icon, &item.name)) (badge(mark))
@@ -1048,7 +1051,10 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                 @let address = status.found.address(info.url.as_deref());
                 @if let Some(url) = address {
                     div class="acts" {
-                        a class="btn acc" href=(url) target="_blank" rel="noopener noreferrer" { (tx.t("shell.open")) }
+                        @let stopped = (status.health == Health::Down).then(|| item.map_or_else(String::new, |item| since(input.home, &item.key)));
+                        a class="btn acc" href=(url) target="_blank" rel="noopener noreferrer"
+                            data-open=[stopped.as_ref().map(|_| "url")] data-stopped=[stopped.as_deref()]
+                            data-key=[item.map(|item| item.key.as_str())] data-name=(item.map_or(&info.name, |item| &item.name)) { (tx.t("shell.open")) }
                     }
                 }
                 @let machines = &status.found.machines;

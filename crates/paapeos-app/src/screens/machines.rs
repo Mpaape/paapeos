@@ -210,7 +210,7 @@ pub(crate) fn lasting(i18n: &I18n, lang: Lang, seconds: u64) -> String {
 
 impl Texts<'_> {
     /// `seconds` in the largest unit that says enough.
-    pub(super) fn lasting(&self, seconds: u64) -> String {
+    pub(crate) fn lasting(&self, seconds: u64) -> String {
         lasting(self.i18n, self.lang, seconds)
     }
 

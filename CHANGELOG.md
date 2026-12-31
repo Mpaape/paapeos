@@ -9,24 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The map shows where each device is joined, with nothing declared** ([how](docs/how-to/measure-the-network.md), [ADR 94](docs/adr/0094-the-network-measures-itself.md)): the machines of the pool time small echoes to the devices of the server's network, one machine at a time, and the server works out which are joined at the same point. It draws the switches it detects, the router, the machines, the printer, the television and the consoles, each by a measured line, or by a dashed one when its place is not known. Two enrolled machines on a cable are enough, and nothing is said before three rounds agree.
-- **The map says how sure it is**: a list of every device found, what it is, whether it likely has a cable, where it is joined and why when that is not known, with what no measurement can see always beside it. A cable you declared stays; when the measurement contradicts it, the map says since when.
-- **One device does not spoil the map**: a device that answers each machine in a way of its own is the only one left without a place and hides no switch that was found, addresses that nobody answers at take no turn from the devices, and no more than 256 devices of a network are kept.
-- **What moved is told once**: a device joined elsewhere is on the map for a week and is an event, `device_moved`, of the topic `attention`.
-- `[network] measure` (on by default, for the server's own network only) and `measure_networks`, in [the configuration](docs/reference/configuration.md#network). Also **Settings > Network and DNS**, `paapeos settings network --measure on|off` and `measure` of `settings_network_set`. Off, nothing is sent and what was measured is erased.
 - **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **Stopped for 1 hour** or **Stopped for 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
 - **Every reading says when it was taken** ([reference](docs/reference/api.md#when-something-was-read)): `read` in each module of the API, `checked_at` in apps, agents and services. A screen whose reading is older than its period says so beside its headline.
-- The graph of `GET /api/v1/infra/topology` has the measured relations, with the source `measured` and the points where branches meet.
 
 ### Changed
 
-- **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
 - **Pending sectors are no longer called bad sectors.** A disk says how many sectors it could not read and will try again, and for how long they are that many. They reach the headline only when their number grows, when the pool of the machine is not well, or with replaced sectors or a failed self-test.
 - **One failure is one alert**: a service that does not answer, its failing check and the alert about it are one item, with the names each source gave it, and one notice for each person.
 - An alert is called by what stopped, with the name of its rule under it. The checks that have not run for two of their periods, and the alerts of a source that does not answer, are "not known", neither failing nor fine.
 - `GET /api/v1/monitoring` is of the same reading as the overview: what is over leaves both at once.
-- The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
-- **Breaking (Rust API):** `HeartbeatRequest` has the field `network`, and `HeartbeatResponse` has `wants_network` and `measure`. An older agent or server works as before.
 - **Breaking (Rust API):** `Alert`, `Check`, `Disk`, `Attention`, `App`, `Agent`, `ServiceStatus`, `Overview`, `Monitoring` and the other modules of `paapeos_core::api`, `Card` and `EventKind::AttentionChanged` have new fields. The JSON only gains some.
 
 ### Fixed
@@ -35,6 +26,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After hours without a visit, two pages opened together could both show what was read hours before.
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
+
+## [0.26.0] - 2026-12-30
+
+The network map draws what paapeOS measures by itself. The Escape key always
+goes back, a cover that does not come is drawn with its name, security opens at
+once from its last reading, and a stopped service says so before a tab opens.
+
+### Added
+
+- The icon `board` (or `kanban`), a board of tasks with its cards, that an app may name in its [manifest](docs/reference/app-manifest.md) and in its rows: such an app no longer borrows the terminal of the place Code.
+
+### Changed
+
+- **A click on a service that is stopped says so first**, "stopped 2 hr. ago" when the health history shows when, with **Open anyway**, in place of a tab that fails.
+- **While the server restarts, a page of paapeOS says so**, "paapeOS is restarting", in place of the browser's error or a proxy's "Bad Gateway": it asks again by itself and comes back to the address that was asked for. An open home says it too, beside since when it has no data. It takes a browser that has signed in here before.
+- **Sign out** no longer stands among the applications, in **All apps**, nor in the menu under the paapeOS mark: it is in the control centre and in Settings, on a phone and on a computer, and the search still finds it.
+
+### Fixed
+
+- **A picture that does not come is a cover with the name of its title**, of the same shape and size, where the browser's sign of a broken picture stood: in the drawing of Media, on the covers and on the pages of titles, also when a picture fails after its page was drawn. While a picture is on its way its place is filled. Where the name already stands beside the picture or under it, the cover has the sign of a film, and the name is read once.
+- When a request manager serves no pictures, **Settings > Services** says so and names the option that turns them on (Enable Image Caching, in Seerr). The refusal is remembered for one minute, no longer for ten.
+- A declaration or a reach applied while Security was being read could be followed by the reading from before it. Whoever waited for that reading is given the one made after the change.
+- **The Escape key could be lost once.** With a single device, "Add a device" comes by itself on the home of a computer; when a window was opened while the server prepared it, it came over that window without the focus and took its next Escape. It no longer covers a window, and what comes by itself leaves the keys to the window that has the focus.
+- **No step waits for an animation.** The passage from one screen to the next begins with a picture of the page that the browser takes, and when it took none the key was lost for good. The page now changes without the passage when the picture is not taken within a few frames, or within two seconds where no frame is drawn. Escape is also heard while the next screen is still being read: it gives that screen up and shows the one before it.
+- **A key pressed before the passage is drawn is not taken for the screen before it.** On a slow machine Escape, pressed right after a part of a drawing was opened, closed the whole window. What was asked for is now done before the next key, touch or way back is decided, so that Escape gives up the screen that was asked for.
+- On a phone the way back gives up a screen that is still being read, as Escape does, and no longer closes its window. A request of another device that stands over a window takes no key from it while its next screen is read.
+- On a phone the title of a window ends before the time of its reading, and no longer runs into it.
+
+### Security
+
+- **Security opens at once** from its last reading, with how long ago that was made ("Read 12 min ago, and being read again"), and the new one takes its place when it is there: it asks every service, and took seconds each time. The server makes the first reading by itself, a few seconds after it starts, and for whoever sees only part of the services when their home is opened. `GET /api/v1/ui/security` carries the age of such an answer in the header `Age`. The home, which says no age, shows the dial and the number of Security only from a reading of the last two minutes. A window that stands behind another one is asked for the new reading as well.
+- The headline of Security names the thing and the problem in a few words ("8 programs answer without a sign-in"). The address stays in its row.
+- The drawing of Security writes a name at the end of a beam, where it has room. What needs attention for another reason keeps its mark among the others, and its name is in the list: three such names stood over each other in the middle.
+
+### Added
+
+- **The map shows where each device is joined, with nothing declared** ([how](docs/how-to/measure-the-network.md), [ADR 94](docs/adr/0094-the-network-measures-itself.md)): the machines of the pool time small echoes to the devices of the server's network, one machine at a time, and the server works out which are joined at the same point. It draws the switches it detects, the router, the machines, the printer, the television and the consoles, each by a measured line, or by a dashed one when its place is not known. Two enrolled machines on a cable are enough, and nothing is said before three rounds agree.
+- **The map says how sure it is**: a list of every device found, what it is, whether it likely has a cable, where it is joined and why when that is not known, with what no measurement can see always beside it. A cable you declared stays; when the measurement contradicts it, the map says since when.
+- **One device does not spoil the map**: a device that answers each machine in a way of its own is the only one left without a place and hides no switch that was found, addresses that nobody answers at take no turn from the devices, and no more than 256 devices of a network are kept.
+- **What moved is told once**: a device joined elsewhere is on the map for a week and is an event, `device_moved`, of the topic `attention`.
+- `[network] measure` (on by default, for the server's own network only) and `measure_networks`, in [the configuration](docs/reference/configuration.md#network). Also **Settings > Network and DNS**, `paapeos settings network --measure on|off` and `measure` of `settings_network_set`. Off, nothing is sent and what was measured is erased.
+- The graph of `GET /api/v1/infra/topology` has the measured relations, with the source `measured` and the points where branches meet.
+
+### Changed
+
+- **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
+- The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
+- The bookmarks example says under its board of days and its chart by days that the days are counted in UTC: where the evening is still going on, the last one may have begun already.
+- **Breaking (Rust API):** `HeartbeatRequest` has the field `network`, and `HeartbeatResponse` has `wants_network` and `measure`. An older agent or server works as before.
+
+### Fixed
+
+- The button of an invitation, pressed before the page had heard whom the invitation is for, signed you in and left the used invitation in the tab: it is forgotten there now, as it is otherwise.
 - An address of `[forward_auth] asked_at` with a space, a backslash or a control character in it is refused at start, and by `--check`. It could be read in two ways, and the lines for the proxies carry it as it is written.
 - **Breaking (Rust API):** `host` of `paapeos_app::sign_in::SignIn` is an `Option`: there is none for whoever may not open the application.
 
@@ -1423,7 +1467,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/Mpaape/paapeos/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Mpaape/paapeos/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/Mpaape/paapeos/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/Mpaape/paapeos/compare/v0.22.0...v0.23.0

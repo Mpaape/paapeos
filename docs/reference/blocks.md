@@ -775,12 +775,12 @@ opens an address. It never changes anything; changes go through
 The set is `paapeos_core::presentation::icons::ROW_ICONS`. A name is added, never
 removed; one that is not in it is drawn as a neutral shape.
 
-`agents`, `app`, `apps`, `art`, `book`, `books`, `calendar`, `camera`, `chat`,
+`agents`, `app`, `apps`, `art`, `board`, `book`, `books`, `calendar`, `camera`, `chat`,
 `clock`, `code`, `create`, `creative`, `display`, `documents`, `drive`,
 `education`, `family`, `feed`, `file`, `files`, `finance`, `finances`,
 `fitness`, `folder`, `gallery`, `game`, `gamepad`, `games`, `gaming`,
 `graduation`, `group`, `health`, `heart`, `history`, `home`, `house`,
-`household`, `infra`, `interface`, `language`, `launcher`, `learning`,
+`household`, `infra`, `interface`, `kanban`, `language`, `launcher`, `learning`,
 `library`, `lock`, `log`, `machines`, `mail`, `meal`, `media`, `message`,
 `messages`, `milestone`, `milestones`, `ml`, `models`, `money`, `monitoring`,
 `network`, `networking`, `news`, `newspaper`, `overview`, `paint`, `palette`,
@@ -791,6 +791,9 @@ removed; one that is not in it is drawn as a neutral shape.
 `smarthome`, `storage`, `studio`, `study`, `target`, `time`, `tool`,
 `training`, `update`, `updates`, `upgrade`, `upgrades`, `users`, `vault`,
 `wallet`, `window`
+
+`board` (or `kanban`) is a board of tasks, columns of cards; `projects` is a
+plan with its lanes, and `code` a terminal.
 
 ## `Cell`
 

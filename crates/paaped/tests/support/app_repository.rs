@@ -10,7 +10,8 @@
 //! that only download the toolchain or `paapeos` itself are left out, and
 //! the container image is not built.
 
-use crate::example_app::{self, free_port, root, Running};
+use crate::example_app::{self, root, Running};
+use crate::support::port::Port;
 use crate::support::{eventually, Lab, LabOptions, TempDir, OPERATOR_TOKEN};
 use axum::extract::{Path as Segments, State};
 use axum::http::StatusCode;
@@ -366,7 +367,8 @@ pub async fn from_an_empty_directory(work: &Path) -> Repository {
     let dir = work.join(APP);
     // In place of the registry: nothing is fetched.
     std::fs::copy(root().join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
-    let address = format!("127.0.0.1:{}", free_port());
+    let port = Port::free();
+    let address = port.authority();
     machine.workflow(&dir, "ci.yml", "checks", &address).await;
     let program = root()
         .join("target/example-apps/debug")
@@ -504,7 +506,8 @@ async fn start(program: &Path, address: &str, secret: &Path) -> Running {
 pub async fn released_installed_and_updated(mut repository: Repository) -> Machine {
     let work = repository.machine.work.clone();
     let dir = repository.dir.clone();
-    let authority = format!("127.0.0.1:{}", free_port());
+    let port = Port::free();
+    let authority = port.authority();
     let endpoint = format!("http://{authority}");
     let secret = work.join("secret");
 

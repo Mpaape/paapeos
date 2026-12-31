@@ -8,11 +8,12 @@
 use super::ui::Mark;
 
 /// Every name, sorted. Apps rely on them: one is added, never removed.
-pub const ROW_ICONS: [&str; 109] = [
+pub const ROW_ICONS: [&str; 111] = [
     "agents",
     "app",
     "apps",
     "art",
+    "board",
     "book",
     "books",
     "calendar",
@@ -49,6 +50,7 @@ pub const ROW_ICONS: [&str; 109] = [
     "household",
     "infra",
     "interface",
+    "kanban",
     "language",
     "launcher",
     "learning",

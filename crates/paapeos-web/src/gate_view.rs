@@ -1889,11 +1889,8 @@ pub(crate) fn not_found(cx: &Ctx) -> Html {
 
 /// What the service worker shows when the server cannot be reached.
 pub(crate) fn offline(cx: &Ctx) -> Html {
-    let acts = link("/", cx.t("offline.retry"), true);
-    notice(
-        cx,
-        cx.t("offline.title"),
-        sentence(cx.t("offline.text")),
-        acts,
-    )
+    // To the address the page stands at, which is the one that was asked for.
+    let acts = link("", cx.t("offline.retry"), true);
+    let zone = html! { div data-restarting { (sentence(cx.t("offline.text"))) } };
+    notice(cx, cx.t("offline.title"), zone, acts)
 }
