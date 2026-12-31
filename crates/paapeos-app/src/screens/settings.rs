@@ -12,8 +12,10 @@ use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{Lang, TextKey};
+use paapeos_core::presentation::icons::icon_name;
 use paapeos_core::presentation::ui::{
-    Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Choice, Column, Command, Fact, Field, FieldKind,
+    Screen, Since, Status, Target, Tone,
 };
 use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
 use paapeos_core::settings::{
@@ -353,21 +355,19 @@ pub fn services(
             .trim_start_matches("access.")
             .starts_with("services.")
     }));
-    let table = rows
+    let file_origin = tx.t("settings.origin.file");
+    let listed = rows
         .iter()
         .map(|row| {
             let key = paapeos_core::settings::service_key(&row.entry.id);
-            vec![
-                open(
-                    row.entry.display_name(),
-                    SettingsPart::Services,
-                    Some(&row.entry.id),
-                ),
-                Cell::code(row.entry.adapter.clone()),
-                Cell::optional(row.entry.url.as_deref()),
-                match row.health {
-                    Some(health) => tx.status_cell(health),
-                    None => Cell::Status {
+            let from = origin_text(tx, basis, &key);
+            Card {
+                title: row.entry.display_name().to_string(),
+                icon: icon_name(&row.entry.adapter).map(str::to_string),
+                subtitle: row.entry.url.clone(),
+                status: Some(match row.health {
+                    Some(health) => tx.status(health),
+                    None => Status {
                         health: Health::Unknown,
                         label: tx.t(if basis.is_left_out(&key) {
                             "settings.unfit.state"
@@ -375,47 +375,39 @@ pub fn services(
                             "settings.disabled"
                         }),
                     },
-                },
-                Cell::text(origin_text(tx, basis, &key)),
-            ]
+                }),
+                // Where most come from is not said of each.
+                footer: (from != file_origin).then_some(from),
+                target: Some(place(SettingsPart::Services, Some(&row.entry.id))),
+                ..Card::default()
+            }
         })
         .collect::<Vec<_>>();
-    if table.is_empty() {
+    if listed.is_empty() {
         blocks.push(tx.empty(String::new()));
     } else {
-        blocks.push(Block::Table {
+        blocks.push(Block::Cards {
             title: String::new(),
-            note: None,
-            columns: vec![
-                Column::text(tx.t("settings.name")),
-                Column::text(tx.t("settings.adapter")),
-                Column::text(tx.t("settings.address")),
-                Column::text(tx.t("settings.state")),
-                Column::text(tx.t("settings.origin")),
-            ],
-            rows: table,
+            style: CardStyle::Row,
+            cards: listed,
         });
     }
     blocks.extend(on_other_machines(tx, rows));
     if may_change(tx, basis) {
-        blocks.push(Block::Table {
+        blocks.push(Block::Cards {
             title: tx.t("settings.add_service"),
-            note: Some(tx.t("settings.add_service_note")),
-            columns: vec![
-                Column::text(tx.t("settings.adapter")),
-                Column::text(String::new()),
-            ],
-            rows: adapters
+            style: CardStyle::Row,
+            cards: adapters
                 .iter()
-                .map(|adapter| {
-                    vec![
-                        open(
-                            adapter.name.clone(),
-                            SettingsPart::Services,
-                            Some(&format!("new:{}", adapter.name)),
-                        ),
-                        Cell::text(tx.adapter_summary(adapter)),
-                    ]
+                .map(|adapter| Card {
+                    title: adapter.name.clone(),
+                    icon: icon_name(&adapter.name).map(str::to_string),
+                    subtitle: Some(tx.adapter_summary(adapter)),
+                    target: Some(place(
+                        SettingsPart::Services,
+                        Some(&format!("new:{}", adapter.name)),
+                    )),
+                    ..Card::default()
                 })
                 .collect(),
         });
@@ -1516,84 +1508,85 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
     let roster = reads_roster(tx);
     if versions.is_empty() {
         blocks.push(tx.note(String::new(), Tone::Empty, "settings.history_none"));
-    } else {
-        let mut columns = vec![
-            Column::number(tx.t("settings.version")),
-            Column::text(tx.t("settings.when")),
-            Column::text(tx.t("settings.who")),
-            Column::text(tx.t("settings.keys")),
-        ];
-        if may {
-            columns.push(Column::text(String::new()));
-        }
-        let empty = Overlay::default();
-        blocks.push(Block::Table {
-            title: String::new(),
-            note: Some(format!(
-                "{} {}",
-                tx.t("settings.version_now"),
-                basis.current.version
-            )),
-            columns,
-            rows: versions
-                .iter()
-                .enumerate()
-                .map(|(index, version)| {
-                    let before = versions
-                        .get(index + 1)
-                        .map_or(&empty, |older| &older.overlay);
-                    let mut row = vec![
-                        Cell::text(version.version.to_string()),
-                        Cell::text(format::timestamp(&time::rfc3339(version.at))),
-                        Cell::text(version.by.clone()),
-                        Cell::Tags {
-                            tags: version
-                                .keys
-                                .iter()
-                                .filter(|key| roster || !names_people(key))
-                                .map(|key| changed_words(tx, basis, version, before, key))
-                                .collect(),
-                        },
-                    ];
-                    if may {
-                        row.push(if version.version == basis.current.version {
-                            Cell::text(tx.t("settings.current"))
-                        } else {
-                            let mut undone: Vec<String> = Vec::new();
-                            let mut seen: Vec<&str> = Vec::new();
-                            for newer in &versions[..index] {
-                                for key in
-                                    newer.keys.iter().filter(|key| roster || !names_people(key))
-                                {
-                                    if !seen.contains(&key.as_str()) {
-                                        seen.push(key.as_str());
-                                        let label = changed_words(tx, basis, newer, &empty, key);
-                                        undone.push(label);
-                                    }
-                                }
-                            }
-                            let name = version.version.to_string();
-                            let question = if undone.is_empty() {
-                                tx.t("settings.ask_restore").replace("{name}", &name)
-                            } else {
-                                tx.t("settings.ask_restore_list")
-                                    .replace("{name}", &name)
-                                    .replace("{keys}", &undone.join(", "))
-                            };
-                            button(
-                                tx.t("settings.restore"),
-                                call(
-                                    SETTINGS_RESTORE,
-                                    basis.current.version,
-                                    json!({ "to": version.version }),
-                                )
-                                .confirmed(question),
-                            )
-                        });
+    }
+    let empty = Overlay::default();
+    let pattern = tx.t("notices.at");
+    // A day at a time, the newest first: who, what and when.
+    let mut days: Vec<(String, Vec<Card>)> = Vec::new();
+    for (index, version) in versions.iter().enumerate() {
+        let before = versions
+            .get(index + 1)
+            .map_or(&empty, |older| &older.overlay);
+        let what: Vec<String> = version
+            .keys
+            .iter()
+            .filter(|key| roster || !names_people(key))
+            .map(|key| changed_words(tx, basis, version, before, key))
+            .collect();
+        let number = format!("{} {}", tx.t("settings.version"), version.version);
+        let current = version.version == basis.current.version;
+        let command = (may && !current).then(|| {
+            let mut undone: Vec<String> = Vec::new();
+            let mut seen: Vec<&str> = Vec::new();
+            for newer in &versions[..index] {
+                for key in newer.keys.iter().filter(|key| roster || !names_people(key)) {
+                    if !seen.contains(&key.as_str()) {
+                        seen.push(key.as_str());
+                        undone.push(changed_words(tx, basis, newer, &empty, key));
                     }
-                    row
-                })
-                .collect(),
+                }
+            }
+            let name = version.version.to_string();
+            let question = if undone.is_empty() {
+                tx.t("settings.ask_restore").replace("{name}", &name)
+            } else {
+                tx.t("settings.ask_restore_list")
+                    .replace("{name}", &name)
+                    .replace("{keys}", &undone.join(", "))
+            };
+            CardCommand {
+                label: tx.t("settings.restore"),
+                command: call(
+                    SETTINGS_RESTORE,
+                    basis.current.version,
+                    json!({ "to": version.version }),
+                )
+                .confirmed(question),
+            }
+        });
+        let at = time::rfc3339(version.at);
+        let stamp = format::timestamp(&at);
+        let date = stamp.get(..10).unwrap_or(&stamp).to_string();
+        let card = Card {
+            title: if what.is_empty() {
+                number.clone()
+            } else {
+                what.join(", ")
+            },
+            subtitle: Some(version.by.clone()),
+            status: current.then(|| Status {
+                health: Health::Up,
+                label: tx.t("settings.current"),
+            }),
+            footer: (!what.is_empty()).then_some(number),
+            since: Some(Since {
+                text: pattern.replace("{at}", &stamp),
+                pattern: pattern.clone(),
+                at,
+            }),
+            command,
+            ..Card::default()
+        };
+        match days.last_mut() {
+            Some((day, cards)) if *day == date => cards.push(card),
+            _ => days.push((date, vec![card])),
+        }
+    }
+    for (date, cards) in days {
+        blocks.push(Block::Cards {
+            title: format::day(tx.lang, &date).unwrap_or(date),
+            style: CardStyle::News,
+            cards,
         });
     }
     screen(tx, Module::Overview, Some(SettingsPart::History), blocks)

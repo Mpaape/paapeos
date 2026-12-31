@@ -121,7 +121,7 @@ impl Service {
             ),
             SettingsPart::Certificates => (200, self.certificates_place(tx, &basis).await),
             SettingsPart::People => self.people_place(tx, &basis, item).await,
-            SettingsPart::Comms => self.comms_place(tx, &basis, item),
+            SettingsPart::Comms => self.comms_place(tx, &basis, item).await,
             SettingsPart::Interface => {
                 let server = merged.get("server").and_then(toml::Value::as_table);
                 let lang = server
@@ -162,7 +162,7 @@ impl Service {
         }
     }
 
-    fn comms_place(
+    async fn comms_place(
         &self,
         tx: &Texts<'_>,
         basis: &Basis<'_>,
@@ -170,7 +170,15 @@ impl Service {
     ) -> (Status, Screen) {
         let settings = self.comms().map(|comms| comms.settings());
         let Some(item) = item else {
-            return (200, screens::comms(tx, basis, settings.as_deref()));
+            // What the reader is told of is theirs, and is chosen here too.
+            let here = paapeos_core::presentation::ui::Target::Settings {
+                part: SettingsPart::Comms,
+                item: None,
+            };
+            let told = self
+                .notice_choices(tx, &paapeos_core::access::Subject::nobody(), here)
+                .await;
+            return (200, screens::comms(tx, basis, settings.as_deref(), told));
         };
         // A route is named by its place, counted from 1, as the actions do.
         let route = item.parse::<usize>().ok().and_then(|number| {
