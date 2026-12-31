@@ -275,7 +275,7 @@ pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &
             }
             _ => {}
         }
-        if let Some((_, (room, short))) = short.next_if(|((named, _), _)| *named == at) {
+        if let Some(((_, room), short)) = short.next_if(|((named, _), _)| *named == at) {
             let place = polar(cx, cy, turn.away(at, thing, count), middle);
             names += &name(&short, room, turn, place, middle, state);
         }

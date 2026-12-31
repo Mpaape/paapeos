@@ -929,7 +929,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
         tokio::time::timeout(deadline, state.service.listed_apps()),
         tokio::time::timeout(deadline, state.service.overview()),
         tokio::time::timeout(deadline, installed),
-        in_time(state.service.certificate_issuers()),
+        tokio::time::timeout(deadline, state.service.certificate_issuers()),
     );
     // The registry is known without asking anyone; only health takes time.
     let services = services.unwrap_or_else(|_| {

@@ -723,7 +723,7 @@ fn notice(
                     p class=[strong.then_some("state-title")] { (text) }
                     @if let Some(detail) = detail { p { (detail) } }
                     @if let Some(code) = code {
-                        @if *tone == Tone::Failed {
+                        @if tone == Tone::Failed {
                             details class="fold" {
                                 summary { (cx.t("failure.do.details")) }
                                 (copyable(cx, code))

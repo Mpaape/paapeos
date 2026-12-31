@@ -332,6 +332,7 @@ pub fn target_path(target: &Target) -> Option<String> {
                 let asked = logs
                     .filter(|logs| *logs > 0)
                     .map(|logs| format!("logs={logs}"))
+                    .into_iter()
                     .collect::<Vec<_>>();
                 with_query(&path, &asked)
             })
