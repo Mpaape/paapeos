@@ -785,8 +785,10 @@
   if ($('#b-bell')) $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
   document.addEventListener('keydown', e => {
     trap(e);
-    /* a layer that came by itself took no focus: it leaves the key to the window that has it */
-    const own = LY && !(LY.still && $('#wins').contains(document.activeElement));
+    /* a layer that came by itself took no focus: it leaves the key to the window that has it, or that is in front
+       while nothing has it, as when its next screen is being read */
+    const held = document.activeElement, nowhere = !held || held === document.body;
+    const own = LY && !(LY.still && ($('#wins').contains(held) || (nowhere && $('#wins>.on:not([hidden])'))));
     if (e.key === 'Escape') { if (own) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
     const typing = /^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '') || (document.activeElement || {}).isContentEditable;
     const search = $('#dock [data-sys="search"]');
@@ -1775,7 +1777,11 @@
   /* ---------- the passage (ADR 88): what was touched grows into the figure it opens, and back ---------- */
   const WAIT = 300, FRAMES = 12, LATE = 2000, EDGE = 22;
   const figOf = v => { const box = v && v.node.isConnected && v.node.querySelector(':scope>.fig'); return box && box.querySelector('svg') ? box : null; };
-  let passing = null, land = () => { };
+  let passing = null, land = () => { }, due = null;
+  /* What was asked for and still waits for the browser's picture is done before the next thing a person does: that
+     is decided from where the last one led, and not from the page as it stood before it. */
+  const done = () => { if (due) due(); };
+  for (const kind of ['keydown', 'pointerdown', 'touchstart']) addEventListener(kind, done, true);
   /* `go` changes the page, and may ask the server first: what is shown stays WAIT at most, and a screen that is not
      here by then, or has no figure, opens as any window. `old` is what was touched, `fresh` finds what it becomes,
      `at` the place in the figure, in percent, from which its part grows or into which it goes `back`.
@@ -1791,6 +1797,7 @@
     const v = document.startViewTransition(async () => {
       if (gone) return;
       gone = true;
+      if (due === late) due = null;
       const was = now(), opened = () => { const box = now(); return box === was ? null : box; };
       const here = new Promise(done => { land = done; setTimeout(done, WAIT); });
       go();
@@ -1805,9 +1812,10 @@
     });
     v.ready.catch(() => { });
     v.finished.finally(over);
-    const late = () => { if (!gone) { gone = true; over(); go(); v.skipTransition(); } };
+    const late = () => { if (due === late) due = null; if (!gone) { gone = true; over(); go(); v.skipTransition(); } };
     const count = left => requestAnimationFrame(() => { if (!gone) { if (left) count(left - 1); else late(); } });
     count(FRAMES); setTimeout(late, LATE);
+    due = late;
   };
   /* where a part is in its figure: as its painter wrote it, else its middle */
   function placeOn(part) {
@@ -2722,10 +2730,11 @@
     else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
   });
   /* back, by a key or by a finger from the left edge: what stands over the screen first */
+  const reads = win => win.views.length && !win.box && win.body.querySelector(':scope>.waits');
   function goBack(win) {
     if (win.box) up(win);
     /* a screen still being read is given up: the one it was asked for from is there again */
-    else if (win.views.length && win.body.querySelector(':scope>.waits')) paint(win);
+    else if (reads(win)) paint(win);
     else if (!fold(win)) level(win);
   }
   $('#wins').addEventListener('touchstart', e => {
@@ -2912,12 +2921,15 @@
   }, true);
   /* `moved`: the browser drew the way back itself */
   S.back = moved => {
+    done();
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
     // What draws its own places goes back among them first.
     if (win.own && win.own.back(true)) return;
     // Closed before it was here, a detail gives its window the step back.
     if (coming(win)) { if (S.phone() && S.pushStep) S.pushStep(); backIn(win); return; }
+    /* So does a screen that is still being read: it is given up, and the one it was asked for from is there again. */
+    if (reads(win)) { if (S.phone() && S.pushStep) S.pushStep(); paint(win); return; }
     if (fold(win, true)) return;
     win.stepped = false; // the browser took the step back itself
     if (unread(win)) {

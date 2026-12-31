@@ -15,6 +15,18 @@ fn stands_there(browser: &mut Browser, title: &str) {
 
 const PART: &str = "document.querySelectorAll('.fr .alvos [role]')[1].focus()";
 
+/// The answers of the server to a place that is opened are held while
+/// `motion.hold` is set, and given by `ANSWERS`.
+const HELD: &str =
+    "(() => { const ask = window.fetch; motion.late = []; window.fetch = (path, how) => \
+     path === '/api/v1/ui/open' && motion.hold \
+     ? new Promise(done => motion.late.push(() => done(ask(path, how)))) : ask(path, how); })()";
+const ANSWERS: &str = "motion.hold = false; motion.late.splice(0).forEach(answer => answer()); \
+     new Promise(done => setTimeout(done, 500))";
+/// A screen is being read in the window, and nothing moves.
+const READ: &str =
+    "motion.late.length && document.querySelector('#wins .waits') && !motion.running";
+
 /// A browser that takes no picture of the page never calls what the passage
 /// was given, whether it goes on drawing frames or stands still. Opening, the
 /// next thing and the way back happen all the same, once each, also when the
@@ -130,15 +142,13 @@ fn escape_is_heard_while_the_next_screen_is_read() {
     sign_in(browser, &lab.url, &lab.token);
     arrange_by_hand(browser, &lab.url);
     open_moving_figure(browser, &lab.url, false);
-    browser.eval(
-        "(() => { const ask = window.fetch; motion.late = []; window.fetch = (path, how) => \
-         path === '/api/v1/ui/open' && motion.hold \
-         ? new Promise(done => motion.late.push(() => done(ask(path, how)))) : ask(path, how); })()",
-    );
-    let waits = "motion.late.length && document.querySelector('#wins .waits') && !motion.running";
-    let answers = "motion.hold = false; motion.late.splice(0).forEach(answer => answer()); \
-                   new Promise(done => setTimeout(done, 500))";
+    browser.eval(HELD);
+    let (waits, answers) = (READ, ANSWERS);
     let nobody = "document.activeElement === document.body";
+    // Something that came by itself stands over the window, as the request of
+    // another device does: with the focus nowhere, the key is still the
+    // window's.
+    browser.eval("paapeosShell.layer('dv', document.createElement('p'), null, { still: true })");
 
     browser.eval("motion.hold = true");
     browser.eval(PART);
@@ -149,6 +159,8 @@ fn escape_is_heard_while_the_next_screen_is_read() {
     shows(browser, "Máquinas");
     browser.eval(answers);
     shows(browser, "Máquinas");
+    assert_eq!(browser.eval("paapeosShell.layered()"), true, "it is there");
+    browser.eval("paapeosShell.closeLayer(false)");
 
     // The same on the way to the next thing of its kind.
     browser.eval(PART);
@@ -164,4 +176,111 @@ fn escape_is_heard_while_the_next_screen_is_read() {
     browser.key("Escape", 27, 0);
     shows(browser, "Máquinas");
     browser.nothing_went_wrong("a key while a screen is read");
+}
+
+/// On a slow machine the browser takes the picture of a passage long after
+/// it was asked for. A key that comes before it is decided from where the
+/// passage leads, and not from the page as it still stands: Escape gives up
+/// the screen that was asked for, and does not close the window under it.
+#[test]
+fn a_key_that_comes_before_the_passage_is_drawn_finds_what_was_done() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    arrange_by_hand(browser, &lab.url);
+    open_moving_figure(browser, &lab.url, false);
+    browser.eval(HELD);
+    // No picture is taken and no frame is drawn: what was asked for would
+    // wait two seconds.
+    browser.eval("window.requestAnimationFrame = () => 0");
+    browser.eval(
+        "document.startViewTransition = () => { const never = new Promise(() => { }); \
+         return { ready: never, finished: never, updateCallbackDone: never, skipTransition: () => { } }; }",
+    );
+    let windows = "document.querySelectorAll('#wins>*').length";
+
+    browser.eval("motion.hold = true");
+    browser.eval(PART);
+    browser.enter();
+    browser.key("Escape", 27, 0);
+    // The screen was asked for before the key was heard, and the key gave it up.
+    assert_eq!(
+        browser.eval("motion.late.length"),
+        1,
+        "the screen was asked for"
+    );
+    stands_there(browser, "Máquinas");
+    assert_eq!(browser.eval(windows), 1, "the window is still there");
+    // Neither its answer nor the two seconds bring anything more.
+    browser.eval(ANSWERS);
+    browser.eval("new Promise(done => setTimeout(done, 2500))");
+    stands_there(browser, "Máquinas");
+    assert_eq!(browser.eval(windows), 1, "the window is still there");
+
+    // Two keys in a row are two levels: the screen, then the window.
+    browser.eval(PART);
+    browser.enter();
+    stands_there(browser, "beta");
+    browser.key("Escape", 27, 0);
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    browser.nothing_went_wrong("a key before the passage is drawn");
+}
+
+/// On a phone the way back is the browser's. While the next screen is read it
+/// gives that screen up, as Escape does, and the window keeps its step: the
+/// next way back leaves the window, and no sooner.
+#[test]
+fn the_way_back_of_a_phone_gives_up_a_screen_that_is_being_read() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(390, 844, true, true);
+    sign_in(browser, &lab.url, &lab.token);
+    arrange_by_hand(browser, &lab.url);
+    open_moving_figure(browser, &lab.url, true);
+    browser.eval(HELD);
+    let steps = "(history.state && history.state.shell) || 0";
+    let open = browser.eval(steps);
+
+    browser.eval("motion.hold = true");
+    browser.eval(PART);
+    browser.enter();
+    browser.wait_for("the screen being read", READ);
+    browser.eval("history.back()");
+    shows(browser, "Máquinas");
+    browser.eval(ANSWERS);
+    shows(browser, "Máquinas");
+    browser.wait_for("the step of the window", &format!("({steps}) === {open}"));
+
+    // The same from a screen of the next level, on the way to the one beside it.
+    browser.eval(PART);
+    browser.enter();
+    shows(browser, "beta");
+    let deep = browser.eval(steps);
+    browser.eval("motion.hold = true");
+    browser.key("PageDown", 34, 0);
+    browser.wait_for("the next one being read", READ);
+    browser.eval("history.back()");
+    shows(browser, "beta");
+    browser.eval(ANSWERS);
+    shows(browser, "beta");
+    browser.wait_for("the step of that screen", &format!("({steps}) === {deep}"));
+
+    // And back from there, a level at a time.
+    browser.eval("history.back()");
+    shows(browser, "Máquinas");
+    browser.eval("history.back()");
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    browser.nothing_went_wrong("the way back while a screen is read");
 }
