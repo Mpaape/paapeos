@@ -6,7 +6,7 @@
 //! open), the terminal interface, the command line and a television. A front
 //! end says which places it has and where each stands by its nature
 //! ([`Entry`]); [`arrange`] answers the groups. The server does it once for the
-//! caller and serves the answer ([`MenuView`], `GET /api/v1/shell/menu`).
+//! caller and serves the answer ([`MenuView`], `GET /api/v1/menu`).
 //!
 //! ```
 //! use paapeos_core::shell::launcher::Area;

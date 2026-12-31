@@ -118,7 +118,7 @@ the vault. Nothing could be taken out of the menu, only off the home, and the or
 5. **One place to arrange it, in the menu.** *Organize*, in the menu itself, shows every group with every place and a
    switch each. Settings leads there and keeps no second list. *Restore* gives the order of the system again.
 6. **One order everywhere, and the same at each opening.** The rule and what a person kept are in the core
-   (`paapeos_core::shell::menu`), and the server serves the result for the caller (`GET /api/v1/shell/menu`): the
+   (`paapeos_core::shell::menu`), and the server serves the result for the caller (`GET /api/v1/menu`): the
    groups, their names, the places and which are off. No front end has an order of its own. The visual shell draws it,
    and the applications for a computer and for a phone open that same shell. The dock and the home of a phone have the
    places of every day in the order of the menu. The terminal interface puts its tabs in that order, says the group of
@@ -134,9 +134,9 @@ home. A document without `menu` arranged nothing of it, and is kept without it.
 Consequences of this amendment:
 
 - The launcher has no entries that lead to each shelf, and no shelf: `Shelf` is what an operator's `place` says.
-- `Arrangement` has `menu`; the API has `GET /api/v1/shell/menu`; the client has `menu()`.
+- `Arrangement` has `menu`; the API has `GET /api/v1/menu`; the client has `menu()`.
 - The television's bar is fixed in its own program. For a module turned off to leave it too, and for its order to be
-  the person's, it has to read `GET /api/v1/shell/menu` at its start and keep, of its own places, those that the
+  the person's, it has to read `GET /api/v1/menu` at its start and keep, of its own places, those that the
   answer has on, in that order. That is not done here.
 
 A member, who is not shown the lab, has no folder of the tools: the services that a rule grants them are what they use,

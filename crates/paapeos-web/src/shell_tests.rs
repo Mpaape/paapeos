@@ -191,7 +191,7 @@ async fn the_menu_is_served_as_each_person_arranged_it() {
         let lab = lab.clone();
         async move {
             let headers = [("authorization", who.as_str()), ("accept-language", "pt")];
-            call(&lab, "GET", "/api/v1/shell/menu", &headers, "").await
+            call(&lab, "GET", "/api/v1/menu", &headers, "").await
         }
     };
     let first = menu(operator.clone()).await;

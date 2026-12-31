@@ -186,7 +186,7 @@ person:
   turned off, each out of the menu, of the search and of the home until it is
   on again. `sys:settings` is never off: a document that says so is refused. A
   document without `menu` is one that arranged nothing, and stays so. What it
-  gives for the caller is `GET /api/v1/shell/menu`.
+  gives for the caller is `GET /api/v1/menu`.
 
 The smallest valid theme:
 

@@ -206,8 +206,9 @@ pub(crate) async fn get_prefs(
     }
 }
 
-/// `GET /api/v1/shell/menu`: the caller's menu (ADR 92): the places they are
-/// shown, in few groups, as they arranged them. Every front end draws this.
+/// `GET /api/v1/menu`: the caller's menu (ADR 92): the places they are
+/// shown, in few groups, as they arranged them. Every front end draws this,
+/// so it is served whether or not the visual shell is on.
 pub(crate) async fn get_menu(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,

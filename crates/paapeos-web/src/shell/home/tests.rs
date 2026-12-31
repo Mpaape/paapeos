@@ -1027,9 +1027,11 @@ fn the_app_of_a_section_stands_where_the_section_does() {
         &[installed("money", true)],
         &Arrangement::default(),
     );
+    // In the order of the menu: a link that says no more of itself is a
+    // person's own, beside the finances and before the work.
     assert_eq!(
         shelf(&built, Shelf::Everyday),
-        ["Mídia", "Finanças", "Código", "Bank"]
+        ["Mídia", "Finanças", "Bank", "Código"]
     );
 }
 

@@ -2133,18 +2133,18 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
-            "/api/v1/shell/prefs",
+            "/api/v1/menu",
             Api,
-            "The caller's own shell preferences: theme, own themes, arrangement (ADR 27)",
-            || get(shell::get_prefs),
+            "The caller's menu: the places they are shown, in groups by what a person does, as they arranged them (ADR 92)",
+            || get(shell::get_menu),
         )
         .for_members(),
         route(
             "GET",
-            "/api/v1/shell/menu",
+            "/api/v1/shell/prefs",
             Api,
-            "The caller's menu: the places they are shown, in groups by what a person does, as they arranged them (ADR 92)",
-            || get(shell::get_menu),
+            "The caller's own shell preferences: theme, own themes, arrangement (ADR 27)",
+            || get(shell::get_prefs),
         )
         .for_members(),
         route(

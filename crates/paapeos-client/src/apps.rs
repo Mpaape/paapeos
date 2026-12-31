@@ -54,7 +54,7 @@ impl Client {
         self.get("api/v1/sections").await
     }
 
-    /// `GET /api/v1/shell/menu`: the caller's menu (ADR 92): the places they
+    /// `GET /api/v1/menu`: the caller's menu (ADR 92): the places they
     /// are shown, in few groups, as they arranged them. A server from before
     /// it answers [`ClientError::NotFound`].
     ///
@@ -62,7 +62,7 @@ impl Client {
     ///
     /// Any [`ClientError`].
     pub async fn menu(&self) -> Result<paapeos_core::shell::menu::MenuView, ClientError> {
-        self.get("api/v1/shell/menu").await
+        self.get("api/v1/menu").await
     }
 
     /// `GET /api/v1/sections/{id}/apps`: the apps of a section, as blocks.

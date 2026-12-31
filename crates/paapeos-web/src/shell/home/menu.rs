@@ -172,7 +172,7 @@ pub(super) fn arrange(
     let gone = all
         .iter()
         .map(|i| &items[*i])
-        .filter(|i| off(*i))
+        .filter(|i| off(i))
         .collect::<Vec<&Item>>();
     let names: BTreeSet<&str> = gone.iter().map(|item| item.name.as_str()).collect();
     let sections: BTreeSet<&str> = gone
