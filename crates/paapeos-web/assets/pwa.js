@@ -285,7 +285,10 @@ if ("serviceWorker" in navigator) {
 
   each("form[data-enrol]", function (form) {
     form.addEventListener("submit", function () {
-      write({ ticket: held.ticket, seen: held.seen, name: held.name, sent: true });
+      // Kept in `held` too: the name may still be on its way, and is written
+      // with the rest when it comes.
+      held.sent = true;
+      write(held);
     });
   });
 })();

@@ -6610,8 +6610,16 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     }
 
     // Nothing was spent: the usual button still signs this browser in, and
-    // the tab then holds the invitation no more.
+    // the tab then holds the invitation no more, though the button is pressed
+    // before the page heard whom it is for.
     assert_eq!(browser.eval(&format!("{HELD}.ticket")), ticket.as_str());
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": "(real => { window.fetch = (path, options) => { \
+             const answer = real(path, options); \
+             if (!String(path).endsWith('/device/enrol/name')) return answer; \
+             return new Promise(go => addEventListener('submit', () => answer.then(go))); }; })(window.fetch)"}),
+    );
     // This house keeps no application: the page that says so keeps it too.
     browser.eval("document.querySelector('form[action=\"/device/enrol/app\"]').requestSubmit()");
     browser.wait_for(
