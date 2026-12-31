@@ -119,6 +119,7 @@ fn sign_in_row(tx: &Texts<'_>, entry: &SignIn, granted: Option<u64>) -> Card {
         .as_ref()
         .map(|own| crate::screens::security::in_cluster(tx, &own.address, own.alone));
     let users = granted.map(|count| tx.count("settings.forward.granted", count));
+    let icon = paapeos_core::presentation::icons::icon_name(id).map(str::to_string);
     let headers = entry
         .identity_headers
         .then(|| tx.t("settings.forward.headers"));
@@ -138,6 +139,7 @@ fn sign_in_row(tx: &Texts<'_>, entry: &SignIn, granted: Option<u64>) -> Card {
             .flatten()
             .collect(),
         footer: Some(rule),
+        icon,
         image: Some(format!("/assets/sign-in-{}.svg", entry.state.slug())),
         ..Card::default()
     }

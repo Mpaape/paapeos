@@ -1105,7 +1105,10 @@ impl Service {
                 };
                 Ok(done(result))
             }
-            NOTIFICATIONS_READ | NOTIFICATIONS_CHOOSE | NOTIFICATIONS_CHOOSE_APP => {
+            NOTIFICATIONS_READ
+            | NOTIFICATIONS_CHOOSE
+            | NOTIFICATIONS_CHOOSE_APP
+            | NOTIFICATIONS_CLEAR => {
                 Box::pin(self.run_notifications(asker, actor, &spec.id, arguments)).await
             }
             id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
@@ -1148,6 +1151,25 @@ impl Service {
                     .await
                     .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
                 Ok(done(json!({ "marked": marked })))
+            }
+            NOTIFICATIONS_CLEAR => {
+                let Some(notifier) = self.notifier() else {
+                    return Err(off("[events]", "the notification centre").into());
+                };
+                if !asker.is_person() {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Forbidden,
+                        "only a person clears notifications",
+                    )
+                    .into());
+                }
+                let group = arguments.get("group").and_then(Value::as_str);
+                let owner = paapeos_core::roster::state_key(&actor.name, asker.generation);
+                let cleared = notifier
+                    .clear(&owner, group)
+                    .await
+                    .map_err(|error| ErrorBody::new(ErrorKind::Unavailable, error.to_string()))?;
+                Ok(done(json!({ "cleared": cleared })))
             }
             NOTIFICATIONS_CHOOSE => {
                 let chosen = arguments

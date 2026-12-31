@@ -686,12 +686,13 @@ The certificate comes from the public `GET /api/v1/trust`; a server this machine
 - `paapeos trust install [--dry-run] [--fingerprint FP] [--yes]`: `--dry-run` prints every step and does nothing; a step that fails undoes the files already written. `--yes` needs `--fingerprint`. When the configuration file names this server, its `ca_cert` is set too: this command does not read the system's store.
 - `paapeos trust remove [--dry-run] [--yes]`: takes it out again.
 
-### `paapeos notifications [list|read|subscriptions|subscribe]`
+### `paapeos notifications [list|read|clear|subscriptions|subscribe]`
 
 Your own notifications: the events of the topics you subscribed to, what became of the films and series you asked for, and what an app told you alone, once you said yes to it. Nobody is subscribed to anything until they choose.
 
 - `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
 - `paapeos notifications read [<id>]`: marks one read, or every one.
+- `paapeos notifications clear [<group>]`: removes your notifications of one group (`asking`, `access`, `account`, `upkeep`, `services`, `network`, `tasks`, `media`, `messages`, `app_news`, `apps`, `actions`, `other`), or every one. What happened stays in the event log.
 - `paapeos notifications subscriptions`: your topics.
 - `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`), or `mine:<id>` for [what an app tells you alone](app-manifest.md#a-notice-for-one-user). None subscribes to nothing. A topic whose events you could not read is refused by name.
 

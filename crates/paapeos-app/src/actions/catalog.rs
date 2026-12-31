@@ -122,6 +122,8 @@ pub const NOTIFICATIONS_READ: &str = "notifications_read";
 pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
 /// What the caller chooses to be told of one installed app.
 pub const NOTIFICATIONS_CHOOSE_APP: &str = "notifications_choose_app";
+/// Remove the caller's notifications of one group, or all of them.
+pub const NOTIFICATIONS_CLEAR: &str = "notifications_clear";
 /// Refuse a device asking to sign in.
 pub const DEVICE_REQUEST_DENY: &str = "device_request_deny";
 /// End the access an approval let in, from its notice.
@@ -174,6 +176,8 @@ pub const SETTINGS_NETWORK: &str = "settings_network_set";
 pub const SETTINGS_ROUTE: &str = "settings_comms_route_set";
 /// Remove a communications route.
 pub const SETTINGS_ROUTE_REMOVE: &str = "settings_comms_route_remove";
+/// Choose the channels one kind of message goes to.
+pub const SETTINGS_ROUTE_SWITCH: &str = "settings_comms_switch";
 /// Change what every interface starts from.
 pub const SETTINGS_INTERFACE: &str = "settings_interface_set";
 /// Back to the file's value.
@@ -591,6 +595,21 @@ fn settings() -> Vec<ActionSpec> {
             confirm: Some("Remove route {index}? Settings, History brings it back."),
             params: vec![number("index", "The route, counted from 1"), version()],
             ..Native::operator(SETTINGS_ROUTE_REMOVE, "Remove a route", "Remove one communications route; the others keep their order.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                choice("kind", &["alert", "notice", "transactional", "digest"], "The kind of message"),
+                object(
+                    "channels",
+                    json!({ "type": ["array", "string"], "items": { "type": "string" } }),
+                    "The channels of [comms.channels] that kind goes to: a list, or names separated by commas; every other channel is turned off for it, and left out, all are",
+                )
+                .optional(),
+                version(),
+            ],
+            ..Native::operator(SETTINGS_ROUTE_SWITCH, "Choose the channels of a kind of message", "Say which channels messages of one kind go to. Every other kind goes where it went, at the priority and with the digest it had: the routes are rewritten to say so.")
         }
         .spec(),
         Native {
@@ -1370,6 +1389,20 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_CHOOSE,
                 "Choose what to be told of",
                 "Turn on or off what the caller is told of, topic by topic; one left out stays as it is, and so do the topics of apps. Refused for a topic whose events the caller may not read. Use it only when the person asked.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![choice(
+                "group",
+                &paapeos_core::events::NOTICE_GROUPS,
+                "The group of notices to remove; every one when absent",
+            )
+            .optional()],
+            ..Native::own(
+                NOTIFICATIONS_CLEAR,
+                "Clear notifications",
+                "Remove the caller's notifications of one group, or every one. Acts only on the caller's own list; what happened stays in the event log. Use it only when the person asked.",
             )
         }
         .spec(),

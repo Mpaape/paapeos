@@ -17,7 +17,7 @@ use paapeos_core::events::{Topic, TopicError, TOPICS};
 use paapeos_core::model::time;
 use paapeos_core::people::Asker;
 use paapeos_core::presentation::i18n::Lang;
-use paapeos_core::presentation::ui::Screen;
+use paapeos_core::presentation::ui::{Block, Screen};
 use paapeos_core::roster::state_key;
 use std::collections::BTreeMap;
 
@@ -224,27 +224,44 @@ impl Service {
         notifier.subscriptions(&owner).await
     }
 
-    /// The place of the reader's own notifications, with what they may choose
-    /// to be told of. `None` for who has no notifications here: nobody signed
-    /// in, or events are off. `waiting` are the devices' requests that still
-    /// wait for the reader's answer.
-    pub async fn notifications_screen(
+    /// What the reader may choose to be told of, as switches that leave them
+    /// at `then`: the blocks of [`notifications::choices`]. Empty for who has
+    /// no notifications here, or nothing to choose.
+    pub async fn notice_choices(
         &self,
         tx: &Texts<'_>,
         subject: &Subject<'_>,
-        waiting: &[String],
-    ) -> Option<Screen> {
-        let (notifier, owner) = self.own_centre(tx.asker).ok()?;
-        let now = time::now_unix();
-        let mut listed = notifier
-            .list_for(subject, &owner, false, SHOWN, waiting, now)
-            .await;
-        if let Ok((listed, _)) = &mut listed {
-            crate::device_notices::tell(listed, waiting, now, tx.i18n, tx.lang);
+        then: paapeos_core::presentation::ui::Target,
+    ) -> Vec<Block> {
+        let Ok((notifier, owner)) = self.own_centre(tx.asker) else {
+            return Vec::new();
+        };
+        let (choices, apps) = self.offered_notices(tx, subject, notifier, &owner).await;
+        if choices.is_empty() && apps.is_empty() {
+            return Vec::new();
         }
+        let notices = Notices {
+            listed: None,
+            choices,
+            apps,
+            its_own: has_its_own_notices(tx.asker),
+            now: time::now_unix(),
+        };
+        notifications::choices(tx, &notices, then).into()
+    }
+
+    /// Each topic the reader may choose with whether they are told of it,
+    /// and the installed apps they may be told of.
+    async fn offered_notices(
+        &self,
+        tx: &Texts<'_>,
+        subject: &Subject<'_>,
+        notifier: &Notifier,
+        owner: &str,
+    ) -> (Vec<(Topic, bool)>, Vec<AppNews>) {
         let mut choices = Vec::new();
         let mut apps = Vec::new();
-        if let Ok(told) = notifier.subscriptions(&owner).await {
+        if let Ok(told) = notifier.subscriptions(owner).await {
             for topic in ASKED {
                 if self
                     .may_follow(tx.asker, subject, &topic)
@@ -267,6 +284,28 @@ impl Service {
                 }
             }));
         }
+        (choices, apps)
+    }
+
+    /// The place of the reader's own notifications, with what they may choose
+    /// to be told of. `None` for who has no notifications here: nobody signed
+    /// in, or events are off. `waiting` are the devices' requests that still
+    /// wait for the reader's answer.
+    pub async fn notifications_screen(
+        &self,
+        tx: &Texts<'_>,
+        subject: &Subject<'_>,
+        waiting: &[String],
+    ) -> Option<Screen> {
+        let (notifier, owner) = self.own_centre(tx.asker).ok()?;
+        let now = time::now_unix();
+        let mut listed = notifier
+            .list_for(subject, &owner, false, SHOWN, waiting, now)
+            .await;
+        if let Ok((listed, _)) = &mut listed {
+            crate::device_notices::tell(listed, waiting, now, tx.i18n, tx.lang);
+        }
+        let (choices, apps) = self.offered_notices(tx, subject, notifier, &owner).await;
         Some(notifications::screen(
             tx,
             &Notices {

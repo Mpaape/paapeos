@@ -721,6 +721,19 @@
           "type": "object"
         },
         {
+          "description": "The [`Block::Form`] directly after this one only turns things on and\noff: its fields are choices between `yes` and `no` and\n[`FieldKind::Many`]. A front end draws each as a switch and sends the\nform at every change, without its button. Only the kernel builds one.\nA front end that does not know the mark draws the form as it is, with\nits button.",
+          "properties": {
+            "type": {
+              "const": "switches",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Days one after another, each done, of rest or without a record\n(ADR 87): one series as weeks, Monday first, or up to eight as a line\neach. They are the person's calendar days, not instants. A front end\ntells the three apart by shape and always shows the summary.",
           "properties": {
             "first": {

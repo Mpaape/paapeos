@@ -1355,7 +1355,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `files_new_folder`, `files_rename`, `files_move`, `files_copy`, `files_copy_stop`, `files_trash`, `files_restore`, `files_erase`, `files_upload_open`, `files_upload_part`, `files_upload_finish`, `files_upload_cancel`,
 `study_new_deck`, `study_add`, `study_update_card`, `study_review`,
 `study_delete_deck`, `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `reports_solve`, `attention_stop`, `attention_resume`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `attention_stop`, `attention_resume`, `notifications_read`, `notifications_choose`, `notifications_choose_app`, `notifications_clear` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted. An app's
 action [for members](app-manifest.md#actions-of-the-household) is listed only to

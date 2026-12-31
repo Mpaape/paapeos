@@ -1,17 +1,22 @@
-//! Settings → Communications (ADR 18, 30): one line per route, a route
-//! opened shows its form, and a test of each channel. Channels and their
-//! credentials stay in the configuration file, and none is shown here.
+//! Settings → Communications (ADR 18, 30): what the reader is told of, and
+//! for each kind of message a switch for each channel; a route with a
+//! priority or a digest opens its form, and each channel has its test.
+//! Channels and their credentials stay in the configuration file, and none
+//! is shown here.
 
 use super::{
     asking, button, call, changed_here, header, may_change, open, screen, test_or_save, Basis,
     Texts,
 };
-use crate::actions::catalog::{COMMS_TEST, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE};
+use crate::actions::catalog::{
+    COMMS_TEST, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_ROUTE_SWITCH,
+};
 use crate::screens::comms::COMMS_HINT;
-use paapeos_core::comms::{CommsSettings, MessageKind, Priority, Route};
+use paapeos_core::comms::{carried_from, CommsSettings, MessageKind, Priority, Route};
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::{
-    Block, Cell, Choice, Column, Command, Field, FieldKind, Screen, Target, Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Choice, Column, Command, Field, FieldKind, Screen,
+    Target, Tone,
 };
 use paapeos_core::settings::SettingsPart;
 use serde_json::json;
@@ -172,76 +177,205 @@ fn routes(tx: &Texts<'_>, basis: &Basis<'_>, settings: &CommsSettings) -> Block 
     }
 }
 
+/// A channel as people call it: what delivers it, and its name in the file
+/// when that says more.
+fn channel_name(tx: &Texts<'_>, settings: &CommsSettings, name: &str) -> String {
+    let adapter = settings
+        .channels
+        .get(name)
+        .map_or(name, |channel| channel.adapter.as_str());
+    let word = tx.known("settings.comms.adapter", adapter);
+    if word.eq_ignore_ascii_case(name) || adapter == name {
+        word
+    } else {
+        format!("{word} · {name}")
+    }
+}
+
+/// The kinds of message a route takes, in words.
+fn kinds_text(tx: &Texts<'_>, route: &Route) -> String {
+    if route.kinds.is_empty() {
+        return tx.t("settings.comms.every_kind");
+    }
+    let names: Vec<String> = route
+        .kinds
+        .iter()
+        .map(|kind| tx.t(&format!("settings.comms.kind.{}", kind.slug())))
+        .collect();
+    names.join(", ")
+}
+
+/// For one kind of message, a switch for each channel: where it goes.
+fn switches(tx: &Texts<'_>, basis: &Basis<'_>, settings: &CommsSettings) -> Vec<Block> {
+    let may = may_change(tx, basis);
+    let mut blocks = Vec::new();
+    for kind in KINDS {
+        let title = tx.t(&format!("settings.comms.kind.{}", kind.slug()));
+        let about = tx.t(&format!("settings.comms.kind_about.{}", kind.slug()));
+        let carried: Vec<(&String, Priority)> = settings
+            .channels
+            .keys()
+            .filter_map(|name| Some((name, carried_from(&settings.routes, kind, name)?)))
+            .collect();
+        // What only reaches a channel from some priority says so.
+        let partly: Vec<String> = carried
+            .iter()
+            .filter(|(_, from)| *from > Priority::Low)
+            .map(|(name, from)| {
+                tx.t("settings.comms.from_priority")
+                    .replace("{channel}", &channel_name(tx, settings, name))
+                    .replace("{priority}", &priority_text(tx, *from))
+            })
+            .collect();
+        if may {
+            let on: Vec<&str> = carried.iter().map(|(name, _)| name.as_str()).collect();
+            blocks.push(Block::Switches);
+            blocks.push(Block::Form {
+                title,
+                note: Some(about),
+                command: call(
+                    SETTINGS_ROUTE_SWITCH,
+                    basis.current.version,
+                    json!({ "kind": kind.slug() }),
+                )
+                .then(super::place(SettingsPart::Comms, None)),
+                fields: vec![Field {
+                    value: on.join(","),
+                    hint: (!partly.is_empty()).then(|| partly.join(" ")),
+                    ..Field::new(
+                        "channels",
+                        tx.t("settings.comms.where"),
+                        FieldKind::Many {
+                            options: settings
+                                .channels
+                                .keys()
+                                .map(|name| Choice::new(name, channel_name(tx, settings, name)))
+                                .collect(),
+                        },
+                    )
+                }],
+                submit: tx.t("shell.save"),
+                error: None,
+            });
+        } else {
+            let names: Vec<String> = carried
+                .iter()
+                .map(|(name, _)| channel_name(tx, settings, name))
+                .collect();
+            blocks.push(Block::Cards {
+                title,
+                style: CardStyle::Row,
+                cards: vec![Card {
+                    title: about,
+                    value: Some(if names.is_empty() {
+                        tx.t("settings.comms.nowhere")
+                    } else {
+                        names.join(", ")
+                    }),
+                    lines: partly,
+                    ..Card::default()
+                }],
+            });
+        }
+    }
+    blocks
+}
+
+/// The routes switches do not say whole: those from a priority, and those
+/// collected into the digest. Each opens its form.
+fn finer(tx: &Texts<'_>, basis: &Basis<'_>, settings: &CommsSettings) -> Option<Block> {
+    let may = may_change(tx, basis);
+    let cards: Vec<Card> = settings
+        .routes
+        .iter()
+        .zip(1..)
+        .filter(|(route, _)| route.min_priority > Priority::Low || route.digest)
+        .map(|(route, number): (&Route, usize)| {
+            let channels: Vec<String> = route
+                .channels
+                .iter()
+                .map(|name| channel_name(tx, settings, name))
+                .collect();
+            let mut said = vec![tx
+                .t("settings.comms.from")
+                .replace("{priority}", &priority_text(tx, route.min_priority))];
+            if route.digest {
+                said.push(tx.t("settings.comms.in_digest"));
+            }
+            Card {
+                title: kinds_text(tx, route),
+                subtitle: Some(said.join(" · ")),
+                value: Some(channels.join(", ")),
+                target: may.then(|| super::place(SettingsPart::Comms, Some(&number.to_string()))),
+                ..Card::default()
+            }
+        })
+        .collect();
+    (!cards.is_empty()).then(|| Block::Cards {
+        title: tx.t("settings.comms.finer"),
+        style: CardStyle::Row,
+        cards,
+    })
+}
+
 /// The channels of the file, each with a test for an operator, and the way
 /// to the outbox.
 fn channels(tx: &Texts<'_>, settings: &CommsSettings) -> Block {
     let tests = tx.caller.is_some_and(|caller| caller.role.may_act());
-    let line = |first: Cell, second: Cell| {
-        if tests {
-            vec![first, second]
-        } else {
-            vec![first]
-        }
-    };
-    let mut rows: Vec<Vec<Cell>> = settings
+    let mut cards: Vec<Card> = settings
         .channels
         .keys()
-        .map(|name| {
-            line(
-                Cell::code(name.clone()),
-                button(
-                    tx.t("settings.comms.test"),
-                    Command::call(COMMS_TEST, json!({ "channel": name })),
-                ),
-            )
+        .map(|name| Card {
+            title: channel_name(tx, settings, name),
+            icon: Some("messages".into()),
+            command: tests.then(|| CardCommand {
+                label: tx.t("settings.comms.test"),
+                command: Command::call(COMMS_TEST, json!({ "channel": name })),
+            }),
+            ..Card::default()
         })
         .collect();
-    rows.push(line(
-        Cell::Open {
-            text: tx.t("outbox.title"),
-            target: Target::Outbox { state: None },
-        },
-        Cell::Empty,
-    ));
-    let columns = line(
-        Cell::text(tx.t("settings.comms.channel")),
-        Cell::text(String::new()),
-    );
-    Block::Table {
+    cards.push(Card {
+        title: tx.t("outbox.title"),
+        icon: Some("history".into()),
+        subtitle: Some(tx.t("settings.comms.outbox_about")),
+        target: Some(Target::Outbox { state: None }),
+        ..Card::default()
+    });
+    Block::Cards {
         title: tx.t("settings.comms.configured"),
-        note: Some(tx.t("settings.comms.file_note")),
-        columns: columns
-            .into_iter()
-            .map(|cell| match cell {
-                Cell::Text { text } => Column::text(text),
-                _ => Column::text(String::new()),
-            })
-            .collect(),
-        rows,
+        style: CardStyle::Row,
+        cards,
     }
 }
 
-/// The Communications part; `settings` is what runs, `None` when `[comms]`
-/// is off.
+/// The Communications part: `told` is what the reader chooses to be told of
+/// ([`crate::screens::notifications::choices`]); `settings` is what runs,
+/// `None` when `[comms]` is off.
 #[must_use]
-pub fn comms(tx: &Texts<'_>, basis: &Basis<'_>, settings: Option<&CommsSettings>) -> Screen {
+pub fn comms(
+    tx: &Texts<'_>,
+    basis: &Basis<'_>,
+    settings: Option<&CommsSettings>,
+    told: Vec<Block>,
+) -> Screen {
     let mut blocks = header(tx, basis);
+    blocks.extend(told);
     let Some(settings) = settings else {
         blocks.push(tx.not_configured(String::new(), COMMS_HINT.into()));
         return screen(tx, Module::Overview, Some(SettingsPart::Comms), blocks);
     };
-    blocks.push(routes(tx, basis, settings));
-    blocks.push(channels(tx, settings));
-    if may_change(tx, basis) {
-        blocks.push(Block::Form {
-            title: tx.t("settings.comms.add"),
-            note: None,
-            command: call(SETTINGS_ROUTE, basis.current.version, json!({})),
-            fields: fields(tx, settings, None),
-            submit: tx.t("shell.save"),
-            error: None,
-        });
+    if settings.channels.is_empty() {
+        blocks.push(tx.note(
+            tx.t("settings.comms.configured"),
+            Tone::Empty,
+            "settings.comms.no_channels",
+        ));
+    } else {
+        blocks.extend(switches(tx, basis, settings));
+        blocks.extend(finer(tx, basis, settings));
     }
+    blocks.push(channels(tx, settings));
     blocks.extend(changed_here(tx, basis, &["comms."]));
     screen(tx, Module::Overview, Some(SettingsPart::Comms), blocks)
 }
@@ -290,6 +424,16 @@ mod tests {
     use paapeos_core::settings::Version;
 
     fn text(role: Role, settings: Option<&CommsSettings>) -> String {
+        shown(role, |tx, basis| comms(tx, basis, settings, Vec::new()))
+    }
+
+    fn one_route(role: Role, settings: &CommsSettings) -> String {
+        shown(role, |tx, basis| {
+            comms_route(tx, basis, settings, 1, &settings.routes[0])
+        })
+    }
+
+    fn shown(role: Role, screen: impl Fn(&Texts<'_>, &Basis<'_>) -> Screen) -> String {
         let i18n = I18n::load().unwrap();
         let caller = Principal {
             name: "someone".into(),
@@ -317,7 +461,7 @@ mod tests {
             left_out: &[],
             named: &[],
         };
-        serde_json::to_string(&comms(&tx, &basis, settings)).unwrap()
+        serde_json::to_string(&screen(&tx, &basis)).unwrap()
     }
 
     fn house() -> CommsSettings {
@@ -330,8 +474,21 @@ mod tests {
     #[test]
     fn an_operator_changes_routes_and_tests_channels() {
         let screen = text(Role::Operator, Some(&house()));
-        for wanted in [SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, COMMS_TEST, "outbox"] {
+        for wanted in [SETTINGS_ROUTE_SWITCH, COMMS_TEST, "outbox"] {
             assert!(screen.contains(wanted), "{wanted}: {screen}");
+        }
+        // Each kind has its switches, and the route of the file is on for all.
+        assert_eq!(screen.matches("\"type\":\"switches\"").count(), 4);
+        assert_eq!(screen.matches("\"name\":\"channels\"").count(), 4);
+        assert!(screen.contains("\"label\":\"E-mail\""), "{screen}");
+        // No word of the configuration is among what a person reads.
+        for inner in ["Route", "One per line"] {
+            assert!(!screen.contains(inner), "{inner}: {screen}");
+        }
+        // A route opened still has its whole form.
+        let route = one_route(Role::Operator, &house());
+        for wanted in [SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE] {
+            assert!(route.contains(wanted), "{wanted}: {route}");
         }
         assert!(screen.contains("\"version\":4"), "{screen}");
         assert!(!screen.contains("password_file"), "{screen}");

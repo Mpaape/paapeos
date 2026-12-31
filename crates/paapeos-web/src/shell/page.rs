@@ -557,6 +557,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),
+        ("notice_clear", "shell.notice_clear"),
+        ("notice_clear_group", "shell.notice_clear_group"),
+        ("notice_cleared", "shell.notice_cleared"),
+        ("notice_count", "shell.notice_count"),
+        ("undo_what", "shell.undo_what"),
         ("today", "shell.today"),
         ("yesterday", "shell.yesterday"),
         ("task_finished", "shell.task_finished"),
@@ -730,6 +735,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         (state.to_string(), serde_json::Value::String(words))
     });
     texts.insert("requests".into(), requests.into_iter().collect());
+    // The group each notice is read and cleared in, by its event's name.
+    let grouped =
+        |group: &str| json!({ "group": group, "name": tx.t(&format!("notices.group.{group}")) });
+    let mut groups: serde_json::Map<String, serde_json::Value> =
+        paapeos_core::events::NOTICE_GROUP_OF
+            .iter()
+            .map(|(kind, group)| ((*kind).to_string(), grouped(group)))
+            .collect();
+    groups.insert("unknown".into(), grouped("other"));
+    texts.insert("notice_groups".into(), serde_json::Value::Object(groups));
     let week = paapeos_core::presentation::days::SHORT_DAYS.map(|key| tx.t(key));
     texts.insert("week".into(), json!(week));
     if input.its_own {
@@ -1399,6 +1414,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         ("none", "shell.motion.none"),
     ];
     let part_button = |part: paapeos_core::settings::SettingsPart| {
+        // What a person looks for it by, besides its name.
         let words = match part {
             paapeos_core::settings::SettingsPart::Certificates => {
                 "certificate certificates certificado certificados ssl tls cert-manager".to_string()

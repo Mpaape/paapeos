@@ -1,5 +1,6 @@
-//! The reader's own notifications, the newest first, and under them what
-//! they choose to be told of (ADR 15, 63).
+//! What the reader chooses to be told of, as switches, and under it their
+//! own notifications: a group for each kind of thing, the group told of last
+//! first, each cleared as a whole (ADR 15, 63).
 
 use super::Texts;
 use crate::actions::catalog::{DEVICE_ACCESS_UNDO, DEVICE_REQUEST_DENY};
@@ -15,9 +16,9 @@ use paapeos_core::presentation::ui::{
     Status, Target, Tone,
 };
 
-/// What is newer than this is listed first, in seconds: the reader's own day
-/// is not known here.
-const RECENT: u64 = 86_400;
+/// How many notices of one group the place lists: its heading counts them
+/// all.
+const LISTED: usize = 5;
 
 /// An installed app the reader may be told of.
 pub struct AppNews {
@@ -278,8 +279,11 @@ fn app_choices(tx: &Texts, one: &AppNews) -> Vec<Field> {
     fields
 }
 
-/// The choices: yes or no for each topic, sent together.
-fn choices(tx: &Texts, notices: &Notices) -> Block {
+/// The choices: yes or no for each topic, sent together. A front end that
+/// knows [`Block::Switches`] draws them as switches and sends each change.
+/// Once sent, the reader is at `then`.
+#[must_use]
+pub fn choices(tx: &Texts, notices: &Notices, then: Target) -> [Block; 2] {
     let films = notices
         .choices
         .iter()
@@ -293,16 +297,43 @@ fn choices(tx: &Texts, notices: &Notices) -> Block {
             *on,
         )
     });
-    Block::Form {
+    let form = Block::Form {
         title: tx.t("notices.choose"),
         // On a device with notices of its own the sentence above says where.
         note: (films && !notices.its_own).then(|| tx.t("notices.your_requests")),
-        command: Command::call("notifications_choose", serde_json::json!({}))
-            .then(Target::Notifications),
+        command: Command::call("notifications_choose", serde_json::json!({})).then(then),
         fields: fields
             .chain(notices.apps.iter().flat_map(|one| app_choices(tx, one)))
             .collect(),
         submit: tx.t("notices.save"),
+        error: None,
+    };
+    [Block::Switches, form]
+}
+
+/// The notices in groups ([`EventKind::group`]), the group told of last
+/// first, each with its newest notices under how many it has.
+fn groups<'a>(listed: &'a [Notification]) -> Vec<(&'static str, Vec<&'a Notification>)> {
+    let mut all: Vec<(&'static str, Vec<&Notification>)> = Vec::new();
+    for one in listed {
+        let group = one.event.kind.group();
+        match all.iter_mut().find(|(name, _)| *name == group) {
+            Some((_, of)) => of.push(one),
+            None => all.push((group, vec![one])),
+        }
+    }
+    all
+}
+
+/// The button that clears one group.
+fn clear(tx: &Texts, group: &str, name: &str) -> Block {
+    Block::Form {
+        title: String::new(),
+        note: None,
+        command: Command::call("notifications_clear", serde_json::json!({ "group": group }))
+            .then(Target::Notifications),
+        fields: Vec::new(),
+        submit: tx.t("notices.clear").replace("{group}", name),
         error: None,
     }
 }
@@ -314,26 +345,36 @@ pub fn screen(tx: &Texts, notices: &Notices) -> Screen {
     if notices.its_own {
         blocks.push(sentence(Tone::Empty, tx.t("notices.its_own")));
     }
+    if !notices.choices.is_empty() || !notices.apps.is_empty() {
+        blocks.extend(choices(tx, notices, Target::Notifications));
+    }
     match &notices.listed {
         None => blocks.push(sentence(Tone::Failed, tx.t("notices.unread"))),
         Some(listed) if listed.is_empty() => {
             blocks.push(sentence(Tone::Empty, tx.t("notices.none")));
         }
         Some(listed) => {
-            let (recent, before): (Vec<_>, Vec<_>) = listed.iter().partition(|one| {
-                time::unix(&one.event.at).is_some_and(|at| notices.now.saturating_sub(at) < RECENT)
-            });
-            for (key, group) in [("notices.recent", recent), ("notices.before", before)] {
-                let cards: Vec<Card> = group
-                    .into_iter()
+            let may_clear = tx.asker.is_person();
+            for (group, of) in groups(listed) {
+                let cards: Vec<Card> = of
+                    .iter()
                     .filter_map(|one| card(tx, notices.now, one))
+                    .take(LISTED)
                     .collect();
-                if !cards.is_empty() {
-                    blocks.push(Block::Cards {
-                        title: tx.t(key),
-                        style: CardStyle::News,
-                        cards,
-                    });
+                if cards.is_empty() {
+                    continue;
+                }
+                let name = tx.t(&format!("notices.group.{group}"));
+                blocks.push(Block::Cards {
+                    title: match of.len() {
+                        1 => name.clone(),
+                        count => format!("{name} · {count}"),
+                    },
+                    style: CardStyle::News,
+                    cards,
+                });
+                if may_clear {
+                    blocks.push(clear(tx, group, &name));
                 }
             }
             if tx.asker.is_person() && listed.iter().any(|one| !one.read) {
@@ -348,9 +389,6 @@ pub fn screen(tx: &Texts, notices: &Notices) -> Screen {
                 });
             }
         }
-    }
-    if !notices.choices.is_empty() || !notices.apps.is_empty() {
-        blocks.push(choices(tx, notices));
     }
     Screen {
         module: Module::Overview,

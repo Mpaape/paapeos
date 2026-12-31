@@ -2056,6 +2056,14 @@ pub trait NotificationStore: Send + Sync {
     ///
     /// When the store cannot be written.
     async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64>;
+
+    /// Removes the notifications of `user` whose ids are among `ids`; the
+    /// events they tell of stay in the log. Returns how many were removed.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be written.
+    async fn clear(&self, user: &str, ids: &[u64]) -> ProviderResult<u64>;
 }
 
 /// Who a call of the core to an app is made for, and how it is told

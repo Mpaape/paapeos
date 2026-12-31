@@ -680,6 +680,26 @@ impl Notifier {
     pub async fn mark_read(&self, user: &str, id: Option<u64>) -> ProviderResult<u64> {
         self.store.mark_read(user, id).await
     }
+
+    /// Removes the notifications of `user` of one `group`
+    /// ([`EventKind::group`]), or all of them; how many were removed. Every
+    /// one of the group goes, also those a list shows as one.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read or written.
+    pub async fn clear(&self, user: &str, group: Option<&str>) -> ProviderResult<u64> {
+        let all = self
+            .store
+            .notifications(user, false, NOTIFICATIONS_KEPT)
+            .await?;
+        let ids: Vec<u64> = all
+            .iter()
+            .filter(|one| group.is_none_or(|group| one.event.kind.group() == group))
+            .map(|one| one.id)
+            .collect();
+        self.store.clear(user, &ids).await
+    }
 }
 
 pub(crate) mod confirm;

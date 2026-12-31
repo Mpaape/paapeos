@@ -5,7 +5,7 @@
 
 use super::access::{may_use, Thing};
 use super::file::named;
-use super::{asking, button, call, header, open, screen, test_or_save, text_field, Basis, Texts};
+use super::{asking, button, call, header, screen, test_or_save, text_field, Basis, Texts};
 use crate::actions::catalog::{
     PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_REVOKE, PEOPLE_SET,
     PEOPLE_UNLINK_ACCOUNT,
@@ -16,7 +16,8 @@ use paapeos_core::credentials::{holder, CredentialRecord};
 use paapeos_core::model::{time, Health, Module, Role};
 use paapeos_core::presentation::format::{self, day};
 use paapeos_core::presentation::ui::{
-    Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Choice, Column, Command, Fact, Field, FieldKind,
+    Screen, Tone,
 };
 use paapeos_core::roster::{readers_lists, Person, Roster};
 use paapeos_core::session::SessionRecord;
@@ -172,31 +173,33 @@ fn provider_accounts(
 pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
     let mut blocks = header(tx, basis);
     blocks.extend(named(tx, basis, None, |_| true));
-    let rows: Vec<Vec<Cell>> = data
+    // A person is a row with their name, what they are in words and how
+    // many devices they hold; where they come from is on their own page.
+    let cards: Vec<Card> = data
         .roster
         .people()
         .map(|person| {
-            vec![
-                open(person.shown(), SettingsPart::People, Some(&person.name)),
-                Cell::text(role_text(tx, person.role)),
-                Cell::text(devices_of(data.sessions, &person.name).len().to_string()),
-                Cell::text(origin(tx, basis, person)),
-            ]
+            let devices = devices_of(data.sessions, &person.name).len();
+            Card {
+                title: person.shown().to_string(),
+                icon: Some("users".into()),
+                subtitle: Some(super::capitalized(&role_text(tx, person.role))),
+                value: Some(tx.count(
+                    "settings.devices_count",
+                    u64::try_from(devices).unwrap_or(u64::MAX),
+                )),
+                target: Some(super::place(SettingsPart::People, Some(&person.name))),
+                ..Card::default()
+            }
         })
         .collect();
-    if rows.is_empty() {
+    if cards.is_empty() {
         blocks.push(tx.empty(String::new()));
     } else {
-        blocks.push(Block::Table {
+        blocks.push(Block::Cards {
             title: String::new(),
-            note: Some(tx.t("settings.people_note")),
-            columns: vec![
-                Column::text(tx.t("settings.name")),
-                Column::text(tx.t("settings.role")),
-                Column::text(tx.t("settings.devices")),
-                Column::text(tx.t("settings.origin")),
-            ],
-            rows,
+            style: CardStyle::Row,
+            cards,
         });
     }
     if let Some(provider) = data.provider {
@@ -298,50 +301,41 @@ pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
 /// The programs: name, kind, role, last use; revoke. Issuing one hands out
 /// a token, so it is done on the Programs page, outside the catalog.
 fn programs(tx: &Texts<'_>, credentials: &[CredentialRecord]) -> Block {
-    let mut rows: Vec<Vec<Cell>> = credentials
+    let mut cards: Vec<Card> = credentials
         .iter()
-        .map(|credential| {
-            vec![
-                Cell::text(credential.name.clone()),
-                Cell::text(credential.kind.slug()),
-                Cell::text(role_text(tx, credential.role)),
-                Cell::text(credential.last_used_at.map_or_else(
-                    || tx.t("settings.never"),
-                    |at| format::timestamp(&time::rfc3339(at)),
-                )),
-                button(
-                    tx.t("settings.revoke"),
-                    asking(
-                        tx,
-                        "settings.ask_revoke",
-                        &credential.name,
-                        Command::call(PEOPLE_REVOKE, json!({ "id": credential.id })),
-                    ),
+        .map(|credential| Card {
+            title: credential.name.clone(),
+            icon: Some("code".into()),
+            subtitle: Some(format!(
+                "{} · {}",
+                tx.known("settings.program_kind", credential.kind.slug()),
+                role_text(tx, credential.role)
+            )),
+            value: Some(credential.last_used_at.map_or_else(
+                || tx.t("settings.never"),
+                |at| format::timestamp(&time::rfc3339(at)),
+            )),
+            command: Some(CardCommand {
+                label: tx.t("settings.revoke"),
+                command: asking(
+                    tx,
+                    "settings.ask_revoke",
+                    &credential.name,
+                    Command::call(PEOPLE_REVOKE, json!({ "id": credential.id })),
                 ),
-            ]
+            }),
+            ..Card::default()
         })
         .collect();
-    rows.push(vec![
-        Cell::Link {
-            text: tx.t("settings.new_program"),
-            url: "/credentials".into(),
-        },
-        Cell::Empty,
-        Cell::Empty,
-        Cell::Empty,
-        Cell::Empty,
-    ]);
-    Block::Table {
+    cards.push(Card {
+        title: tx.t("settings.new_program"),
+        url: Some("/credentials".into()),
+        ..Card::default()
+    });
+    Block::Cards {
         title: tx.t("settings.programs"),
-        note: Some(tx.t("settings.programs_note")),
-        columns: vec![
-            Column::text(tx.t("settings.name")),
-            Column::text(tx.t("settings.kind")),
-            Column::text(tx.t("settings.role")),
-            Column::text(tx.t("settings.last_used")),
-            Column::text(String::new()),
-        ],
-        rows,
+        style: CardStyle::Row,
+        cards,
     }
 }
 

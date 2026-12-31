@@ -504,6 +504,11 @@ impl NotificationStore for MemoryStore {
         let user = user.to_string();
         self.pool_write(move |tables| platform::mark_read(tables, &user, id))
     }
+
+    async fn clear(&self, user: &str, ids: &[u64]) -> ProviderResult<u64> {
+        let (user, ids) = (user.to_string(), ids.to_vec());
+        self.pool_write(move |tables| platform::clear(tables, &user, &ids))
+    }
 }
 
 #[async_trait]

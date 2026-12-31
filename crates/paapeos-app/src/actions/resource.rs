@@ -96,6 +96,7 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | NOTIFICATIONS_READ
         | NOTIFICATIONS_CHOOSE
         | NOTIFICATIONS_CHOOSE_APP
+        | NOTIFICATIONS_CLEAR
         | DEVICE_REQUEST_DENY
         | DEVICE_ACCESS_UNDO
         | MEDIA_REQUEST_CANCEL => About::Nothing,
@@ -114,6 +115,7 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | SETTINGS_NETWORK
         | SETTINGS_ROUTE
         | SETTINGS_ROUTE_REMOVE
+        | SETTINGS_ROUTE_SWITCH
         | SETTINGS_INTERFACE
         | SETTINGS_RESET
         | SETTINGS_RESTORE => About::Nothing,
