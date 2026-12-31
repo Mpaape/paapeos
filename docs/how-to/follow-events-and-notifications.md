@@ -83,8 +83,25 @@ is above `0`, the app platform is on, or a rule of `[[comms.events]]` sends
 - An item is over only when the source that reported it answers and no longer
   lists it. While the source is away nothing is told of its items.
 - A service that is down is told as `health`, not as `attention` as well.
+- You are told once of one failure: when a service is down, its check fails and
+  an alert fires for it, the first is told, and that it is over once all are.
+- What says that it is over goes wherever what said that it began went.
 - With a `[state] path`, a restart repeats nothing and tells what changed while
   the server was off.
+
+### Something you stopped on purpose
+
+A service under maintenance is no alarm. On the alert itself, in Monitoring or in
+the overview, an operator presses **Stopped on purpose** (until it is back), **For
+1 hour** or **For 1 day**. It then stands in a group of its own, with who said so,
+out of the headline, and nobody is told of it. **Alarm again** takes it back. The
+same from a program or a terminal, also before you stop the service:
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $PAAPEOS_TOKEN" -H 'content-type: application/json' \
+  -d '{"arguments": {"id": "service:films", "hours": 4}}' \
+  https://paapeos.example.org/api/v1/actions/attention_stop
+```
 
 ### What an app tells you
 
