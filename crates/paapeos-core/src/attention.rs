@@ -275,7 +275,7 @@ pub fn group(items: Vec<Attention>, homes: &[Home]) -> Vec<Attention> {
 
     let mut out = Vec::new();
     // The causes first, each with everything it explains, then the rest.
-    for (at, mut card) in cards.iter().enumerate() {
+    for (at, card) in cards.iter_mut().enumerate() {
         if attached.contains(&at) {
             continue;
         }
