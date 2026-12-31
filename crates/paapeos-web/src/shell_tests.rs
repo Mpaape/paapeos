@@ -622,6 +622,18 @@ fn the_gates_own_colours_are_the_default_themes() {
     }
 }
 
+#[test]
+fn the_scripts_show_server_moments_in_the_readers_zone() {
+    for script in [
+        include_str!("../assets/pwa.js"),
+        include_str!("../assets/shell/shell.js"),
+    ] {
+        assert!(script.contains("Intl.DateTimeFormat"));
+        assert!(script.contains("Intl.RelativeTimeFormat"));
+        assert!(script.contains(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC\b"));
+    }
+}
+
 /// A lab whose people have a notification centre.
 async fn shell_lab_with_centre() -> Router {
     use paapeos_app::events::{Bus, Notifier};

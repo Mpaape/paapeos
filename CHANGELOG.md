@@ -13,17 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scheduled jobs show their schedule in words ("Todo dia às 04:23", "Toda segunda às 03:00") in the web interface, the shell and the command line, in English, Spanish and Portuguese; a schedule that cannot be said exactly stays in cron syntax.
 - **Updates shows and counts one row per product** — a Helm release or chart, a common label of the workload, else the namespace and registry owner — with its current and new version; tapping it shows its pieces, and the technical names are only there.
 - **Breaking (Rust API):** `InstalledItem` has the field `product`, and `paapeos_core::updates::products` groups items into the products counted by the screen, notices and command.
-
-### Fixed
-
-- **An image is no longer shown as an update when it already runs the same tag and digest**, even when one side writes the digest cut short (the same digest of at least eight hexadecimal characters): it is up to date in the list, the totals, the notices, the API and the command line alike. An item whose vulnerabilities were not checked says "not checked" on its page and in the command line, never "0 vulnerabilities".
 - **Study shows each deck as a card and a review as one large card**: the deck's card opens its review, with the cards due, the total and when the next review is ("today", "tomorrow" or the day in the reader's language), and a smaller way to manage it; a review shows the front, then the answer in the same card and the four grades in one row with when each card comes back; space shows the answer and 1 to 4 grade it on the page and in the command.
 - **Settings > History** writes each moment in the reader's words, names what changed instead of leaving internal keys, and asks for confirmation with the list of what going back undoes.
 - Every section of Settings has an icon of its own, and the account shows the person's initial.
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
+
 ### Fixed
 
+- **An image is no longer shown as an update when it already runs the same tag and digest**, even when one side writes the digest cut short (the same digest of at least eight hexadecimal characters): it is up to date in the list, the totals, the notices, the API and the command line alike. An item whose vulnerabilities were not checked says "not checked" on its page and in the command line, never "0 vulnerabilities".
 - **Charts with bars below zero** draw them downward from a visible, labelled zero line, in another colour and outlined with a dashed edge so the sign is read without colour; the web page, the visual shell and the command line draw them the same.
+- **Times are shown in the reader's own hour and language** on Media, Monitoring, Infrastructure, Updates, Projects, tasks, the shell and `paapeos`, with the full date on hover or tap; a recent one says how many minutes ago.
+- A film's release date is shown as a day only.
 
 ## [0.26.0] - 2026-12-30
 

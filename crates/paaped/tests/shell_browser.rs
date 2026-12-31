@@ -2828,7 +2828,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
                 "(chart => {{ const now = Date.now(), last = Math.floor(now / 864e5) === {} ? '1' : '0'; \
                    return chart?.querySelector('svg.plot.bars path.ser0')?.getAttribute('d') \
                      && /\\D (\\d+), .+ 3\\.$/.exec(chart.parentElement.querySelector('.chart + p.note')?.textContent)?.[1] === last \
-                     && chart.querySelector('.chart-times span:last-child').textContent === new Date(now).toISOString().slice(0, 10) + ' 00:00 UTC'; }})\
+                     && (() => {{ const d = new Date(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z'), lang = document.documentElement.lang || 'en'; const t = new Intl.DateTimeFormat(lang, {{ hour: '2-digit', minute: '2-digit' }}).format(d), diff = now - d.getTime(); const label = diff >= 0 && diff < 3600000 ? new Intl.RelativeTimeFormat(lang, {{ style: 'short' }}).format(-Math.max(1, Math.floor(diff / 60000)), 'minute') : d.toDateString() === new Date(now).toDateString() ? new Intl.RelativeTimeFormat(lang, {{ style: 'short', numeric: 'auto' }}).format(0, 'day') + ' ' + t : new Intl.DateTimeFormat(lang, {{ day: 'numeric', month: 'short' }}).format(d) + ' ' + t; return chart.querySelector('.chart-times span:last-child').textContent === label; }})(); }})\
                  (document.querySelector('.scr .chart'))",
                 app.last
             ),

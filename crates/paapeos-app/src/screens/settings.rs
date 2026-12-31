@@ -959,7 +959,9 @@ fn certificate_rows(tx: &Texts<'_>, rows: &[CertificateRow], now: u64) -> Vec<Ve
             vec![
                 Cell::code(row.what.clone()),
                 Cell::text(row.of.clone()),
-                Cell::optional(row.not_after.map(time::rfc3339).as_deref()),
+                row.not_after.map_or(Cell::Empty, |at| {
+                    Cell::text(format::timestamp(&time::rfc3339(at)))
+                }),
                 state,
             ]
         })

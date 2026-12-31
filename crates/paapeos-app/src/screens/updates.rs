@@ -26,8 +26,13 @@ pub(crate) use place::updates_blocks_by;
 /// What to write to turn updates on, read-only.
 pub const TURN_ON: &str = "[updates]\nenabled = true\n\n[updates.sources]\nregistries = true\nimage_contents = true\nosv = true\nkev = true\nepss = true";
 
+/// A moment in the one form the server sends to its front ends.
+pub(super) fn when(unix: u64) -> String {
+    format::timestamp(&time::rfc3339(unix))
+}
+
 fn day_and_time(unix: u64) -> (String, String) {
-    let text = time::rfc3339(unix);
+    let text = when(unix);
     (text[..10].to_string(), text[11..16].to_string())
 }
 
@@ -68,10 +73,7 @@ pub fn current(status: &ItemStatus) -> String {
 fn when_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
     match (status.decision.when, status.next) {
         (When::Tonight | When::Window, Some(next)) => {
-            let (day, at) = day_and_time(next);
-            tx.t("updates.when.at")
-                .replace("{date}", &day)
-                .replace("{time}", &at)
+            tx.t("updates.when.at").replace("{when}", &when(next))
         }
         (When::Manual, _) => tx.t("updates.when.manual"),
         (When::Held, _) => tx.t("updates.when.held"),
@@ -217,12 +219,7 @@ fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
                 signed_by(tx, index),
                 Cell::text(index.looked_at.map_or_else(
                     || tx.t("updates.indexes.never"),
-                    |at| {
-                        let (day, at) = day_and_time(at);
-                        tx.t("updates.when.at")
-                            .replace("{date}", &day)
-                            .replace("{time}", &at)
-                    },
+                    |at| tx.t("updates.when.at").replace("{when}", &when(at)),
                 )),
                 match (&index.error, &index.trust) {
                     (Some(error), _) => Cell::Warning {
@@ -564,14 +561,14 @@ fn kept_table(tx: &Texts<'_>, kept: &[Offer], acting: bool) -> Block {
 
 fn schedule_form(tx: &Texts<'_>, overview: &Overview) -> Block {
     let weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-    let (window_day, window_time) = overview
+    let window = overview.window.map(|(start, _)| when(start));
+    let window_time = overview
         .window
-        .map(|(start, _)| day_and_time(start))
+        .map(|(start, _)| day_and_time(start).1)
         .unwrap_or_default();
     let note = tx
         .t("updates.schedule_note")
-        .replace("{date}", &window_day)
-        .replace("{time}", &window_time);
+        .replace("{when}", window.as_deref().unwrap_or_default());
     let number = |name: &str, label: &str, min: u64, max: u64, value: &str| Field {
         value: value.to_string(),
         ..Field::new(
@@ -1026,7 +1023,7 @@ pub fn item_with_product(
                 .take(20)
                 .map(|run| {
                     vec![
-                        Cell::text(time::rfc3339(run.started)[..16].replace('T', " ")),
+                        Cell::text(format::timestamp(&time::rfc3339(run.started))),
                         Cell::code(run.version.clone()),
                         run_state(tx, run.state),
                         match (&run.proposal, &run.detail) {

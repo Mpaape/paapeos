@@ -8,6 +8,7 @@ use super::Texts;
 use paapeos_core::api::comms::{OutboxEntry, OutboxList};
 use paapeos_core::comms::{DeliveryState, Outcome};
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Fact, Screen, Target};
 
 /// What to add to the configuration to send anything.
@@ -184,7 +185,7 @@ pub fn outbox(
         .map(|entry| {
             let delivery = &entry.delivery;
             let mut row = vec![
-                Cell::text(time::rfc3339(delivery.updated_at)),
+                Cell::text(format::timestamp(&time::rfc3339(delivery.updated_at))),
                 Cell::text(delivery.channel.clone()),
             ];
             if subjects {

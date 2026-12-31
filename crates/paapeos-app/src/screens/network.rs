@@ -7,9 +7,10 @@ pub mod firewall;
 pub mod map;
 
 use super::Texts;
-use paapeos_core::model::{Health, Module};
+use paapeos_core::model::{time, Health, Module};
 use paapeos_core::network::action::NetworkForm;
 use paapeos_core::network::{FilterDetail, FilterView, ListKind, NetworkAction, Protection};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
@@ -384,7 +385,7 @@ pub fn filter(tx: &Texts, detail: &FilterDetail, may_act: bool) -> Screen {
                         item.host.as_deref().map_or(Cell::Empty, Cell::text),
                         item.expires.map_or_else(
                             || Cell::text(tx.t("network.fixed")),
-                            |at| Cell::text(paapeos_core::model::time::rfc3339(at)),
+                            |at| Cell::text(format::timestamp(&time::rfc3339(at))),
                         ),
                     ]
                 })

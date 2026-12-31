@@ -12,6 +12,8 @@
 
 use crate::text::{clean, pad, truncate, width};
 use crate::Texts;
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use paapeos_core::apps::{is_app_action, FIELD_PREFIX};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
@@ -57,14 +59,70 @@ pub struct Span {
 }
 
 impl Span {
-    /// A span.
+    /// A span, with every moment the server wrote in the reader's own hour.
     #[must_use]
     pub fn new(text: impl Into<String>, role: Role) -> Span {
+        let text: String = text.into();
         Span {
-            text: text.into(),
+            text: local_moments(&text),
             role,
         }
     }
+}
+
+/// How long `YYYY-MM-DD HH:MM UTC` is, the one form the server writes.
+const STAMP: usize = 20;
+
+/// Whether `text[at..]` begins with that form. A moment without its zone,
+/// such as one in a log, is left as it is.
+fn stamp_shape(bytes: &[u8], at: usize) -> bool {
+    let digit = |i: usize| bytes[at + i].is_ascii_digit();
+    (0..4).all(digit)
+        && bytes[at + 4] == b'-'
+        && (5..7).all(digit)
+        && bytes[at + 7] == b'-'
+        && (8..10).all(digit)
+        && bytes[at + 10] == b' '
+        && (11..13).all(digit)
+        && bytes[at + 13] == b':'
+        && (14..16).all(digit)
+        && &bytes[at + 16..at + STAMP] == b" UTC"
+}
+
+/// A moment the server wrote in UTC, in the reader's
+/// own zone, by jiff.
+fn local_stamp(text: &str) -> Option<String> {
+    let rfc = format!("{}T{}:00Z", &text[..10], &text[11..16]);
+    let at: Timestamp = rfc.parse().ok()?;
+    Some(
+        at.to_zoned_datetime(TimeZone::system())
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string(),
+    )
+}
+
+/// Every moment the server wrote in `text`, in the reader's own hour.
+fn local_moments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut from, mut at) = (0, 0);
+    while at + STAMP <= bytes.len() {
+        if stamp_shape(bytes, at) {
+            if let Some(local) = local_stamp(&text[at..at + 16]) {
+                out.push_str(&text[from..at]);
+                out.push_str(&local);
+                at += STAMP;
+                from = at;
+                continue;
+            }
+        }
+        at += 1;
+    }
+    if from == 0 {
+        return text.to_string();
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// What a line leads to, in the terminal interface.
@@ -1354,6 +1412,20 @@ impl Paint {
 pub(crate) mod tests {
     use super::*;
     use paapeos_core::presentation::ui::{Column, Fact, Meter, Status};
+
+    #[test]
+    fn a_moment_with_its_zone_is_read_in_the_readers_hour_and_only_that() {
+        let shown = local_moments("since 2026-12-13 03:20 UTC, checked");
+        assert!(shown.starts_with("since 2026-12-1"), "{shown}");
+        assert!(
+            shown.ends_with(", checked") && !shown.contains("UTC"),
+            "{shown}"
+        );
+        // Shown again it is the same, and a time without a zone is not touched.
+        assert_eq!(local_moments(&shown), shown);
+        let log = "café 2026-12-13 03:20 started";
+        assert_eq!(local_moments(log), log);
+    }
 
     #[test]
     fn a_form_of_an_app_says_which_command_asks_for_the_same() {

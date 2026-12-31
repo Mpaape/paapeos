@@ -8,6 +8,7 @@ use paapeos_core::network::access::{
 };
 use paapeos_core::network::action::NetworkForm;
 use paapeos_core::network::{AccessView, NetworkAction, Peer, Probe};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Cell, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
@@ -144,9 +145,9 @@ fn ends(tx: &Texts, expiry: Option<KeyExpiry>, now: u64) -> Cell {
         Some(KeyExpiry::At { at }) if at <= now => Cell::Warning {
             text: tx
                 .t("network.key_ended")
-                .replace("{at}", &time::rfc3339(at)),
+                .replace("{at}", &format::timestamp(&time::rfc3339(at))),
         },
-        Some(KeyExpiry::At { at }) => Cell::text(time::rfc3339(at)),
+        Some(KeyExpiry::At { at }) => Cell::text(format::timestamp(&time::rfc3339(at))),
         _ => Cell::Empty,
     }
 }
@@ -216,8 +217,9 @@ fn peer_row(
         peer.owner.as_deref().map_or(Cell::Empty, Cell::text),
         Cell::code(peer.addresses.join(" ")),
         state,
-        peer.last_seen
-            .map_or(Cell::Empty, |at| Cell::text(time::rfc3339(at))),
+        peer.last_seen.map_or(Cell::Empty, |at| {
+            Cell::text(format::timestamp(&time::rfc3339(at)))
+        }),
     ];
     if extra.expiry {
         row.push(ends(tx, peer.key_expiry, now));
@@ -401,8 +403,9 @@ fn keys_table(tx: &Texts, keys: &[AccessKey], now: u64) -> Block {
                     Cell::code(key.id.as_str()),
                     Cell::text(key_kind(tx, key.kind)),
                     key.description.as_deref().map_or(Cell::Empty, Cell::text),
-                    key.created
-                        .map_or(Cell::Empty, |at| Cell::text(time::rfc3339(at))),
+                    key.created.map_or(Cell::Empty, |at| {
+                        Cell::text(format::timestamp(&time::rfc3339(at)))
+                    }),
                     ends(tx, key.expires.map(|at| KeyExpiry::At { at }), now),
                 ]
             })
