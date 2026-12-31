@@ -22,7 +22,7 @@ use super::catalog::{
     ACCESS_SET, PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_FROM_FILE, PEOPLE_LINK, PEOPLE_REMOVE,
     PEOPLE_SET, PEOPLE_UNLINK_ACCOUNT, SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK,
     SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE,
-    SETTINGS_SERVICE,
+    SETTINGS_ROUTE_SWITCH, SETTINGS_SERVICE,
 };
 
 /// What a refusal needs when who asks must prove who they are first.
@@ -267,6 +267,22 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
             let route = (id == SETTINGS_ROUTE).then(|| route(&rest)).transpose()?;
             Edit::Routes { index, route }
         }
+        SETTINGS_ROUTE_SWITCH => Edit::RouteSwitch {
+            kind: text("kind")?
+                .parse()
+                .map_err(|error: String| ErrorBody::new(ErrorKind::Invalid, error).needs("kind"))?,
+            // A form sends them as one text, a program as a list.
+            channels: match rest.get("channels") {
+                Some(Value::String(text)) => text
+                    .split([',', '\n'])
+                    .map(str::trim)
+                    .filter(|one| !one.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                Some(list) => names(list).map_err(|error| error.needs("channels"))?,
+                None => Vec::new(),
+            },
+        },
         PEOPLE_ADD | PEOPLE_SET => Edit::Person {
             name: text("name")?,
             display: rest

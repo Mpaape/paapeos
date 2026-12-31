@@ -365,6 +365,61 @@ impl EventKind {
             EventKind::Unknown => "unknown",
         }
     }
+
+    /// The group a person reads and clears its notices in: one of
+    /// [`NOTICE_GROUPS`], by the event's name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::events::{notice_group, NOTICE_GROUPS};
+    ///
+    /// assert_eq!(notice_group("device_admitted"), "access");
+    /// assert_eq!(notice_group("app_updated"), "apps");
+    /// assert_eq!(notice_group("something_newer"), "other");
+    /// assert!(NOTICE_GROUPS.contains(&"access"));
+    /// ```
+    #[must_use]
+    pub fn group(&self) -> &'static str {
+        notice_group(self.slug())
+    }
+}
+
+/// The groups notices are read and cleared in, in the order they are told.
+pub const NOTICE_GROUPS: [&str; 13] = [
+    "asking", "access", "account", "upkeep", "services", "network", "tasks", "media", "messages",
+    "app_news", "apps", "actions", "other",
+];
+
+/// The name of every event, as [`EventKind::slug`] gives it, with the
+/// group of its notices.
+pub const NOTICE_GROUP_OF: [(&str, &str); 16] = [
+    ("health_changed", "services"),
+    ("action_ran", "actions"),
+    ("app_installed", "apps"),
+    ("app_updated", "apps"),
+    ("app_removed", "apps"),
+    ("app_state_changed", "apps"),
+    ("task_finished", "tasks"),
+    ("attention_changed", "upkeep"),
+    ("app_event", "app_news"),
+    ("request_changed", "media"),
+    ("device_moved", "network"),
+    ("message", "messages"),
+    ("device_admitted", "access"),
+    ("device_asking", "asking"),
+    ("password_changed", "account"),
+    ("second_factor_changed", "account"),
+];
+
+/// The group of the notices of the event called `slug`; `other` for a name
+/// this build does not know.
+#[must_use]
+pub fn notice_group(slug: &str) -> &'static str {
+    NOTICE_GROUP_OF
+        .iter()
+        .find(|(name, _)| *name == slug)
+        .map_or("other", |(_, group)| group)
 }
 
 /// One event of the log.
@@ -519,6 +574,22 @@ pub struct EventPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_notice_group_is_listed_and_has_a_name_in_every_language() {
+        use crate::presentation::i18n::{I18n, Lang};
+        let texts = I18n::load().unwrap();
+        for (_, group) in NOTICE_GROUP_OF {
+            assert!(NOTICE_GROUPS.contains(&group), "{group}");
+        }
+        for group in NOTICE_GROUPS {
+            for lang in Lang::ALL {
+                let key = format!("notices.group.{group}");
+                assert!(texts.has(lang, &key), "{key} in {lang:?}");
+            }
+        }
+        assert_eq!(EventKind::Unknown.group(), "other");
+    }
 
     #[test]
     fn events_serialize_flat_with_their_kind() {

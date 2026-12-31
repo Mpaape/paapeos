@@ -221,6 +221,13 @@ pub enum Block {
     /// second one, a lesser button beside it. A front end that does not know
     /// the mark draws the form where it stands.
     Main,
+    /// The [`Block::Form`] directly after this one only turns things on and
+    /// off: its fields are choices between `yes` and `no` and
+    /// [`FieldKind::Many`]. A front end draws each as a switch and sends the
+    /// form at every change, without its button. Only the kernel builds one.
+    /// A front end that does not know the mark draws the form as it is, with
+    /// its button.
+    Switches,
     /// Days one after another, each done, of rest or without a record
     /// (ADR 87): one series as weeks, Monday first, or up to eight as a line
     /// each. They are the person's calendar days, not instants. A front end

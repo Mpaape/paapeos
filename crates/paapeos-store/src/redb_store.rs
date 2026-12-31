@@ -789,6 +789,12 @@ impl NotificationStore for RedbStore {
         self.pool_write(move |tables| platform::mark_read(tables, &user, id))
             .await
     }
+
+    async fn clear(&self, user: &str, ids: &[u64]) -> ProviderResult<u64> {
+        let (user, ids) = (user.to_string(), ids.to_vec());
+        self.pool_write(move |tables| platform::clear(tables, &user, &ids))
+            .await
+    }
 }
 
 #[async_trait]
