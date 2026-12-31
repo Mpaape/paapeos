@@ -1068,6 +1068,30 @@ fn action_command(action: &str, fixed: &Map<String, Value>, fields: &[Field]) ->
     line
 }
 
+/// When each of `fields` that is not always asked for is, on a line each in
+/// the words of `texts`: the names are those the command takes. Nothing
+/// without the words.
+fn conditions(fields: &[Field], texts: Option<&Texts>) -> Vec<Line> {
+    let Some(texts) = texts else {
+        return Vec::new();
+    };
+    let bare = |name: &str| clean(name.strip_prefix(FIELD_PREFIX).unwrap_or(name));
+    let said = |field: &Field| {
+        let when = field.when.as_ref()?;
+        let values: Vec<String> = when.is.iter().map(|one| clean(one)).collect();
+        let said = texts.fill(
+            "form.only_when",
+            &[
+                ("field", &bare(&field.name)),
+                ("other", &bare(&when.field)),
+                ("values", &values.join(", ")),
+            ],
+        );
+        Some(Line::of(said, Role::Muted))
+    };
+    fields.iter().filter_map(said).collect()
+}
+
 /// Whose screen it is and the places of its app (ADR 87), on a line each:
 /// the one shown is in brackets, so that no colour is needed to tell it.
 fn places(name: &str, places: &[PlaceLink], out: &mut Vec<Line>) {
@@ -1181,6 +1205,9 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                 if let Some(button) = button.take() {
                     out.push(Line::blank());
                     out.push(button);
+                    if let Some(Block::Form { fields, .. }) = form.and_then(|at| blocks.get(at)) {
+                        out.extend(conditions(fields, texts));
+                    }
                 }
             }
             Block::Hero {
@@ -1331,6 +1358,7 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                     ],
                     action: None,
                 });
+                out.extend(conditions(fields, texts));
             }
             Block::Secret {
                 title, note, text, ..
@@ -1545,6 +1573,35 @@ pub(crate) mod tests {
             text(&one),
             "Bookmarks\n\n• Docs\n\nNew\nAdd: paapeos actions run app.bookmarks.add\n"
         );
+    }
+
+    #[test]
+    fn a_field_asked_for_with_a_value_of_another_says_so() {
+        use paapeos_core::presentation::ui::FieldWhen;
+        let texts = Texts::new(paapeos_core::presentation::i18n::Lang::En);
+        let mut days = Field::new("p.days", "Days", FieldKind::Text);
+        days.when = Some(FieldWhen {
+            field: "p.repeat".into(),
+            is: vec!["weekly".into(), "monthly".into()],
+        });
+        let form = sends(vec![
+            Field::new("p.repeat", "Repeat", FieldKind::Text),
+            days,
+        ]);
+        let said =
+            |blocks: &[Block]| Paint { color: false }.lines(&drawn(blocks, 80, Some(&texts)));
+        assert_eq!(
+            said(std::slice::from_ref(&form)),
+            "New\nAdd: paapeos actions run app.bookmarks.add repeat=… days=…\n\
+             days: only when repeat is weekly, monthly.\n"
+        );
+        // Under the main button of a screen of the app too.
+        assert!(said(&place(form))
+            .contains("repeat=… days=…\ndays: only when repeat is weekly, monthly.\n\n• Docs\n"));
+        // Without the words nothing is said of it.
+        assert!(!Paint { color: false }
+            .lines(&blocks(&place(sends(Vec::new()))))
+            .contains("only when"));
     }
 
     #[test]
