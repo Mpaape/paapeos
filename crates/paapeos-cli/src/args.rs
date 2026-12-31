@@ -2525,9 +2525,10 @@ pub enum NotificationsCommand {
     },
     /// Remove your notifications of one group, or every one.
     Clear {
-        /// The group, as the place of notifications names it: asking,
-        /// access, account, upkeep, services, network, tasks, media,
-        /// messages, app_news, apps, actions or other. Every one when absent.
+        /// The group, as the place of notifications names it: `asking`,
+        /// `access`, `account`, `upkeep`, `services`, `network`, `tasks`,
+        /// `media`, `messages`, `app_news`, `apps`, `actions` or `other`.
+        /// Every one when absent.
         group: Option<String>,
     },
     /// The topics you subscribed to.
