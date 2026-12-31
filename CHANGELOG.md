@@ -7,11 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-31
+
+What needs a person is said in the same words everywhere, with what stopped and
+since when. Settings and the notices are drawn, the downloads are a queue, the
+last copies and a day of the checks are in sight, and the names are whole.
+
+### Changed
+
+- **The system menu is short and grouped** (appearance, account, sign out): **Install paapeOS** replaces "Applications", **Program credentials** moves into Settings, and devices, approving a device and the password open in windows of the shell without leaving the page.
+- **Monitoring opens the programs that give its data**: **View in** the alert manager beside alerts, **History in** the checks beside checks, and **Graphs in** the metrics beside measures, each read from the registry's capabilities; they stay in Services and in search.
+- **The overview groups what needs attention** by service and by cause: one card for each service with its symptoms inside, a card for a machine or store that is down with the services it affects, and the number at the top counts problems, not symptoms; the grid of apps is no longer repeated there.
+- **Workloads and their logs open in a shell window** as places of paapeOS, with the way back at the same scroll, instead of a new tab.
+- **Settings is drawn, not tabled**: People are rows with the first letters of each name, the role in words and how many devices; Services have the mark of their program, their address and their state; Reports say the code, where it happened, how many and when last, with **Solve** whole; History is a list for each day with who, what and when; Sign-in for applications has the icon of each application. The same rows are in the pages, the command line and the terminal.
+- **Communications is switches**: under each kind of message (alerts, notices, confirmations, digests) a switch for each channel, in words; and at the top what you are told of, with a switch for each subject and for each application, such as the delivery of a purchase. A route with a priority or a digest keeps its form. Search finds it by "notices". For programs: the action `settings_comms_switch` and the block [`switches`](docs/reference/blocks.md#switches).
+- **The bell groups notices by kind of thing**, with how many, and **Clear** removes a whole group (action `notifications_clear`); the newest of each is in sight and the others open under it. **Choose the notices** opens the switches, **Undo** says what it undoes and is 44 pixels wide. The place of notifications lists them in the same groups.
+- **Certificates in the search and in the services lead to Settings, Certificates**, where certificate sources show whether their issuers are ready instead of standing in the tools as an icon.
+- **On a computer one click opens a file or a folder in Files**, and the box that appears on hover or Ctrl and Shift with a click selects; the places and names have a target of 44 pixels.
+- **The dock names each icon on a telephone and All apps shows long names whole**, with no ellipsis; the icons of a computer name themselves at once on hover.
+- **Window controls, Back, the bell, the tabs of the network and of a machine's measures and "Start reviewing" have a target of at least 44 by 44 pixels**, and on a telephone the text of a button takes the touch.
+- **The state of the system says what stopped and since when**, with what stopped first and items of one kind counted on one line; the ring, the home, the state panel, the network's Alerts tab, the command line and the television all read the same attention list.
+- **Downloads are drawn as a queue**: one row per series or film with its cover, progress bar, speed and time left, stuck downloads first with the reason in words, and a button to open it in the program that owns it.
+- **The shell search finds backup jobs and notices**: scheduled jobs show their last run and state in the result itself, the notices screen is searchable, and "delivery notice" leads to Communications.
+- **Updates and About show the same server version**, an update item says what changes in one sentence and keeps the image reference in Details, and `paapeos` warns how to update when the command is older than the server.
+- **A machine's page names its three largest consumers of memory and of processor by app**, with their share, and the network's Machines window is called **Machines**, not Network.
+- **Storage has a Backups block** with each machine's last copy, a warning when it is older than twice its period, and the link to the backup program; its icon leaves the tools.
+- **Monitoring opens on the last 24 hours with each failure cut out**, lists failed checks with their start, end and duration in the reader's hour, and counts the checks in order by group, each count opening its list.
+- **The command and the terminal interface use the names of the web** for machines, network, alerts and tools, keeping the old words as hidden aliases; installed apps open by their id in the command (`paapeos app screen`), and the television no longer offers a player of its own.
+- **Settings has Devices and Approve a device on a phone and on a computer**, and the first-day notice says which application is available and for which device.
+- **Missing media is one shelf of covers**: one card for each series or film, with how many episodes or films are missing and how much has arrived; its episodes open with the title, and a title without a cover is drawn as a card with its name.
+
 ### Fixed
 
 - **What scrolls under the main button of a detail is seen through glass**, and no more as words behind words.
 - **The Names block checks every ingress route host on every DNS server**, lists what differs or is missing first, and folds the equal names into one counted line.
 - **Disks above 50 °C are marked on Storage with their temperature in words and colour**, above 55 °C they need attention and above 60 °C they are a failure.
+- **Sessions of one device are one row** in the shell's Devices window as on the Devices page, by the same grouping.
+- **A long name in Tasks, on a machine's figure and in Media wraps in two lines instead of being cut with an ellipsis**.
+- **Security counts and lists the public addresses of routes and tunnels that lead to no registered service**, names what serves each, and puts those not declared for the internet under what to check.
+- **The network tabs, Media and Projects explain in the reader's language which service stopped**, since when and what stops appearing, once for each service or cause, with **Try again** and the technical text behind **Details**; with the NAS off, Media shows one notice for the NAS and lists the services it affects.
+- **The connection tab shows one row for each machine**, with its main network interface and the total received and sent; internal interfaces are behind **Show internal**, an interface with traffic is not shown as down, and the block is called by its subject.
+- **The old `/infra/topology` page opens on the physical view**, with its controls styled, its connections in a collapsed table of pages, and the diagram readable without being squeezed to the screen.
+- **Internal links of paapeOS screens open in the same tab**, while other sites keep their new tab.
+- **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
+- **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.
+- **Models, Storage and Updates explain their errors and internal names in the reader's language**, keeping technical words in Details: a lost worker lease or a stalled download is a sentence, volumes and claims in storage have readable states and no `pvc-` names, and an update's image reference is behind Details.
 
 ## [0.29.0] - 2026-12-31
 
@@ -27,43 +67,15 @@ that look the same are one row, and the windows come back where they were.
 
 ### Changed
 
-- **The system menu is short and grouped** (appearance, account, sign out): **Install paapeOS** replaces "Applications", **Program credentials** moves into Settings, and devices, approving a device and the password open in windows of the shell without leaving the page.
-- **Monitoring opens the programs that give its data**: **View in** the alert manager beside alerts, **History in** the checks beside checks, and **Graphs in** the metrics beside measures, each read from the registry's capabilities; they stay in Services and in search.
-- **The overview groups what needs attention** by service and by cause: one card for each service with its symptoms inside, a card for a machine or store that is down with the services it affects, and the number at the top counts problems, not symptoms; the grid of apps is no longer repeated there.
 - **Code is one place with two tabs**, Projects and Repositories, with a filter over the whole list. The projects and the code host have no icon of their own any more; their addresses stay.
 - **Devices that look the same are one row**, those not used for seven days are signed out together after a question, and the notice of a new access has the button "It was not me".
 - `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
 - **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
 - **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
 - **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
-- **Workloads and their logs open in a shell window** as places of paapeOS, with the way back at the same scroll, instead of a new tab.
-- **Settings is drawn, not tabled**: People are rows with the first letters of each name, the role in words and how many devices; Services have the mark of their program, their address and their state; Reports say the code, where it happened, how many and when last, with **Solve** whole; History is a list for each day with who, what and when; Sign-in for applications has the icon of each application. The same rows are in the pages, the command line and the terminal.
-- **Communications is switches**: under each kind of message (alerts, notices, confirmations, digests) a switch for each channel, in words; and at the top what you are told of, with a switch for each subject and for each application, such as the delivery of a purchase. A route with a priority or a digest keeps its form. Search finds it by "notices". For programs: the action `settings_comms_switch` and the block [`switches`](docs/reference/blocks.md#switches).
-- **The bell groups notices by kind of thing**, with how many, and **Clear** removes a whole group (action `notifications_clear`); the newest of each is in sight and the others open under it. **Choose the notices** opens the switches, **Undo** says what it undoes and is 44 pixels wide. The place of notifications lists them in the same groups.
-- **Certificates in the search and in the services lead to Settings, Certificates**, where certificate sources show whether their issuers are ready instead of standing in the tools as an icon.
-- **On a computer one click opens a file or a folder in Files**, and the box that appears on hover or Ctrl and Shift with a click selects; the places and names have a target of 44 pixels.
-- **The dock names each icon on a telephone and All apps shows long names whole**, with no ellipsis; the icons of a computer name themselves at once on hover.
-- **Window controls, Back, the bell, the tabs of the network and of a machine's measures and "Start reviewing" have a target of at least 44 by 44 pixels**, and on a telephone the text of a button takes the touch.
-- **The state of the system says what stopped and since when**, with what stopped first and items of one kind counted on one line; the ring, the home, the state panel, the network's Alerts tab, the command line and the television all read the same attention list.
-- **Downloads are drawn as a queue**: one row per series or film with its cover, progress bar, speed and time left, stuck downloads first with the reason in words, and a button to open it in the program that owns it.
-- **The shell search finds backup jobs and notices**: scheduled jobs show their last run and state in the result itself, the notices screen is searchable, and "delivery notice" leads to Communications.
-- **Updates and About show the same server version**, an update item says what changes in one sentence and keeps the image reference in Details, and `paapeos` warns how to update when the command is older than the server.
-- **A machine's page names its three largest consumers of memory and of processor by app**, with their share, and the network's Machines window is called **Máquinas**, not Rede.
-- **Storage has a Backups block** with each machine's last copy, a warning when it is older than twice its period, and the link to the backup program; its icon leaves the tools.
-- **Monitoring opens on the last 24 hours with each failure cut out**, lists failed checks with their start, end and duration in the reader's hour, and counts the checks in order by group, each count opening its list.
-- **The command and the terminal interface use the names of the web** for machines, network, alerts and tools, keeping the old words as hidden aliases; installed apps open by their id in the command (`paapeos app screen`), and the television no longer offers a player of its own.
-- **Settings has Devices and Approve a device on a phone and on a computer**, and the first-day notice says which application is available and for which device.
-- **Missing media is one shelf of covers**: one card for each series or film, with how many episodes or films are missing and how much has arrived; its episodes open with the title, and a title without a cover is drawn as a card with its name.
 
 ### Fixed
 
-- **Sessions of one device are one row** in the shell's Devices window as on the Devices page, by the same grouping.
-- **A long name in Tasks, on a machine's figure and in Media wraps in two lines instead of being cut with an ellipsis**.
-- **Security counts and lists the public addresses of routes and tunnels that lead to no registered service**, names what serves each, and puts those not declared for the internet under what to check.
-- **The network tabs, Media and Projects explain in Portuguese which service stopped**, since when and what stops appearing, once for each service or cause, with **Try again** and the technical text behind **Details**; with the NAS off, Media shows one notice for the NAS and lists the services it affects.
-- **The connection tab shows one row for each machine**, with its main network interface and the total received and sent; internal interfaces are behind **Show internal**, an interface with traffic is not shown as down, and the block is called by its subject.
-- **The old `/infra/topology` page opens on the physical view**, with its controls styled, its connections in a collapsed table of pages, and the diagram readable without being squeezed to the screen.
-- **Internal links of paapeOS screens open in the same tab**, while other sites keep their new tab.
 - **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
 - **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
 - **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
@@ -72,9 +84,6 @@ that look the same are one row, and the windows come back where they were.
 - **The Vault appears once in "All apps" and in the search**: its module and its service are one place, called as the module and with the service's logo.
 - **An agent's card leads to its workload's detail in paapeOS**, never to its health-check address: every card has the same action, and the address is asked only to measure its state.
 - **A service whose address is not a page for people opens its page in paapeOS**: each adapter says whether its address is a page, so an API or metrics endpoint is never offered as a door.
-- **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
-- **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.
-- **Models, Storage and Updates explain their errors and internal names in the reader's language**, keeping technical words in Details: a lost worker lease or a stalled download is a sentence, volumes and claims in storage have readable states and no `pvc-` names, and an update's image reference is behind Details.
 
 ## [0.28.0] - 2026-12-31
 
@@ -1601,7 +1610,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/Mpaape/paapeos/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/Mpaape/paapeos/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/Mpaape/paapeos/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/Mpaape/paapeos/compare/v0.26.0...v0.27.0
