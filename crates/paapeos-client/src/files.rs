@@ -131,6 +131,33 @@ impl Client {
         self.download(&route, out).await
     }
 
+    /// `GET /api/v1/files/archive?source=&path=...`: one zip of the chosen
+    /// files and folders, written to `out` as it arrives, never held whole.
+    /// Returns how many bytes were written.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; [`ClientError::Config`] when `out` cannot be
+    /// written.
+    pub async fn files_archive(
+        &self,
+        places: &[(String, String)],
+        out: &mut (dyn std::io::Write + Send),
+    ) -> Result<u64, ClientError> {
+        let mut query = String::new();
+        for (index, (source, path)) in places.iter().enumerate() {
+            if index > 0 {
+                query.push('&');
+            }
+            query.push_str("source=");
+            query.push_str(&encode(source));
+            query.push_str("&path=");
+            query.push_str(&encode(path));
+        }
+        let route = format!("api/v1/files/archive?{query}");
+        self.download(&route, out).await
+    }
+
     /// `GET /api/v1/files/recent?limit=`: what the caller last did with
     /// their files, the newest first.
     ///

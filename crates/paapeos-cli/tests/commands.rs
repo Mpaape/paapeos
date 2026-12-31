@@ -420,6 +420,73 @@ async fn comms_routes_are_changed_from_the_terminal() {
 }
 
 #[tokio::test]
+async fn settings_history_names_the_changes_in_words() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
+    let url = serve_settings().await;
+    let config = scratch(&files, "history").join("config.toml");
+    run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "settings",
+            "interface",
+            "--default-lang",
+            "pt",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    let shown = run(
+        &["--url", &url, "--token", OPERATOR, "settings", "history"],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(shown.contains("Language"), "{shown}");
+    assert!(!shown.contains("server.default_lang"), "{shown}");
+    let raw = run(
+        &[
+            "--url", &url, "--token", OPERATOR, "settings", "history", "--json",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    let raw: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(raw["versions"][0]["keys"][0], "server.default_lang");
+}
+
+#[tokio::test]
+async fn code_opens_a_tab_with_a_filter() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
+    let url = serve().await;
+    let config = scratch(&files, "code-tab").join("config.toml");
+    let raw = run(
+        &[
+            "--url",
+            &url,
+            "--token",
+            OPERATOR,
+            "code",
+            "--tab",
+            "repositories",
+            "--filter",
+            "notes",
+            "--json",
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    let screen: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(screen["title"], "Repositories");
+    assert!(screen["blocks"].is_array(), "{screen}");
+}
+
+#[tokio::test]
 async fn explicit_versions_refuse_stale_settings_and_people_changes() {
     let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve_settings().await;

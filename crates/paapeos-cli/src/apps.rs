@@ -922,6 +922,31 @@ pub(crate) async fn events(
     }
 }
 
+/// The approval an access notice may undo, when it offers "not me".
+fn undo_approval(event: &Event) -> Option<&str> {
+    match &event.kind {
+        EventKind::DeviceAdmitted {
+            approval: Some(id),
+            person: None,
+            ..
+        } if !id.is_empty() => Some(id.as_str()),
+        _ => None,
+    }
+}
+
+/// The line that runs the "not me" action a new-access notice offers.
+fn action_line(ctx: &Ctx<'_>, event: &Event) -> Option<Line> {
+    let id = undo_approval(event)?;
+    Some(Line::of(
+        format!(
+            "  {}: paapeos notifications not-me {}",
+            ctx.t("notices.not_me"),
+            clean(id)
+        ),
+        Role::Accent,
+    ))
+}
+
 /// Runs `paapeos notifications ...`.
 pub(crate) async fn notifications(
     client: &Client,
@@ -951,6 +976,9 @@ pub(crate) async fn notifications(
                     }
                 }
                 lines.push(line);
+                if let Some(action) = action_line(ctx, &notification.event) {
+                    lines.push(action);
+                }
             }
             ctx.lines(&lines)
         }
@@ -961,6 +989,25 @@ pub(crate) async fn notifications(
                 .texts
                 .fill("cli.notifications.marked", &[("count", &count)]);
             done(ctx, &json_of(&marked), line)
+        }
+        NotificationsCommand::NotMe { id, yes } => {
+            if !*yes {
+                if !std::io::stdin().is_terminal() {
+                    return Err(CliError::Usage(ctx.t("cli.notifications.not_me_needs_tty")));
+                }
+                let question = ctx
+                    .texts
+                    .fill("cli.notifications.not_me_ask", &[("id", &clean(id))]);
+                if !confirm(&question)? {
+                    return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+                }
+            }
+            let command = paapeos_core::presentation::ui::Command::call(
+                "device_access_undo",
+                json!({ "id": id }),
+            );
+            let encoded = serde_json::to_string(&command).unwrap_or_default();
+            crate::comms::run_screen_command(client, &encoded, &[], ctx).await
         }
         NotificationsCommand::Clear { group } => {
             let options = crate::actions::RunOptions {
@@ -1133,5 +1180,50 @@ mod tests {
         let line = event_line(&event);
         assert_eq!(line.spans[0].role, Role::Bad);
         assert!(line.spans[0].text.contains("wiki: up → down"));
+    }
+
+    #[test]
+    fn a_new_access_notice_has_the_not_me_line() {
+        let admitted = Event {
+            seq: 4,
+            at: "2026-12-15T10:00:00Z".into(),
+            kind: EventKind::DeviceAdmitted {
+                subject: "New access".into(),
+                text: "A device was let in".into(),
+                by: "ana".into(),
+                device: "Chrome".into(),
+                from: "192.0.2.10".into(),
+                approval: Some("appr-1".into()),
+                person: None,
+            },
+        };
+        assert_eq!(undo_approval(&admitted), Some("appr-1"));
+        let texts = crate::Texts::new(crate::Lang::En);
+        let mut out = Vec::new();
+        let ctx = Ctx {
+            texts: &texts,
+            paint: crate::render::Paint { color: false },
+            json: false,
+            out: &mut out,
+        };
+        let line = action_line(&ctx, &admitted).unwrap();
+        let text: String = line.spans.iter().map(|span| span.text.as_str()).collect();
+        assert!(
+            text.contains("Not me") && text.contains("not-me appr-1"),
+            "{text}"
+        );
+        let other = Event {
+            kind: EventKind::DeviceAdmitted {
+                subject: String::new(),
+                text: String::new(),
+                by: String::new(),
+                device: String::new(),
+                from: String::new(),
+                approval: Some("appr-1".into()),
+                person: Some("bo".into()),
+            },
+            ..admitted
+        };
+        assert_eq!(undo_approval(&other), None);
     }
 }

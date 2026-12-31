@@ -244,6 +244,79 @@ async fn several_places_or_a_folder_are_saved_one_file_at_a_time() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_is_downloaded_as_one_zip() {
+    use std::io::Read as _;
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
+    let dir = scratch(&files, "zip");
+    let url = serve(&dir).await;
+    let config = dir.join("config.toml");
+    let archive = dir.join("docs.zip");
+    let said = run(
+        &url,
+        ANA,
+        &[
+            "files",
+            "get",
+            "ana-files:docs",
+            "--zip",
+            "-o",
+            archive.to_str().unwrap(),
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(said.contains("docs.zip"), "{said}");
+    let bytes = std::fs::read(&archive).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut names: Vec<String> = (0..zip.len())
+        .map(|index| zip.by_index(index).unwrap().name().unwrap().to_string())
+        .collect();
+    names.sort();
+    assert!(names.contains(&"docs/notes.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"docs/report.pdf".to_string()), "{names:?}");
+    let mut notes = String::new();
+    zip.by_name("docs/notes.txt")
+        .unwrap()
+        .read_to_string(&mut notes)
+        .unwrap();
+    assert_eq!(notes, files_contract::NOTES);
+    // The same archive is never overwritten without --force.
+    let again = run(
+        &url,
+        ANA,
+        &[
+            "files",
+            "get",
+            "ana-files:docs",
+            "--zip",
+            "-o",
+            archive.to_str().unwrap(),
+        ],
+        &config,
+    )
+    .await;
+    assert_eq!(again.unwrap_err().exit_code(), 2);
+    let with_part = run(
+        &url,
+        ANA,
+        &[
+            "files",
+            "get",
+            "ana-files:docs",
+            "--zip",
+            "--offset",
+            "0",
+            "-o",
+            archive.to_str().unwrap(),
+        ],
+        &config,
+    )
+    .await;
+    assert_eq!(with_part.unwrap_err().exit_code(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn someone_elses_folder_is_not_found_for_a_person_and_an_operator() {
     let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
     let dir = scratch(&files, "theirs");
