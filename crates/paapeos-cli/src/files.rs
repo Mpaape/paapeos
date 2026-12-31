@@ -61,7 +61,7 @@ pub(crate) async fn run(
             ctx.lines(&render::screen(&screen))
         }
         Some(Cli::Get {
-            place: text,
+            places,
             output,
             force,
             offset,
@@ -69,89 +69,210 @@ pub(crate) async fn run(
         }) => {
             let bytes =
                 (offset.is_some() || length.is_some()).then(|| (offset.unwrap_or(0), *length));
-            let (source, path) = place(text)?;
-            let Some(name) = RelPath::parse(&path)
-                .ok()
-                .and_then(|path| path.name().map(str::to_string))
-            else {
-                return Err(CliError::Usage(ctx.t("cli.files.which_file")));
-            };
+            let mut asked = Vec::with_capacity(places.len());
+            for text in places {
+                let (source, path) = place(text)?;
+                let item = client.files_item(&source, &path).await?;
+                asked.push((source, path, item.entry));
+            }
+            if asked.len() == 1 && !asked[0].2.is_folder() {
+                let (source, path, entry) = &asked[0];
+                if output.as_deref() == Some(std::path::Path::new("-")) {
+                    let mut buffered = std::io::BufWriter::new(std::io::stdout());
+                    download(client, source, path, bytes, &mut buffered).await?;
+                    return buffered
+                        .flush()
+                        .map_err(|error| CliError::Usage(error.to_string()));
+                }
+                let name = entry.name.clone();
+                let target = output.clone().unwrap_or_else(|| name.clone().into());
+                // A name from a server never chooses where it is written: only
+                // a plain name of this folder, unless the person said where.
+                if output.is_none() && name.starts_with('.') {
+                    return Err(CliError::Usage(ctx.t("cli.files.hidden_name")));
+                }
+                let written =
+                    save(client, ctx, source, path, &target, *force, bytes, false).await?;
+                if ctx.json {
+                    return ctx.json_value(&serde_json::json!({
+                        "file": target.display().to_string(),
+                        "bytes": written,
+                    }));
+                }
+                return ctx.lines(&[Line::of(
+                    ctx.texts.fill(
+                        "cli.files.saved",
+                        &[
+                            ("bytes", &written.to_string()),
+                            ("file", &clean(&target.display().to_string())),
+                        ],
+                    ),
+                    Role::Good,
+                )]);
+            }
+            if bytes.is_some() {
+                return Err(CliError::Usage(ctx.t("cli.files.parts_one")));
+            }
             if output.as_deref() == Some(std::path::Path::new("-")) {
-                let mut buffered = std::io::BufWriter::new(std::io::stdout());
-                download(client, &source, &path, bytes, &mut buffered).await?;
-                return buffered
-                    .flush()
-                    .map_err(|error| CliError::Usage(error.to_string()));
+                return Err(CliError::Usage(ctx.t("cli.files.many_folder")));
             }
-            let target = output.clone().unwrap_or_else(|| name.clone().into());
-            // A name from a server never chooses where it is written: only
-            // a plain name of this folder, unless the person said where.
-            if output.is_none() && name.starts_with('.') {
-                return Err(CliError::Usage(ctx.t("cli.files.hidden_name")));
-            }
-            let cannot = |error: &dyn std::fmt::Display| {
-                CliError::Usage(ctx.texts.fill(
-                    "cli.files.cannot_write",
-                    &[
-                        ("file", &target.display().to_string()),
-                        ("why", &error.to_string()),
-                    ],
-                ))
-            };
-            if !*force && target.exists() {
-                return Err(cannot(&"it is there already"));
-            }
-            // Written beside the target under a name of its own, and put in
-            // its place only once whole: a download that fails leaves the
-            // file that was there as it was, with or without --force.
-            let part = partial_of(&target);
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&part)
-                .map_err(|error| cannot(&error))?;
-            let mut writer = std::io::BufWriter::new(file);
-            let downloaded = download(client, &source, &path, bytes, &mut writer).await;
-            let flushed = std::io::Write::flush(&mut writer);
-            drop(writer);
-            let written = match (downloaded, flushed) {
-                (Ok(written), Ok(())) => written,
-                (Err(error), _) => {
-                    let _ = std::fs::remove_file(&part);
-                    return Err(error.into());
+            let base = output
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let mut files = Vec::new();
+            let mut queue = std::collections::VecDeque::new();
+            let mut seen = std::collections::BTreeSet::new();
+            let mut seen_folders = std::collections::BTreeSet::new();
+            for (source, path, entry) in asked {
+                if entry.is_folder() {
+                    queue.push_back((source, path));
+                } else if seen.insert((source.clone(), entry.path.as_str().to_string())) {
+                    files.push((source, entry.path.as_str().to_string()));
                 }
-                (Ok(_), Err(error)) => {
-                    let _ = std::fs::remove_file(&part);
-                    return Err(cannot(&error));
-                }
-            };
-            if !*force && target.exists() {
-                let _ = std::fs::remove_file(&part);
-                return Err(cannot(&"it appeared while downloading"));
             }
-            if let Err(error) = std::fs::rename(&part, &target) {
-                let _ = std::fs::remove_file(&part);
-                return Err(cannot(&error));
+            while let Some((source, folder)) = queue.pop_front() {
+                if !seen_folders.insert((source.clone(), folder.clone())) {
+                    continue;
+                }
+                let mut from = 0;
+                loop {
+                    let page = client.files_folder(&source, &folder, from).await?;
+                    let total = page.listing.total;
+                    let got = page.listing.entries.len();
+                    if got == 0 {
+                        break;
+                    }
+                    for entry in page.listing.entries {
+                        if entry.is_folder() {
+                            queue.push_back((source.clone(), entry.path.as_str().to_string()));
+                        } else if seen.insert((source.clone(), entry.path.as_str().to_string())) {
+                            files.push((source.clone(), entry.path.as_str().to_string()));
+                        }
+                    }
+                    from += got;
+                    if from >= total {
+                        break;
+                    }
+                }
+            }
+            let mut saved = Vec::new();
+            for (source, path) in files {
+                let relative = RelPath::parse(&path)
+                    .map_err(|why| CliError::Usage(format!("{path:?}: {why}")))?;
+                if output.is_none() && relative.components().any(|name| name.starts_with('.')) {
+                    return Err(CliError::Usage(ctx.t("cli.files.hidden_name")));
+                }
+                let mut target = base.clone();
+                for name in relative.components() {
+                    target.push(name);
+                }
+                let written =
+                    save(client, ctx, &source, &path, &target, *force, None, true).await?;
+                saved.push((target, written));
             }
             if ctx.json {
-                return ctx.json_value(&serde_json::json!({
-                    "file": target.display().to_string(),
-                    "bytes": written,
-                }));
+                let list: Vec<_> = saved
+                    .iter()
+                    .map(|(target, bytes)| {
+                        serde_json::json!({
+                            "file": target.display().to_string(),
+                            "bytes": bytes,
+                        })
+                    })
+                    .collect();
+                let total: u64 = saved.iter().map(|(_, bytes)| *bytes).sum();
+                return ctx.json_value(&serde_json::json!({"files": list, "bytes": total}));
             }
-            ctx.lines(&[Line::of(
-                ctx.texts.fill(
-                    "cli.files.saved",
-                    &[
-                        ("bytes", &written.to_string()),
-                        ("file", &clean(&target.display().to_string())),
-                    ],
-                ),
-                Role::Good,
-            )])
+            let lines: Vec<Line> = saved
+                .iter()
+                .map(|(target, written)| {
+                    Line::of(
+                        ctx.texts.fill(
+                            "cli.files.saved",
+                            &[
+                                ("bytes", &written.to_string()),
+                                ("file", &clean(&target.display().to_string())),
+                            ],
+                        ),
+                        Role::Good,
+                    )
+                })
+                .collect();
+            ctx.lines(&lines)
         }
         Some(other) => crate::files_write::run(client, other, ctx).await,
     }
+}
+
+fn cannot_write(
+    ctx: &Ctx<'_>,
+    target: &std::path::Path,
+    error: &dyn std::fmt::Display,
+) -> CliError {
+    CliError::Usage(ctx.texts.fill(
+        "cli.files.cannot_write",
+        &[
+            ("file", &target.display().to_string()),
+            ("why", &error.to_string()),
+        ],
+    ))
+}
+
+/// Writes one file beside its target under a name of its own, and puts it in
+/// its place only once whole: a download that fails leaves the file that was
+/// there as it was, with or without `force`.
+#[allow(clippy::too_many_arguments)]
+async fn save(
+    client: &Client,
+    ctx: &Ctx<'_>,
+    source: &str,
+    path: &str,
+    target: &std::path::Path,
+    force: bool,
+    part: Option<(u64, Option<u64>)>,
+    parents: bool,
+) -> Result<u64, CliError> {
+    if parents {
+        if let Some(parent) = target
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).map_err(|error| cannot_write(ctx, target, &error))?;
+        }
+    }
+    if !force && target.exists() {
+        return Err(cannot_write(ctx, target, &"it is there already"));
+    }
+    let partial = partial_of(target);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .map_err(|error| cannot_write(ctx, target, &error))?;
+    let mut writer = std::io::BufWriter::new(file);
+    let downloaded = download(client, source, path, part, &mut writer).await;
+    let flushed = std::io::Write::flush(&mut writer);
+    drop(writer);
+    let written = match (downloaded, flushed) {
+        (Ok(written), Ok(())) => written,
+        (Err(error), _) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(error.into());
+        }
+        (Ok(_), Err(error)) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(cannot_write(ctx, target, &error));
+        }
+    };
+    if !force && target.exists() {
+        let _ = std::fs::remove_file(&partial);
+        return Err(cannot_write(ctx, target, &"it appeared while downloading"));
+    }
+    if let Err(error) = std::fs::rename(&partial, target) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(cannot_write(ctx, target, &error));
+    }
+    Ok(written)
 }
 
 /// Downloads a file, or the `part` of it that starts at a byte and has so

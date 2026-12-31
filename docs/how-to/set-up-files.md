@@ -141,7 +141,9 @@ paaped --config config.toml --check
 
 - **Shell**: one window with a tree of the shared folders, the files as a grid or a
   list, what a file holds, and what you may do with it
-  ([the files](../explanation/visual-shell.md#the-files)). `sort`, `dir` and `only` of
+  ([the files](../explanation/visual-shell.md#the-files)). Choosing several with the
+  boxes (Ctrl and Shift on a computer, a long press on a phone) shows the bar of the
+  selection, whose **Download** saves each chosen file, one at a time. `sort`, `dir` and `only` of
   `GET /api/v1/files/{source}` give the same order and filter to any other program.
 - **Classic pages**: the section shows your roots (yours first, then the
   shared ones); a folder lists a name, an icon and a date per entry; a file
@@ -149,6 +151,7 @@ paaped --config config.toml --check
   show and **Download** for everything.
 - **Command line**: `paapeos files`, `paapeos files ls family:recipes`,
   `paapeos files find invoice`, `paapeos files get family:recipes/bread.pdf`.
+  Several places or a folder are saved one file at a time into `--output`.
   To change them: `paapeos files put holiday.mp4 family:videos/`, `mkdir`,
   `rename`, `mv`, `cp`, `rm`, `trash`, `restore`
   ([all of them](../reference/cli.md#paapeos-files-lsfindgetputuploadsmkdirrenamemvcpstoprmtrashrestoreeraserecentthumb)).

@@ -1277,13 +1277,15 @@ pub enum FilesCommand {
         /// What the name contains (case ignored).
         query: String,
     },
-    /// Download one file, a piece at a time, never held whole.
+    /// Download files or a folder, a piece at a time, never held whole.
+    #[command(alias = "download")]
     Get {
-        /// `source:path/to/file`.
-        place: String,
+        /// `source:path/to/file` or `source:path/to/folder` (repeatable).
+        #[arg(required = true, value_name = "PLACE")]
+        places: Vec<String>,
         /// Where to write it: a file (never overwritten without --force),
         /// or `-` for the standard output. The file's own name in this
-        /// folder when absent.
+        /// folder when absent; a folder for several places or a folder.
         #[arg(short, long)]
         output: Option<std::path::PathBuf>,
         /// Overwrite the output file when it exists.

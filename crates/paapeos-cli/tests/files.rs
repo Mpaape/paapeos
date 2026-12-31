@@ -176,6 +176,74 @@ async fn a_person_lists_finds_and_downloads_their_own_files() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn several_places_or_a_folder_are_saved_one_file_at_a_time() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
+    let dir = scratch(&files, "several");
+    let url = serve(&dir).await;
+    let config = dir.join("config.toml");
+
+    let several = dir.join("several");
+    let said = run(
+        &url,
+        ANA,
+        &[
+            "files",
+            "get",
+            "ana-files:docs/notes.txt",
+            "ana-files:photos/beach.jpg",
+            "-o",
+            several.to_str().unwrap(),
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert!(
+        said.contains("notes.txt") && said.contains("beach.jpg"),
+        "{said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(several.join("docs/notes.txt")).unwrap(),
+        files_contract::NOTES
+    );
+    assert_eq!(
+        std::fs::read(several.join("photos/beach.jpg")).unwrap(),
+        b"\xFF\xD8\xFF\xE0\0\x10JFIF\0"
+    );
+
+    let folder = dir.join("folder");
+    run(
+        &url,
+        ANA,
+        &[
+            "files",
+            "get",
+            "ana-files:docs",
+            "-o",
+            folder.to_str().unwrap(),
+        ],
+        &config,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(folder.join("docs/notes.txt")).unwrap(),
+        files_contract::NOTES
+    );
+    assert!(folder.join("docs/report.pdf").exists());
+
+    let partial = run(
+        &url,
+        ANA,
+        &["files", "get", "ana-files:docs", "--offset", "0"],
+        &config,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(partial.exit_code(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn someone_elses_folder_is_not_found_for_a_person_and_an_operator() {
     let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
     let dir = scratch(&files, "theirs");
