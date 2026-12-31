@@ -25,6 +25,8 @@ const BESIDE: f64 = 94.0;
 const NAME: f64 = 12.5;
 /// The corner of a cover.
 const ROUND: f64 = 12.0;
+/// How many lines of a name a cover without its picture holds.
+const LINES: usize = 5;
 
 pub(super) fn paint(figure: &Figure, frame: Frame, words: &Words) -> String {
     let Figure::Playing {
@@ -176,23 +178,10 @@ fn stage(ids: &mut Ids, figure: &Figure, place: Slab, words: &Words) -> String {
     let (x, y, w, h) = place;
     let large = w > 400.0;
     let round = if large { 26.0 } else { 20.0 };
+    let under = named(title, place, round, if large { 34.0 } else { 21.0 }, 1);
     let mut out = match still {
-        Some(path) => picture(ids, path, place, round),
-        None => {
-            let size = if large { 34.0 } else { 21.0 };
-            let how = Type {
-                size,
-                name: true,
-                ..Type::default()
-            };
-            plane(place, round, DARK, "")
-                + &text(
-                    x + w / 2.0,
-                    y + h / 2.0 + size * 0.3,
-                    &fitted(title, w - 60.0, size),
-                    how,
-                )
-        }
+        Some(path) => picture(ids, path, place, round, &under),
+        None => under,
     };
     let size = if large { 14.5 } else { 12.5 };
     let said = |anchor| Type {
@@ -271,23 +260,80 @@ fn time(minutes: f64) -> String {
     }
 }
 
-/// `words` on two lines of `room` at `size` when one does not hold them: the
-/// first ends at a space, and the second is cut to what fits.
-fn two_lines(words: &str, room: f64, size: f64) -> (String, Option<String>) {
+/// The place of a picture without it: a plane with the name of its title in
+/// the middle, on at most `lines` lines.
+fn named(title: &str, place: Slab, round: f64, size: f64, lines: usize) -> String {
+    let (x, y, w, h) = place;
+    let room = w - if w > 300.0 { 60.0 } else { 16.0 };
+    let lines = wrapped(title, room, size, lines);
+    let step = size * 1.25;
+    #[expect(clippy::cast_precision_loss, reason = "a few lines")]
+    let mut foot = y + h / 2.0 + size * 0.3 - step * (lines.len() - 1) as f64 / 2.0;
+    let mut out = plane(place, round, DARK, "");
+    for line in &lines {
+        let how = Type {
+            size,
+            name: true,
+            ..Type::default()
+        };
+        out += &text(x + w / 2.0, foot, line, how);
+        foot += step;
+    }
+    out
+}
+
+/// The same for a cover too small for a name, which stands beside it: the
+/// sign of a film.
+fn signed(place: Slab, round: f64) -> String {
+    let (x, y, w, h) = place;
+    let (left, top) = (x + w / 2.0 - 11.0, y + h / 2.0 - 8.0);
+    let sign = format!(
+        "M{left:.1} {top:.1}h22v16h-22zM{:.1} {:.1}l6 3.5l-6 3.5z",
+        left + 8.5,
+        top + 4.5
+    );
+    let how = r#"stroke-linejoin="round""#;
+    plane(place, round, DARK, "") + &line(&sign, SOFT, 1.6, how)
+}
+
+/// What of `words` stands on a line of `room` at `size`, which ends at a
+/// space, and what is left of them: nothing when they fit, or are one word.
+fn first_line(words: &str, room: f64, size: f64) -> (&str, &str) {
     if length(words, size) <= room {
-        return (words.to_string(), None);
+        return (words, "");
     }
     // A room of a few hundred units.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let most = (room / (size * 0.56)).max(2.0) as usize;
     let head: String = words.chars().take(most + 1).collect();
     match head.rfind(' ') {
-        Some(at) if at > 0 => {
-            let rest = fitted(words[at..].trim_start(), room, size);
-            (words[..at].to_string(), Some(rest))
-        }
-        _ => (fitted(words, room, size), None),
+        Some(at) if at > 0 => (&words[..at], words[at..].trim_start()),
+        _ => (words, ""),
     }
+}
+
+/// `words` on two lines when one does not hold them: the second is cut to
+/// what fits.
+fn two_lines(words: &str, room: f64, size: f64) -> (String, Option<String>) {
+    match first_line(words, room, size) {
+        (whole, "") => (fitted(whole, room, size), None),
+        (first, rest) => (first.to_string(), Some(fitted(rest, room, size))),
+    }
+}
+
+/// `words` on as many lines as they need, `most` at most: the last is cut.
+fn wrapped(words: &str, room: f64, size: f64, most: usize) -> Vec<String> {
+    let (mut lines, mut left) = (Vec::new(), words);
+    while lines.len() + 1 < most {
+        let (first, rest) = first_line(left, room, size);
+        if rest.is_empty() {
+            break;
+        }
+        lines.push(first.to_string());
+        left = rest;
+    }
+    lines.push(fitted(left, room, size));
+    lines
 }
 
 /// One that arrives as its cover, with its bar on it and its name under it.
@@ -297,7 +343,9 @@ fn cover(ids: &mut Ids, one: &Arriving, (x, y, w, _): Slab) -> String {
     let tall = w * 1.5;
     let mut out = String::new();
     if let Some(path) = &one.picture {
-        out += &picture(ids, path, (x, y, w, tall), ROUND);
+        let place = (x, y, w, tall);
+        let under = named(&one.title, place, ROUND, size, LINES);
+        out += &picture(ids, path, place, ROUND, &under);
     }
     if one.share > 0.0 {
         let foot = plane(
@@ -339,7 +387,8 @@ fn beside(ids: &mut Ids, one: &Arriving, (x, y, w, h): Slab) -> String {
     let mut out = String::new();
     let mut from = x;
     if let Some(path) = &one.picture {
-        out += &picture(ids, path, (x, y, 56.0, h), 10.0);
+        let place = (x, y, 56.0, h);
+        out += &picture(ids, path, place, 10.0, &signed(place, 10.0));
         from += 70.0;
     }
     let (room, middle) = (x + w - from, y + h / 2.0);
@@ -399,6 +448,34 @@ mod tests {
             assert!(drawn.contains(">72%<") && !drawn.contains(">0%<"));
             assert!(drawn.len() < 12 * 1024, "{}", drawn.len());
         }
+    }
+
+    #[test]
+    fn under_a_picture_is_the_cover_that_stands_there_when_it_does_not_come() {
+        let still = |picture: Option<&str>| {
+            figure(json!({ "kind": "playing", "title": "Mar\u{e9} Baixa", "picture": picture }))
+        };
+        for frame in [Frame::Phone, Frame::Wide] {
+            // The stage is the one of a title without a picture, and the
+            // picture lies over it.
+            let bare = paint(&still(None), frame, &words());
+            let own = paint(&still(Some("/api/v1/media/picture/1")), frame, &words());
+            let name = "Mar\u{e9} Baixa</text>";
+            let (under, over) = (own.find(name).unwrap(), own.find("<image").unwrap());
+            assert!(bare.contains(name) && under < over, "{own}");
+            assert!(own.contains(&format!("fill=\"{DARK}\"")));
+            // So has each that arrives with a cover.
+            let drawn = paint(&full(), frame, &words());
+            let covers = drawn.matches("<g class=\"cover\"><rect").count();
+            assert_eq!(covers, 3, "{frame:?}: {drawn}");
+        }
+        // A name takes the lines it needs, and stands in its cover.
+        let long = "Viagem ao centro da Terra e de volta pelo mesmo caminho";
+        let lines = wrapped(long, 84.0, NAME, LINES);
+        assert_eq!(lines.len(), LINES, "{lines:?}");
+        assert!(lines.iter().all(|line| length(line, NAME) <= 84.0));
+        assert!(lines.last().is_some_and(|line| line.ends_with('\u{2026}')));
+        assert_eq!(wrapped("Sal", 84.0, NAME, LINES), ["Sal"]);
     }
 
     #[test]

@@ -988,19 +988,29 @@
     wides.observe(box); box.more = more;
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, box);
   }
-  /* a card's picture: only a path on this server, and gone if it does not load */
-  function cardImage(path) {
+  /* a card's picture: only a path on this server */
+  function cardImage(path, name) {
     if (typeof path !== 'string' || !/^\/(?!\/)[^\\\u0000-\u001f\u007f]*$/.test(path)) return null;
-    const img = h('img', { class: 'ci', src: path, alt: '', loading: 'lazy', decoding: 'async' });
-    img.addEventListener('error', () => img.remove());
-    return img;
+    return h('img', { class: 'ci', src: path, alt: '', loading: 'lazy', decoding: 'async', 'data-title': name || '' });
   }
+  /* A picture that does not come, at once or long after its page was drawn, is in no place shown as a broken one: there
+     stands a cover with the name of its title, of the same shape and size. In a figure it lies under the picture. */
+  document.addEventListener('error', e => {
+    const el = e.target;
+    if (!(el instanceof Element)) return;
+    if (el.matches('image.pic')) el.setAttribute('data-lost', '');
+    else if (el.matches('img.ci')) {
+      const says = el.alt ? { role: 'img', 'aria-label': el.alt } : { 'aria-hidden': 'true' };
+      el.replaceWith(h('span', { class: 'ci lost', ...says }, h('span', {}, el.dataset.title), svgOf('', '0 0 24 24', 'M2 5h20v14H2z', 'm10 9 5 3-5 3z')));
+    }
+  }, true);
+  document.addEventListener('load', e => { if (e.target instanceof Element && e.target.matches('image.pic')) e.target.removeAttribute('data-lost'); }, true);
   /* the picture an app shows in a card (ADR 87), with its words; a private one
      is not named here, and is covered below */
   function cardPicture(c) {
     const p = c.picture;
-    if (!p || p.private) return p ? null : cardImage(c.image);
-    const img = cardImage(p.path);
+    if (!p || p.private) return p ? null : cardImage(c.image, c.title);
+    const img = cardImage(p.path, c.title);
     if (img) { img.alt = p.alt || ''; img.addEventListener('error', () => S.toast(T.pic_failed)); }
     return img;
   }
@@ -1018,7 +1028,7 @@
       if (focus) b.focus();
     };
     const show = () => {
-      const img = cardImage(p.path);
+      const img = cardImage(p.path, c.title);
       if (!img) return;
       img.alt = p.alt || '';
       const b = h('button', { class: 'btn sm', type: 'button' }, T.pic_cover);
@@ -1729,7 +1739,8 @@
     if (pairs.length !== next.length || pairs.some(([e, n]) => e.tagName !== n.tagName || e.childElementCount !== n.childElementCount || (n.childElementCount && e.childNodes.length !== n.childNodes.length))) return false;
     old.run = run;
     for (const [e, n] of pairs) {
-      for (const name of e.getAttributeNames()) if (name !== 'tabindex' && !n.hasAttribute(name)) e.removeAttribute(name);
+      /* that a picture did not come is of the picture, and holds until another one does */
+      for (const name of e.getAttributeNames()) if (name !== 'tabindex' && name !== 'data-lost' && !n.hasAttribute(name)) e.removeAttribute(name);
       for (const { name, value } of n.attributes) {
         const was = e.getAttribute(name);
         if (was === value || name === 'tabindex') continue;

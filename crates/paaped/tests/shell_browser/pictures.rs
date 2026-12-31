@@ -1,0 +1,93 @@
+//! A picture that does not come, in a real browser: in its place stands a
+//! cover with the name of its title, of the same shape and size, and never
+//! the browser's sign of a broken picture.
+
+use super::*;
+
+/// What the shell asks for a picture.
+const PICTURES: &str = "*/api/v1/media/*picture*";
+/// Every picture of the figure is known to be lost, and its cover says the
+/// title or, where the title stands beside it, that it is a picture.
+const COVERED: &str = "(all => all.length >= 2 && all.every(c => { \
+    const [image, words] = [c.querySelector('image'), c.querySelector('text,path')]; \
+    return image.hasAttribute('data-lost') && getComputedStyle(image).visibility === 'hidden' \
+        && words && getComputedStyle(words).visibility === 'visible'; \
+    }))([...document.querySelectorAll('#wins .fig .cover')])";
+
+/// The boxes of what `selector` finds, each as its width and height.
+fn sizes(browser: &mut Browser, selector: &str) -> serde_json::Value {
+    browser.eval(&format!(
+        "[...document.querySelectorAll('{selector}')].map(e => e.getBoundingClientRect()).map(r => [Math.round(r.width), Math.round(r.height)])"
+    ))
+}
+
+#[test]
+fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in
+        [("1440x900", 1440, 900, false), ("393x851", 393, 851, true)]
+    {
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{}/shell", lab.url));
+        home(browser);
+        open_window(browser, "module:media");
+        browser.wait_for(
+            "the pictures",
+            "document.querySelectorAll('#wins .fig .cover').length >= 2 \
+             && [...document.querySelectorAll('#wins .ci')].some(i => i.complete && i.naturalWidth)",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        // What lies under a picture that is there is not read over it.
+        let under = "[...document.querySelectorAll('#wins .fig .cover :is(text,path)')].every(e => getComputedStyle(e).visibility === 'hidden')";
+        assert_eq!(browser.eval(under), true, "{size}");
+        let covers = sizes(browser, "#wins .ci");
+        browser.nothing_went_wrong(&format!("{size}: the pictures"));
+
+        // One that fails long after it was drawn.
+        browser.eval(
+            "(() => { const i = document.querySelector('#wins .fig image.pic'); i.was = i.getAttribute('href'); i.setAttribute('href', '/shell/no-such-picture'); })()",
+        );
+        let lost = "document.querySelector('#wins .fig image.pic').hasAttribute('data-lost')";
+        browser.wait_for("the picture that is lost", lost);
+        browser.only_this_went_wrong("a picture lost later", "no-such-picture");
+        browser.eval(
+            "(i => i.setAttribute('href', i.was))(document.querySelector('#wins .fig image.pic'))",
+        );
+        browser.wait_for("the picture again", &format!("!{lost}"));
+
+        // None of them comes, from the start.
+        browser.held = (422, r#"{"error":"its image proxy serves no pictures"}"#);
+        browser.hold(&[PICTURES]);
+        browser.open(&format!("{}/shell", lab.url));
+        home(browser);
+        open_window(browser, "module:media");
+        browser.wait_for("the covers of the figure", COVERED);
+        browser.wait_for(
+            "the covers under it",
+            "[...document.querySelectorAll('#wins .ci.lost')].some(c => c.innerText.trim())",
+        );
+        assert_eq!(
+            sizes(browser, "#wins .ci"),
+            covers,
+            "{size}: the same places"
+        );
+        browser.shot(&format!("{size}-media-without-pictures"));
+        // Read again, the same drawing: the pictures are still not there.
+        browser.eval(
+            "(() => { const [win] = paapeosShell.window.W.values(), v = win.views[win.views.length - 1]; \
+             v.at = 0; v.sig = ''; document.dispatchEvent(new Event('visibilitychange')); \
+             return new Promise(done => setTimeout(done, 2500)); })()",
+        );
+        browser.wait_for("the covers after another reading", COVERED);
+        browser.hold(&[]);
+        browser.only_this_went_wrong("pictures refused", "picture");
+    }
+}

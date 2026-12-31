@@ -29,6 +29,8 @@
 mod example_app;
 #[path = "shell_browser/passages.rs"]
 mod passages;
+#[path = "shell_browser/pictures.rs"]
+mod pictures;
 #[path = "support/provider.rs"]
 mod provider;
 #[path = "support/test_dir.rs"]
