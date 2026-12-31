@@ -244,12 +244,15 @@ watching, Recently added, then one for each library. Every picture comes from
 the server with the device's credential, in groups; the package holds none.
 A title without a picture shows its name in its place.
 
-The bar on top names the places: Home, the first four libraries by their own
-names, Requests (when the server follows them) and Search. With more libraries
-than fit beside the other places, two to four are named and **Library** comes
-after them and shows them all. Up from the first
-row reaches the bar, down goes back to where focus was. The place you are in
-is underlined. A place your account may not open is not there.
+The bar on top names the places in the order of the person's menu
+(`GET /api/v1/menu`), and a module they turned off is not there: Home, the
+first four libraries by their own names, Games, Requests (when the server
+follows them) and Search. With more libraries than fit beside the other
+places, two to four are named and **Library** comes after them and shows them
+all. A server from before the menu keeps the same bar in its old order. Up
+from the first row reaches the bar, down goes back to where focus was. The
+place you are in is underlined. A place your account may not open is not
+there.
 
 The gear at the right end is [this television](#this-television). Services,
 apps of the platform, activity and the system are not on the television: they
