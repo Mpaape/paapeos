@@ -229,9 +229,12 @@ pub fn cluster(day: &str, path: &str) -> Option<Reply> {
     let owner = |kind: &str, name: &str| json!([{ "kind": kind, "name": name, "uid": format!("uid-{name}"), "controller": true }]);
     Some(match path {
         "/api/v1/nodes" => {
-            let nodes = MACHINES
-                .iter()
-                .map(|machine| node(named(day, machine), "worker", true));
+            // A machine that stopped answers its cluster no more than its
+            // monitor.
+            let nodes = MACHINES.iter().map(|machine| {
+                let ready = !(day == "stopped" && machine.1 == "delta");
+                node(named(day, machine), "worker", ready)
+            });
             list("NodeList", &nodes.collect())
         }
         "/apis/apps/v1/deployments" => list(

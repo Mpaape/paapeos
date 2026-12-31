@@ -1298,6 +1298,8 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             1,
             "{size}: {module} opened a window of its own"
         );
+        // A window opens from nine tenths of its size: measured when it stands.
+        browser.wait_for("the window at rest", AT_REST);
         let small_tab = browser.eval(
             "[...document.querySelectorAll('#wins .netw .pbar button')].filter(b => b.offsetParent !== null) \
                .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
@@ -5256,14 +5258,24 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
         "the menu closed",
         "!document.querySelector('#layers .menu')",
     );
+    // The button is in sight on the alert, and is told by what the alert says.
+    assert_eq!(
+        browser.eval(
+            "(b => { b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); \
+               return [r.height >= 43.5, b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))]; }) \
+             (document.querySelector(\"#wins .cw .btn[aria-label='Parado de propósito Verificação wiki falhando']\"))",
+        ),
+        serde_json::json!([true, true]),
+        "the stop of the alert is in reach"
+    );
     browser.click(
         "the button on the alert",
-        "#wins .cw .btn[aria-label='Parado de propósito wiki']",
+        "#wins .cw .btn[aria-label='Parado de propósito Verificação wiki falhando']",
     );
     browser.click("yes", "#wins .confirm .acc");
     browser.wait_for(
         "the alert among what was stopped",
-        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
+        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito Verificação wiki falhando']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
     );
     let bars = browser.eval("document.querySelectorAll('#wins .pbar').length");
     assert_eq!(bars, 1, "read again, the window has its tabs once");
@@ -5277,7 +5289,7 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
     );
     browser.wait_for(
         "the alert again",
-        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\")",
+        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito Verificação wiki falhando']\")",
     );
     browser.nothing_went_wrong("the aged day");
     browser.leave();
