@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Names block checks every ingress route host on every DNS server**, lists what differs or is missing first, and folds the equal names into one counted line.
+- **Disks above 50 °C are marked on Storage with their temperature in words and colour**, above 55 °C they need attention and above 60 °C they are a failure.
+
 ## [0.29.0] - 2026-12-31
 
 The packages and the container images a house keeps are in one place, and the

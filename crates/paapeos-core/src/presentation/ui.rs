@@ -269,6 +269,12 @@ pub const PROCESSOR_LIMIT: f64 = 90.0;
 pub const MEMORY_LIMIT: f64 = 85.0;
 /// The same of a disk.
 pub const DISK_LIMIT: f64 = 90.0;
+/// A disk above this temperature, in degrees Celsius, is marked on its screen.
+pub const DISK_TEMPERATURE_MARK: f64 = 50.0;
+/// Above this temperature, a disk asks for attention.
+pub const DISK_TEMPERATURE_ATTENTION: f64 = 55.0;
+/// Above this temperature, a disk is a failure.
+pub const DISK_TEMPERATURE_FAILURE: f64 = 60.0;
 
 /// How a [`Block::Chart`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

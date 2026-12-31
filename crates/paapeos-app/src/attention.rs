@@ -816,20 +816,32 @@ impl<'a> List<'a> {
             let storage = self.storage_of("disks", source, disks, machines, at);
             for disk in disks.ready().into_iter().flatten() {
                 let model = disk.model.clone().unwrap_or_default();
+                let detail = match disk.temperature_celsius {
+                    Some(celsius) if disk.temperature_high() => {
+                        format!("{model} · {celsius:.0} °C")
+                    }
+                    _ => model,
+                };
                 let (health, known_until) = match (disk.health(), disk.old(now)) {
                     (Health::Down | Health::Degraded, Some(_)) => {
                         (Health::Unknown, disk.read_at.clone())
                     }
                     (health, _) => (health, None),
                 };
-                self.stored(&storage, &disk.machine, &disk.device, health, model.clone());
+                self.stored(
+                    &storage,
+                    &disk.machine,
+                    &disk.device,
+                    health,
+                    detail.clone(),
+                );
                 if let Some(known_until) = known_until {
                     let title = format!("{} · {}", disk.machine, disk.device);
                     self.items.push(Attention {
                         kind: AttentionKind::Storage,
                         id: Known::stored(&title).id,
                         title,
-                        detail: model,
+                        detail,
                         module: Module::Storage,
                         source: Some(source.clone()),
                         known_until: Some(known_until),

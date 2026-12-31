@@ -237,6 +237,72 @@ fn the_worst_is_said_first() {
 }
 
 #[test]
+fn hot_disks_are_marked_and_too_hot_ones_ask_for_attention() {
+    with(Lang::En, Role::Viewer, |tx| {
+        let mut data = day();
+        let disk = |device: &str, celsius: f64| Disk {
+            model: Some(format!("Model {device}")),
+            temperature_celsius: Some(celsius),
+            ..disk("nas", device, 8 * TB, Some(true))
+        };
+        data.disks = Section::Ready(vec![
+            disk("sda", 48.0),
+            disk("sdb", 52.0),
+            disk("sdc", 56.0),
+            disk("sdd", 61.0),
+        ]);
+        let screen = storage(tx, &data);
+        let (_, sentence, _, health) = hero(&screen);
+        assert_eq!(health, Health::Down);
+        assert!(sentence.contains("too hot"), "{sentence}");
+        assert!(sentence.contains("61 °C"), "{sentence}");
+        let cards = lists(&screen)[1].1;
+        let card = |device: &str| {
+            cards
+                .iter()
+                .find(|card| card.lines.iter().any(|line| line.starts_with(device)))
+                .unwrap_or_else(|| panic!("no row for {device}"))
+        };
+        let cool = card("sda");
+        assert!(cool.status.is_none());
+        assert_eq!(cool.value.as_deref(), Some("in order"));
+        for (device, temperature, severity) in [
+            ("sdb", "52 °C", Health::Degraded),
+            ("sdc", "56 °C", Health::Degraded),
+            ("sdd", "61 °C", Health::Down),
+        ] {
+            let row = card(device);
+            assert_eq!(
+                row.status
+                    .as_ref()
+                    .map(|status| (status.health, status.label.as_str())),
+                Some((severity, "High temperature"))
+            );
+            assert!(
+                row.subtitle
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains(temperature),
+                "{device}: {:?}",
+                row.subtitle
+            );
+            assert!(row.value.is_none());
+        }
+        let failed = card("sdd");
+        assert!(!failed
+            .subtitle
+            .as_deref()
+            .unwrap_or_default()
+            .contains("failed its self-assessment"));
+        let (_, devices) = figure(&screen);
+        assert_eq!(devices[0].devices[0].state, None);
+        assert_eq!(devices[0].devices[1].state, Some(Health::Degraded));
+        assert_eq!(devices[0].devices[2].state, Some(Health::Degraded));
+        assert_eq!(devices[0].devices[3].state, Some(Health::Down));
+    });
+}
+
+#[test]
 fn without_a_pool_the_fullest_volumes_are_drawn_and_none_is_marked() {
     with(Lang::Pt, Role::Viewer, |tx| {
         let one = nothing(Section::Ready(vec![fs(

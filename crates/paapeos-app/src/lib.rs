@@ -9,8 +9,9 @@ use paapeos_core::config::{
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{
     service_state, time, Agent, App, AppSource, AuditEvent, AuditOutcome, Backup, Check, DnsAnswer,
-    DnsName, DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, NetHealthStatus,
-    PortStatus, Principal, ProbeOutcome, ServiceFacts, Workload, WorkloadKind, WorkloadRef,
+    DnsName, DnsOutcome, DnsResolver, Health, HealthSample, IngressRoute, Jobs, Machine, Module,
+    NetHealthStatus, PortStatus, Principal, ProbeOutcome, ServiceFacts, Workload, WorkloadKind,
+    WorkloadRef,
 };
 use paapeos_core::ports::{
     AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
@@ -2207,17 +2208,15 @@ impl Service {
 
     async fn load_network(&self) -> Network {
         let cluster = &self.providers.cluster;
-        let (dns, (load_balancers, mut sources), (ingresses, from_ingresses)) = tokio::join!(
-            self.dns_cache.get(|| self.compare_dns()),
-            joined(cluster, "load_balancers", self.limit, |c| c
-                .load_balancers()),
-            joined(cluster, "ingresses", self.limit, |c| async move {
-                let mut routes = c.ingresses().await?;
-                routes.retain_mut(|route| self.tells_hosts(&mut route.hosts));
-                Ok(routes)
+        let ((load_balancers, mut sources), (ingresses, from_ingresses)) = tokio::join!(
+            joined(cluster, "load_balancers", self.limit, |c| {
+                c.load_balancers()
             }),
+            self.load_ingresses(),
         );
         sources.extend(from_ingresses);
+        let hosts = ingress_names(&ingresses);
+        let dns = self.dns_cache.get(|| self.compare_dns_with(&hosts)).await;
         Network {
             dns,
             load_balancers,
@@ -2230,8 +2229,30 @@ impl Service {
         }
     }
 
+    /// The HTTP routes into the cluster, without the hosts this caller is not told.
+    async fn load_ingresses(&self) -> (Section<Vec<IngressRoute>>, Vec<SourceOutcome>) {
+        let cluster = &self.providers.cluster;
+        joined(cluster, "ingresses", self.limit, |c| async move {
+            let mut routes = c.ingresses().await?;
+            routes.retain_mut(|route| self.tells_hosts(&mut route.hosts));
+            Ok(routes)
+        })
+        .await
+    }
+
     /// Asks every configured DNS server for every name that matters.
     async fn compare_dns(&self) -> Section<Dns> {
+        if self.providers.dns.is_none() || self.network.resolvers.is_empty() {
+            return Section::NotConfigured;
+        }
+        let (ingresses, _) = self.load_ingresses().await;
+        let hosts = ingress_names(&ingresses);
+        self.compare_dns_with(&hosts).await
+    }
+
+    /// Asks every configured DNS server for every name: the configured ones,
+    /// the hosts of the ingress routes and the hosts of the apps.
+    async fn compare_dns_with(&self, ingress_hosts: &[String]) -> Section<Dns> {
         let Some(client) = &self.providers.dns else {
             return Section::NotConfigured;
         };
@@ -2239,6 +2260,7 @@ impl Service {
             return Section::NotConfigured;
         }
         let mut names: Vec<String> = self.network.names.clone();
+        names.extend(ingress_hosts.iter().cloned());
         if self.network.check_app_hosts {
             let apps = self.listed_apps().await;
             for app in apps.ready().into_iter().flatten() {
@@ -3146,6 +3168,17 @@ fn find_workload(workloads: Option<&[Workload]>, reference: &str) -> Option<Work
                 && workload.name == name
         })
         .cloned()
+}
+
+/// The host names of the cluster's HTTP routes.
+fn ingress_names(ingresses: &Section<Vec<IngressRoute>>) -> Vec<String> {
+    ingresses
+        .ready()
+        .into_iter()
+        .flatten()
+        .flat_map(|route| route.hosts.iter().cloned())
+        .filter(|host| !host.trim().is_empty())
+        .collect()
 }
 
 /// The host of `url` when it is a name a DNS server can be asked about.
@@ -4542,6 +4575,24 @@ mod tests {
         assert!(service.overview().await.attention.is_empty());
     }
 
+    struct IngressCluster(Vec<IngressRoute>);
+
+    #[async_trait]
+    impl ClusterProvider for IngressCluster {
+        async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
+            Ok(Vec::new())
+        }
+        async fn workloads(&self) -> ProviderResult<Vec<Workload>> {
+            Ok(Vec::new())
+        }
+        async fn exposed_apps(&self) -> ProviderResult<Vec<App>> {
+            Ok(Vec::new())
+        }
+        async fn ingresses(&self) -> ProviderResult<Vec<IngressRoute>> {
+            Ok(self.0.clone())
+        }
+    }
+
     /// Answers from a table of (server, name) to address; anything else is not found.
     struct FixedDns(Vec<(&'static str, &'static str, &'static str)>);
 
@@ -4618,6 +4669,57 @@ mod tests {
             .find(|item| item.kind == AttentionKind::Dns)
             .expect("the missing name is reported");
         assert_eq!(item.title, "wiki.home.test");
+        assert_eq!(item.detail, "Backup");
+    }
+
+    #[tokio::test]
+    async fn every_ingress_host_is_compared_on_all_dns_servers() {
+        let providers = Providers {
+            dns: Some(Arc::new(FixedDns(vec![
+                ("192.0.2.1", "git.example.org", "192.0.2.10"),
+                ("192.0.2.2", "git.example.org", "192.0.2.10"),
+                ("192.0.2.1", "vault.example.org", "192.0.2.11"),
+            ]))),
+            cluster: vec![Sourced::new(
+                "cluster",
+                Arc::new(IngressCluster(vec![IngressRoute {
+                    namespace: "web".to_string(),
+                    name: "router".to_string(),
+                    class: None,
+                    hosts: vec![
+                        "git.example.org".to_string(),
+                        "vault.example.org".to_string(),
+                    ],
+                    tls: false,
+                    addresses: Vec::new(),
+                }])),
+            )],
+            ..Providers::default()
+        };
+        let service = Service::new(providers, Vec::new(), Duration::from_millis(50)).with_network(
+            network(&[], &[("Main", "192.0.2.1"), ("Backup", "192.0.2.2")]),
+        );
+        let network = service.network().await;
+        let dns = network.dns.ready().expect("dns is configured");
+        let names: Vec<(&str, Health)> = dns
+            .names
+            .iter()
+            .map(|name| (name.name.as_str(), name.health))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("git.example.org", Health::Up),
+                ("vault.example.org", Health::Down),
+            ]
+        );
+        let overview = service.overview().await;
+        let item = overview
+            .attention
+            .iter()
+            .find(|item| item.kind == AttentionKind::Dns)
+            .expect("the missing ingress host is reported");
+        assert_eq!(item.title, "vault.example.org");
         assert_eq!(item.detail, "Backup");
     }
 
@@ -4853,6 +4955,50 @@ mod tests {
             .attention
             .iter()
             .any(|item| item.kind == AttentionKind::Job && item.title == "db/backup"));
+    }
+
+    #[tokio::test]
+    async fn disks_above_fifty_five_ask_for_attention_and_above_sixty_fail() {
+        let source = Arc::new(Disks::default());
+        let disk = |device: &str, celsius: f64| Disk {
+            machine: "nas".to_string(),
+            device: device.to_string(),
+            model: Some("Disk 8TB".to_string()),
+            smart_passed: Some(true),
+            temperature_celsius: Some(celsius),
+            ..Disk::default()
+        };
+        *source.0.lock().unwrap() = Some(vec![
+            disk("sdb", 52.0),
+            disk("sdc", 56.0),
+            disk("sdd", 61.0),
+        ]);
+        *source.1.lock().unwrap() = vec![machine("nas", true)];
+        let providers = Providers {
+            machines: vec![Sourced::new("metrics", source)],
+            ..Providers::default()
+        };
+        let service = Service::new(providers, Vec::new(), Duration::from_millis(200));
+        let overview = service.overview().await;
+        let items: Vec<_> = overview
+            .attention
+            .iter()
+            .filter(|item| item.kind == AttentionKind::Storage)
+            .collect();
+        assert_eq!(items.len(), 2, "a marked disk asks for nothing yet");
+        let sdc = items
+            .iter()
+            .find(|item| item.title == "nas · sdc")
+            .expect("the disk above 55 is listed");
+        assert_eq!(sdc.severity, Health::Degraded);
+        assert_eq!(sdc.detail, "Disk 8TB · 56 °C");
+        let sdd = items
+            .iter()
+            .find(|item| item.title == "nas · sdd")
+            .expect("the disk above 60 is listed");
+        assert_eq!(sdd.severity, Health::Down);
+        assert_eq!(sdd.detail, "Disk 8TB · 61 °C");
+        assert_eq!(overview.health, Health::Down);
     }
 
     #[tokio::test]

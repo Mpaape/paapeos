@@ -11,8 +11,9 @@ use paapeos_core::cron;
 use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::exposure::{Certificates, IssuerSource};
 use paapeos_core::model::{
-    service_state, time, App, AppSource, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer,
-    Machine, Module, Principal, ServiceFacts, SignInMark, Workload, WorkloadKind, WorkloadVerb,
+    service_state, time, App, AppSource, DnsAnswer, DnsOutcome, Health, IngressRoute, Jobs,
+    LoadBalancer, Machine, Module, Principal, ServiceFacts, SignInMark, Workload, WorkloadKind,
+    WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -691,6 +692,15 @@ fn dns_cell(tx: &Texts, outcome: &DnsOutcome) -> Cell {
     }
 }
 
+/// Whether every server gave the same existing answer.
+fn names_agree(answers: &[DnsAnswer]) -> bool {
+    let Some(first) = answers.first() else {
+        return false;
+    };
+    matches!(first.outcome, DnsOutcome::Addresses(_))
+        && answers.iter().all(|answer| answer.outcome == first.outcome)
+}
+
 /// The network screen: what each DNS server answers for each name, load
 /// balancer addresses and HTTP routes.
 pub fn network(tx: &Texts, data: &Network) -> Screen {
@@ -730,24 +740,32 @@ pub fn network(tx: &Texts, data: &Network) -> Screen {
                         .map(|resolver| Column::text(resolver.name.as_str())),
                 );
                 columns.push(Column::text(tx.t("infra.state")));
+                let mut equal = 0_u64;
+                let mut rows = Vec::new();
+                for name in &dns.names {
+                    if names_agree(&name.answers) {
+                        equal += 1;
+                        continue;
+                    }
+                    let mut row = vec![Cell::text(name.name.as_str())];
+                    row.extend(
+                        name.answers
+                            .iter()
+                            .map(|answer| dns_cell(tx, &answer.outcome)),
+                    );
+                    row.push(tx.status_cell(name.health));
+                    rows.push(row);
+                }
+                if equal > 0 {
+                    let mut row = vec![Cell::text(tx.count("network.names_agree", equal))];
+                    row.extend((0..dns.resolvers.len() + 1).map(|_| Cell::Empty));
+                    rows.push(row);
+                }
                 Block::Table {
                     title: tx.t("network.names"),
                     note: Some(tx.t("network.note")),
                     columns,
-                    rows: dns
-                        .names
-                        .iter()
-                        .map(|name| {
-                            let mut row = vec![Cell::text(name.name.as_str())];
-                            row.extend(
-                                name.answers
-                                    .iter()
-                                    .map(|answer| dns_cell(tx, &answer.outcome)),
-                            );
-                            row.push(tx.status_cell(name.health));
-                            row
-                        })
-                        .collect(),
+                    rows,
                 }
             };
             vec![resolvers, names]
@@ -1971,6 +1989,99 @@ mod tests {
     fn used_space_is_a_percentage_of_size() {
         assert_eq!(used_percent(100, 25), Some(75.0));
         assert_eq!(used_percent(0, 0), None);
+    }
+
+    #[test]
+    fn network_names_show_what_differs_first_and_count_the_ones_that_agree() {
+        use paapeos_core::model::{DnsAnswer, DnsName, DnsResolver};
+        let resolver = |name: &str, address: &str| DnsResolver {
+            name: name.to_string(),
+            address: address.to_string(),
+            health: Health::Up,
+        };
+        let answer = |resolver: &str, outcome: DnsOutcome| DnsAnswer {
+            resolver: resolver.to_string(),
+            outcome,
+        };
+        let address = |address: &str| DnsOutcome::Addresses(vec![address.to_string()]);
+        let name = |name: &str, answers: Vec<DnsAnswer>, health| DnsName {
+            name: name.to_string(),
+            answers,
+            health,
+        };
+        let dns = Dns {
+            resolvers: vec![
+                resolver("Main", "192.0.2.53"),
+                resolver("Backup", "192.0.2.54"),
+            ],
+            names: vec![
+                name(
+                    "a.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.10")),
+                        answer("Backup", address("192.0.2.10")),
+                    ],
+                    Health::Up,
+                ),
+                name(
+                    "b.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.11")),
+                        answer("Backup", DnsOutcome::NotFound),
+                    ],
+                    Health::Down,
+                ),
+                name(
+                    "c.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.12")),
+                        answer("Backup", address("192.0.2.13")),
+                    ],
+                    Health::Up,
+                ),
+                name(
+                    "d.example.org",
+                    vec![
+                        answer("Main", address("192.0.2.14")),
+                        answer("Backup", address("192.0.2.14")),
+                    ],
+                    Health::Up,
+                ),
+            ],
+        };
+        with(Lang::En, &[], |tx| {
+            let screen = network(
+                tx,
+                &Network {
+                    dns: Section::Ready(dns),
+                    load_balancers: Section::NotConfigured,
+                    ingresses: Section::NotConfigured,
+                    sources: Vec::new(),
+                    filters: Vec::new(),
+                    access: Vec::new(),
+                    firewalls: Vec::new(),
+                    read: None,
+                },
+            );
+            let table = screen
+                .blocks
+                .iter()
+                .find_map(|block| match block {
+                    Block::Table { title, rows, .. } if title == "Names" => Some(rows),
+                    _ => None,
+                })
+                .expect("the names table");
+            assert_eq!(table.len(), 3);
+            assert_eq!(table[0][0], Cell::text("b.example.org"));
+            assert_eq!(table[1][0], Cell::text("c.example.org"));
+            assert_eq!(
+                table[2][0],
+                Cell::text("2 names answer the same on every DNS server")
+            );
+            let json = serde_json::to_string(&table).unwrap();
+            assert!(!json.contains("a.example.org"), "{json}");
+            assert!(!json.contains("d.example.org"), "{json}");
+        });
     }
 
     fn workload(scope: &str, name: &str, ready: u64, desired: u64) -> Workload {

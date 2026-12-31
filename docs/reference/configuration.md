@@ -865,7 +865,7 @@ notes and service URLs.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `names` | list of strings | `[]` | Names to resolve besides the hosts of the apps. |
+| `names` | list of strings | `[]` | Names to resolve besides the hosts of the apps and the ingress routes. |
 | `check_app_hosts` | boolean | `true` | Resolve the host of every app on every DNS server. |
 | `remote_access` | boolean | `false` | Whether operators may let new devices in through a way in from outside (`headscale`, `wg-easy`; `tailscale` is read only and never lets one in). A new device can reach the lab from outside, so every enrolment is refused until this is `true`. Taking a device out is always allowed. A device's key is shown once and never stored, logged or audited ([ADR 28](../adr/0028-network-services.md)). |
 | `query_log` | boolean | `false` | Whether operators may read what each device asked a DNS filter for (`GET /api/v1/network/filters/{id}/queries`, `paapeos net queries`). It shows what people browse: off by default, and even when on it never reaches `/context.md`, the MCP tools, the server's log or the audit log ([ADR 28](../adr/0028-network-services.md)). |
