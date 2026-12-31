@@ -93,6 +93,7 @@ fn row(tx: &Texts<'_>, group: &ReportGroup) -> Card {
         action: Some(Action {
             label: tx.t("reports.open_issue"),
             url: group.issue.clone(),
+            target: None,
         }),
         command: (!group.solved).then(|| CardCommand {
             label: tx.t("reports.solve"),

@@ -109,7 +109,7 @@ Filesystems, storage pools, disks with their SMART health, storage claims and re
 
 ### `paapeos monitoring`
 
-Firing alerts and every health check. `--json`: `/api/v1/monitoring`.
+What needs a person, grouped as in the overview (stopped first), and how many health checks are in order. `--json`: `/api/v1/monitoring`.
 
 ### `paapeos media`
 
@@ -165,7 +165,7 @@ The Markdown document for agents (`/api/v1/context`): the owner's rules, then th
 
 ### `paapeos alerts`
 
-Only the alerts firing now, by severity, each with what it is about and since when, on the clock of this computer; then those whose source does not answer, as not known. `--json` prints the `alerts` section of `/api/v1/monitoring`.
+What needs a person now, by state, stopped first, each kind counted on one line with what it is and since when, on the clock of this computer. `--json` prints the `attention` list of `/api/v1/monitoring`.
 
 ### `paapeos audit [--limit N] [--actor NAME] [--action VERB] [--target TEXT] [--since TIME] [--outcome OUTCOME]`
 
@@ -227,7 +227,7 @@ Every route the server answers, with its access rule. `--json`: `/api/v1/routes`
 
 ### `paapeos version`
 
-The server's name and version, and this command's. `--json`: `/api/v1/version` with a `client` field added.
+The server's name and version, and this command's. When this command is older than the server it says so and how to update; the terminal interface shows the same warning. `--json`: `/api/v1/version` with a `client` field added.
 
 ### `paapeos schema`
 

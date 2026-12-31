@@ -1337,7 +1337,8 @@ impl Sessions {
         Ok(visible)
     }
 
-    /// Ends every session `by` may see at `now` except `keep`, the one that
+    /// Ends every session `by` may see that is left behind at `now` (see
+    /// [`paapeos_core::session::left_behind`]), except `keep`, the one that
     /// asks. Each is revoked and audited as [`Sessions::revoke`] does; returns
     /// how many were ended.
     ///
@@ -1356,6 +1357,7 @@ impl Sessions {
             .await?
             .into_iter()
             .filter(|record| keep != Some(record.id.as_str()))
+            .filter(|record| paapeos_core::session::left_behind(record.last_used_at, now))
             .map(|record| record.id)
             .collect();
         let mut ended = 0;
@@ -1802,6 +1804,21 @@ mod tests {
             lab.sessions.check("s", &digest(1), 30 * DAY).await.unwrap(),
             Checked::Invalid
         );
+    }
+
+    /// The television somebody watched yesterday is not left behind.
+    #[tokio::test]
+    async fn ending_what_was_left_behind_keeps_what_is_used() {
+        let lab = lab(true);
+        for (id, secret, at) in [("asks", 1, 0), ("old", 2, 0), ("used", 3, 6 * DAY)] {
+            let opened = lab.sessions.open(new(id, secret, phone(), true), at).await;
+            opened.unwrap();
+        }
+        let ended = lab.sessions.revoke_idle(&phone(), Some("asks"), 8 * DAY);
+        assert_eq!(ended.await.unwrap(), 1);
+        let left = lab.sessions.list(&phone(), 8 * DAY).await.unwrap();
+        let left: Vec<&str> = left.iter().map(|record| record.id.as_str()).collect();
+        assert_eq!(left, ["used", "asks"]);
     }
 
     #[tokio::test]

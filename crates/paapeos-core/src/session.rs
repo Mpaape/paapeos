@@ -555,6 +555,25 @@ fn used_unix(session: &SessionInfo) -> u64 {
     time::unix(&session.last_used_at).unwrap_or(0)
 }
 
+/// How long a session goes without use until it counts as one left behind,
+/// in seconds.
+pub const LEFT_BEHIND: u64 = 7 * 86_400;
+
+/// Whether a session last used at `last_used_at` is one left behind at `now`
+/// (both in seconds since 1970).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::session::{left_behind, LEFT_BEHIND};
+/// assert!(!left_behind(1_000, 1_000 + LEFT_BEHIND - 1));
+/// assert!(left_behind(1_000, 1_000 + LEFT_BEHIND));
+/// ```
+#[must_use]
+pub fn left_behind(last_used_at: u64, now: u64) -> bool {
+    now >= last_used_at.saturating_add(LEFT_BEHIND)
+}
+
 /// Groups sessions of the same person and device that look the same (same
 /// device label, or the same program name), keeping the latest use and the
 /// caller's own device first. The returned groups are ordered with the

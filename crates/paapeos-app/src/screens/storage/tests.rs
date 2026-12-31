@@ -365,6 +365,50 @@ fn the_cluster_has_a_row_for_what_is_whole_and_one_for_each_that_is_not() {
     });
 }
 
+#[test]
+fn internal_storage_names_and_states_are_sentences() {
+    let mut data = day();
+    data.claims = Section::Ready(vec![VolumeClaim {
+        namespace: "web".into(),
+        name: "pvc-1a2b".into(),
+        storage_class: Some("longhorn".into()),
+        capacity_bytes: None,
+        requested_bytes: Some(GB),
+        phase: "Pending".into(),
+        volume: None,
+    }]);
+    data.volumes = Section::Ready(vec![Volume {
+        name: "pvc-5e6f".into(),
+        namespace: Some("web".into()),
+        claim: None,
+        size_bytes: Some(GB),
+        state: "detached".into(),
+        robustness: "unknown".into(),
+        replicas: Some(3),
+    }]);
+    let i18n = I18n::load().unwrap();
+    let tx = Texts {
+        i18n: &i18n,
+        lang: Lang::Pt,
+        site: "lab",
+        adapters: &[],
+        caller: None,
+        asker: &paapeos_core::people::NOBODY,
+    };
+    let screen = storage(&tx, &data);
+    let cards = lists(&screen)[2].1;
+    assert_eq!(cards[0].title, "Pedido de armazenamento");
+    assert_eq!(cards[0].subtitle.as_deref(), Some("web · Pendente"));
+    assert_eq!(cards[1].title, "Volume sem pedido");
+    assert_eq!(
+        cards[1].subtitle.as_deref(),
+        Some("web · Sem anexo · Saúde desconhecida")
+    );
+    let json = serde_json::to_string(&screen).unwrap();
+    assert!(!json.contains("pvc-"), "{json}");
+    assert!(!json.contains("detached"), "{json}");
+}
+
 /// The second of the two real cases: 16 sectors that wait to be read again,
 /// the same 16 for three days, on a pool without errors.
 #[test]

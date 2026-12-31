@@ -51,6 +51,17 @@ fn render(app: &mut App, width: u16, height: u16) -> String {
 }
 
 #[test]
+fn an_older_command_says_how_to_update_on_the_screen() {
+    let mut app = app();
+    app.outdated = Some("Update paapeos with apt upgrade paapeos".into());
+    let screen = render(&mut app, 120, 24);
+    assert!(
+        screen.contains("Update paapeos with apt upgrade paapeos"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn the_themes_preview_and_only_enter_keeps_one() {
     use crate::tui::app::Effect;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

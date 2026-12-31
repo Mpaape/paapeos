@@ -733,7 +733,7 @@ async fn whoevers_password_changed_is_told_and_nobody_else() {
     let [ana, _, id] = let_in(&server, &home, "ana", serde_json::json!({})).await;
     let (_, sent) = chooses(&server, &ana, "password=a+long+walk+home").await;
     assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
-    let here = "Senha criada. Em Dispositivo não identificado, de 10.0.0.7.";
+    let here = "Senha criada. Em Dispositivo não identificado.";
     assert_eq!(told(ana.clone(), "pt-BR").await, [here]);
     // Another one, by the server's own command.
     give(&server, "ana", "another long walk").await;

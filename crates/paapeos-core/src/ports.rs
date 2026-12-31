@@ -648,6 +648,23 @@ pub trait DownloadProvider: Send + Sync {
     fn follows(&self) -> &'static [crate::media_requests::Kind] {
         &[]
     }
+
+    /// A poster of the title `item` in the source, at one of
+    /// [`crate::media_catalog::PICTURE_WIDTHS`], when the source has one.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProviderError`] when the source has no such picture or cannot be
+    /// asked.
+    async fn download_picture(
+        &self,
+        _item: &str,
+        _width: u32,
+    ) -> ProviderResult<crate::media_catalog::Picture> {
+        Err(ProviderError::Unsupported(
+            "download pictures unavailable".into(),
+        ))
+    }
 }
 
 /// A media manager's list of what it monitors and does not have.

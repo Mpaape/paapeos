@@ -309,6 +309,12 @@ async fn event_loop(
     mut keeping: Keeping,
 ) -> Result<(), CliError> {
     let (sender, mut receiver) = unbounded_channel::<Msg>();
+    {
+        let (client, sender) = (client.clone(), sender.clone());
+        tokio::spawn(async move {
+            let _ = sender.send(Msg::Version(client.version().await));
+        });
+    }
     let stop = Arc::new(AtomicBool::new(false));
     // The terminal answers on the input the keys come from.
     let picker = options.color.then(picture::picker).flatten();

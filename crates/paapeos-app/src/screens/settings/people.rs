@@ -5,7 +5,7 @@
 
 use super::access::{may_use, Thing};
 use super::file::named;
-use super::{asking, button, call, header, open, screen, test_or_save, text_field, Basis, Texts};
+use super::{asking, button, call, header, screen, test_or_save, text_field, Basis, Texts};
 use crate::actions::catalog::{
     PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_REVOKE, PEOPLE_SET,
     PEOPLE_UNLINK_ACCOUNT,

@@ -459,7 +459,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/updates/items/{*item}` | page | read | One item of updates: what changes, the vulnerabilities it fixes, its history and the actions |
 | `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
 | `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
-| `GET` | `/monitoring` | page | read | Firing alerts and health checks |
+| `GET` | `/monitoring` | page | read | What needs attention and how many health checks are in order |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
@@ -614,7 +614,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/security` | api | read | Every service's declared and seen reach, the server's certificates, what to look at |
 | `GET` | `/api/v1/security/services/{id}` | api | read | One service's reach: declared, seen, routes, findings, what is not known |
 | `GET` | `/api/v1/trust` | api | public | The server's authority, public data only: subject, SHA-256 fingerprint, end, PEM |
-| `GET` | `/api/v1/monitoring` | api | read | Firing alerts and health checks |
+| `GET` | `/api/v1/monitoring` | api | read | What needs attention and how many health checks are in order |
 | `GET` | `/api/v1/ml` | api | read | Model sources and their models |
 | `GET` | `/api/v1/vault` | api | read | Vault status; never secrets |
 | `GET` | `/api/v1/services` | api | read | Registered services: adapter, capabilities, modules fed, where each runs, `url` and whether it is a page (`url_is_page`), health |
@@ -2002,7 +2002,8 @@ Each module of the API (`/api/v1/overview`, `/api/v1/storage`...) has `read`:
 A reading older than its period is not of now, and a screen says how old it is.
 An app, an agent and a service have `checked_at`; a check has `checked_at` and,
 when its runs say it, `every_seconds`; a disk has `read_at` when its report is
-read from a file. In the overview and in monitoring:
+read from a file. In the overview and in monitoring (which serves the same
+grouped attention list as `attention`):
 
 | Field | What |
 |---|---|

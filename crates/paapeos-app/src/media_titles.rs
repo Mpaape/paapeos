@@ -9,7 +9,7 @@ use paapeos_core::media_catalog::{
     Pictures, ShelfKind, Title, TitleDetail, TitlePage, PICTURE_MAX, PICTURE_WIDTHS,
 };
 use paapeos_core::people::Asker;
-use paapeos_core::ports::{MediaProvider, ProviderError, ProviderResult};
+use paapeos_core::ports::{DownloadProvider, MediaProvider, ProviderError, ProviderResult};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -310,9 +310,19 @@ impl Service {
         width: u32,
     ) -> ProviderResult<Picture> {
         self.allowed(asker)?;
-        let provider = self.catalog_source(source)?;
         offered(width)?;
-        self.kept_picture(provider, source, item, kind, width).await
+        if let Ok(provider) = self.catalog_source(source) {
+            return self.kept_picture(provider, source, item, kind, width).await;
+        }
+        let provider: &dyn DownloadProvider = self
+            .providers
+            .downloads
+            .iter()
+            .find(|provider| provider.source == source)
+            .map(|provider| provider.provider.as_ref())
+            .ok_or_else(|| ProviderError::NotFound("media source unavailable".into()))?;
+        let key = (source.to_owned(), item.to_owned(), kind, width);
+        self.kept(key, provider.download_picture(item, width)).await
     }
 
     /// Up to [`PICTURES_AT_MOST`] pictures of one kind and width, of a

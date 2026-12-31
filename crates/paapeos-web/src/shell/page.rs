@@ -12,12 +12,13 @@ use super::glasses::{self, Playing};
 use super::home::{Home, Item, Open, Stand, TOOLS};
 use super::icons::{self, line, tile, tile_of};
 use super::launcher;
-use super::state::{sentences, state_of};
+use super::state::{ring_states, sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::{Attention, Overview};
 use paapeos_core::exposure::{Certificates, IssuerSource};
-use paapeos_core::model::{Health, Module};
+use paapeos_core::model::{Health, Module, ScheduledJob};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
@@ -46,6 +47,8 @@ pub(crate) struct PageInput<'a> {
     pub attention: &'a [Attention],
     /// The overview, for who reads the lab.
     pub overview: Option<&'a Overview>,
+    /// The cluster's scheduled jobs, for who reads the lab.
+    pub jobs: &'a [ScheduledJob],
     /// What plays now, for who is shown the media.
     pub playing: Option<&'a Playing>,
     /// The theme drawn by day (for the motion and the base).
@@ -130,6 +133,14 @@ pub(super) struct Tx<'a> {
 impl<'a> Tx<'a> {
     pub(super) fn new(i18n: &'a I18n, lang: Lang) -> Tx<'a> {
         Tx { i18n, lang }
+    }
+
+    pub(super) fn i18n(&self) -> &'a I18n {
+        self.i18n
+    }
+
+    pub(super) fn lang(&self) -> Lang {
+        self.lang
     }
 }
 
@@ -451,6 +462,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("restarting", "shell.restarting"),
         ("is_stopped", "shell.is_stopped"),
         ("stopped_when", "shell.stopped_when"),
+        ("since_when", "attention.since_when"),
+        ("when_unknown", "attention.when_unknown"),
         ("open_anyway", "shell.open_anyway"),
         ("signed_out", "failure.sign_in.title"),
         ("sign_in", "auth.sign_in"),
@@ -460,6 +473,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("see_apps", "shell.see_apps"),
         ("kind_machine", "shell.kind.machine"),
         ("kind_pool", "shell.kind.pool"),
+        ("kind_job", "shell.kind.job"),
         ("stopped", "shell.stopped"),
         ("needs", "shell.attention"),
         ("cause", "attention.cause"),
@@ -778,12 +792,13 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         actions.push(json!({ "id": "place:enrolment_form", "icon": "plus", "name": tx.t("shell.enrol"), "words": "enrol enroll machine pool" }));
         actions.push(json!({ "id": "place:task_form", "icon": "server", "name": tx.t("shell.submit_task"), "words": "task submit run pool" }));
     }
-    if input.centre {
-        actions.push(json!({ "id": "place:notifications", "icon": "bell", "name": tx.t("shell.notifications"), "words": "notifications notices told choose subscribe" }));
+    if input.centre || input.person.is_some() {
+        actions.push(json!({ "id": "place:notifications", "icon": "bell", "name": tx.t("shell.notifications"), "words": tx.t("shell.search_words.notifications") }));
     }
     if input.outbox {
-        actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": "outbox messages sent mail push delivery" }));
+        actions.push(json!({ "id": "place:outbox", "icon": "bell", "name": tx.t("outbox.title"), "words": tx.t("shell.search_words.outbox") }));
     }
+    let jobs: Vec<serde_json::Value> = input.jobs.iter().map(|job| job_entry(tx, job)).collect();
     let data = json!({
         "lang": input.lang.code(),
         "texts": texts,
@@ -793,6 +808,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "logos": input.lab.then(super::icons::logos).unwrap_or_default(),
         "reading": reading(input.i18n, input.lang),
         "actions": actions,
+        "jobs": jobs,
         "kept": input.kept,
         "centre": input.centre,
         "lab": input.lab,
@@ -824,6 +840,13 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     let glasses = glasses::all(&tx, home, input.overview, input.playing);
     let hint = tx.t("shell.first_hint");
     let watched = home.watched();
+    let states = ring_states(&watched, input.attention, input.overview.is_some());
+    let needs = input.attention.len();
+    let needs_text = (needs > 0).then(|| tx.count("figure.state_attention", needs));
+    let health_label = match &needs_text {
+        Some(text) => format!("{health_label}, {text}"),
+        None => health_label,
+    };
     html! {
         (DOCTYPE)
         html lang=(input.lang.code()) {
@@ -853,9 +876,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             body {
                 div id="os" class="desktop" data-motion=(motion) data-health=(health) data-moon[input.moon] data-home=(if pages.is_empty() { "glasses" } else { "groups" }) {
                     div id="wall" aria-hidden="true" {}
-                    (bar(&tx, input, health, &health_label, input.playing))
+                    (bar(&tx, input, health, &health_label, input.playing, needs_text.as_deref()))
                     div id="offline" role="status" hidden {}
-                    (Html::from_already_escaped(ring(&watched, &state_of(input.i18n, input.lang, &watched))))
+                    (Html::from_already_escaped(ring(&states, &state_of(input.i18n, input.lang, &states))))
                     main id="workspace" aria-label=(tx.t("shell.home")) {
                         h1 class="wordmark" { "paape" span { "OS" } }
                         button class="finder v" data-sys="search" data-ask=(tx.t("shell.search_placeholder")) aria-haspopup="dialog" {
@@ -1255,6 +1278,40 @@ fn category_glyph(category: &str) -> &'static str {
     }
 }
 
+/// One scheduled job as the search shows it, with its state and last run.
+fn job_entry(tx: &Tx<'_>, job: &ScheduledJob) -> serde_json::Value {
+    let state = if job.suspended {
+        tx.t("jobs.suspended")
+    } else if job.active > 0 {
+        tx.t("jobs.running")
+    } else {
+        match job.health() {
+            Health::Up => tx.t("jobs.state.up"),
+            Health::Down => tx.t("jobs.state.down"),
+            _ => tx.t("jobs.state.unknown"),
+        }
+    };
+    let last = job
+        .last_schedule
+        .as_deref()
+        .map(format::timestamp)
+        .unwrap_or_else(|| tx.t("jobs.never"));
+    let where_ = format!("{} · {state} · {last}", job.namespace);
+    json!({
+        "name": job.name.clone(),
+        "namespace": job.namespace.clone(),
+        "state": state,
+        "where": where_,
+        "words": format!(
+            "{} {} {} {}",
+            tx.t("shell.job_words"),
+            job.name,
+            job.namespace,
+            tx.t("jobs.scheduled")
+        ),
+    })
+}
+
 /// The glyph of one part of the server's settings.
 fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
     use paapeos_core::settings::SettingsPart;
@@ -1355,16 +1412,11 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             paapeos_core::settings::SettingsPart::Certificates => {
                 "certificate certificates certificado certificados ssl tls cert-manager".to_string()
             }
-            paapeos_core::settings::SettingsPart::Comms => format!(
-                "{} {} {}",
-                tx.t("notices.open"),
-                tx.t("notices.choose"),
-                tx.t("shell.notifications")
-            ),
+            paapeos_core::settings::SettingsPart::Comms => tx.t("shell.search_words.comms"),
             _ => String::new(),
         };
         html! {
-            button class="sb" data-place=(part.slug()) data-words=[(!words.is_empty()).then_some(words)] aria-current="false" {
+            button class="sb" data-place=(part.slug()) data-words=[(!words.is_empty()).then_some(words.as_str())] aria-current="false" {
                 (tile(&icons::Icon::Glyph(part_glyph(part).into())))
                 span { (tx.t(&format!("settings.part.{}", part.slug()))) }
             }

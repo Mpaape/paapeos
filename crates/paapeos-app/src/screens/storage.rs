@@ -499,6 +499,52 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
     }
 }
 
+fn internal_name(name: &str) -> bool {
+    name.starts_with("pvc-")
+}
+
+fn claim_title(tx: &Texts, name: &str) -> String {
+    if internal_name(name) {
+        tx.t("storage.claim_unnamed")
+    } else {
+        name.to_string()
+    }
+}
+
+fn phase_words(tx: &Texts, phase: &str) -> String {
+    let key = match phase.to_ascii_lowercase().as_str() {
+        "bound" => "storage.phase.bound",
+        "pending" => "storage.phase.pending",
+        "lost" => "storage.phase.lost",
+        "available" => "storage.phase.available",
+        "released" => "storage.phase.released",
+        "failed" => "storage.phase.failed",
+        _ => "storage.phase.unknown",
+    };
+    tx.t(key)
+}
+
+fn volume_state_words(tx: &Texts, state: &str) -> String {
+    let key = match state.to_ascii_lowercase().as_str() {
+        "attached" => "storage.volume_state.attached",
+        "detached" => "storage.volume_state.detached",
+        "creating" => "storage.volume_state.creating",
+        "deleting" => "storage.volume_state.deleting",
+        _ => "storage.volume_state.unknown",
+    };
+    tx.t(key)
+}
+
+fn robustness_words(tx: &Texts, robustness: &str) -> String {
+    let key = match robustness.to_ascii_lowercase().as_str() {
+        "healthy" => "storage.robustness.healthy",
+        "degraded" => "storage.robustness.degraded",
+        "faulted" => "storage.robustness.faulted",
+        _ => "storage.robustness.unknown",
+    };
+    tx.t(key)
+}
+
 /// What the cluster keeps: how much of it is in use and whole, and each that
 /// is not.
 fn cluster_rows(tx: &Texts, claims: &[VolumeClaim], volumes: &[Volume]) -> Vec<Card> {
@@ -525,11 +571,14 @@ fn cluster_rows(tx: &Texts, claims: &[VolumeClaim], volumes: &[Volume]) -> Vec<C
         claims
             .iter()
             .filter(|claim| claim.health() != Health::Up)
-            .map(|claim| Card {
-                title: claim.name.clone(),
-                subtitle: Some(format!("{} · {}", claim.namespace, claim.phase)),
-                status: said(claim.health(), claim.phase.clone()),
-                ..Card::default()
+            .map(|claim| {
+                let phase = phase_words(tx, &claim.phase);
+                Card {
+                    title: claim_title(tx, &claim.name),
+                    subtitle: Some(format!("{} · {phase}", claim.namespace)),
+                    status: said(claim.health(), phase.clone()),
+                    ..Card::default()
+                }
             }),
     );
     cards.extend(
@@ -538,12 +587,24 @@ fn cluster_rows(tx: &Texts, claims: &[VolumeClaim], volumes: &[Volume]) -> Vec<C
             .filter(|volume| !whole(volume))
             .map(|volume| {
                 let health = robustness_health(&volume.robustness);
-                let scope = volume.namespace.iter();
-                let says = scope.chain([&volume.state, &volume.robustness]);
+                let state = volume_state_words(tx, &volume.state);
+                let robustness = robustness_words(tx, &volume.robustness);
+                let says: Vec<String> = volume
+                    .namespace
+                    .iter()
+                    .cloned()
+                    .chain([state, robustness.clone()])
+                    .collect();
+                let title = volume
+                    .claim
+                    .as_deref()
+                    .filter(|claim| !internal_name(claim))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| tx.t("storage.volume_unnamed"));
                 Card {
-                    title: volume.claim.as_deref().unwrap_or(&volume.name).to_string(),
-                    subtitle: Some(says.map(String::as_str).collect::<Vec<_>>().join(" · ")),
-                    status: said(health, tx.t(health.text_key())),
+                    title,
+                    subtitle: Some(says.join(" · ")),
+                    status: said(health, robustness),
                     ..Card::default()
                 }
             }),

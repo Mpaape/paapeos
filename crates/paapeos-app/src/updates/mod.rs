@@ -354,7 +354,15 @@ impl Updates {
     ///
     /// When the state store cannot be read.
     pub async fn last_scan(&self) -> Result<Option<Scan>, Refusal> {
-        self.read(SCAN_KEY).await
+        let mut scan: Option<Scan> = self.read(SCAN_KEY).await?;
+        if let (Some(scan), Some(version)) = (&mut scan, self.looks.server()) {
+            for status in &mut scan.items {
+                if let Installed::Paapeos { version: current } = &mut status.installed.installed {
+                    *current = version.to_string();
+                }
+            }
+        }
+        Ok(scan)
     }
 
     /// Every run, newest first, at most `limit`; only `item`'s when given.

@@ -6,6 +6,7 @@
 
 use crate::api::{Attention, AttentionKind};
 use crate::model::{time, Health};
+use crate::presentation::i18n::{I18n, Lang};
 
 /// A place that runs a service: `(service id, service: id, name)` or any
 /// other thing named by an [`Attention`], and the machine it runs on.
@@ -275,20 +276,19 @@ pub fn group(items: Vec<Attention>, homes: &[Home]) -> Vec<Attention> {
 
     let mut out = Vec::new();
     // The causes first, each with everything it explains, then the rest.
-    for (at, card) in cards.iter().enumerate() {
+    for (at, card) in cards.iter_mut().enumerate() {
         if attached.contains(&at) {
             continue;
         }
         if is_cause(&card.item) {
-            let mut item = card.item.clone();
             let mut affects = add_affected[at].clone();
-            for thing in item.affects.drain(..) {
+            for thing in card.item.affects.drain(..) {
                 if !affects.contains(&thing) {
                     affects.push(thing);
                 }
             }
-            item.affects = affects;
-            out.push(item);
+            card.item.affects = affects;
+            out.push(card.item.clone());
         }
     }
     for (at, card) in cards.iter().enumerate() {
@@ -297,6 +297,141 @@ pub fn group(items: Vec<Attention>, homes: &[Home]) -> Vec<Attention> {
         }
         out.push(card.item.clone());
     }
+    out
+}
+
+/// How many of what needs a person stopped, and how many otherwise ask for
+/// attention.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Items whose severity is [`Health::Down`].
+    pub stopped: usize,
+    /// Items that ask for attention without having stopped.
+    pub attention: usize,
+}
+
+impl Counts {
+    /// The counts of `items`, read the same way everywhere.
+    #[must_use]
+    pub fn of(items: &[Attention]) -> Counts {
+        let mut counts = Counts::default();
+        for item in items {
+            if item.severity == Health::Down {
+                counts.stopped += 1;
+            } else {
+                counts.attention += 1;
+            }
+        }
+        counts
+    }
+
+    /// Every item that needs a person.
+    #[must_use]
+    pub fn total(self) -> usize {
+        self.stopped + self.attention
+    }
+}
+
+/// One line of the state: one item, or several of the same kind counted
+/// together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line<'a> {
+    /// What kind of problem the line is about.
+    pub kind: AttentionKind,
+    /// The worst state among its items.
+    pub severity: Health,
+    /// The items it joins.
+    pub items: Vec<&'a Attention>,
+}
+
+impl Line<'_> {
+    /// How many items the line stands for.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The names of its items, in order.
+    #[must_use]
+    pub fn titles(&self) -> Vec<&str> {
+        self.items.iter().map(|item| item.title.as_str()).collect()
+    }
+
+    /// When the earliest of its items began, or was last known, RFC 3339.
+    #[must_use]
+    pub fn since(&self) -> Option<&str> {
+        self.items
+            .iter()
+            .filter_map(|item| {
+                item.known_until
+                    .as_deref()
+                    .or(item.since.as_deref())
+                    .filter(|at| !at.is_empty())
+            })
+            .min_by_key(|at| time::unix(at).unwrap_or(u64::MAX))
+    }
+
+    /// What the line is, in words, with its count when it joins several.
+    #[must_use]
+    pub fn text(&self, i18n: &I18n, lang: Lang) -> String {
+        let kind = self.kind.text_key().trim_start_matches("attention.");
+        let key = format!("attention.line.{kind}");
+        let mut said = i18n.count(lang, &key, self.count() as u64);
+        if self.count() == 1 {
+            let name = self.items.first().map_or("", |item| item.title.as_str());
+            said = said.replace("{name}", name);
+        }
+        // Its source is away: how it is now is not known.
+        if self.items.iter().all(|item| item.known_until.is_some()) {
+            said = format!("{said}: {}", i18n.t(lang, "attention.not_known"));
+        }
+        said
+    }
+}
+
+/// What one item is, in words, as the same line every front end shows.
+#[must_use]
+pub fn text_of(i18n: &I18n, lang: Lang, item: &Attention) -> String {
+    Line {
+        kind: item.kind,
+        severity: item.severity,
+        items: vec![item],
+    }
+    .text(i18n, lang)
+}
+
+/// The lines of what needs a person: what stopped first, then what asks for
+/// attention; items of the same kind and state are one line with a count, and
+/// those no source confirms any more a line of their own.
+#[must_use]
+pub fn lines(items: &[Attention]) -> Vec<Line<'_>> {
+    let mut out: Vec<Line<'_>> = Vec::new();
+    for item in items {
+        let stopped = item.severity == Health::Down;
+        let known = item.known_until.is_none();
+        let found = out.iter_mut().find(|line| {
+            line.kind == item.kind
+                && (line.severity == Health::Down) == stopped
+                && line.items[0].known_until.is_none() == known
+        });
+        match found {
+            Some(line) => {
+                line.severity = line.severity.worst(item.severity);
+                line.items.push(item);
+            }
+            None => out.push(Line {
+                kind: item.kind,
+                severity: item.severity,
+                items: vec![item],
+            }),
+        }
+    }
+    out.sort_by_key(|line| match line.severity {
+        Health::Down => 0,
+        Health::Degraded => 1,
+        Health::Unknown => 2,
+        Health::Up => 3,
+    });
     out
 }
 
@@ -427,5 +562,57 @@ mod tests {
             .symptoms
             .iter()
             .any(|name| name == "api" || name == "API"));
+    }
+
+    #[test]
+    fn items_of_one_kind_are_one_line_and_what_stopped_comes_first() {
+        let mut app = item(AttentionKind::App, "Plex", "service:plex");
+        app.severity = Health::Degraded;
+        app.detail = "https://plex.example.org".into();
+        let mut other = item(AttentionKind::App, "Sonarr", "service:sonarr");
+        other.severity = Health::Degraded;
+        let mut job = item(AttentionKind::Job, "backup/night", "job:backup");
+        job.severity = Health::Down;
+        let mut machine = item(AttentionKind::Machine, "nas", "machine:nas");
+        machine.severity = Health::Down;
+        let items = [app, other, job, machine];
+        let all = lines(&items);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].severity, Health::Down);
+        assert_eq!(all[1].severity, Health::Down);
+        assert_eq!(all[2].kind, AttentionKind::App);
+        assert_eq!(all[2].count(), 2);
+        assert_eq!(Counts::of(&items).stopped, 2);
+        assert_eq!(Counts::of(&items).attention, 2);
+    }
+
+    #[test]
+    fn a_line_says_what_it_is_without_an_address_and_takes_the_earliest_moment() {
+        let i18n = I18n::load().unwrap();
+        let mut bazarr = item(AttentionKind::SignIn, "Bazarr", "sign-in:bazarr");
+        bazarr.detail = "https://bazarr.example.org".into();
+        bazarr.severity = Health::Degraded;
+        bazarr.since = Some(time::rfc3339(200));
+        assert_eq!(text_of(&i18n, Lang::Pt, &bazarr), "Bazarr abre sem login");
+        assert!(!text_of(&i18n, Lang::En, &bazarr).contains("://"));
+        let mut two = item(AttentionKind::App, "Plex", "service:plex");
+        two.since = Some(time::rfc3339(300));
+        let mut one = item(AttentionKind::App, "Sonarr", "service:sonarr");
+        one.since = Some(time::rfc3339(100));
+        let items = [two, one];
+        let out = lines(&items);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].since(), Some(time::rfc3339(100).as_str()));
+        assert_eq!(out[0].text(&i18n, Lang::Pt), "2 aplicativos não respondem");
+        assert_eq!(Counts::of(&[]).total(), 0);
+        // One no source confirms any more is told apart, and says so.
+        let mut lost = item(AttentionKind::App, "Lidarr", "service:lidarr");
+        lost.known_until = Some(time::rfc3339(100));
+        let items = [items[0].clone(), lost];
+        let out = lines(&items);
+        assert_eq!(out.len(), 2);
+        let away = i18n.t(Lang::Pt, "attention.not_known");
+        assert!(out[1].text(&i18n, Lang::Pt).ends_with(away));
+        assert!(!out[0].text(&i18n, Lang::Pt).ends_with(away));
     }
 }

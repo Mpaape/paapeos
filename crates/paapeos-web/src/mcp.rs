@@ -516,10 +516,20 @@ pub const CREDENTIAL_TOOLS: [(PersonTool, bool); 3] = [
 
 /// The native actions of the catalog that are no MCP tool, each with why.
 /// The parity test fails when an action is neither a tool nor here.
-pub const NOT_TOOLS: [(&str, &str); 1] = [(
-    "pool_enrol",
-    "it hands out a secret meant for a machine joining the pool, not for an agent",
-)];
+pub const NOT_TOOLS: [(&str, &str); 3] = [
+    (
+        "pool_enrol",
+        "it hands out a secret meant for a machine joining the pool, not for an agent",
+    ),
+    (
+        "device_request_deny",
+        "who signs in is answered by a person, in their own browser session",
+    ),
+    (
+        "device_access_undo",
+        "who signs in is answered by a person, in their own browser session",
+    ),
+];
 
 /// Whether the action itself has a parameter `reason`: the tool's own, for
 /// the audit log, then gives way to it.

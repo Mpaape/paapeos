@@ -361,6 +361,7 @@
       out.push({ kind: 'machine', key: 'machine:' + m.name, name: m.name, words: T.kind_machine, el: infra.el, where: infra.name, value, limit });
     }
     if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
+    for (const j of DATA.jobs || []) out.push({ kind: 'job', key: 'job:' + (j.namespace || '') + '/' + j.name, name: j.name, words: j.words || T.kind_job, el: infra && infra.el, where: j.where });
     /* a group that holds the place of its name is told by it, and the others in it by their own */
     const told = b => { const own = document.getElementById('group-' + b.dataset.group); return !!own && [...own.content.querySelectorAll('.gi')].some(a => a.dataset.name === b.querySelector('.nm').textContent); };
     $$('#pages [data-group]').filter(b => !told(b)).forEach(b => {
@@ -461,7 +462,7 @@
         const pick = loose => pool.map(e => [score(e, words, loose), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
         let found = pick(false);
         if (!found.length) found = pick(true);
-        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action'], [T.settings, 'setting']].map(([t, k]) => [t, k, found.filter(e => e.kind === k)]);
+        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_job, 'job'], [T.kind_group, 'group'], [T.kind_action, 'action'], [T.settings, 'setting']].map(([t, k]) => [t, k, found.filter(e => e.kind === k)]);
       }
       for (const [title, kind, list] of groups) {
         if (!list.length) continue;
@@ -518,7 +519,8 @@
   function run(entry, from) {
     remember(entry.key);
     closeLayer(false);
-    if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
+    if (entry.kind === 'job' && !entry.el) { location.href = '/infra'; return; }
+    if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool' || entry.kind === 'job') activate(entry.el, from);
     else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
     else if (entry.kind === 'setting') openSetting(entry, from);
     else action(entry.id, from);
@@ -651,15 +653,23 @@
     if (more) more.addEventListener('click', () => { const rest = $$('.hl[hidden]', box); rest.forEach(row => { row.hidden = false; }); more.remove(); rest[0].focus(); });
     (box.querySelector('a') || box).focus({ preventScroll: true });
     const rows = $$('.hl[data-title]', box);
-    $$('.hl time[datetime]', box).forEach(t => { t.textContent = hour(Date.parse(t.dateTime)); });
+    const fill = t => {
+      const at = Date.parse(t.dateTime);
+      t.textContent = isNaN(at) ? T.when_unknown : T.since_when.replace('{when}', dayHour(at));
+    };
+    const times = () => $$('.hl time', box).forEach(fill);
+    times();
     if (DATA.centre && rows.length) api('GET', '/api/v1/notifications?limit=50').then(r => {
       const last = matters((r.ok && r.body && r.body.notifications) || []).filter(m => m.to == null);
       for (const row of rows) {
         /* its source said when it began: that is when, whenever it was told */
-        if (row.querySelector('time').dateTime) continue;
-        const one = last.find(m => m.n.event.title === row.dataset.title && m.n.event.module === row.dataset.module);
-        if (one) { const time = row.querySelector('time'); time.textContent = hour(one.from); time.dateTime = new Date(one.from).toISOString(); }
+        const time = row.querySelector('time');
+        if (time.dateTime) continue;
+        const titles = (row.dataset.titles || row.dataset.title || '').split('|');
+        const one = last.find(m => titles.includes(m.n.event.title) && m.n.event.module === row.dataset.module);
+        if (one) time.dateTime = new Date(one.from).toISOString();
       }
+      times();
     }).catch(() => null);
   }
 
@@ -704,6 +714,16 @@
   /* the hour of a moment of the last day, else its date */
   const DAY = 864e5;
   const hour = at => (Date.now() - at < DAY ? fmt(new Date(at)) : new Date(at).toLocaleDateString(DATA.lang, { day: 'numeric', month: 'short' }));
+  /* a moment as today/yesterday and the local hour, else its day, month and hour, in the reader's language and zone */
+  function dayHour(at) {
+    const d = new Date(at), t = fmt(d), lang = DATA.lang;
+    const today = new Date(), yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+    const rel = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+    if (d.toDateString() === today.toDateString()) return rel.format(0, 'day') + ' ' + t;
+    if (d.toDateString() === yesterday.toDateString()) return rel.format(-1, 'day') + ' ' + t;
+    return new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short' }).format(d) + ' ' + t;
+  }
   /* how a notice leaves what it is about: well, or in a state that lasts until a later one; null when it is of a moment */
   const leaves = e => (e.kind === 'health_changed' ? e.to : e.kind === 'attention_changed' ? (e.over ? 'up' : e.severity) : null);
   /* the notices, newest first, as matters: each from when it began to when it was over; the notices of one matter are one */

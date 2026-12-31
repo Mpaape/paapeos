@@ -152,13 +152,14 @@ fn each_thing_is_a_button_with_what_it_says() {
 }
 
 #[test]
-fn a_long_name_is_cut_and_stays_in_the_box() {
+fn a_long_name_wraps_and_stays_in_the_box() {
     let long = "servidor-de-arquivos-do-porao";
     let svg = drawn(&[thing(long, [38.0, 61.0, 44.0], None)]);
     assert!(
-        drawing(&svg).contains(">servidor-de-arquivos-do-p\u{2026}<"),
+        drawing(&svg).contains(">servidor-de-<") && drawing(&svg).contains(">arquivos-do-porao<"),
         "{svg}"
     );
+    assert!(!drawing(&svg).contains('\u{2026}'), "{svg}");
     assert!(svg.contains(&format!(r#"aria-label="{long}: "#)));
     // On every side, whatever the count, a name begins and ends in the box.
     for count in 2..=8 {
@@ -169,8 +170,9 @@ fn a_long_name_is_cut_and_stays_in_the_box() {
         for name in drawing(&svg).split("<text ").skip(1) {
             let value = |key: &str| name.split(key).nth(1).unwrap().split('"').next().unwrap();
             let x: f64 = value("x=\"").parse().unwrap();
+            let size: f64 = value("font-size=\"").parse().unwrap();
             let words = name.split('>').nth(1).unwrap().split('<').next().unwrap();
-            let wide = words.chars().count() as f64 * 15.0 * 0.62;
+            let wide = words.chars().count() as f64 * size * 0.62;
             let (from, to) = match value("text-anchor=\"") {
                 "start" => (x, x + wide),
                 "end" => (x - wide, x),
@@ -209,30 +211,39 @@ fn boxes_of(drawing: &str) -> Vec<(String, [f64; 4])> {
                 value("x=\"").parse().unwrap(),
                 value(" y=\"").parse().unwrap(),
             );
-            let wide = words.chars().count() as f64 * CHAR;
+            let size: f64 = value("font-size=\"").parse().unwrap();
+            let wide = words.chars().count() as f64 * size * 0.62;
             let from = match value("text-anchor=\"") {
                 "start" => x,
                 "end" => x - wide,
                 _ => x - wide / 2.0,
             };
-            (words.into(), [from, y - 11.0, from + wide, y + 3.0])
+            (
+                words.into(),
+                [from, y - size * 0.73, from + wide, y + size * 0.2],
+            )
         })
         .collect()
 }
 
 #[test]
-fn names_of_one_beginning_are_told_apart_by_their_end() {
-    let of = |names: &[(&str, usize)]| labels(names);
+fn long_names_wrap_in_two_whole_lines() {
+    let of = |names: &[(&str, usize)]| {
+        labels(names)
+            .into_iter()
+            .map(|lines| lines.join("|"))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         of(&[("node-abc-00", 7), ("node-abc-01", 7), ("node-abc-02", 7)]),
-        ["\u{2026}abc-00", "\u{2026}abc-01", "\u{2026}abc-02"]
+        ["node-|abc-00", "node-|abc-01", "node-|abc-02"]
     );
-    // One that fits is whole, and one alone is cut at its end.
+    // One that fits is whole; one that does not is in two lines.
     assert_eq!(
         of(&[("nas-1", 7), ("node-abc-00", 7), ("node-abc-01", 11)]),
-        ["nas-1", "node-a\u{2026}", "node-abc-01"]
+        ["nas-1", "node-|abc-00", "node-abc-01"]
     );
-    // Two families, each by its own end; less room is less of the beginning.
+    // Two families, each whole in its lines; less room still keeps all of it.
     assert_eq!(
         of(&[
             ("node-abc-00", 7),
@@ -241,10 +252,10 @@ fn names_of_one_beginning_are_told_apart_by_their_end() {
             ("storage-rack-2", 7),
         ]),
         [
-            "\u{2026}abc-00",
-            "\u{2026}rack-1",
-            "\u{2026}c-01",
-            "\u{2026}rack-2"
+            "node-|abc-00",
+            "storage|-rack-1",
+            "node-|abc-01",
+            "storage|-rack-2"
         ]
     );
     // What differs only at its beginning is still not written twice.
@@ -252,8 +263,14 @@ fn names_of_one_beginning_are_told_apart_by_their_end() {
     assert_ne!(same[0], same[1]);
     assert_eq!(
         of(&[("igual-igual", 4), ("igual-igual", 4)])[0],
-        "igu\u{2026}"
+        "igual-|igual"
     );
+    // Nothing a name says is left out.
+    for name in ["node-abc-00", "servidor-de-arquivos-do-porao", "Movimento"] {
+        let lines = labels(&[(name, 5)]);
+        assert_eq!(lines[0].concat(), name, "{name}");
+        assert!(lines[0].len() <= 2, "{name}");
+    }
 }
 
 #[test]
@@ -272,23 +289,37 @@ fn a_mark_and_a_name_never_share_a_place_and_no_two_names_are_alike() {
                     })
                     .collect();
                 let svg = paint(&measures(), &many, frame, &words());
+                assert!(!drawing(&svg).contains('\u{2026}'));
                 let names = boxes(&svg);
                 let expected = if count <= 8 || state.is_some() {
                     count
                 } else {
                     0
                 };
-                assert_eq!(names.len(), expected);
-                for (at, (name, [x0, y0, x1, y1])) in names.iter().enumerate() {
+                if expected == 0 {
+                    assert!(names.is_empty());
+                } else {
+                    assert!(names.len() >= expected && names.len() <= 2 * expected);
+                }
+                for (name, [x0, y0, x1, y1]) in &names {
                     let wide = f64::from(frame.size().0);
                     assert!(*x0 >= 0.0 && *x1 <= wide, "{count} {name}: {x0} {x1}");
-                    assert!(names.iter().skip(at + 1).all(|(other, _)| other != name));
                     // The rim, and every mark within it, is outside the box.
                     let (cx, cy, most) = frame.place();
                     let r = most * 0.75;
                     let near = (cx.clamp(*x0, *x1), cy.clamp(*y0, *y1));
                     let away = (near.0 - cx).hypot(near.1 - cy);
                     assert!(away > r, "{count} {name}: {away} {r}");
+                }
+                if expected > 0 {
+                    let controls = &svg[svg.find("alvos").unwrap()..];
+                    for at in 0..count {
+                        let name = format!("node-abc-{at:02}");
+                        assert!(
+                            controls.contains(&format!("aria-label=\"{name}: ")),
+                            "{name}"
+                        );
+                    }
                 }
             }
         }
@@ -314,19 +345,27 @@ fn machines_of_one_beginning_are_told_apart() {
                 thing(name, [38.0, memory, 44.0], past.then_some(Health::Degraded))
             };
             let day: Vec<_> = names.iter().enumerate().map(one).collect();
-            let seen = boxes(&paint(&measures(), &day, frame, &words()));
-            assert_eq!(seen.len(), names.len(), "{seen:?}");
+            let svg = paint(&measures(), &day, frame, &words());
+            assert!(!drawing(&svg).contains('\u{2026}'));
+            let seen = boxes(&svg);
+            assert!(
+                seen.len() >= names.len() && seen.len() <= 2 * names.len(),
+                "{seen:?}"
+            );
             let wide = f64::from(frame.size().0);
             let (cx, cy, most) = frame.place();
-            for (at, (name, [x0, y0, x1, y1])) in seen.iter().enumerate() {
+            for (name, [x0, y0, x1, y1]) in &seen {
                 assert!(*x0 >= 0.0 && *x1 <= wide, "{name}: {x0} {x1}");
-                assert!(
-                    seen.iter().skip(at + 1).all(|(other, _)| other != name),
-                    "{seen:?}"
-                );
                 let near = (cx.clamp(*x0, *x1), cy.clamp(*y0, *y1));
                 let away = (near.0 - cx).hypot(near.1 - cy);
                 assert!(away > most * 0.75, "{name}: {away}");
+            }
+            let controls = &svg[svg.find("alvos").unwrap()..];
+            for name in names {
+                assert!(
+                    controls.contains(&format!("aria-label=\"{name}: ")),
+                    "{name}"
+                );
             }
         }
     }
@@ -342,24 +381,23 @@ fn one_named_among_many_that_begin_alike_keeps_its_end() {
                     thing(&format!("node-mini-{at:02}"), [57.0, 61.0, 63.0], state)
                 })
                 .collect();
-            let names = boxes(&paint(&measures(), &many, frame, &words()));
-            let [(name, _)] = &names[..] else {
-                panic!("{names:?}");
-            };
-            assert!(name.ends_with(&format!("{marked:02}")), "{name}");
+            let svg = paint(&measures(), &many, frame, &words());
+            let names = boxes(&svg);
+            assert!(!names.is_empty(), "{names:?}");
+            let joined: String = names.iter().map(|(name, _)| name.as_str()).collect();
+            assert!(joined.ends_with(&format!("{marked:02}")), "{joined}");
+            assert!(!drawing(&svg).contains('\u{2026}'));
         }
     }
-    // Written or not, the others count; one of another beginning is cut at
-    // its end as before.
+    // Written or not, the others count; the name is wrapped whole.
     let others = ["node-abc-01", "node-abc-02"];
-    assert_eq!(
-        labels_among(&[("node-abc-00", 7)], &others),
-        ["\u{2026}abc-00"]
-    );
-    assert_eq!(
-        labels_among(&[("storage-rack", 7)], &others),
-        ["storag\u{2026}"]
-    );
+    let wrapped = labels_among(&[("node-abc-00", 7)], &others);
+    assert_eq!(wrapped.len(), 1);
+    assert_eq!(wrapped[0], ["node-", "abc-00"]);
+    assert_eq!(wrapped[0].concat(), "node-abc-00");
+    let wrapped = labels_among(&[("storage-rack", 7)], &others);
+    assert_eq!(wrapped[0], ["storag", "e-rack"]);
+    assert_eq!(wrapped[0].concat(), "storage-rack");
 }
 
 #[test]
@@ -377,11 +415,12 @@ fn beside_another_figure_no_name_reaches_it() {
             wide: 317.0,
             chosen: Some(0),
         };
-        let names = boxes_of(&turbine(&mut Ids::default(), 3, &things, &turn));
-        assert_eq!(names.len(), count);
-        for (at, (name, [_, _, to, _])) in names.iter().enumerate() {
+        let drawn = turbine(&mut Ids::default(), 3, &things, &turn);
+        assert!(!drawn.contains('\u{2026}'));
+        let names = boxes_of(&drawn);
+        assert!(names.len() >= count && names.len() <= 2 * count);
+        for (name, [_, _, to, _]) in &names {
             assert!(*to <= 317.0, "{count} {name}: {to}");
-            assert!(names.iter().skip(at + 1).all(|(other, _)| other != name));
         }
     }
 }

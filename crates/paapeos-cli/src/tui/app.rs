@@ -8,7 +8,7 @@ use crate::pool::{self, PoolData, TaskData};
 use crate::render::{self, Line, LineAction, Role};
 use crate::text::clean;
 use crate::Texts;
-use paapeos_client::{ClientError, RestartOutcome, WhoAmI};
+use paapeos_client::{ClientError, RestartOutcome, Version, WhoAmI};
 use paapeos_core::api::pool::MachineView;
 use paapeos_core::model::{AuditOutcome, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
@@ -524,6 +524,8 @@ pub enum Msg {
     Machine(MachineId, Result<(Box<MachineView>, u64), ClientError>),
     /// The server said who we are.
     Who(Result<WhoAmI, String>),
+    /// The server and its version.
+    Version(Result<Version, ClientError>),
     /// A restart ended.
     Restarted(Dialog, Result<RestartOutcome, String>),
     /// The sections the server lets us see, in the order of the home's
@@ -657,6 +659,8 @@ pub struct App {
     pub choosing_theme: Option<usize>,
     /// A message under the panel, and how it looks.
     pub status: Option<(String, Role)>,
+    /// A warning that this command is older than the server, when it is.
+    pub outdated: Option<String>,
     /// Who the server says we are.
     pub who: Option<String>,
     /// Views being loaded.
@@ -713,6 +717,7 @@ impl App {
             theme: 0,
             choosing_theme: None,
             status: None,
+            outdated: None,
             who: None,
             loading: Vec::new(),
             columns: 0,
@@ -1364,6 +1369,11 @@ impl App {
                 self.loaded(View::Machine(id), result);
                 Vec::new()
             }
+            Msg::Version(Ok(server)) => {
+                self.outdated = crate::outdated_notice(&self.texts, &server.version);
+                Vec::new()
+            }
+            Msg::Version(Err(_)) => Vec::new(),
             Msg::Who(result) => {
                 self.who = Some(match result {
                     Ok(me) => match (me.name, me.role) {

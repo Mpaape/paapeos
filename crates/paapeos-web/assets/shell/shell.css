@@ -51,8 +51,14 @@ template{display:none}
 /* the server does not answer: nothing on it is a present state */
 #os.quiet #ring .l{stroke:#b4bfe6;stroke-width:1.5;stroke-dasharray:3 4}
 #os.quiet #ring .desenho>path:not(.l,[stroke-dasharray]){display:none}
-/* the ring is the state of the home; over a window the bar says it */
-#os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health{display:none}
+/* the ring is the state of the home; over a window the bar says it, and on the home the count beside it when something needs a person */
+#os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health:not(.with-text){display:none}
+#os #b-health.with-text{width:auto;padding:0 10px 0 6px;display:flex;align-items:center;gap:5px}
+#os #b-health .bh-t{font-size:12.5px;font-weight:650;white-space:nowrap}
+#os.mobile #b-health.with-text{padding:0 8px;gap:4px}
+#bar:has(~#wins>.mapp) #b-health .bh-t,#bar:has(~#wins>.win:not([hidden])) #b-health .bh-t{display:none}
+#bar:has(~#wins>.mapp) #b-health.with-text,#bar:has(~#wins>.win:not([hidden])) #b-health.with-text{width:32px;padding:0}
+#os.mobile #bar:has(~#wins>.mapp) #b-health.with-text{width:44px;padding:0}
 #dials{position:absolute}
 .hg{width:18px;height:18px}
 .hg .ho{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
@@ -157,7 +163,7 @@ template{display:none}
 #os.mobile .pop .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .gi{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;width:100%;min-height:44px;padding:8px 0 4px;border-radius:var(--r1);position:relative}
 .gi .ic{--s:48px}
-.gi .nm{width:100%;max-width:100%;color:var(--ink);text-align:center;text-shadow:none;font-size:13px;line-height:16px;font-stretch:80%}
+.gi .nm{width:100%;max-width:100%;color:var(--ink);text-align:center;text-shadow:none;font-size:13px;line-height:16px;font-stretch:80%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .gi .nm.long{font-size:12.5px;font-stretch:66%}
 #os.desktop .gi:hover{background:var(--hover)}
 .gi .bdg{right:auto;left:calc(50% + 9px);top:2px}
@@ -189,7 +195,7 @@ template{display:none}
 @keyframes lay-top{from{transform:translateY(-100%)}}
 
 .seg{display:inline-flex;padding:3px;border-radius:calc(15px*var(--r,1));background:var(--fill)}
-.seg button{min-height:44px;padding:0 15px;border-radius:calc(12px*var(--r,1));font-weight:650;font-size:13.5px}
+.seg button{min-height:44px;min-width:44px;padding:0 15px;border-radius:calc(12px*var(--r,1));font-weight:650;font-size:13.5px}
 .seg button[aria-pressed="true"]{background:rgb(var(--surf));box-shadow:0 1px 4px rgba(8,28,36,.22)}
 
 /* search: a drawn sign, a name, where it is, and a value against its limit */
@@ -236,8 +242,9 @@ template{display:none}
 .day24 .d-degraded{top:4.5px;height:7px;background:repeating-linear-gradient(45deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}
 .day24 .d-unknown{top:7px;height:2px;background:repeating-linear-gradient(90deg,var(--ink2s) 0 5px,transparent 5px 9px)}
 .day24 u{position:absolute;right:-1px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--acc-hi)}
-.hl{display:flex;align-items:flex-start;gap:8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
+.hl{display:flex;flex-wrap:wrap;align-items:flex-start;gap:0 8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
 .hl svg{flex:none;width:20px;height:20px;margin-top:1px}.hl b{flex:1;min-width:0;overflow-wrap:anywhere}
+.hl time{margin-left:auto;font-weight:400}
 .menu{position:absolute;top:46px;left:8px;min-width:240px;padding:6px;border-radius:calc(18px*var(--r,1));animation:drop .18s var(--ease)}
 .menu .mgrp+.mgrp{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
 .menu .mh{padding:4px 12px 2px;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2s)}
@@ -284,10 +291,10 @@ template{display:none}
 #os.mobile .tw.state{overflow:visible;-webkit-mask-image:none;mask-image:none}
 #os.mobile .tw.state table.state,#os.mobile .tw.state tbody{display:block;width:100%}
 #os.mobile .tw.state thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#os.mobile .tw.state tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
+#os.mobile .tw.state tr{display:grid;grid-template-columns:minmax(38%,1fr) minmax(0,auto);column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
 #os.mobile .tw.state tr>:is(th,td){box-shadow:none;padding:0;min-width:0;overflow-wrap:anywhere}
 #os.mobile .tw.state th{grid-column:1;grid-row:1;font-size:15px;font-weight:700;line-height:1.35}
-#os.mobile .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:55%;text-align:right;white-space:normal}
+#os.mobile .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:100%;text-align:right;white-space:normal}
 #os.mobile .tw.state td.st .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #os.mobile .tw.state td:not(.st){grid-column:1/-1;display:grid;grid-template-columns:minmax(96px,38%) minmax(0,1fr);gap:12px;align-items:center;padding-top:6px;margin-top:6px;box-shadow:inset 0 1px 0 var(--fill);text-align:left;white-space:normal;overflow-wrap:anywhere}
 #os.mobile .tw.state td:not(.st)::before{content:attr(data-label);color:var(--ink2s);font-size:13px;font-weight:650}
@@ -300,10 +307,10 @@ template{display:none}
   #os .tw.state{overflow:visible;-webkit-mask-image:none;mask-image:none}
   #os .tw.state table.state,#os .tw.state tbody{display:block;width:100%}
   #os .tw.state thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  #os .tw.state tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
+  #os .tw.state tr{display:grid;grid-template-columns:minmax(38%,1fr) minmax(0,auto);column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
   #os .tw.state tr>:is(th,td){box-shadow:none;padding:0;min-width:0;overflow-wrap:anywhere}
   #os .tw.state th{grid-column:1;grid-row:1;font-size:15px;font-weight:700;line-height:1.35}
-  #os .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:55%;text-align:right;white-space:normal}
+  #os .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:100%;text-align:right;white-space:normal}
   #os .tw.state td.st .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
   #os .tw.state td:not(.st){grid-column:1/-1;display:grid;grid-template-columns:minmax(96px,38%) minmax(0,1fr);gap:12px;align-items:center;padding-top:6px;margin-top:6px;box-shadow:inset 0 1px 0 var(--fill);text-align:left;white-space:normal;overflow-wrap:anywhere}
   #os .tw.state td:not(.st)::before{content:attr(data-label);color:var(--ink2s);font-size:13px;font-weight:650}
@@ -317,10 +324,10 @@ template{display:none}
   .tw.state{overflow:visible;-webkit-mask-image:none;mask-image:none}
   .tw.state table.state,.tw.state tbody{display:block;width:100%}
   .tw.state thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  .tw.state tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
+  .tw.state tr{display:grid;grid-template-columns:minmax(38%,1fr) minmax(0,auto);column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
   .tw.state tr>:is(th,td){box-shadow:none;padding:0;min-width:0;overflow-wrap:anywhere}
   .tw.state th{grid-column:1;grid-row:1;font-size:15px;font-weight:700;line-height:1.35}
-  .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:55%;text-align:right;white-space:normal}
+  .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:100%;text-align:right;white-space:normal}
   .tw.state td.st .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
   .tw.state td:not(.st){grid-column:1/-1;display:grid;grid-template-columns:minmax(96px,38%) minmax(0,1fr);gap:12px;align-items:center;padding-top:6px;margin-top:6px;box-shadow:inset 0 1px 0 var(--fill);text-align:left;white-space:normal;overflow-wrap:anywhere}
   .tw.state td:not(.st)::before{content:attr(data-label);color:var(--ink2s);font-size:13px;font-weight:650}
@@ -767,7 +774,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .pflow>.blk:first-child{margin-top:8px}
 .pflow>.blk.bare{display:none}
 .pbar{display:flex;gap:24px}
-.pbar button{min-height:44px;font-weight:650;color:var(--ink2s);box-shadow:none}
+.pbar button{min-height:44px;min-width:44px;font-weight:650;color:var(--ink2s);box-shadow:none}
 .pbar button[aria-current]{color:var(--ink);box-shadow:inset 0 -3px var(--acc)}
 .pf{position:sticky;bottom:0;z-index:2;margin-top:auto;padding-bottom:env(safe-area-inset-bottom)}
 /* on a computer the button stands on the glass itself; on a telephone it covers what scrolls under it */
@@ -1002,7 +1009,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .fl.cc input[type=color]{flex:none;width:52px}
 
 /* ---------- edit mode: at rest nothing of this shows ---------- */
-.bt{height:44px;display:flex;align-items:center;gap:7px;padding:0 12px;border-radius:calc(11px*var(--r,1));font-weight:700}
+.bt{height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 12px;border-radius:calc(11px*var(--r,1));font-weight:700}
+#os.mobile :is(.bb,.wc,.bt,.btn,.lnk,.mainb,.pbar button,.tps button){touch-action:manipulation}
 .bt svg{width:16px;height:16px}
 #b-done i{width:20px;height:20px;border-radius:50%;background:var(--acc);color:var(--on-acc);display:grid;place-items:center}
 #b-done i svg{width:12px;height:12px}
@@ -1065,7 +1073,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .mapp .fig.k-map{flex:none;order:2}.mapp .fr:has(.k-map) .resp{padding-top:8px}
 .mapp .fr:has(.k-map)>.pe{order:3;position:sticky;bottom:0;background:linear-gradient(transparent,rgb(var(--v)/.97) 34%)}
 .win .fig.k-map{overflow:auto;scrollbar-width:thin}
-.cab .h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cab .h{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
 #os .cab .pbar{height:auto;gap:16px;align-items:baseline;overflow-x:auto;scrollbar-width:none;background:none;box-shadow:none}
 #os .cab .pbar button{flex:none;padding:0;font-size:16px;line-height:44px;white-space:nowrap}
 #os .cab .pbar [aria-current]{font-size:24px;font-weight:760;letter-spacing:-.022em;background:none;box-shadow:none}
@@ -1085,7 +1093,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .lst:not(:last-child){flex:none;width:var(--ctl);justify-content:center;padding:0}.lst:not(:last-child) svg{display:none}
 .lst:not(:last-child) span{width:20px;height:14px;font-size:0;background:linear-gradient(var(--ink),var(--ink)) 0 0/20px 2px,linear-gradient(var(--ink),var(--ink)) 0 6px/14px 2px,linear-gradient(var(--ink),var(--ink)) 0 12px/17px 2px;background-repeat:no-repeat}
 .pe .pact{flex:1;min-width:0;padding:0}
-.pe .mainb{flex:1;min-width:0;padding:0 16px;border-radius:var(--r1);font-stretch:96%;white-space:nowrap}
+.pe .mainb{flex:1;min-width:44px;padding:0 16px;border-radius:var(--r1);font-stretch:96%;white-space:normal;line-height:1.15;text-align:center}
 .pe .confirm{position:absolute;left:var(--edge);right:var(--edge);bottom:calc(100% - 4px);background:rgb(var(--surf));box-shadow:inset 0 2px var(--acc-hi)}
 /* What moves (ADR 88): the thing touched grows into the figure it opens, and the figure goes back into it. A part of a
    figure (data-vt) grows from its own place, --ox and --oy. After a reading what flows runs three times, and stops. */
@@ -1115,7 +1123,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* a row that is drawn: name, mark, value, and its measures the full width under them */
 .rw{display:block;width:100%;min-height:48px;padding:12px 0 10px;color:var(--ink);text-align:left;box-shadow:inset 0 -1px var(--fill2)}
 .rl{display:flex;align-items:center;gap:8px;min-height:22px;margin-bottom:8px}
-.rl b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px;line-height:22px;font-weight:680}
+.rl b{white-space:normal;overflow-wrap:anywhere;font-size:17px;line-height:22px;font-weight:680}
 .rl em{flex:none;max-width:60%;margin-left:auto;padding-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2s);font-size:15px;font-style:normal;font-variant-numeric:tabular-nums}
 .rl svg{flex:none;width:20px;height:20px}.rl .sg{fill:none;stroke:var(--ink2s);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .rl .mkbtn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;margin:-11px -4px -11px -12px;border-radius:50%;color:var(--ink2s)}
@@ -1134,7 +1142,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .ract{margin-top:16px}.ract>.btn{width:100%;min-height:var(--ctl);border-radius:var(--r1);background:var(--acc);color:var(--on-acc);font-size:17px;font-weight:700}
 /* the measures of one machine: a tape each, the chosen one under the cyan edge */
 .tps{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:10px;margin-top:14px;pointer-events:auto}
-.tps button{height:56px;padding:11px 1px 0;border-top:2px solid transparent;color:var(--ink2s);text-align:left;font-size:12.5px;line-height:18px;font-weight:560;font-stretch:76%;white-space:nowrap}
+.tps button{height:56px;min-width:44px;min-height:44px;padding:11px 1px 0;border-top:2px solid transparent;color:var(--ink2s);text-align:left;font-size:12.5px;line-height:18px;font-weight:560;font-stretch:76%;white-space:nowrap}
 .tps [aria-checked=true]{color:var(--ink);font-weight:700;border-color:var(--acc-hi)}
 .tps .bar{display:block;width:100%;height:5px;margin-bottom:12px;overflow:visible;border-radius:0}
 .tps .bar i{background:var(--ink)}.tps .bar .ov{background:repeating-linear-gradient(135deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}

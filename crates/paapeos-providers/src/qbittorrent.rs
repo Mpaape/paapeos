@@ -152,7 +152,11 @@ impl DownloadProvider for QBittorrent {
                 ],
             )
             .await?;
-        parse_downloads(&transfer, &torrents)
+        let mut downloads = parse_downloads(&transfer, &torrents)?;
+        for item in &mut downloads.items {
+            item.url = Some(self.url.clone());
+        }
+        Ok(downloads)
     }
 }
 
@@ -192,6 +196,8 @@ pub fn parse_downloads(transfer: &Value, torrents: &Value) -> ProviderResult<Dow
                 download_bytes_per_second: whole(item.get("dlspeed")),
                 state,
                 issue,
+                url: None,
+                picture: None,
             })
         })
         .collect();
