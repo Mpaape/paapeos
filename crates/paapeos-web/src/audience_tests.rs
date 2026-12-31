@@ -136,6 +136,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("PUT", "/api/v1/notifications/subscriptions"),
     // The visual shell (ADR 27): a member arranges their own screen, and
     // sees in it only what is in their audience.
+    // The menu (ADR 92) holds only the places its reader is shown.
+    ("GET", "/api/v1/menu"),
     ("GET", "/api/v1/shell/prefs"),
     ("PUT", "/api/v1/shell/prefs"),
     ("GET", "/api/v1/shell/themes"),

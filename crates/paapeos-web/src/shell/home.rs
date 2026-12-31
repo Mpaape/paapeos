@@ -17,6 +17,7 @@
 //! link with `place`. What a person arranged by hand stays where they put it.
 
 mod apps;
+pub(crate) mod menu;
 mod names;
 mod network;
 mod sections;
@@ -31,7 +32,7 @@ use paapeos_core::apps::{AppState, InstalledApp};
 use paapeos_core::model::{App, AppSource, Audience, Health, Module, Principal};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
-use paapeos_core::shell::launcher::{is_folder, of_section, NetworkTab, Shelf};
+use paapeos_core::shell::launcher::{is_folder, of_section, Does, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
 use paapeos_core::whereabouts::{short, Found};
 use sections::one_icon_each;
@@ -212,6 +213,14 @@ pub(crate) struct Home {
     pub numbers: BTreeMap<String, Number>,
     /// Where each service and each link is, by key.
     pub located: BTreeMap<String, Located>,
+    /// The menu: the places by what a person comes to do, in their order,
+    /// with those they turned off (ADR 92).
+    pub menu: Vec<menu::Part>,
+    /// The programs a person goes to, which stand in the menu and not in the
+    /// folder of the tools, by key, with what each does.
+    pub gone_to: BTreeMap<String, Does>,
+    /// Where each place comes in the menu, by key.
+    pub rank: BTreeMap<String, usize>,
     /// Since when each service that is down has been so, by key, in seconds
     /// since 1970, where the history kept says.
     pub stopped: BTreeMap<String, u64>,
@@ -257,7 +266,7 @@ const RING_MAX: usize = 60;
 
 /// The places of every day, as indices into `items`: each app where its
 /// section is, and what is of none last.
-fn every_day(items: &[Item], groups: &[Group]) -> Vec<usize> {
+fn every_day(items: &[Item], groups: &[Group], rank: &BTreeMap<String, usize>) -> Vec<usize> {
     let all = items.iter().enumerate();
     let on = all.filter(|(_, item)| item.stand == Stand::On(Shelf::Everyday));
     let mut places: Vec<usize> = on.map(|(i, _)| i).collect();
@@ -269,6 +278,9 @@ fn every_day(items: &[Item], groups: &[Group]) -> Vec<usize> {
             .and_then(of)
             .unwrap_or(usize::MAX)
     });
+    // In the order of the menu, which is the order everywhere; the sort is
+    // stable, so before there is a menu the order of the sections stands.
+    places.sort_by_key(|i| rank.get(&items[*i].key).copied().unwrap_or(usize::MAX));
     places
 }
 
@@ -276,7 +288,13 @@ impl Home {
     /// The places of every day, in the order of their shelf, as indices into
     /// `items`.
     pub(crate) fn every_day(&self) -> Vec<usize> {
-        every_day(&self.items, &self.groups)
+        every_day(&self.items, &self.groups, &self.rank)
+    }
+
+    /// Whether `item` is in the folder of the tools: a tool that is not one
+    /// of the programs a person goes to.
+    pub(crate) fn in_folder(&self, item: &Item) -> bool {
+        item.is_tool() && !self.gone_to.contains_key(&item.key)
     }
 
     /// The same, but for those taken off the home screen.
@@ -795,6 +813,14 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         watch(&mut items, src);
         gather_network(&mut items);
     }
+    // The menu, and what the person turned off: that is out of everything
+    // from here on, with what is a part of it.
+    let gone_to = menu::gone_to(&items, src);
+    let by_section = every_day(&items, &groups, &BTreeMap::new());
+    let (menu, out) = menu::arrange(&items, &by_section, src, &arrangement.menu, &gone_to);
+    let rank = menu::ranks(&menu);
+    let mut out = out.into_iter();
+    items.retain(|_| !out.next().unwrap_or(false));
     for own in &arrangement.groups {
         groups.push(Group {
             id: own.id.clone(),
@@ -944,7 +970,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         .iter()
         .filter_map(|key| items.iter().position(|i| &i.key == key))
         .collect();
-    let everyday: Vec<usize> = every_day(&items, &groups)
+    let everyday: Vec<usize> = every_day(&items, &groups, &rank)
         .into_iter()
         .filter(|i| {
             let off = arrangement.undocked.contains(&items[*i].key);
@@ -953,6 +979,9 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         .take(DOCK_OWN)
         .collect();
     Home {
+        menu,
+        gone_to,
+        rank,
         stopped: BTreeMap::new(),
         items,
         groups,

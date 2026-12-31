@@ -376,6 +376,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/shell/wallpapers/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/assets/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/logos/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/api/v1/menu` | `paapeos sections` | TUI | the order of the tabs, the group of each and those turned off (all modules) |
 | `GET` | `/api/v1/shell/prefs` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `PUT` | `/api/v1/shell/prefs` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/api/v1/shell/themes` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |

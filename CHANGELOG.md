@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The menu can be arranged, in the menu** ([ADR 92](docs/adr/0092-one-place-each.md#the-menu-in-groups-that-a-person-arranges)): *Organize*, in "All apps", lists every group with every place. A switch turns a module off: it leaves the menu, the search and the home, with what is a part of it, and comes back where it was when it is turned on. Two buttons move a group or a place up and down, and a list moves a place to another group: nothing needs to be dragged. *Restore* gives the order of the system again. Settings > Home screen and Dock leads to the same place. It is each person's own arrangement (`arrangement.menu` in [their preferences](docs/reference/theme-format.md)); what was arranged before stays as it was.
+- `GET /api/v1/menu` ([reference](docs/reference/api.md)): the caller's menu, with its groups, their names, the places in order and which are off. It is what every front end draws; `paapeos_core::shell::menu` holds the rule, and the client has `menu()`.
+
 ### Changed
 
 - **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
@@ -19,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A wrong code while two-step verification is turned on is told where it is seen**: with the QR code on the page of a telephone, the sentence was scrolled away above the keyboard and only the red places were left.
 - The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
 - The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
+- **The menu is in few groups, by what a person comes to do**, where it had a shelf of every day and a long one of the system: Media, Files, Personal, Work, Network and security, System. Each place is there once. The program that plays the libraries and the ones that obtain what is missing stand beside the media, with the word of what each does, and are no longer in the folder of the tools as well. The dock and the home of a phone have the places of every day in the order of the menu, and the order does not depend on what answers or is stopped. The entries that led to each shelf are gone.
+- **The terminal interface and `paapeos sections` follow the person's menu**: the tabs are in its order, the list of the search says the group of each, a module turned off is in neither, and `paapeos sections` lists the menu after the sections. With a server from before the menu they are as they were.
 - **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 
 ## [0.26.0] - 2026-12-30
