@@ -3632,7 +3632,22 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
             walk(&mut browser, &lab.url, &name, phone);
         }
     }
+}
+
+/// What stands inside the windows: the blocks, an app's screens, the ways
+/// back, the forms and the figures, with a mouse and with a finger.
+#[test]
+fn what_the_windows_hold_answers_to_a_mouse_and_to_a_finger() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let app = bookmarks();
+    let lab = Lab::start(Some(&app.authority));
+    let mut browser = Browser::start(&chromium);
     browser.emulate(1440, 900, false, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    arrange_by_hand(&mut browser, &lab.url);
     walk_blocks(&mut browser, &lab.url, &lab.token);
     walk_chart(&mut browser, &lab.url, &lab.token, &app);
 
