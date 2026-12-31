@@ -79,6 +79,9 @@ fn place(tx: &Texts, event: &EventKind) -> Option<Target> {
             }
         }
         EventKind::RequestChanged { .. } => Target::MediaRequests,
+        EventKind::DeviceMoved { .. } => Target::Network {
+            tab: paapeos_core::shell::launcher::NetworkTab::Map,
+        },
         _ => return None,
     };
     let opens = target != Target::Unknown
@@ -100,7 +103,8 @@ fn line(tx: &Texts, event: &Event) -> Option<String> {
         EventKind::DeviceAdmitted { text, .. } | EventKind::DeviceAsking { text, .. } => {
             Some(text.clone())
         }
-        EventKind::PasswordChanged { subject, .. } => Some(subject.clone()),
+        EventKind::PasswordChanged { subject, .. }
+        | EventKind::SecondFactorChanged { subject, .. } => Some(subject.clone()),
         _ => describe(event, tx.i18n, tx.lang).map(|(subject, _)| subject),
     }
 }
@@ -109,7 +113,9 @@ fn line(tx: &Texts, event: &Event) -> Option<String> {
 /// the words are here and nowhere else. So is what was done to their password.
 fn told(event: &EventKind) -> Vec<String> {
     match event {
-        EventKind::PasswordChanged { text, .. } => vec![text.clone()],
+        EventKind::PasswordChanged { text, .. } | EventKind::SecondFactorChanged { text, .. } => {
+            vec![text.clone()]
+        }
         EventKind::Message { source, text, .. }
             if source.starts_with("app:") && !text.is_empty() =>
         {

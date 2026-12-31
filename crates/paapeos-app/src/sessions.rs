@@ -489,6 +489,17 @@ impl Sessions {
             .await;
     }
 
+    /// The same of a code of a second factor, after a password that was right
+    /// (ADR 90).
+    pub async fn refused_code(&self, place: &str, now: u64) {
+        self.refused_for(
+            "the password is right, and the code after it is not",
+            place,
+            now,
+        )
+        .await;
+    }
+
     async fn refused_for(&self, why: &str, place: &str, now: u64) {
         let place = place_name(place);
         let admitted = self

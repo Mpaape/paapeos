@@ -4,17 +4,19 @@
 
 use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
-    forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
-    media_subtitles, media_titles, media_watch, messages, network, pages, password, personal, pool,
-    projects, reports, security, session, settings_pages, sso, study, system, topology, updates,
-    workloads,
+    files_write, forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
+    media_subtitles, media_titles, media_watch, messages, network, openid, pages, password,
+    personal, pool, projects, reports, second_factor, security, session, settings_pages, sso,
+    study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
+use paapeos_app::openid::paths;
 use paapeos_core::media_catalog::valid_id;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::Target;
+use paapeos_core::shell::launcher::NetworkTab;
 use serde_json::{json, Value};
 
 /// What a route is for.
@@ -222,6 +224,17 @@ pub fn page_path(module: Module) -> &'static str {
     }
 }
 
+/// The address of a tab of the network (ADR 92): that of the screen it shows,
+/// so that an address kept from before leads to its tab. `None` for a tab this
+/// build does not know.
+#[must_use]
+pub fn network_path(tab: NetworkTab) -> Option<&'static str> {
+    match (tab, tab.module()) {
+        (NetworkTab::Map, _) => Some("/infra/topology"),
+        (_, module) => module.map(page_path),
+    }
+}
+
 /// The address of a place inside paapeOS that a screen leads to; `None`
 /// for a place this build does not know, which is drawn as plain text.
 ///
@@ -267,6 +280,15 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Trust => Some("/trust".to_string()),
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
+        Target::Network { tab } => network_path(*tab).map(str::to_string),
+        Target::Machine { machine, measure } => (!machine.is_empty()).then(|| {
+            let path = format!("/infra/machines/{}", query_value(machine));
+            let asked = measure
+                .iter()
+                .map(|measure| format!("measure={}", query_value(measure)))
+                .collect::<Vec<_>>();
+            with_query(&path, &asked)
+        }),
         Target::Project { project } => project
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
@@ -653,6 +675,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Machines, cluster nodes and workloads",
             || get(pages::infra),
+        ),
+        route(
+            "GET",
+            "/infra/machines/{name}",
+            Page,
+            "One machine against its limits, and what fills its memory (?measure=processor, memory or disk)",
+            || get(pages::machine),
         ),
         route(
             "GET",
@@ -1060,6 +1089,40 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Act)
         .for_members(),
         route(
+            "GET",
+            "/login/code",
+            Page,
+            "Asks for the code of the authenticator app after the right password, or for a recovery code (?with=recovery) (ADR 90)",
+            || get(second_factor::code_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/login/code",
+            Page,
+            "The code of a sign-in whose password was right (form: code, with): sets the session cookie; same site only",
+            || post(second_factor::code_typed),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/second-factor",
+            Page,
+            "Where a signed-in user turns their second factor on and off (ADR 90)",
+            || get(second_factor::second_factor_page),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/second-factor",
+            Page,
+            "A step of turning the second factor of the signed-in user on or off (form: csrf, step = begin, later, password, create, prove, on or off, next, username, password, code); same site only",
+            || post(second_factor::turn),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
             "POST",
             "/login/known",
             Page,
@@ -1192,6 +1255,54 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Go on to an application behind the reverse proxy (to, try): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first",
             || get(forward_auth::go_on),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            paths::AUTHORIZE,
+            Page,
+            "Sign in to an application of `[openid_provider]` (OpenID Connect, code with PKCE): a page that moves on there with a code, else to sign in or type a code first",
+            || get(openid::authorize),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            paths::AUTHORIZE,
+            Page,
+            "The same, asked with a form of the application's page",
+            || post(openid::authorize_form),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            paths::CONFIRM,
+            Page,
+            "The code of an authenticator app that an application asks for",
+            || get(openid::confirm_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            paths::CONFIRM,
+            Page,
+            "That code (csrf, code, with=recovery): on to the application, or another one; same site only",
+            || post(openid::confirmed),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            paths::SIGN_OUT,
+            Page,
+            "An application sends its person here to sign out (post_logout_redirect_uri, client_id, state): asks them",
+            || get(openid::sign_out_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            paths::SIGN_OUT,
+            Page,
+            "Sign out (csrf) and go on to where the application said, when it is declared; same site only",
+            || post(openid::sign_out),
         )
         .with(Access::Public),
         route(
@@ -1330,7 +1441,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/version",
             Api,
-            "Server name and version, the contract's major version (api), the oldest client served in full (min_client) and the features",
+            "Server name and version, the contract's major version (api), the oldest client served in full (min_client), the features and the Android client it hands out (android)",
             || get(contract::version),
         )
         .with(Access::Public),
@@ -1543,6 +1654,23 @@ fn core_catalog() -> Vec<Route> {
             || post(password::api_sign_in),
         )
         .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/session/code",
+            Api,
+            "The second step of that sign-in, for a user with a second factor ({ticket, code}): answers as the first (ADR 90)",
+            || post(second_factor::api_code),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/api/v1/session/application",
+            Api,
+            "Go on to an application behind the reverse proxy in a window of paapeOS on a person's own device ({to, try}): its address with a ticket",
+            || post(forward_auth::enter_from_a_device),
+        )
+        .with(Access::Act)
+        .for_members(),
         route(
             "GET",
             "/api/v1/sessions",
@@ -2338,9 +2466,18 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/files/recent",
+            Api,
+            "What the caller last did with their files through paapeOS (limit=), the newest first, only what is still there (ADR 93)",
+            || get(files_write::recent),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/files/{source}",
             Api,
-            "One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404",
+            "One page of a folder of the caller's source (path=, offset=, limit=; sort= name, modified, size or kind, dir=desc; only= folders, pictures, videos, sound or documents; view=ui for a screen); someone else's is 404",
             || get(files::folder),
         )
         .with(Access::Act)
@@ -2360,6 +2497,51 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always)",
             || get(files::content),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/thumb",
+            Api,
+            "A small picture of a picture of the caller's source (path=, size= for its longest side: 160, 320 or 640), made by the server; 415 for any other file (ADR 93)",
+            || get(files_write::thumb),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/trash",
+            Api,
+            "What the trash of the caller's source holds (offset=, limit=), the newest first: what it was, who threw it away and until when it is kept (ADR 93)",
+            || get(files_write::trash),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/uploads",
+            Api,
+            "The caller's uploads to the source that did not end (ADR 93)",
+            || get(files_write::uploads),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/{source}/uploads/{upload}",
+            Api,
+            "How far one of the caller's uploads got: where its next part starts (ADR 93)",
+            || get(files_write::upload),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "PUT",
+            "/api/v1/files/{source}/uploads/{upload}",
+            Api,
+            "The next part of an upload (offset=; the raw body, at most 32 MiB); what came of a part that was cut is kept, and 409 says to ask where to go on (ADR 93)",
+            || put(files_write::upload_part),
         )
         .with(Access::Act)
         .for_members(),
@@ -2466,7 +2648,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/study",
             Api,
-            "The caller's own study decks: cards, how many are due and new, the next review (ADR 26)",
+            "The caller's own study decks: cards, how many are due and new, how many were answered today, the next review (ADR 26)",
             || get(study::study),
         )
         .with(Access::Act)
@@ -2817,7 +2999,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/figure",
             Page,
-            "The figure of a screen the caller may see, as SVG (?module=, or ?app=&screen=&item=; &frame=phone, wide or mini); 404 when it has none (ADR 88)",
+            "The figure of a screen the caller may see, as SVG (?module=, ?app=&screen=&item=, ?machine=&measure=, or of their home the ring, ?home=ring, and the glasses as a piece of the page, ?home=glasses; &frame=phone, wide or mini, and for a wide one the box it is shown in, &w=&h=); 404 when it has none (ADR 88)",
             || get(shell::figure),
         )
         .for_members(),
@@ -2847,7 +3029,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/assets/{file}",
             System,
-            "The shell's script and stylesheet",
+            "The shell's scripts, stylesheets, the picture behind its launcher and the map of its lens",
             || get(shell::asset),
         ),
         route(
@@ -2864,6 +3046,43 @@ fn core_catalog() -> Vec<Route> {
             System,
             "Asked by a reverse proxy: whether the request it holds (X-Forwarded-*, Cookie) may go on to its application; 200, a redirect to sign in, 401 or 403",
             || get(forward_auth::check),
+        ),
+        // Answered outside those layers too: the programs that ask bring
+        // secrets of their own.
+        route(
+            "GET",
+            paths::DISCOVERY,
+            System,
+            "OpenID Connect discovery, for the applications of `[openid_provider]`",
+            || get(openid::discovery),
+        ),
+        route(
+            "GET",
+            paths::KEYS,
+            System,
+            "The public keys that ID tokens are signed with",
+            || get(openid::keys),
+        ),
+        route(
+            "POST",
+            paths::TOKEN,
+            System,
+            "An application changes a code for an ID token and an access token (form: grant_type, code, redirect_uri, code_verifier; its secret in Authorization: Basic or in the form)",
+            || post(openid::token),
+        ),
+        route(
+            "GET",
+            paths::USERINFO,
+            System,
+            "Who signed in, for the access token of an application",
+            || get(openid::userinfo),
+        ),
+        route(
+            "POST",
+            paths::USERINFO,
+            System,
+            "Who signed in, for the access token of an application",
+            || post(openid::userinfo),
         ),
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)

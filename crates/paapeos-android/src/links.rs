@@ -22,6 +22,22 @@ use std::time::Duration;
 /// How long what the server declares is used before it is read again.
 pub const LIST_LASTS: Duration = Duration::from_secs(30);
 
+/// The paths of the shell's origin that this client answers itself, for a page
+/// that asks what a web view cannot do. Nothing is served there.
+///
+/// Shares what follows `#text=` through the system's own sheet: after the mark
+/// it is in no request.
+pub const SHARE: &str = "/shell/client/share";
+/// Writes the code that was copied in the field of the page.
+pub const PASTE: &str = "/shell/client/paste";
+/// Said to every page before its own scripts, so that one asks for those two
+/// only where they are answered (`gate.js`).
+pub const DOES: &str = "window.paapeosClient=['share','paste'];";
+/// The most characters that are shared for a page.
+const SHARED_MOST: usize = 4096;
+/// The page of two-step verification, where an authenticator app is asked for.
+const SECOND_FACTOR: &str = "/second-factor";
+
 /// What the server listed: its services and its web apps.
 #[derive(Debug, Clone, Default)]
 pub struct Listing {
@@ -34,8 +50,11 @@ pub struct Listing {
 /// The page a link is followed on.
 #[derive(Debug, Clone, Copy)]
 pub enum View<'a> {
-    /// One of the client's own, before the shell opens.
-    Own,
+    /// One of the client's own, before the shell opens or over it.
+    Own {
+        /// The private origin of the shell that is open, if one is.
+        shell: Option<&'a Url>,
+    },
     /// The shell of `server`, drawn from the origin `local`.
     Shell {
         /// The server's address.
@@ -65,6 +84,13 @@ pub enum Step {
     },
     /// Hand it to the system: its browser or its mail program.
     System(Url),
+    /// Hand this key to the authenticator app; the page is told when there is
+    /// none.
+    Authenticator(Url),
+    /// Share this text through the system's own sheet.
+    Share(String),
+    /// Write the code that was copied in the page.
+    Paste,
     /// Hand it to the application for videos, or else to the system.
     Video(Url),
     /// Play a gaming computer in the application for its stream.
@@ -126,33 +152,37 @@ impl Reading {
 ///
 /// The shell names a service by `/service/{id}` on its own origin. The
 /// client's own pages have one link, where the code is approved, and it opens
-/// in the browser.
+/// in the browser. The shell takes the place of any of them, also of one that
+/// came to the screen after the client asked for the shell: the web view asks
+/// this of what the client itself loads too.
 ///
 /// # Examples
 ///
 /// ```
 /// use paapeos_android::links::{decide, Step, View};
 ///
+/// let own = View::Own { shell: None };
 /// let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
-/// assert!(matches!(decide(approval, View::Own, None), Step::System(_)));
-/// assert_eq!(decide("file:///etc/passwd", View::Own, None), Step::Refuse);
+/// assert!(matches!(decide(approval, own, None), Step::System(_)));
+/// assert_eq!(decide("file:///etc/passwd", own, None), Step::Refuse);
 /// ```
 #[must_use]
 pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step {
-    let View::Shell { server, local } = view else {
-        return match Url::parse(address.trim()) {
-            Ok(url)
-                if matches!(url.scheme(), "http" | "https")
-                    && url.username().is_empty()
-                    && url.password().is_none() =>
-            {
-                Step::System(url)
-            }
-            _ => Step::Refuse,
-        };
+    let (server, local) = match view {
+        View::Shell { server, local } => (server, local),
+        View::Own { shell } => return from_own_page(address, shell),
     };
     if let Ok(url) = Url::parse(address.trim()) {
+        // The store of the system, searched, from a page of the shell alone.
+        if url.scheme() == "market" && url.host_str() == Some("search") {
+            return Step::System(url);
+        }
         if is_shell(&url, local) {
+            match url.path() {
+                SHARE => return shared(url).map_or(Step::Refuse, Step::Share),
+                PASTE => return Step::Paste,
+                _ => {}
+            }
             return match url.path().strip_prefix("/service/") {
                 Some(rest) => named(
                     rest.split('/').next().unwrap_or_default(),
@@ -172,7 +202,11 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
     let declared = declared(server, listing);
     match links::decide(address, server, local, &declared) {
         // Whether a web address is a service's only the list can tell.
-        Destination::Browser(url) if listing.is_none() && url.scheme() != "mailto" => Step::Ask,
+        Destination::Browser(url)
+            if listing.is_none() && matches!(url.scheme(), "http" | "https") =>
+        {
+            Step::Ask
+        }
         Destination::Browser(url)
             if video::takes(&url)
                 && listing.is_some_and(|listing| video::declared(&listing.services)) =>
@@ -183,25 +217,53 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
     }
 }
 
+/// The text that a page asks to share, as it follows the mark of `url`.
+fn shared(mut url: Url) -> Option<String> {
+    let said = url.fragment()?.to_owned();
+    url.set_query(Some(&said));
+    let text = url.query_pairs().find(|(name, _)| name == "text")?.1;
+    (!text.trim().is_empty() && text.chars().count() <= SHARED_MOST).then(|| text.into_owned())
+}
+
+/// The six digits of the code in `copied`, when that is what was copied:
+/// nothing else of the clipboard ever reaches a page.
+#[must_use]
+pub fn code_in(copied: &str) -> Option<String> {
+    let bare: String = copied
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    (bare.len() == 6 && bare.bytes().all(|byte| byte.is_ascii_digit())).then_some(bare)
+}
+
+/// Whether the page at `address`, of the shell drawn from `local`, hands a key
+/// to an authenticator app.
+#[must_use]
+pub fn asks_for_an_authenticator(address: &Url, local: &Url) -> bool {
+    is_shell(address, local) && address.path() == SECOND_FACTOR
+}
+
+/// What to do with `address`, followed on a page of the client's own.
+fn from_own_page(address: &str, shell: Option<&Url>) -> Step {
+    match Url::parse(address.trim()) {
+        Ok(url) if shell.is_some_and(|local| is_shell(&url, local)) => Step::Stay,
+        Ok(url)
+            if matches!(url.scheme(), "http" | "https")
+                && url.username().is_empty()
+                && url.password().is_none() =>
+        {
+            Step::System(url)
+        }
+        _ => Step::Refuse,
+    }
+}
+
 /// Whether the page at `address` is one of the shell drawn from `local`. The
 /// client's own pages have no address there, so this tells the two apart when
 /// Android's Back returns from one to the other.
 #[must_use]
 pub fn is_shell(address: &Url, local: &Url) -> bool {
     address.origin() == local.origin()
-}
-
-/// Whether the pages behind the one at `address` are over, and Android's Back
-/// would show a sign-in that ended or the shell of a server that was left.
-/// While no shell is open all of them are; when the one drawn from `open` is
-/// loaded from its start (`fresh`), those that led to it. Behind a page of the
-/// client's own over the open shell is that shell, which Back returns to.
-#[must_use]
-pub fn past_is_over(address: &str, open: Option<&Url>, fresh: bool) -> bool {
-    match open {
-        None => true,
-        Some(local) => fresh && Url::parse(address).is_ok_and(|page| is_shell(&page, local)),
-    }
 }
 
 /// Whether the screen of `app` may show `address` itself: the desktop's rule
@@ -246,7 +308,7 @@ fn named(id: &str, server: &Url, local: &Url, listing: Option<&Listing>) -> Step
         .services
         .iter()
         .find(|status| status.service.id == id)
-        .and_then(|status| status.service.url.as_deref());
+        .and_then(|status| status.found.address(status.service.url.as_deref()));
     let Some(address) = address else {
         return Step::Undeclared;
     };
@@ -277,6 +339,9 @@ fn step(destination: Destination, local: &Url) -> Step {
         Destination::SignOut => Step::SignOut,
         Destination::ChangeServer => Step::ChangeServer,
         Destination::App { app, address } => Step::Service { app, address },
+        Destination::Browser(url) if url.scheme() == links::AUTHENTICATOR => {
+            Step::Authenticator(url)
+        }
         Destination::Browser(url) => Step::System(url),
         Destination::Refused => Step::Refuse,
     }
@@ -295,6 +360,7 @@ mod tests {
     fn service(id: &str, name: &str, address: Option<&str>) -> ServiceStatus {
         ServiceStatus {
             service: ServiceInfo {
+                place: None,
                 id: id.into(),
                 name: name.into(),
                 adapter: "web".into(),
@@ -305,6 +371,7 @@ mod tests {
                 health_url: None,
             },
             health: Health::Up,
+            found: Default::default(),
         }
     }
 
@@ -334,12 +401,14 @@ mod tests {
                 service("books", "Books", Some("https://bücher.example/")),
             ],
             apps: vec![App {
+                place: None,
                 name: "Media Server".into(),
                 url: "http://media.homelab.example:32400/web".into(),
                 category: "Media".into(),
                 source: AppSource::Declared,
                 health: Health::Up,
                 sign_in: None,
+                found: Default::default(),
             }],
         }
     }
@@ -508,6 +577,76 @@ mod tests {
         );
     }
 
+    /// The button "Open in the authenticator app" of two-step verification: on
+    /// the telephone nobody can read the QR code of their own screen.
+    #[test]
+    fn a_key_goes_to_the_authenticator_app() {
+        let key = "otpauth://totp/paapeOS:Ana%20Souza?secret=GEZDGNBVGY3TQOJQ&issuer=paapeOS";
+        for listing in [None, Some(&lab())] {
+            assert_eq!(in_shell(key, listing), Step::Authenticator(url(key)));
+        }
+        let own = View::Own { shell: None };
+        assert_eq!(decide(key, own, None), Step::Refuse);
+        let local = url(LOCAL);
+        for (page, asks) in [
+            (format!("{LOCAL}second-factor?next=/shell"), true),
+            (format!("{LOCAL}shell"), false),
+            (format!("{SERVER}second-factor"), false),
+        ] {
+            assert_eq!(asks_for_an_authenticator(&url(&page), &local), asks);
+        }
+    }
+
+    /// Where no such app is, the page leads to the store: a search, and
+    /// nothing else of it.
+    #[test]
+    fn the_store_opens_on_a_search_from_a_page_of_the_shell() {
+        let search = "market://search?q=authenticator&c=apps";
+        assert_eq!(in_shell(search, None), Step::System(url(search)));
+        for other in ["market://details?id=org.example", "marketing://search?q=x"] {
+            assert_eq!(in_shell(other, Some(&lab())), Step::Refuse, "{other}");
+        }
+        assert_eq!(
+            decide(search, View::Own { shell: None }, None),
+            Step::Refuse
+        );
+    }
+
+    /// The recovery codes go to the place their person chooses, and the code
+    /// that was copied comes from the clipboard, for a page of the shell.
+    #[test]
+    fn a_page_of_the_shell_shares_a_text_and_takes_the_code_that_was_copied() {
+        let share = format!("{LOCAL}shell/client/share");
+        let codes = format!("{share}#text=kfqz-mtrw%0Abhdn-xpvc");
+        let both = Step::Share("kfqz-mtrw\nbhdn-xpvc".into());
+        assert_eq!(in_shell(&codes, None), both);
+        for nothing in [
+            share.clone(),
+            format!("{share}#text="),
+            format!("{share}?text=in-a-request"),
+            format!("{share}#text={}", "x".repeat(5000)),
+        ] {
+            assert_eq!(in_shell(&nothing, None), Step::Refuse, "{nothing}");
+        }
+        let paste = format!("{LOCAL}shell/client/paste");
+        assert_eq!(in_shell(&paste, None), Step::Paste);
+        for elsewhere in [
+            format!("{SERVER}shell/client/paste"),
+            "https://example.org/shell/client/paste".into(),
+        ] {
+            assert_ne!(in_shell(&elsewhere, Some(&lab())), Step::Paste);
+        }
+        for (copied, code) in [
+            ("482913", Some("482913")),
+            (" 482 913\n", Some("482913")),
+            ("4829137", None),
+            ("a password", None),
+            ("", None),
+        ] {
+            assert_eq!(code_in(copied).as_deref(), code, "{copied}");
+        }
+    }
+
     #[test]
     fn the_shells_own_addresses_stay_and_the_servers_load_in_it() {
         let own = format!("{LOCAL}shell#settings");
@@ -561,25 +700,6 @@ mod tests {
     }
 
     #[test]
-    fn back_shows_no_sign_in_that_ended_and_no_shell_that_was_left() {
-        const OWN: &str = "about:blank";
-        let (shell, local) = (format!("{LOCAL}shell"), url(LOCAL));
-        // Signing in, and after the shell of a server was left.
-        for page in [OWN, &shell] {
-            assert!(past_is_over(page, None, false), "{page}");
-        }
-        // The shell just loaded has the pages of signing in behind it.
-        assert!(past_is_over(&shell, Some(&local), true));
-        // A page of the client's that was still loading is not that shell.
-        assert!(!past_is_over(OWN, Some(&local), true));
-        // From a question over the open shell, Back returns to it, and from a
-        // window of the shell's to what was under it.
-        for page in [OWN, &shell] {
-            assert!(!past_is_over(page, Some(&local), false), "{page}");
-        }
-    }
-
-    #[test]
     fn only_a_page_of_its_private_origin_is_the_shells() {
         let local = url(LOCAL);
         for page in ["shell", "sessions?x=1", "service/grafana"] {
@@ -600,18 +720,31 @@ mod tests {
     #[test]
     fn the_clients_own_pages_send_only_web_links_to_the_browser() {
         let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
-        assert_eq!(
-            decide(approval, View::Own, None),
-            Step::System(url(approval))
-        );
+        let own = View::Own { shell: None };
+        assert_eq!(decide(approval, own, None), Step::System(url(approval)));
         for address in [
             "https://user:pw@example.org/",
             "mailto:someone@example.org",
             "javascript:alert(1)",
             "about:blank",
         ] {
-            assert_eq!(decide(address, View::Own, None), Step::Refuse, "{address}");
+            assert_eq!(decide(address, own, None), Step::Refuse, "{address}");
         }
+    }
+
+    #[test]
+    fn the_shell_takes_the_place_of_a_page_of_the_clients_that_came_late() {
+        let (shell, local) = (format!("{LOCAL}shell"), url(LOCAL));
+        let over = View::Own {
+            shell: Some(&local),
+        };
+        assert_eq!(decide(&shell, over, None), Step::Stay);
+        // Any other address still leaves for the browser, and so does that of
+        // a shell that is not open.
+        let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
+        assert_eq!(decide(approval, over, None), Step::System(url(approval)));
+        let left = View::Own { shell: None };
+        assert_eq!(decide(&shell, left, None), Step::System(url(&shell)));
     }
 
     #[test]

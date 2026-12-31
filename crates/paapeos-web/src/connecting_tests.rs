@@ -1146,6 +1146,9 @@ async fn the_way_in_is_downloaded_without_signing_in_and_nothing_else_is() {
     );
     assert!(page.body.contains("href=\"/get/android?start=1\""));
     assert!(page.body.contains("href=\"/login\""));
+    // An application that is there already reads which version that is.
+    let said = get(vec![HTTPS], "/api/v1/version").await.json();
+    assert_eq!(said["android"], "0.15.0");
     // What an operator kept is for who signs in.
     assert!(!page.body.contains("agent"), "{}", page.body);
     assert_eq!(
@@ -1222,6 +1225,8 @@ async fn the_servers_own_copy_is_never_sent_in_clear() {
     let refresh = |page: &Answer| page.headers["refresh"].to_str().unwrap().to_string();
     let page = open(vec![HTTPS], "/get").await;
     assert!(page.body.contains("File from the project"), "{}", page.body);
+    let said = open(vec![HTTPS], "/api/v1/version").await.json();
+    assert_eq!(said["android"], "test");
     let steps = open(vec![HTTPS], "/get/android?start=1").await;
     assert!(refresh(&steps).starts_with("0;url=https://"));
     assert!(refresh(&steps).ends_with(release), "{}", refresh(&steps));

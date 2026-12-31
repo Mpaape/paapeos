@@ -603,3 +603,27 @@ fn the_machine_is_the_apis_or_where_the_proxy_answers() {
     let remote = caddy("http://192.0.2.10:2019/", &[]);
     assert_eq!(remote.front.addresses, ["192.0.2.10"]);
 }
+
+/// The host alone leads to a program only when some way in takes every page.
+#[test]
+fn a_site_of_some_pages_is_no_front_door() {
+    let inside = |routes: Value| json!([{ "handler": "subroute", "routes": routes }]);
+    let some = json!({ "match": [{ "path": ["/api/*"] }], "handle": [proxy_to("192.0.2.30:80")] });
+    let every = json!({ "match": [{ "path": ["/*"] }], "handle": [proxy_to("192.0.2.30:81")] });
+    let rest = json!({ "handle": [proxy_to("192.0.2.30:81")] });
+    let near = json!({ "match": [{ "remote_ip": { "ranges": ["192.0.2.0/24"] } }],
+        "handle": [proxy_to("192.0.2.30:81")] });
+    for (handle, partial) in [
+        (json!([proxy_to("192.0.2.30:80")]), false),
+        (inside(json!([some])), true),
+        (inside(json!([some, rest])), false),
+        (inside(json!([every])), false),
+        (inside(json!([near])), false),
+    ] {
+        let config = server(json!([site(WIKI, handle.clone())]));
+        assert_eq!(routes(&config)[0].partial, partial, "{handle}");
+    }
+    let own = json!({ "match": [{ "host": [WIKI], "path": ["/api/*"] }],
+        "handle": [proxy_to("192.0.2.30:80")] });
+    assert!(routes(&server(json!([own])))[0].partial);
+}

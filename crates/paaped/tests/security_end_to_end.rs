@@ -452,7 +452,9 @@ async fn the_house_is_compared_its_authority_served_and_a_reach_applied() {
         .screen(paapeos_core::model::Module::Security)
         .await
         .unwrap();
-    assert!(serde_json::to_string(&screen).unwrap().contains("to check"));
+    assert!(serde_json::to_string(&screen)
+        .unwrap()
+        .contains("to look at"));
 
     // A device that is not signed in fetches the authority, and its
     // fingerprint matches what the signed-in session gives.
@@ -877,7 +879,9 @@ async fn a_page_opened_over_http_goes_to_https_or_to_the_certificate_first() {
     assert!(!page.contains("<form") && !page.contains(&fingerprint(&der)));
     // The certificate itself, and the profile, are taken from there.
     let certificate = opened_over_http(&own, "/trust/house.crt").await;
-    assert_eq!(certificate.text().await.unwrap().trim(), pem.trim());
+    // The PEM writer uses CRLF on Windows. The downloaded certificate uses LF.
+    let received = certificate.text().await.unwrap();
+    assert_eq!(received.trim(), pem.replace("\r\n", "\n").trim());
     let profile = opened_over_http(&own, "/trust/house.mobileconfig").await;
     assert_eq!(
         profile.headers()["content-type"],

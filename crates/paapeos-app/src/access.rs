@@ -31,7 +31,7 @@ use paapeos_core::network::Source;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::Sourced;
 use paapeos_core::service::{modules_of, Capability, ServiceInfo, ServiceStatus};
-use paapeos_core::settings::{access_key, names_people, service_key, Change, Version};
+use paapeos_core::settings::{access_key, names_people, service_key, Change, LeftOut, Version};
 use paapeos_core::Section;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -185,6 +185,18 @@ impl Visible {
     /// when no rule says it, and then its audience does.
     pub(crate) fn app(&self, id: &str) -> Option<Level> {
         self.apps.get(id).copied()
+    }
+
+    /// How far they get with the site of the installed app `id` (ADR 85): the
+    /// sign-in in front of it knows no audience, and lets nobody in whom
+    /// neither a rule nor the role does.
+    pub(crate) fn site_of(&self, id: &str) -> Level {
+        let without = if self.ruled_only {
+            Level::None
+        } else {
+            Level::Open
+        };
+        self.app(id).unwrap_or(without)
     }
 
     /// Whether a rule says anything of installed apps here.
@@ -463,6 +475,7 @@ impl Service {
             .collect();
         let (mut open, mut named) = (Vec::new(), Vec::new());
         let mut plain = Vec::new();
+        let site = |link: &AppEntry| link.place.and_then(|_| root.app_at(&link.url));
         for app in &root.declared_apps {
             let service = root.services.iter().find(|service| {
                 service.name == app.name && service.url.as_deref() == Some(app.url.as_str())
@@ -483,12 +496,18 @@ impl Service {
                         of_service
                     }
                 }
-                None if ruled => link,
-                None => {
+                // Its own rule cannot open the site of an app that refuses them.
+                None if ruled => site(app).map_or(link, |id| link.min(visible.site_of(id))),
+                // A link that is the site of an installed app is the app: the
+                // rule that lets somebody in there says who is told of it.
+                None => match site(app).and_then(|id| visible.app(id)) {
+                    Some(of_app) => of_app,
                     // Without a rule, a link to what is hidden is hidden.
-                    plain.push(app.clone());
-                    continue;
-                }
+                    None => {
+                        plain.push(app.clone());
+                        continue;
+                    }
+                },
             };
             match level {
                 Level::None => withheld.push(app.url.clone()),
@@ -531,6 +550,7 @@ impl Service {
             wanted: root.wanted.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
+            inventory: root.inventory.clone(),
             declared_agents,
             actions,
             language: root.language,
@@ -582,6 +602,7 @@ impl Service {
             studio: root.studio.clone(),
             updates: root.updates.clone(),
             programs: root.programs.clone(),
+            detector: root.detector.clone(),
             sections: root.sections.clone(),
             settings: root.settings.clone(),
             people: root.people.clone(),
@@ -589,7 +610,7 @@ impl Service {
             certificates: root.certificates.clone(),
             security: root.security.for_a_view(),
             sign_in: root.sign_in.for_a_view(),
-            file_reads: root.file_reads.clone(),
+            files_part: root.files_part.clone(),
             view: Some(view),
         }
     }
@@ -628,6 +649,13 @@ impl Service {
             .as_ref()
             .and_then(|view| view.visible.app(id))
             .is_none_or(|granted| granted >= level)
+    }
+
+    /// Whether the sign-in in front of the site of the installed app `id`
+    /// lets this caller in.
+    pub(crate) fn opens_site(&self, id: &str) -> bool {
+        let visible = self.view.as_ref().map(|view| &view.visible);
+        visible.is_none_or(|visible| visible.site_of(id) >= Level::Open)
     }
 
     /// Whether a rule itself grants this caller the actions of `capability`
@@ -705,6 +733,12 @@ impl Service {
         self.view.as_ref().is_some_and(|view| view.withholds(url))
     }
 
+    /// Whether this caller has only what a rule gives them, as a member.
+    pub(crate) fn sees_ruled_only(&self) -> bool {
+        let view = self.view.as_ref();
+        view.is_some_and(|view| view.visible.ruled_only)
+    }
+
     /// Whether some service that runs workloads is not shown here: a
     /// workload that is not found may then be one of its own.
     pub(crate) fn hides_workloads(&self) -> bool {
@@ -716,7 +750,7 @@ impl Service {
     pub(crate) fn viewed_statuses(&self) -> Option<BoxFuture<'_, Vec<ServiceStatus>>> {
         let root = &self.view.as_ref()?.root;
         Some(Box::pin(async move {
-            let all = root.services().await;
+            let all = root.listed_services().await;
             self.services
                 .iter()
                 .filter_map(|service| {
@@ -724,6 +758,7 @@ impl Service {
                     Some(ServiceStatus {
                         service: service.clone(),
                         health: read.health,
+                        found: Default::default(),
                     })
                 })
                 .collect()
@@ -977,6 +1012,19 @@ impl Service {
             .services
             .retain(|id, _| self.tells_setting(asker, &service_key(id)));
         version
+    }
+
+    /// The saved settings that do not fit the file and that
+    /// [`tells_setting`](Self::tells_setting) names to `asker`, and why.
+    #[must_use]
+    pub fn told_left_out(&self, asker: &Asker, all: Vec<LeftOut>) -> Vec<LeftOut> {
+        all.into_iter()
+            .filter(|one| self.tells_setting(asker, &one.key))
+            .map(|one| LeftOut {
+                why: self.cut_reason(Some(one.why)).unwrap_or_default(),
+                key: one.key,
+            })
+            .collect()
     }
 
     /// Why the saved settings are not applied, unless it names a service

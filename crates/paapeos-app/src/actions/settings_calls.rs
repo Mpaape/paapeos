@@ -19,9 +19,10 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 use super::catalog::{
-    ACCESS_SET, PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET,
-    PEOPLE_UNLINK_ACCOUNT, SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE,
-    SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_SERVICE,
+    ACCESS_SET, PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_FROM_FILE, PEOPLE_LINK, PEOPLE_REMOVE,
+    PEOPLE_SET, PEOPLE_UNLINK_ACCOUNT, SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK,
+    SETTINGS_REMOVE, SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE,
+    SETTINGS_SERVICE,
 };
 
 /// What a refusal needs when who asks must prove who they are first.
@@ -256,6 +257,7 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
         SETTINGS_NETWORK => Edit::Network {
             resolvers: rest.get("resolvers").map(resolvers).transpose()?,
             names: rest.get("names").map(names).transpose()?,
+            measure: rest.get("measure").and_then(Value::as_bool),
         },
         SETTINGS_ROUTE | SETTINGS_ROUTE_REMOVE => {
             let index = rest
@@ -291,6 +293,10 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
                 _ => return Err(ErrorBody::new(ErrorKind::Invalid, "owner or reader").needs("as")),
             },
             linked: rest.get("linked").and_then(Value::as_bool).unwrap_or(true),
+        },
+        PEOPLE_FROM_FILE => Edit::FromFile {
+            person: text("name")?,
+            key: rest.get("key").and_then(Value::as_str).map(str::to_string),
         },
         ACCESS_SET => access(&rest)?,
         SETTINGS_INTERFACE => {

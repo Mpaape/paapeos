@@ -11,6 +11,7 @@ pub mod config;
 pub mod explain;
 pub mod failure;
 pub mod files;
+pub mod files_write;
 pub mod games;
 pub mod home;
 pub mod messages;

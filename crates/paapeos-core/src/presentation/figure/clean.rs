@@ -1,6 +1,6 @@
 //! The limits of a figure (ADR 88): counts, shares, percents and names.
 
-use super::{Arriving, Figure, History, Job, Part, Pool, Reading, Span, Stored};
+use super::{Arriving, Figure, History, Job, Part, Pool, Reading, Span, Spot, Stored};
 use crate::presentation::chart::{named_points, ordered};
 use crate::presentation::format::clean_to;
 use crate::presentation::ui::own_path;
@@ -22,6 +22,10 @@ pub const HISTORY_MAX: usize = 96;
 pub const NODES_MAX: usize = 12;
 /// The most points of `received` and of `sent`: an hour of minutes.
 pub const RATES_MAX: usize = 60;
+/// The most things of `map`.
+pub const SPOTS_MAX: usize = 48;
+/// The most that is told to run on one of them.
+pub const RUNS_MAX: usize = 24;
 /// The most pools of `store`.
 pub const POOLS_MAX: usize = 4;
 /// The most devices of `store`, all machines together.
@@ -50,6 +54,12 @@ pub const PROVIDERS_MAX: usize = 24;
 pub const DECKS_MAX: usize = 12;
 /// The most days of `ahead`.
 pub const AHEAD_MAX: usize = 14;
+/// The most things of `board`.
+pub const LANES_MAX: usize = 12;
+/// The most steps of `board`.
+pub const LANE_STEPS_MAX: usize = 5;
+/// The most bytes of the note of a thing of `board`.
+pub const NOTE_MAX_BYTES: usize = 48;
 
 const PERCENT_MAX: f64 = 999.0;
 const WEEK: usize = 7;
@@ -138,6 +148,27 @@ fn spans(spans: &mut Vec<Span>) {
     spans.sort_by_key(|span| (span.to.is_some(), Reverse(span.from)));
     spans.truncate(SPANS_MAX);
     spans.sort_by_key(|span| span.from);
+}
+
+/// What each is joined to stands before it: a tree without a loop, and what
+/// is joined to nothing that is there hangs from nothing.
+fn spots(spots: &mut Vec<Spot>) {
+    spots.truncate(SPOTS_MAX);
+    let mut known = Vec::new();
+    for spot in spots.iter_mut() {
+        name(&mut spot.id);
+        name(&mut spot.name);
+        spot.label.iter_mut().for_each(name);
+        spot.address.iter_mut().for_each(name);
+        spot.to.iter_mut().for_each(name);
+        spot.to = spot.to.take().filter(|to| known.contains(to));
+        spot.runs.truncate(RUNS_MAX);
+        for run in &mut spot.runs {
+            name(&mut run.name);
+            run.service.iter_mut().for_each(name);
+        }
+        known.push(spot.id.clone());
+    }
 }
 
 fn picture(path: &mut Option<String>) {
@@ -234,6 +265,7 @@ impl Figure {
                     newest(rates, RATES_MAX, |rate| finite(rate).map(amount));
                 }
             }
+            Figure::Map { spots: all } => spots(all),
             Figure::Store { pools, devices } => {
                 pools.truncate(POOLS_MAX);
                 pools.iter_mut().for_each(pool);
@@ -249,10 +281,14 @@ impl Figure {
                 devices.retain(|group| !group.devices.is_empty());
             }
             Figure::Day {
+                now,
+                since,
+                program,
                 slots,
                 spans: failed,
-                ..
             } => {
+                *since = since.filter(|since| *since <= *now);
+                program.iter_mut().for_each(name);
                 newest(slots, SLOTS_MAX, |slot| finite(slot).map(amount));
                 spans(failed);
             }
@@ -340,6 +376,8 @@ impl Figure {
                 workers.truncate(WORKERS_MAX);
                 for worker in workers {
                     name(&mut worker.name);
+                    worker.note.iter_mut().for_each(name);
+                    worker.value.iter_mut().for_each(name);
                     worker.step = worker
                         .step
                         .map(|step| step.min(worker.steps.unwrap_or(step)));
@@ -361,6 +399,7 @@ impl Figure {
                 for one in providers {
                     name(&mut one.name);
                     one.amount = amount(one.amount);
+                    one.free = finite(one.free).map(|free| free.clamp(0.0, one.amount));
                 }
             }
             Figure::Decks { decks, ahead } => {
@@ -370,6 +409,18 @@ impl Figure {
                     deck.done = deck.done.min(deck.due);
                 }
                 ahead.truncate(AHEAD_MAX);
+            }
+            Figure::Board { steps, things } => {
+                steps.truncate(LANE_STEPS_MAX);
+                steps.iter_mut().for_each(name);
+                things.truncate(LANES_MAX);
+                for lane in things {
+                    name(&mut lane.name);
+                    if let Some(note) = &mut lane.note {
+                        *note = clean_to(note, NOTE_MAX_BYTES);
+                    }
+                    lane.counts.resize(steps.len(), 0);
+                }
             }
             Figure::Unknown => {}
         }

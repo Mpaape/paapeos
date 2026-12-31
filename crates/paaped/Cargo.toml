@@ -19,6 +19,8 @@ clap.workspace = true
 clap_mangen.workspace = true
 paapeos-app.workspace = true
 paapeos-core.workspace = true
+# The server's own place on the network it measures.
+paapeos-probe.workspace = true
 paapeos-service.workspace = true
 paapeos-providers.workspace = true
 paapeos-store.workspace = true
@@ -34,6 +36,10 @@ tracing-subscriber.workspace = true
 rpassword = "7.4"
 
 [dev-dependencies]
+# An application that signs people in with paapeOS (ADR 85).
+openidconnect.workspace = true
+# The tests hold the authenticator app of a user (ADR 90).
+totp-rs.workspace = true
 tempfile.workspace = true
 # The browser test of the shell keeps its screenshots, sent as base64.
 base64 = "0.23"

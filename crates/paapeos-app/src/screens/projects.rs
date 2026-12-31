@@ -2,13 +2,18 @@
 //! sentence, what waits for the reader, and one line per project;
 //! everything else is one project's own screen, opened from its line.
 
+use super::states::rows;
 use super::Texts;
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::figure::{Figure, Lane};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::{Block, Cell, Column, Fact, Screen, Target, Tone};
+use paapeos_core::presentation::ui::{
+    Block, Card, Cell, Column, Fact, Mark, Screen, Status, Target, Tone,
+};
 use paapeos_core::projects::{
     Checks, ItemState, Milestone, Project, ProjectEntry, ProjectsView, Stage, Summary, Task, Work,
 };
+use paapeos_core::section::FailureKind;
 use paapeos_core::Section;
 
 /// What to add to the configuration for a project.
@@ -83,6 +88,16 @@ pub fn line(tx: &Texts, project: &Project) -> String {
     parts.join(", ")
 }
 
+fn labels_cell(task: &Task) -> Cell {
+    if task.issue.labels.is_empty() {
+        Cell::Empty
+    } else {
+        Cell::Tags {
+            tags: task.issue.labels.clone(),
+        }
+    }
+}
+
 fn issue_cell(task: &Task) -> Cell {
     Cell::link(
         format!("#{} {}", task.issue.number, task.issue.title),
@@ -102,131 +117,261 @@ fn checks_cell(tx: &Texts, checks: Checks) -> Cell {
     }
 }
 
-/// What waits for the reader, over `entries`: one row per issue.
-fn waiting_block(tx: &Texts, entries: &[&ProjectEntry], with_project: bool) -> Option<Block> {
-    let mut rows = Vec::new();
-    for entry in entries {
-        let Some(project) = entry.project.ready() else {
-            continue;
-        };
-        for task in project.waiting() {
-            let mut row = vec![issue_cell(task)];
-            if with_project {
-                row.push(Cell::text(entry.repository.clone()));
-            } else {
-                row.push(Cell::optional(task.issue.milestone.as_deref()));
-            }
-            rows.push(row);
-        }
-    }
+/// What of `project` waits for the reader: one row per issue.
+fn waiting_block(tx: &Texts, project: &Project) -> Option<Block> {
+    let row = |task: &Task| {
+        vec![
+            issue_cell(task),
+            Cell::optional(task.issue.milestone.as_deref()),
+            labels_cell(task),
+        ]
+    };
+    let rows: Vec<Vec<Cell>> = project.waiting().map(row).collect();
     (!rows.is_empty()).then(|| Block::Table {
         title: tx.t("projects.waiting_title"),
         note: None,
         columns: vec![
             Column::text(tx.t("projects.col.issue")),
-            Column::text(tx.t(if with_project {
-                "projects.col.project"
-            } else {
-                "projects.col.milestone"
-            })),
+            Column::text(tx.t("projects.col.milestone")),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows,
     })
 }
 
-/// The first screen's blocks, without the screen around them: one
-/// sentence, what waits, and one line per project.
+/// What waits for the reader over all the projects, one row an issue.
+fn waiting_rows(tx: &Texts, entries: &[ProjectEntry]) -> Option<Block> {
+    let mut cards = Vec::new();
+    for entry in entries {
+        let Some(project) = entry.project.ready() else {
+            continue;
+        };
+        for task in project.waiting() {
+            let number = format!("#{}", task.issue.number);
+            let mut said = vec![called(entries, entry).to_string(), number];
+            said.extend(task.issue.labels.iter().cloned());
+            cards.push(Card {
+                title: task.issue.title.clone(),
+                subtitle: Some(said.join(" · ")),
+                mark: Some(Mark::Waiting),
+                url: task.issue.url.clone(),
+                ..Card::default()
+            });
+        }
+    }
+    let title = tx.count("projects.waiting_count", cards.len() as u64);
+    rows(title, cards)
+}
+
+/// What a project is called among `entries`: its repository without the owner,
+/// or with it when two of them have one name.
+fn called<'a>(entries: &[ProjectEntry], entry: &'a ProjectEntry) -> &'a str {
+    let short = |repository: &'a str| repository.rsplit('/').next().unwrap_or(repository);
+    let own = short(&entry.repository);
+    let same = |other: &&ProjectEntry| other.repository.rsplit('/').next() == Some(own);
+    if entries.iter().filter(same).count() > 1 {
+        &entry.repository
+    } else {
+        own
+    }
+}
+
+/// A count as a figure holds it.
+fn few(count: u64) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// How far one project is: of its current milestone when it has one, else of
+/// what is open. One that was not read has no count, and says why.
+fn lane(tx: &Texts, entry: &ProjectEntry) -> Lane {
+    let target = Some(Target::Project {
+        project: entry.id.clone(),
+    });
+    let name = entry.repository.clone();
+    let project = match &entry.project {
+        Section::Ready(project) => project,
+        other => {
+            let why = other.failure().map(|failure| match failure.kind {
+                FailureKind::Unauthorized => "projects.why.unauthorized",
+                FailureKind::Timeout | FailureKind::Unreachable => "projects.why.unreachable",
+                FailureKind::NotFound => "projects.why.not_found",
+                _ => "projects.why.other",
+            });
+            return Lane {
+                name,
+                note: why.map(|key| tx.t(key)),
+                counts: Vec::new(),
+                waiting: 0,
+                failing: 0,
+                state: Some(Health::Unknown),
+                target,
+            };
+        }
+    };
+    let summary = project.summary();
+    let counts = match (&summary.milestone, summary.progress) {
+        (Some(milestone), Some(progress)) => {
+            // Of what is left of the milestone, what somebody is on.
+            let own = |task: &&Task| task.issue.milestone.as_ref() == Some(milestone);
+            let doing = project.at(Stage::InProgress).filter(own).count() as u64;
+            let left = progress.total.saturating_sub(progress.done);
+            [left.saturating_sub(doing), doing.min(left), progress.done]
+        }
+        _ => [summary.todo + summary.unknown, summary.in_progress, 0],
+    };
+    let current = project
+        .roadmap
+        .iter()
+        .find(|one| Some(&one.title) == summary.milestone.as_ref());
+    let due = current.and_then(|one| one.due.as_deref()).and_then(|due| {
+        let day = format::day(tx.lang, due.get(..10)?)?;
+        Some(tx.with("projects.until", &[("date", &day)]))
+    });
+    let milestone = summary
+        .milestone
+        .as_ref()
+        .map(|name| tx.with("projects.milestone", &[("name", name)]));
+    let note: Vec<String> = [milestone, due].into_iter().flatten().collect();
+    Lane {
+        name,
+        note: (!note.is_empty()).then(|| note.join(" · ")),
+        counts: counts.map(few).to_vec(),
+        waiting: few(summary.waiting),
+        failing: few(summary.failing),
+        state: None,
+        target,
+    }
+}
+
+/// The first screen's blocks, without the screen around them: how far each
+/// project is, what waits, and one line per project.
 #[must_use]
 pub fn projects_blocks(tx: &Texts, view: &ProjectsView) -> Vec<Block> {
-    let title = tx.t("projects.title");
+    let bare = Figure::Board {
+        steps: Vec::new(),
+        things: Vec::new(),
+    };
     if view.projects.is_empty() {
-        return vec![tx.not_configured(title, PROJECTS_HINT.to_string())];
+        let (none, note) = (tx.t("projects.none"), tx.t("projects.none_note"));
+        let mut blocks = tx.nothing(bare, none, note, true);
+        blocks.push(tx.not_configured(String::new(), PROJECTS_HINT.to_string()));
+        return blocks;
     }
-    let waiting = view.waiting();
     // "Nothing waits" is a fact only when every project answered, now, and
     // its decisions were all read. Anything less is said in the sentence,
     // and the screen is never "all good".
-    let unread = view
-        .projects
-        .iter()
-        .filter(|entry| entry.project.ready().is_none())
-        .count() as u64;
     let read: Vec<&Project> = view
         .projects
         .iter()
         .filter_map(|entry| entry.project.ready())
         .collect();
-    let older: Vec<&Project> = read
+    let unread: Vec<&ProjectEntry> = view
+        .projects
         .iter()
-        .copied()
-        .filter(|project| project.stale.is_some())
+        .filter(|entry| entry.project.ready().is_none())
         .collect();
-    let short = read
+    let first = unread.first().and_then(|entry| entry.project.failure());
+    if let (true, Some(failure)) = (read.is_empty(), first) {
+        return tx.silent(bare, (tx.t("projects.off"), None), failure, None);
+    }
+    let short_of = read
         .iter()
         .any(|project| cut(project, "decisions") || cut(project, "issues"));
-    let unsure = unread > 0 || !older.is_empty() || short;
-    let mut facts = Vec::new();
-    if unread > 0 {
-        facts.push(Fact {
-            value: unread.to_string(),
-            label: tx.t("projects.fact.unread"),
-        });
+    let older = read.iter().filter(|project| project.stale.is_some());
+    let oldest = older.min_by_key(|project| project.read_at);
+    let unsure = !unread.is_empty() || oldest.is_some() || short_of;
+    let waiting = view.waiting();
+    let headline = match (waiting, unsure) {
+        (0, false) => tx.t("projects.nothing_waiting"),
+        (0, true) => tx.t("projects.nothing_found"),
+        _ => most_waiting(tx, &view.projects),
+    };
+    let mut note = Vec::new();
+    if let Some(entry) = unread.first() {
+        let why = lane(tx, entry).note.unwrap_or_default();
+        let names = [
+            ("project", called(&view.projects, entry)),
+            ("why", why.as_str()),
+        ];
+        note.push(tx.with("projects.unread", &names));
+        if unread.len() > 1 {
+            note.push(tx.count("projects.unread_more", unread.len() as u64 - 1));
+        }
     }
-    if let Some(oldest) = older.iter().min_by_key(|project| project.read_at) {
-        facts.push(Fact {
-            value: read_time(oldest),
-            label: tx.t("projects.fact.oldest"),
-        });
+    if let Some(oldest) = oldest {
+        note.push(tx.with("projects.read_at", &[("time", &read_time(oldest))]));
     }
-    let mut blocks = vec![Block::Hero {
-        eyebrow: title,
-        headline: match (waiting, unsure) {
-            (0, false) => tx.t("projects.nothing_waiting"),
-            (0, true) => tx.t("projects.nothing_found"),
-            (waiting, false) => tx.count("projects.waiting", waiting),
-            (waiting, true) => tx.count("projects.waiting_at_least", waiting),
-        },
-        health: if waiting > 0 {
-            Health::Degraded
-        } else if unsure {
-            Health::Unknown
-        } else {
-            Health::Up
-        },
-        facts,
-    }];
-    let entries: Vec<&ProjectEntry> = view.projects.iter().collect();
-    blocks.extend(waiting_block(tx, &entries, true));
-    blocks.push(Block::Table {
-        title: tx.t("projects.list_title"),
-        note: None,
-        columns: vec![
-            Column::text(tx.t("projects.col.project")),
-            Column::text(tx.t("projects.col.now")),
+    if short_of {
+        note.push(tx.t("projects.read_partly"));
+    }
+    let figure = Figure::Board {
+        steps: vec![
+            tx.t("projects.todo"),
+            tx.t("projects.in_progress"),
+            tx.t("projects.done"),
         ],
-        rows: view
-            .projects
-            .iter()
-            .map(|entry| {
-                vec![
-                    Cell::Open {
-                        text: entry.repository.clone(),
-                        target: Target::Project {
-                            project: entry.id.clone(),
-                        },
-                    },
-                    match &entry.project {
-                        Section::Ready(project) => Cell::text(line(tx, project)),
-                        Section::Failed(failure) => Cell::Warning {
-                            text: failure.message.clone(),
-                        },
-                        Section::NotConfigured => Cell::Empty,
-                    },
-                ]
-            })
-            .collect(),
+        things: view.projects.iter().map(|entry| lane(tx, entry)).collect(),
+    };
+    let fact = (waiting > 0).then(|| Fact {
+        value: waiting.to_string(),
+        label: if unsure {
+            tx.t("projects.unit_at_least")
+        } else {
+            tx.count("projects.unit", waiting)
+        },
     });
+    let mut blocks = vec![
+        figure.block(&headline),
+        Block::Hero {
+            eyebrow: note.join(" "),
+            headline,
+            health: if waiting > 0 {
+                Health::Degraded
+            } else if unsure {
+                Health::Unknown
+            } else {
+                Health::Up
+            },
+            facts: fact.into_iter().collect(),
+        },
+    ];
+    if !unread.is_empty() {
+        blocks.extend(tx.see_services());
+    }
+    blocks.extend(waiting_rows(tx, &view.projects));
+    let line = |entry: &ProjectEntry| Card {
+        title: entry.repository.clone(),
+        subtitle: match &entry.project {
+            Section::Ready(project) => Some(line(tx, project)),
+            Section::Failed(failure) => Some(tx.why(failure)),
+            Section::NotConfigured => None,
+        },
+        status: entry.project.failure().map(|_| Status {
+            health: Health::Unknown,
+            label: tx.t("figure.part_unread"),
+        }),
+        target: Some(Target::Project {
+            project: entry.id.clone(),
+        }),
+        ..Card::default()
+    };
+    let title = tx.count("projects.count", view.projects.len() as u64);
+    blocks.extend(rows(title, view.projects.iter().map(line).collect()));
     blocks
+}
+
+/// The project most of what waits is in: `portal: 2 decisions open`.
+fn most_waiting(tx: &Texts, entries: &[ProjectEntry]) -> String {
+    let mut most = (0, "");
+    for entry in entries {
+        let project = entry.project.ready();
+        let count = project.map_or(0, |project| project.waiting().count() as u64);
+        if count > most.0 {
+            most = (count, called(entries, entry));
+        }
+    }
+    let said = tx.count("projects.decisions", most.0);
+    tx.with("projects.of_one", &[("project", most.1), ("said", &said)])
 }
 
 /// The projects as a screen (`GET /api/v1/projects/ui`).
@@ -333,7 +478,7 @@ fn in_progress_block(tx: &Texts, project: &Project) -> Option<Block> {
                 Some(Work::Branch { name }) => (Cell::code(name.clone()), Cell::Empty),
                 _ => (Cell::Empty, Cell::Empty),
             };
-            vec![issue_cell(task), work, checks]
+            vec![issue_cell(task), work, checks, labels_cell(task)]
         })
         .collect();
     (!rows.is_empty()).then(|| Block::Table {
@@ -343,6 +488,7 @@ fn in_progress_block(tx: &Texts, project: &Project) -> Option<Block> {
             Column::text(tx.t("projects.col.issue")),
             Column::text(tx.t("projects.col.work")),
             Column::text(tx.t("projects.col.checks")),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows,
     })
@@ -373,6 +519,7 @@ fn stage_block(
         columns: vec![
             Column::text(tx.t("projects.col.issue")),
             Column::text(tx.t("projects.col.milestone")),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows: tasks
             .into_iter()
@@ -381,6 +528,7 @@ fn stage_block(
                 vec![
                     issue_cell(task),
                     Cell::optional(task.issue.milestone.as_deref()),
+                    labels_cell(task),
                 ]
             })
             .collect(),
@@ -515,7 +663,7 @@ pub fn project_blocks(tx: &Texts, entry: &ProjectEntry) -> Vec<Block> {
             code: Some(why.clone()),
         });
     }
-    blocks.extend(waiting_block(tx, &[entry], false));
+    blocks.extend(waiting_block(tx, project));
     blocks.extend(roadmap_block(tx, project));
     blocks.extend(in_progress_block(tx, project));
     blocks.extend(stage_block(tx, project, Stage::Todo, "projects.todo", None));
@@ -642,7 +790,8 @@ mod tests {
             .iter()
             .map(|block| match block {
                 Block::Hero { headline, .. } => format!("hero: {headline}"),
-                Block::Table { title, .. } => title.clone(),
+                Block::Table { title, .. } | Block::Cards { title, .. } => title.clone(),
+                Block::Figure { .. } => "figure".into(),
                 Block::Notice { text, .. } => format!("notice: {text}"),
                 _ => "other".into(),
             })
@@ -667,32 +816,65 @@ mod tests {
             assert_eq!(
                 titles(&blocks),
                 [
-                    // One project did not answer: what waits is a floor.
-                    "hero: At least 1 item is waiting for you; not everything was read",
-                    "Waiting for you",
-                    "Projects"
+                    "figure",
+                    "hero: site: 1 decision open",
+                    "other",
+                    "other",
+                    "1 waiting",
+                    "2 projects"
                 ]
             );
-            let Block::Table { rows, .. } = &blocks[2] else {
-                panic!("a table")
-            };
-            assert!(matches!(
-                &rows[0][0],
-                Cell::Open { text, target: Target::Project { project } }
-                    if text == "ana/site" && project == "git/ana/site"
-            ));
-            assert_eq!(
-                rows[0][1],
-                Cell::text("0.12: 3 of 6 done, 1 waiting for you")
+            // One project did not answer: what waits is a floor, and which one
+            // it is stands in the line of detail, never in the number.
+            assert!(
+                matches!(&blocks[1], Block::Hero { facts, eyebrow, health: Health::Degraded, .. }
+                if facts.len() == 1 && facts[0].value == "1"
+                    && facts[0].label == "wait for you, at least"
+                    && eyebrow == "other could not be read: the code host did not answer.")
             );
-            // A project that could not be read says why, in its own line.
-            assert!(matches!(&rows[1][1], Cell::Warning { text } if text == "timed out"));
-            // What waits leads to the issue itself.
-            let Block::Table { rows, .. } = &blocks[1] else {
-                panic!("a table")
+            let Block::Figure {
+                figure: Figure::Board { steps, things },
+                ..
+            } = &blocks[0]
+            else {
+                panic!("a board")
             };
-            assert!(matches!(&rows[0][0], Cell::Link { text, url }
-                if text == "#1 Issue 1" && url.ends_with("/issues/1")));
+            assert_eq!(steps, &["To do", "In progress", "Done"]);
+            // Three of the six are done and one is under way.
+            assert_eq!(things[0].counts, [2, 1, 3]);
+            assert_eq!((things[0].waiting, things[0].failing), (1, 0));
+            assert_eq!(things[0].note.as_deref(), Some("milestone 0.12"));
+            assert!(
+                matches!(&things[0].target, Some(Target::Project { project })
+                if project == "git/ana/site")
+            );
+            // The one that was not read has no count of its own.
+            assert_eq!(things[1].state, Some(Health::Unknown));
+            assert_eq!(things[1].counts, [0, 0, 0]);
+            let Block::Cards { cards, .. } = &blocks[5] else {
+                panic!("the projects")
+            };
+            assert_eq!(
+                cards[0].subtitle.as_deref(),
+                Some("0.12: 3 of 6 done, 1 waiting for you")
+            );
+            // A project that could not be read says why, in its own line, and
+            // what the host answered is not a sentence.
+            assert_eq!(
+                cards[1].subtitle.as_deref(),
+                Some("It took too long to answer.")
+            );
+            assert!(cards.iter().all(|card| card.target.is_some()));
+            // What waits leads to the issue itself.
+            let Block::Cards { cards, .. } = &blocks[4] else {
+                panic!("what waits")
+            };
+            assert_eq!(cards[0].title, "Issue 1");
+            assert!(cards[0].url.as_deref().unwrap().ends_with("/issues/1"));
+            assert_eq!(
+                cards[0].subtitle.as_deref(),
+                Some("site · #1 · needs-decision")
+            );
         });
         with(Lang::Pt, |tx| {
             let project = Project::from_read(read(), DECISION_LABEL);
@@ -716,7 +898,7 @@ mod tests {
                 projects: vec![entry(quiet.clone())],
             };
             assert_eq!(
-                titles(&projects_blocks(tx, &all))[0],
+                titles(&projects_blocks(tx, &all))[1],
                 "hero: Nothing is waiting for you"
             );
             let some = ProjectsView {
@@ -730,18 +912,30 @@ mod tests {
             };
             let blocks = projects_blocks(tx, &some);
             assert_eq!(
-                titles(&blocks)[0],
+                titles(&blocks)[1],
                 "hero: Nothing waiting was found, but not everything was read"
             );
+            // Nothing was found: that is no number, and what was not read is
+            // named.
             assert!(matches!(
-                &blocks[0],
-                Block::Hero { health: Health::Unknown, facts, .. }
-                    if facts[0].value == "1" && facts[0].label == "could not be read"
+                &blocks[1],
+                Block::Hero { health: Health::Unknown, facts, eyebrow, .. }
+                    if facts.is_empty() && eyebrow.starts_with("ana/site could not be read:")
             ));
+            // None of them answers: the place is off, and says it once.
+            let off = ProjectsView {
+                projects: vec![some.projects[1].clone(), some.projects[1].clone()],
+            };
+            let blocks = projects_blocks(tx, &off);
+            assert!(matches!(&blocks[0], Block::Figure { figure, .. } if figure.is_bare()));
+            assert_eq!(titles(&blocks)[1], "hero: The projects could not be read");
+            let json = serde_json::to_string(&blocks).unwrap();
+            assert_eq!(json.matches("timed out").count(), 1, "{json}");
             // Nothing configured: how to add one, not an empty list.
             let none = projects_blocks(tx, &ProjectsView::default());
+            assert!(matches!(&none[0], Block::Figure { figure, .. } if figure.is_bare()));
             assert!(matches!(
-                &none[0],
+                none.last().unwrap(),
                 Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. }
                     if code.contains("github")
             ));
@@ -762,20 +956,20 @@ mod tests {
             };
             let blocks = projects_blocks(tx, &view);
             assert_eq!(
-                titles(&blocks)[0],
+                titles(&blocks)[1],
                 "hero: Nothing waiting was found, but not everything was read"
             );
             assert!(matches!(
-                &blocks[0],
-                Block::Hero { health: Health::Unknown, facts, .. }
-                    if facts[0].value == "2027-01-01 00:00 UTC" && facts[0].label == "oldest reading"
+                &blocks[1],
+                Block::Hero { health: Health::Unknown, eyebrow, .. }
+                    if eyebrow == "The oldest reading is of 2027-01-01 00:00 UTC."
             ));
-            let Block::Table { rows, .. } = blocks.last().unwrap() else {
+            let Block::Cards { cards, .. } = blocks.last().unwrap() else {
                 panic!("the projects")
             };
             assert_eq!(
-                rows[0][1],
-                Cell::text("0.12: 3 of 6 done, as read at 2027-01-01 00:00 UTC")
+                cards[0].subtitle.as_deref(),
+                Some("0.12: 3 of 6 done, as read at 2027-01-01 00:00 UTC")
             );
 
             // A backlog cut by the limit: a count that is a floor says so,
@@ -789,7 +983,7 @@ mod tests {
                 projects: vec![entry(long.clone())],
             };
             assert!(matches!(
-                &projects_blocks(tx, &view)[0],
+                &projects_blocks(tx, &view)[1],
                 Block::Hero {
                     health: Health::Unknown,
                     ..
@@ -813,10 +1007,37 @@ mod tests {
             let view = ProjectsView {
                 projects: vec![entry(long)],
             };
-            assert_eq!(
-                titles(&projects_blocks(tx, &view))[0],
-                "hero: At least 1 item is waiting for you; not everything was read"
+            let blocks = projects_blocks(tx, &view);
+            assert!(matches!(&blocks[1], Block::Hero { facts, eyebrow, .. }
+                if facts[0].value == "1" && facts[0].label == "wait for you, at least"
+                    && eyebrow == "Not every issue was read."));
+        });
+    }
+
+    #[test]
+    fn issue_labels_follow_their_task_across_the_project_tables() {
+        with(Lang::Pt, |tx| {
+            let mut data = read();
+            data.issues.items[1].labels = vec!["area:portal".into(), "priority:high".into()];
+            let blocks = project_blocks(tx, &entry(data));
+            for index in [1, 3, 4] {
+                let Block::Table { columns, rows, .. } = &blocks[index] else {
+                    panic!("a task table")
+                };
+                assert_eq!(columns.last().unwrap().label, "Etiquetas");
+                assert_eq!(columns.len(), rows[0].len());
+            }
+            let tags = |index: usize| {
+                let Block::Table { rows, .. } = &blocks[index] else {
+                    unreachable!()
+                };
+                rows[0].last().unwrap()
+            };
+            assert!(matches!(tags(1), Cell::Tags { tags } if tags == &["needs-decision"]));
+            assert!(
+                matches!(tags(3), Cell::Tags { tags } if tags == &["area:portal", "priority:high"])
             );
+            assert!(matches!(tags(4), Cell::Empty));
         });
     }
 

@@ -229,7 +229,7 @@ async fn each_person_keeps_their_own_preferences() {
     .await;
     assert_eq!(css.status, StatusCode::OK);
     assert!(css.body.contains("--acc:#ff2f92;"), "{}", css.body);
-    assert!(css.body.contains("/shell/wallpapers/night-city.png"));
+    assert!(css.body.contains("/shell/wallpapers/night-city.webp"));
     assert!(!css.body.contains('<'));
 }
 
@@ -242,10 +242,7 @@ async fn wrong_preferences_are_refused_whole_and_nothing_changes() {
             r#"{"themes":[{"id":"t1","doc":{"format":"paapeos.theme","version":1,"name":"x","base":"dark","colors":{"text":"url(x)"}}}]}"#,
             "colour",
         ),
-        (
-            r#"{"arrangement":{"dock":["a:1","a:2","a:3","a:4","a:5"]}}"#,
-            "prefs",
-        ),
+        (r#"{"arrangement":{"dock":["a:1","a:1"]}}"#, "prefs"),
         (r#"{"theme":"t7"}"#, "prefs"),
         ("not json", "prefs"),
     ] {
@@ -568,10 +565,14 @@ async fn an_address_that_leads_nowhere_names_no_section_to_a_stranger() {
     let auth = bearer(VIEWER);
     let known = call(&lab, "GET", "/nowhere", &[("authorization", &auth)], "").await;
     assert_eq!(known.status, StatusCode::NOT_FOUND);
-    assert!(known.body.contains("href=\"/infra\""), "{}", known.body);
+    assert!(
+        known.body.contains("href=\"/infra/topology\""),
+        "{}",
+        known.body
+    );
     let stranger = call(&lab, "GET", "/nowhere", &[], "").await;
     assert_eq!(stranger.status, StatusCode::NOT_FOUND);
-    assert!(!stranger.body.contains("href=\"/infra\""));
+    assert!(!stranger.body.contains("href=\"/infra"));
     assert!(stranger.body.contains("href=\"/login\""));
     assert!(stranger.body.contains("href=\"/theme.css\""));
 }
@@ -804,19 +805,29 @@ async fn the_page_draws_every_section_with_no_code_change() {
     for section in paapeos_core::sections::builtin() {
         let module = section.module.unwrap();
         let own = matches!(module, Module::Overview | Module::Apps | Module::Services);
+        // The parts of the network are one group (ADR 92).
+        let part = module != Module::Network
+            && paapeos_core::shell::launcher::NetworkTab::of(module).is_some();
         assert_eq!(
-            html.contains(&format!("data-group=\"{}\"", section.id.as_str())),
-            !own,
+            html.contains(&format!("id=\"group-{}\"", section.id.as_str())),
+            !own && !part,
             "{}",
             section.id.as_str()
         );
     }
     for id in ["finance", "study", "garden"] {
-        assert!(html.contains(&format!("data-group=\"{id}\"")), "{id}");
+        assert!(html.contains(&format!("id=\"group-{id}\"")), "{id}");
+        // Of every day: in the dock, and on the home of a phone.
+        let place = format!("data-key=\"s:{id}\"");
+        assert!(html.matches(&place).count() > 2, "{id}");
     }
-    // Ready icons for the sections to come; an unknown icon is neutral.
+    // Nobody arranged this home: no group repeats a shelf of the launcher.
+    assert!(html.contains("data-home=\"glasses\"") && !html.contains("data-group="));
+    // Ready icons for the sections to come; one with an icon nobody drew
+    // wears its letter, and no neutral shape that others would share.
     assert!(html.contains("ic sys g-finance") && html.contains("ic sys g-study"));
-    assert!(html.contains("ic sys g-neutral"));
+    assert!(html.contains("ic sys g-app mono m") && html.contains("<b aria-hidden=\"true\">J</b>"));
+    assert!(!html.contains("ic sys g-neutral"));
     assert!(html.contains("Finanças"));
     // Nothing of the prototype's example data.
     for example in [
@@ -841,8 +852,11 @@ async fn the_page_holds_no_inline_script_nor_style() {
     assert!(!html.contains(" style=") && !html.contains("<style"));
     assert!(!html.contains(" onclick") && !html.contains("javascript:"));
     // The only inline script is data, which is never run.
-    assert_eq!(html.matches("<script").count(), 2);
-    assert!(html.contains("<script src=\"/shell/assets/shell.js\" defer>"));
+    assert_eq!(html.matches("<script").count(), 5);
+    for script in ["shell", "launcher", "lens", "desk"] {
+        let wanted = format!("<script src=\"/shell/assets/{script}.js\" defer>");
+        assert!(html.contains(&wanted), "{script}");
+    }
     assert!(html.contains("<script type=\"application/json\" id=\"shell-data\">"));
     assert!(page.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
@@ -852,6 +866,35 @@ async fn the_page_holds_no_inline_script_nor_style() {
     for path in [
         "/shell/assets/shell.js",
         "/shell/assets/shell.css",
+        "/shell/assets/launcher.js",
+        "/shell/assets/launcher.css",
+        "/shell/assets/glass.css",
+        "/shell/assets/lens.js",
+        "/shell/assets/desk.js",
+        "/shell/assets/lens-corner-tl.png",
+        "/shell/assets/lens-edge-r.png",
+        "/shell/assets/city-soft.webp",
+        "/shell/assets/files-parts.js",
+        "/shell/assets/files.js",
+        "/shell/assets/files-do.js",
+        "/shell/assets/files-send.js",
+        "/shell/assets/files-see.js",
+        "/shell/assets/files.css",
+        "/shell/assets/files-glyphs.svg",
+        "/shell/assets/files-folder.svg",
+        "/shell/assets/files-sheet.svg",
+        "/shell/assets/pdf.min.mjs",
+        "/shell/assets/pdf.worker.min.mjs",
+        "/shell/assets/jbig2_nowasm_fallback.js",
+        "/shell/assets/openjpeg_nowasm_fallback.js",
+        "/shell/assets/city-day-soft.webp",
+        "/shell/assets/city-blue-soft.webp",
+        "/shell/assets/city-graphite-soft.webp",
+        "/shell/wallpapers/night-city.webp",
+        "/shell/wallpapers/city-day.webp",
+        "/shell/wallpapers/city-blue.webp",
+        "/shell/wallpapers/city-graphite.webp",
+        crate::shell::GLASSKIT,
         "/shell/logos/plex.svg",
     ] {
         let answer = call(&lab, "GET", path, &[], "").await;
@@ -893,6 +936,7 @@ fn info(
     runs_on: Option<&str>,
 ) -> paapeos_core::service::ServiceInfo {
     paapeos_core::service::ServiceInfo {
+        place: None,
         id: id.into(),
         name: id.into(),
         adapter: adapter.into(),
@@ -919,9 +963,10 @@ async fn services_are_explored_by_function_and_machine_with_only_what_is_known()
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     let html = &page.body;
     assert!(html.contains("<template id=\"services\">"));
-    assert!(
-        html.contains("data-filter=\"f:media\"") && html.contains("data-filter=\"f:monitoring\"")
-    );
+    assert!(html.contains("data-filter=\"f:media\"") && html.contains("data-filter=\"f:network\""));
+    // Monitoring is a part of the network (ADR 92), and the sheet says which.
+    assert!(!html.contains("data-filter=\"f:monitoring\""));
+    assert!(html.contains("Network \u{b7} Alerts"));
     assert!(html.contains("data-filter=\"m:node-a\""));
     // One sheet per service: where it runs and where its data shows, when known.
     let plex = &html[html.find("<template id=\"svc-plex\">").unwrap()..];
@@ -931,6 +976,8 @@ async fn services_are_explored_by_function_and_machine_with_only_what_is_known()
     let prom = &html[html.find("<template id=\"svc-prom\">").unwrap()..];
     let prom = &prom[..prom.find("</template>").unwrap()];
     assert!(!prom.contains("Runs on"));
+    // Nobody found a machine, and the sheet says that and not a guess.
+    assert!(prom.contains("Not known") && prom.contains("prom.example.org"));
     // Nothing is said about what a service needs: the API does not know.
     assert!(!html.contains("Needs") && !html.contains("Used by"));
     // The real logo of a real app; the home's media group holds plex.
@@ -992,12 +1039,13 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
     let page = call(&lab, "GET", "/shell", &[("authorization", &member)], "").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let html = &page.body;
-    assert!(html.contains("data-group=\"family\""));
+    assert!(html.contains("id=\"group-family\""));
     for hidden in [
-        "data-group=\"books\"",
-        "data-group=\"media\"",
-        "data-group=\"infra\"",
-        "data-group=\"networking\"",
+        "id=\"group-books\"",
+        "id=\"group-media\"",
+        "id=\"group-network\"",
+        "sys:network",
+        "sys:topology",
         "plex",
         "node-a",
         "sys:services",
@@ -1023,12 +1071,12 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
         "",
     )
     .await;
-    assert!(viewer.body.contains("data-group=\"books\"") && viewer.body.contains("plex"));
+    assert!(viewer.body.contains("id=\"group-books\"") && viewer.body.contains("plex"));
     for visible in [
-        "data-group=\"networking\"",
-        "data-group=\"infra\"",
+        "id=\"group-network\"",
+        "data-open=\"module:infra\"",
         "data-open=\"module:networking\"",
-        "data-open=\"place:topology\"",
+        "data-open=\"network:map\"",
     ] {
         assert!(viewer.body.contains(visible), "{visible}");
     }
@@ -1376,7 +1424,7 @@ async fn figure_route_asks_who_reads() {
     assert_eq!(figure.status, StatusCode::FORBIDDEN);
     assert_eq!((figure.status, figure.body), (screen.status, screen.body));
     // Without a figure, not there, or not told apart: the same words.
-    let none = asked(Some(VIEWER), "module=vault").await;
+    let none = asked(Some(VIEWER), "module=monitoring").await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
     for query in [
         "",
@@ -1409,7 +1457,11 @@ async fn a_screen_with_a_figure_is_answered_with_its_drawing() {
         title: "t".into(),
         blocks: vec![figure.block("Nothing is due.")],
     };
-    let answer = crate::shell::drawn(&screen, crate::shell::figures::Frame::Phone);
+    let answer = crate::shell::drawn(
+        &screen,
+        crate::shell::figures::Frame::Phone,
+        &crate::shell::figures::tests::words(),
+    );
     assert_eq!(answer.status(), StatusCode::OK);
     let header = |name| answer.headers()[name].to_str().unwrap();
     assert_eq!(header(header::CONTENT_TYPE), "image/svg+xml");
@@ -1461,4 +1513,237 @@ fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
     let approved = paapeos_core::shell::theme::builtin("cyberpunk").unwrap();
     let r = f64::from(approved.corners) / 100.0;
     assert!(10.0 * r + 4.0 >= 8.0, "{r}");
+}
+
+/// The page of a home of 34 things, one a service, with these states, and
+/// with `dials` for the first of its apps.
+fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
+    use crate::shell::{home, page, Look};
+    use paapeos_core::shell::theme::{builtin, Base};
+    let modules = [
+        Module::Infra,
+        Module::Network,
+        Module::Storage,
+        Module::Media,
+        Module::Monitoring,
+        Module::Agents,
+    ];
+    let services: Vec<_> = states
+        .iter()
+        .enumerate()
+        .map(|(i, health)| paapeos_core::service::ServiceStatus {
+            service: paapeos_core::service::ServiceInfo {
+                place: None,
+                id: format!("alfa-{i:02}"),
+                name: format!("alfa {i:02}"),
+                adapter: "http".into(),
+                capabilities: Vec::new(),
+                modules: vec![modules[i % modules.len()]],
+                url: None,
+                runs_on: None,
+                health_url: None,
+            },
+            health: *health,
+            found: Default::default(),
+        })
+        .collect();
+    let sections = paapeos_core::sections::SectionCatalog::default();
+    let i18n = I18n::load().unwrap();
+    let mut home = home::build(
+        &home::Sources {
+            lang: "pt",
+            sections: &sections,
+            services: &services,
+            apps: &[],
+            installed: &[],
+            attention: None,
+            sites: &[],
+            network_names: (
+                "Rede",
+                ["Mapa", "Máquinas", "Endereços", "Conexão", "Alertas"],
+            ),
+            folders: &[],
+            titles_name: None,
+            requests_name: None,
+            own_names: ("Serviços", "Ajustes", "Dispositivos", "Aprovar"),
+            caller: None,
+        },
+        &paapeos_core::shell::prefs::Arrangement::default(),
+    );
+    // Only the services are watched here.
+    for item in &mut home.items {
+        if !item.key.starts_with("svc:") {
+            item.health = None;
+        }
+    }
+    for item in home.items.iter().take(dials) {
+        let dial = format!("<path d=\"{}\"/>", "M0 0L1 1".repeat(80));
+        home.dials.insert(item.key.clone(), dial);
+    }
+    let theme = builtin("cyberpunk").unwrap();
+    let health = home::worst(states.iter().copied()).unwrap_or(states[0]);
+    page::render(&page::PageInput {
+        lang: Lang::Pt,
+        i18n: &i18n,
+        site: "alfa",
+        home: &home,
+        health: Some(health),
+        attention: &[],
+        overview: None,
+        playing: None,
+        theme: &theme,
+        moon: true,
+        look: Look::plain(Base::Dark),
+        server_follows_device: false,
+        csrf: None,
+        person: None,
+        bearer: false,
+        kept: false,
+        centre: true,
+        its_own: false,
+        lab: true,
+        server_settings: false,
+        pool: false,
+        outbox: false,
+        devices: None,
+        password: None,
+        two_steps: None,
+        prefs: json!({}),
+        services: &services,
+        sections: &sections,
+        own_themes: Vec::new(),
+        version: "test",
+    })
+    .into_string()
+}
+
+/// Two things stopped, three that ask for attention, twenty-nine in order.
+fn a_bad_day() -> Vec<paapeos_core::model::Health> {
+    use paapeos_core::model::Health;
+    (0..34)
+        .map(|i| match i {
+            4 | 24 => Health::Down,
+            9 | 20 | 28 => Health::Degraded,
+            _ => Health::Up,
+        })
+        .collect()
+}
+
+/// The ring in `page`: its name, and how many pieces of each kind it has.
+fn ring_in(page: &str) -> (String, usize, usize, usize) {
+    let ring = page.split_once("id=\"ring\"").unwrap().1;
+    let ring = ring.split_once("</svg>").unwrap().0;
+    let name = ring.split_once("aria-label=\"").unwrap().1;
+    let pieces = |colour: &str| {
+        let of = format!("stroke=\"{colour}\"");
+        ring.split("<path ")
+            .filter(|path| path.contains(&of) && path.contains("class=\"l\""))
+            .map(|path| path.matches('M').count())
+            .sum()
+    };
+    (
+        name.split_once('"').unwrap().0.to_string(),
+        pieces("#f0f4ff"),
+        pieces("#ffc24b"),
+        ring.matches("#ff6b78").count(),
+    )
+}
+
+#[test]
+fn the_ring_says_the_state_of_everything_the_home_watches() {
+    let bad = page_of(&a_bad_day(), 0);
+    let words = "Estado do sistema: 2 parados, 3 pedem atenção, 29 em ordem";
+    assert_eq!(ring_in(&bad), (words.to_string(), 29, 3, 2));
+    // The sentences: three at once, what stopped first, then how many more.
+    let state = bad.split_once("<template id=\"health\">").unwrap().1;
+    let state = state.split_once("</template>").unwrap().0;
+    assert_eq!(state.matches("class=\"hl\"").count(), 5);
+    assert_eq!(state.matches(" hidden").count(), 2, "{state}");
+    assert!(state.contains("Mais 2 pedem atenção"), "{state}");
+    let at = |words: &str| state.find(words).unwrap();
+    assert!(at("alfa 24 parou") < at("alfa 09 pede atenção"), "{state}");
+}
+
+#[test]
+fn on_an_ordinary_day_the_home_has_no_colour_of_a_state() {
+    let calm = page_of(&[paapeos_core::model::Health::Up; 34], 6);
+    let words = "Estado do sistema: tudo em ordem";
+    assert_eq!(ring_in(&calm), (words.to_string(), 34, 0, 0));
+    for colour in ["#ffc24b", "#ff6b78"] {
+        assert!(!calm.contains(colour), "{colour}");
+    }
+    assert!(!calm.contains("class=\"bdg\""));
+    assert!(calm.contains("Tudo funcionando."));
+}
+
+#[test]
+fn a_small_dial_is_written_once_and_the_home_stays_light() {
+    let (without, with) = (page_of(&a_bad_day(), 0), page_of(&a_bad_day(), 6));
+    assert_eq!(with.matches("<symbol id=\"dl-").count(), 6);
+    // In its group; the launcher and the dock show the icon of each place.
+    assert!(with.contains("href=\"#dl-sys-network\""));
+    // Six dials of 650 bytes and their places.
+    let gained = with.len() - without.len();
+    assert!(gained < 6 * 650 + 3 * 1024, "{gained}");
+    let ring = with.split_once("<svg xmlns").unwrap().1;
+    assert!(ring.split_once("</svg>").unwrap().0.len() < 4096);
+}
+
+#[tokio::test]
+async fn the_ring_is_drawn_again_by_itself() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(MEMBER);
+    let headers = [("authorization", auth.as_str()), ("accept-language", "pt")];
+    let ring = call(&lab, "GET", "/shell/figure?home=ring", &headers, "").await;
+    assert_eq!(ring.status, StatusCode::OK, "{}", ring.body);
+    assert_eq!(ring.headers[header::CONTENT_TYPE], "image/svg+xml");
+    assert!(ring.body.starts_with("<svg xmlns="));
+    // Nothing is watched: it says so, and never that all is in order.
+    assert_eq!(ring_in(&ring.body).0, "Sem leitura do estado do sistema.");
+    let other = call(&lab, "GET", "/shell/figure?home=moon", &headers, "").await;
+    assert_eq!(other.status, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn the_home_keeps_the_measures_it_was_approved_with() {
+    let sheet = include_str!("../assets/shell/glass.css").replace("\r\n", "\n");
+    for rule in [
+        // A phone: 16 at each side, 58 for the search under the thumb, 64 for a group with 8 between.
+        "left:16px;right:16px;width:auto;--group:64px}",
+        "#os.mobile #dock{left:16px;right:16px;bottom:18px;",
+        "#os.mobile .drop{width:58px;height:58px}",
+        "--group-gap:8px}",
+        // Four groups to a page on a short telephone, as high as on any other.
+        "#os.mobile .pg{grid-template-rows:repeat(2,var(--group))}",
+        // A computer: a window between the bar and the dock, 8 from each side, and two with 8 between.
+        "--top:52px;--foot:96px;--side:8px;",
+        ".win[data-place=\"left\"]{right:calc(50% + 4px)}.win[data-place=\"right\"]{left:calc(50% + 4px)}",
+    ] {
+        assert!(sheet.contains(rule), "{rule}");
+    }
+}
+
+#[test]
+fn a_mark_and_a_hatch_have_one_amber() {
+    use paapeos_core::shell::theme::{builtin, Role};
+    let approved = builtin("cyberpunk").unwrap();
+    assert_eq!(approved.colors.get(Role::Attention).to_string(), "#ffc24b");
+}
+
+#[test]
+fn no_rule_of_the_shell_asks_the_whole_page_what_it_holds() {
+    // With `#os:has(...)` a browser styles every element of the page again at
+    // each change in a window, and a figure stops while it does. The bar and
+    // the home ask what stands beside them: `#bar:has(~#wins>.fw.on)`.
+    for sheet in [
+        include_str!("../assets/shell/shell.css"),
+        include_str!("../assets/shell/glass.css"),
+        include_str!("../assets/shell/launcher.css"),
+    ] {
+        for (at, _) in sheet.match_indices("#os") {
+            let rule = &sheet[at..];
+            let compound = &rule[..rule.find([' ', '>', '~', '+', '{']).unwrap_or(rule.len())];
+            assert!(!compound.contains(":has("), "{compound}");
+        }
+    }
 }

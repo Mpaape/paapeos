@@ -453,6 +453,8 @@ household = { may = "read", only = ["media"] }
                 current: &current,
                 ignored: None,
                 enabled: true,
+                left_out: &[],
+                named: &[],
             },
             &Roster::from_table(&file).unwrap(),
         );

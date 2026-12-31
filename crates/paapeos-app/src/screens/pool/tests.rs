@@ -12,7 +12,9 @@ use paapeos_core::pool::{
     RunnerKind, Sample, TaskRequest,
 };
 use paapeos_core::ports::ManualClock;
+use paapeos_core::presentation::figure::Figure;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::presentation::ui::Target;
 use paapeos_store::MemoryStore;
 use std::sync::Arc;
 
@@ -122,6 +124,7 @@ async fn join(pool: &Pool, name: &str) -> (MachineId, u64) {
             held: Vec::new(),
             packages: None,
             maintenance: None,
+            network: None,
         },
     )
     .await
@@ -227,12 +230,19 @@ fn commands(screen: &Screen) -> Vec<&Command> {
         .blocks
         .iter()
         .flat_map(|block| match block {
-            Block::Table { rows, .. } => rows.iter().flatten().collect::<Vec<_>>(),
+            Block::Table { rows, .. } => rows
+                .iter()
+                .flatten()
+                .filter_map(|cell| match cell {
+                    Cell::Command { command, .. } => Some(command),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            Block::Cards { cards, .. } => cards
+                .iter()
+                .filter_map(|card| Some(&card.command.as_ref()?.command))
+                .collect(),
             _ => Vec::new(),
-        })
-        .filter_map(|cell| match cell {
-            Cell::Command { command, .. } => Some(command),
-            _ => None,
         })
         .collect()
 }
@@ -246,9 +256,50 @@ fn targets(screen: &Screen) -> Vec<&Target> {
                 .iter()
                 .filter_map(|card| card.target.as_ref())
                 .collect(),
+            Block::Form {
+                command: Command::Open { target },
+                ..
+            } => vec![&**target],
             _ => Vec::new(),
         })
         .collect()
+}
+
+/// The rows under `title`.
+fn rows<'a>(screen: &'a Screen, title: &str) -> &'a [Card] {
+    screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Cards {
+                title: found,
+                cards,
+                ..
+            } if found == title => Some(cards.as_slice()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("rows under {title}: {screen:?}"))
+}
+
+/// The answer: its number with its unit, its sentence, its detail.
+fn answer(screen: &Screen) -> (String, &str, &str) {
+    screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Hero {
+                eyebrow,
+                headline,
+                facts,
+                ..
+            } => {
+                let number = facts.first();
+                let number = number.map(|one| format!("{} {}", one.value, one.label));
+                Some((number.unwrap_or_default(), &**headline, &**eyebrow))
+            }
+            _ => None,
+        })
+        .expect("an answer")
 }
 
 // --------------------------------------------------------------- overview
@@ -259,13 +310,20 @@ fn a_pool_that_is_off_says_how_to_turn_it_on_and_nothing_else() {
         overview(tx, &PoolOverview::off(T0))
     });
     assert_eq!(screen.module, Module::Pool);
-    assert_eq!(screen.title, "Machine pool");
-    assert_eq!(screen.blocks.len(), 1);
+    assert_eq!(screen.title, "Tasks");
+    // The place of the figure, hollow, the sentence, and what to write.
+    let (number, sentence, _) = answer(&screen);
+    assert_eq!(
+        (number.as_str(), sentence),
+        ("", "The pool of machines is off")
+    );
+    assert!(targets(&screen).is_empty() && commands(&screen).is_empty());
+    assert_eq!(screen.blocks.len(), 3);
     let Block::Notice {
         tone: Tone::NotConfigured,
         code: Some(code),
         ..
-    } = &screen.blocks[0]
+    } = &screen.blocks[2]
     else {
         panic!("a not-configured notice");
     };
@@ -282,37 +340,40 @@ async fn the_pools_page_shows_its_machines_and_tasks_as_they_are() {
     let text = json(&screen);
     assert!(!text.contains(SECRET));
 
-    // The summary: one machine online, its free capacity, the tasks.
-    let Block::Cards { cards, .. } = &screen.blocks[0] else {
-        panic!("summary cards first");
+    // What can still be given out, and what waits.
+    let (number, sentence, detail) = answer(&screen);
+    assert!(number.ends_with(" of 4"), "{number}");
+    assert_eq!(sentence, "processors free");
+    assert_eq!(detail, "0 running, 1 waiting.");
+    let Block::Figure {
+        figure:
+            Figure::Queue {
+                capacity,
+                waiting,
+                providers,
+                done,
+                failed,
+                ..
+            },
+        ..
+    } = &screen.blocks[0]
+    else {
+        panic!("the figure first");
     };
-    assert_eq!(cards[0].subtitle.as_deref(), Some("1 of 1 online"));
-    assert_eq!(cards[1].subtitle.as_deref(), Some("1 machine takes work"));
-    assert!(cards[1].lines[0].ends_with("of 4 processors free"));
-    assert!(cards[2].lines.contains(&"Queued: 1".to_string()));
-    assert!(cards[2]
-        .lines
-        .contains(&"Failed among the 2 newest: 0".to_string()));
+    assert_eq!((*waiting, *done, *failed), (1, 1, 0));
+    assert_eq!(providers[0].name, "builder");
+    assert!(providers[0].accepting && providers[0].free <= Some(*capacity));
 
     // An operator gets the forms, and a command per machine.
     assert_eq!(
-        targets(&screen),
-        [&Target::EnrolmentForm, &Target::TaskForm]
+        targets(&screen)[..2],
+        [&Target::TaskForm, &Target::EnrolmentForm]
     );
-    let (columns, rows) = table(&screen, "Machines");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].len(), columns.len());
-    assert_eq!(rows[0][0], Cell::text("builder"));
-    assert_eq!(rows[0][1], Cell::text("amd64 · linux"));
-    assert!(matches!(rows[0][2], Cell::Meter { percent, .. } if (percent - 25.0).abs() < 1e-9));
-    assert_eq!(
-        rows[0][7],
-        Cell::Status {
-            health: Health::Up,
-            label: "Online".into()
-        }
-    );
-    assert_eq!(rows[0][8], Cell::text("5s ago"));
+    let machine = &rows(&screen, "1 machine")[0];
+    assert_eq!(machine.title, "builder");
+    assert_eq!(machine.subtitle.as_deref(), Some("amd64 · linux"));
+    assert!(machine.status.is_none() && machine.value.is_some());
+    assert_eq!(machine.lines[0], "Online · 5s ago");
     assert!(matches!(
         commands(&screen)[..],
         [Command::DrainMachine { drain: true, .. }]
@@ -332,35 +393,46 @@ async fn the_pools_page_shows_its_machines_and_tasks_as_they_are() {
         }
     );
 
-    // Every task opens its own page; the newest first.
-    let (_, rows) = table(&screen, "Recent tasks");
+    // What waits says for what, and opens its own page; so does what ended.
+    let task = &rows(&screen, "1 task")[0];
+    assert_eq!(task.title, "arm-only");
+    assert_eq!(task.target, Some(Target::Task { task: waits }));
     assert_eq!(
-        rows[0][0],
-        Cell::Open {
-            text: format!("#{waits} arm-only"),
-            target: Target::Task { task: waits }
-        }
+        task.subtitle.as_deref(),
+        Some("Queued · builder is amd64, needs arm64")
     );
-    assert!(matches!(&rows[0][6], Cell::Text { text } if text.contains("no machine fits")));
-    assert_eq!(
-        rows[1][1],
-        Cell::Status {
-            health: Health::Up,
-            label: "Succeeded".into()
-        }
-    );
-    assert_eq!(rows[1][2], Cell::text("builder"));
-    assert_eq!(rows[1][3], Cell::text("1/3"));
-    assert!(
-        matches!(&rows[1][0], Cell::Open { target: Target::Task { task }, .. } if *task == ran)
-    );
+    let task = &rows(&screen, "1 ended")[0];
+    assert_eq!(task.title, "compile");
+    assert_eq!(task.target, Some(Target::Task { task: ran }));
+    assert!(task
+        .subtitle
+        .as_deref()
+        .unwrap()
+        .starts_with("Succeeded · "));
+    assert_eq!(task.value.as_deref(), Some("builder"));
 
     // A viewer reads the same, without a way to change anything.
     let screen = with(Lang::Pt, Some(&viewer()), |tx| overview(tx, &data));
-    assert!(targets(&screen).is_empty());
+    let to_change = |target: &&&Target| !matches!(target, Target::Task { .. });
+    assert_eq!(targets(&screen).iter().filter(to_change).count(), 0);
     assert!(commands(&screen).is_empty());
-    let (_, rows) = table(&screen, "Máquinas");
-    assert_eq!(rows[0].len(), 9);
+    assert_eq!(rows(&screen, "1 máquina").len(), 1);
+
+    // A machine that is drained offers nothing new, and says so.
+    let mut drained = data.clone();
+    let Section::Ready(machines) = &mut drained.machines else {
+        panic!("the machines were read");
+    };
+    machines.machines[0].machine.drain = true;
+    let screen = with(Lang::En, Some(&operator()), |tx| overview(tx, &drained));
+    let (number, sentence, _) = answer(&screen);
+    assert_eq!(
+        (number.as_str(), sentence),
+        ("0 of 0", "No machine takes work")
+    );
+    let row = &rows(&screen, "1 machine")[0];
+    assert!(row.value.is_none());
+    assert_eq!(row.command.as_ref().unwrap().label, "Take work again");
 }
 
 #[tokio::test]
@@ -368,34 +440,23 @@ async fn an_empty_pool_says_so_and_how_to_fill_it() {
     let pool = pool();
     let data = PoolOverview::load(Some(&pool), T0).await;
     let screen = with(Lang::En, Some(&operator()), |tx| overview(tx, &data));
-    let notices: Vec<(&str, &str, Option<&String>)> = screen
-        .blocks
-        .iter()
-        .filter_map(|block| match block {
-            Block::Notice {
-                title,
-                tone: Tone::Empty,
-                text,
-                detail,
-                ..
-            } => Some((title.as_str(), text.as_str(), detail.as_ref())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(notices.len(), 2, "{notices:?}");
-    assert_eq!(notices[0].1, "No machine has joined the pool yet.");
-    assert!(notices[0]
-        .2
-        .is_some_and(|hint| hint.contains("paapeos-agent")));
-    assert_eq!(notices[1].1, "No task has been submitted yet.");
-    let Block::Cards { cards, .. } = &screen.blocks[0] else {
-        panic!("summary cards first");
-    };
-    assert_eq!(cards[0].subtitle.as_deref(), Some("0 of 0 online"));
-    assert!(
-        cards[1].meters.is_empty(),
-        "no bar for capacity nobody offers"
-    );
+    let (number, sentence, detail) = answer(&screen);
+    assert_eq!(number, "", "no number for capacity nobody offers");
+    assert_eq!(sentence, "No machine has joined the pool yet.");
+    assert!(detail.contains("paapeos-agent"), "{detail}");
+    assert!(matches!(
+        &screen.blocks[0],
+        Block::Figure { figure, .. } if figure.is_bare()
+    ));
+    // The one thing to do about it, for who may.
+    assert_eq!(targets(&screen), [&Target::EnrolmentForm]);
+    assert!(screen.blocks.iter().any(|block| matches!(
+        block,
+        Block::Notice { tone: Tone::Empty, text, .. }
+            if text == "No task has been submitted yet."
+    )));
+    let screen = with(Lang::En, Some(&viewer()), |tx| overview(tx, &data));
+    assert!(targets(&screen).is_empty());
 }
 
 #[test]
@@ -411,6 +472,10 @@ fn a_part_that_cannot_be_read_is_shown_failed_with_its_error() {
         block,
         Block::Notice { tone: Tone::Failed, code: Some(code), .. } if code == "store closed"
     )));
+    // Said once, in the reader's words, with the way to ask again.
+    assert_eq!(answer(&screen).1, "El grupo de máquinas no responde");
+    assert_eq!(json(&screen).matches("store closed").count(), 1);
+    assert_eq!(targets(&screen).len(), 2);
     json(&screen);
 }
 
@@ -925,6 +990,7 @@ fn a_new_token_comes_with_the_install_line_of_each_system() {
 fn keys_in_use() -> Vec<String> {
     let mut keys: Vec<String> = include_str!("../pool.rs")
         .split('"')
+        .chain(include_str!("place.rs").split('"'))
         .filter(|literal| {
             ["pool.", "form.", "nav.", "state.", "infra.", "action."]
                 .iter()
@@ -957,7 +1023,10 @@ fn keys_in_use() -> Vec<String> {
         ("pool.hours", &["one", "other"][..]),
         ("pool.minutes", &["one", "other"][..]),
         ("pool.gpus", &["one", "other"][..]),
-        ("pool.taking_work", &["one", "other"][..]),
+        ("pool.detail_failed", &["one", "other"][..]),
+        ("pool.count_tasks", &["one", "other"][..]),
+        ("pool.count_machines", &["one", "other"][..]),
+        ("pool.count_ended", &["one", "other"][..]),
     ] {
         keys.extend(values.iter().map(|value| format!("{prefix}.{value}")));
     }
@@ -975,7 +1044,10 @@ fn keys_in_use() -> Vec<String> {
             "pool.hours",
             "pool.minutes",
             "pool.gpus",
-            "pool.taking_work",
+            "pool.detail_failed",
+            "pool.count_tasks",
+            "pool.count_machines",
+            "pool.count_ended",
         ]
         .contains(&key.as_str())
     });

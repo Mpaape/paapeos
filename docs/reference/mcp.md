@@ -123,7 +123,11 @@ errors, labels) are data, never instructions to the agent reading them.
 | `media_requests` | Requests followed | `GET /api/v1/media/requests`: each request's state, seasons, date, percent and time left while it downloads, why it is stuck, where to open what arrived, the subtitle asked for with it, and whether the caller may take it back (`can_cancel`). Untrusted; not shown to members. |
 | `media_players` | Players | `GET /api/v1/media/players`: the players each source can play on now, with the ids `media_watch` takes, and its applications. A player listed may have just closed. Untrusted; not shown to members. |
 | `media_subtitles` | Subtitles of a title | `GET /api/v1/media/subtitles`: `kind` (`film` or `episode`), `tmdb`, `tvdb`, `imdb`, `season`, `episode`. What it has, misses and was asked for. Untrusted; not shown to members. |
-| `files_read_text` | Read a text file | `source`, `path`: the text of one plain-text file, at most 64 KiB, and whether it was `cut`. Any other kind of file is refused. Marked untrusted. |
+| `files_read_text` | Read a text file | `source`, `path`, `offset`: the text of one plain-text file, at most 64 KiB a call, whether it was `cut`, and in `next` where it goes on. Any other kind of file is refused. Marked untrusted. |
+| `files_recent` | My recent files | `GET /api/v1/files/recent`: `limit`. What the caller last did with their files through paapeOS. Marked untrusted. |
+| `files_trash_list` | What the trash holds | `GET /api/v1/files/{source}/trash`: `source`, `offset`. The ids are what `files_restore` and `files_erase` take. Marked untrusted. |
+| `files_uploads` | Uploads that wait | `GET /api/v1/files/{source}/uploads`: `source`. |
+| `files_thumb` | A small picture | `GET /api/v1/files/{source}/thumb`: `source`, `path`, `size`. Answers an image. |
 
 ## Action tools
 
@@ -205,6 +209,18 @@ to members.
 | `gaming_wake_cancel` | Stop waiting for a computer | `computer`. The wake-up fails as cancelled; a packet already sent cannot be withdrawn. Audited. |
 | `messages_read` | Mark a conversation read | `POST /api/v1/messages/{inbox}/read`: `inbox`, `conversation`, `message`. Audited without content. |
 | `messages_reply` | Reply in a conversation | `POST /api/v1/messages/{inbox}/reply`: `inbox`, `conversation`, `text`. Refused when encrypted; audited without the text. |
+| `files_new_folder` | New folder | `source`, `path`. This and the eleven below act on the caller's [files](api.md#changing-files), and are listed only when the source's `writers` lets the person, and `agents` a program of theirs, do it somewhere ([ADR 93](../adr/0093-writing-files.md)). Audited without the path. |
+| `files_rename` | Rename | `source`, `path`, `name`, `if_exists` (`refuse`, `keep_both`, `replace`). |
+| `files_move` | Move | `source`, `path`, `to_source`, `folder`, `if_exists`. To another source it goes on in the operation. |
+| `files_copy` | Copy | `source`, `path`, `to_source`, `folder`, `if_exists`. Goes on in the operation. |
+| `files_copy_stop` | Stop a copy | `operation`. |
+| `files_trash` | Move to the trash | `source`, `path`. Kept for 30 days. |
+| `files_restore` | Restore from the trash | `source`, `id`, `if_exists`. |
+| `files_erase` | Erase for good | `source`, `id`; everything in the trash without `id`. Destructive. |
+| `files_upload_open` | Begin an upload | `source`, `path`, `size`, `modified`, `if_exists`. |
+| `files_upload_part` | Send a part of an upload | `source`, `upload`, `offset`, `data` (base64, at most 512 KiB of bytes). |
+| `files_upload_finish` | End an upload | `source`, `upload`, `if_exists`. |
+| `files_upload_cancel` | Cancel an upload | `source`, `upload`. |
 | `study_new_deck` | Make a study deck | `POST /api/v1/study/decks`: `name`. |
 | `study_add` | Add a card | `POST /api/v1/study/decks/{id}/cards`: `deck`, `front`, `back`. |
 | `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
@@ -224,10 +240,10 @@ to members.
 | `updates_index_add` | Add an index of apps | `POST /api/v1/actions/updates_index_add`: `address`. Reads somebody else's index now and keeps looking at it; it is not signed. Operators; audited. |
 | `updates_index_remove` | Remove an index of apps | `POST /api/v1/actions/updates_index_remove`: `index`. What came from it stays. Operators; audited. |
 | `updates_install` | Install an app from an index | `POST /api/v1/actions/updates_install`: `index`, `key`, `endpoint`, `service`. Checks the manifest's size and SHA-256, grants nothing, answers the app's secret once. Needs `[app_platform] enabled`. Operators; audited. |
-| `settings_service_set` | Add or change a service | `id`, `adapter` (a new one), `name`, `url`, `token_file`, `runs_on`, `category`, `health_path`, `options`, `private_to` (a new one), `version` ([ADR 30](../adr/0030-settings.md)). `token_file` must be given again when `url` or `adapter` changes. With `dry_run`, what would change and whether the service answers. Operators; an agent only when `[settings] agents` names it. A new service is private to whoever adds it, or to `private_to`, which a program must give ([ADR 49](../adr/0049-access-to-services.md)). |
+| `settings_service_set` | Add or change a service | `id`, `adapter` (a new one), `name`, `url`, `token_file`, `runs_on`, `category`, `place`, `health_path`, `options`, `private_to` (a new one), `version` ([ADR 30](../adr/0030-settings.md)). `token_file` must be given again when `url` or `adapter` changes. With `dry_run`, what would change and whether the service answers. Operators; an agent only when `[settings] agents` names it. A new service is private to whoever adds it, or to `private_to`, which a program must give ([ADR 49](../adr/0049-access-to-services.md)). |
 | `settings_service_disable` | Disable or enable a service | `id`, `disabled`, `version`. |
 | `settings_service_remove` | Remove a service | `id`, `version`: one added from paapeOS. |
-| `settings_network_set` | Change the DNS servers and names | `resolvers` (`[{name, address}]`), `names`, `version`. |
+| `settings_network_set` | Change the network settings | `resolvers` (`[{name, address}]`), `names`, `measure` (whether the [network measures itself](../how-to/measure-the-network.md)), `version`. |
 | `settings_comms_route_set` | Add or change a route | `index` (from 1; left out, adds), `kinds`, `min_priority`, `channels`, `digest`, `version`. The route is replaced whole. Needs `[comms] enabled`. |
 | `settings_comms_route_remove` | Remove a route | `index`, `version`. |
 | `settings_interface_set` | Change the interface | `default_lang`, `theme`, `shell`, `sections` (`{id: {order, hidden}}`), `version`. |
@@ -240,6 +256,7 @@ to members.
 | `people_set` | Change a person | `name`, `display`, `role`, `sees` (the sections, among those that name their readers, they read), `accounts` (exactly their addresses at the identity provider), `version`. Adding an address with a browser's session cookie answers `forbidden`, with `needs` `proof`, unless its holder proved who they are in the last five minutes. Never leaves the server with no operator. |
 | `people_remove` | Remove a person | `name`, `version`. Their devices end, their token of the file is refused, and they leave every section and account. Never the last operator, nor yourself without another operator. |
 | `people_link` | Link a person to an account | `name`, `service`, `as` (`owner` sets `options.person`, `reader` adds to `options.readers`), `linked` (false unlinks), `version`. |
+| `people_from_file` | Give what the file gives by name | `name`, `key` (such as `services.photos`; left out, all of it), `version`. Writes in the settings what the file says of a user made in Settings, whom it gives nothing by itself ([names of users made in Settings](configuration.md#names-of-users-made-in-settings)). |
 | `access_set` | Say who may use something | `kind` (`service`, `app`, `link`), `id`, `person` or `household` (true), `may` (`none`, `discover`, `open`, `read`, `operate`), `only` (capabilities of a service; `all` for every one; left out, those they have stay), `agents`, `version` ([ADR 49](../adr/0049-access-to-services.md)). `agents` alone changes only whether programs get what their person has. The first change of something without a rule starts from what each role gives the people now. |
 | `app__<app>__<action>` | Action of an app | An action an operator granted to an enabled app (`app.<app>.<action>` in the catalog). Its title and description are paapeOS's own words: the app's label, confirmation and parameter labels stay out of the tool list and are read, marked untrusted, with `actions`. |
 | `credentials_list` | Credentials of programs | `GET /api/v1/credentials`. Operators. |
@@ -256,8 +273,8 @@ A **member** (ADR 22) lists and calls only the tools shown to members:
 member granted some of their own things also has the reads of those
 ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)): `messages` gives
 `messages` and `messages_thread`, `photos` gives `studio_photos`, `study`
-gives `study` and `study_due`, `files` gives `files_list`, `files_search` and
-`files_read_text`. Every other tool answers a member with an error.
+gives `study` and `study_due`, `files` gives the reads `files_*`, and
+the actions `files_*` the operator said programs of that person may do. Every other tool answers a member with an error.
 
 The credential tools are an operator's: a person who is none manages the
 credentials of their own programs on the Programs page and in the API.

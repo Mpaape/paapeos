@@ -120,6 +120,8 @@ impl Reader {
                 Some(source) => self.visible.allows(source, None, Level::Read),
                 None => !self.visible.hides(),
             },
+            // It names devices no service answers for.
+            EventKind::DeviceMoved { .. } => !self.visible.hides(),
             // Who asked for a title is told apart from this; the house's
             // event is for who may read the request manager.
             EventKind::RequestChanged { source, .. } => {

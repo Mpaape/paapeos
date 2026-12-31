@@ -29,6 +29,7 @@
 use crate::model::WorkloadRef;
 use crate::pool::PoolSettings;
 use crate::sections::{SectionCatalog, SectionDeclaration};
+use crate::shell::launcher::Shelf;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -131,6 +132,10 @@ pub struct Config {
     /// who may pass (ADR 85). Absent by default: nothing is answered.
     #[serde(default)]
     pub forward_auth: Option<crate::forward_auth::ForwardAuth>,
+    /// `[openid_provider]`: the applications that sign people in with paapeOS
+    /// (ADR 85). Absent by default: nothing is answered.
+    #[serde(default)]
+    pub openid_provider: Option<crate::openid::OpenIdProvider>,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
@@ -297,6 +302,10 @@ pub struct AppEntry {
     /// The group it is shown in; `apps` when not given.
     #[serde(default = "default_category")]
     pub category: String,
+    /// Where it stands in the launcher (ADR 92); among the tools when not
+    /// given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Shelf>,
 }
 
 fn default_category() -> String {
@@ -328,6 +337,10 @@ pub struct ServiceEntry {
     /// category, if its `url` is a page to open (`http://` or `https://`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// Where it stands in the launcher (ADR 92); when not given, a source of
+    /// files stands inside the files and any other service among the tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Shelf>,
     /// Path asked to learn whether the service answers. Defaults to `url` itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health_path: Option<String>,
@@ -447,6 +460,27 @@ impl ServiceEntry {
             }
         }
         Ok(Some(texts))
+    }
+
+    /// The option `key` as a table whose values are lists of strings, or
+    /// `None` when it is not set.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError::WrongType`] when it is set to something else.
+    pub fn string_lists(
+        &self,
+        key: &str,
+    ) -> Result<Option<BTreeMap<String, Vec<String>>>, OptionError> {
+        self.options
+            .get(key)
+            .map(|value| {
+                value
+                    .clone()
+                    .try_into()
+                    .map_err(|_| self.wrong(key, "a table of lists of strings"))
+            })
+            .transpose()
     }
 
     /// The option keys that are not in `known`, the keys an adapter accepts.
@@ -570,6 +604,15 @@ pub struct Network {
     /// `false` (the default) refuses every enrolment; revoking a device is
     /// always allowed (ADR 28).
     pub remote_access: bool,
+    /// Whether the network measures itself (ADR 94): the machines of the pool
+    /// that are on the server's own network, and the server when it stands
+    /// on it, time small echoes to the devices there, one machine at a time,
+    /// so that the map shows where each is joined. `true` by default;
+    /// `false` sends nothing and forgets what was measured.
+    pub measure: bool,
+    /// Networks to measure besides the server's own, as `192.0.2.0/24`:
+    /// those of machines of the pool elsewhere. None by default.
+    pub measure_networks: Vec<String>,
 }
 
 impl Default for Network {
@@ -580,7 +623,30 @@ impl Default for Network {
             check_app_hosts: true,
             query_log: false,
             remote_access: false,
+            measure: true,
+            measure_networks: Vec::new(),
         }
+    }
+}
+
+impl Network {
+    fn validate(&self) -> Result<(), String> {
+        for network in &self.measure_networks {
+            let parts = network.split_once('/').and_then(|(address, prefix)| {
+                let address: std::net::Ipv4Addr = address.parse().ok()?;
+                Some((u32::from(address), prefix.parse::<u32>().ok()?))
+            });
+            // What it names is the network, not a device of it.
+            let whole = |(address, prefix): (u32, u32)| {
+                (8..=30).contains(&prefix) && address << prefix == 0
+            };
+            if !parts.is_some_and(whole) {
+                return Err(format!(
+                    "network.measure_networks: \"{network}\" is not a network such as 192.0.2.0/24"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -884,6 +950,7 @@ impl Config {
                     name: service.display_name().to_string(),
                     url: url.clone(),
                     category: category.clone(),
+                    place: service.place,
                 });
             }
         }
@@ -923,6 +990,7 @@ impl Config {
         self.comms.validate().map_err(ConfigError::Invalid)?;
         self.updates.validate().map_err(ConfigError::Invalid)?;
         self.home.validate().map_err(ConfigError::Invalid)?;
+        self.network.validate().map_err(ConfigError::Invalid)?;
         self.topology
             .validate(&self.inventory)
             .map_err(ConfigError::Invalid)?;
@@ -930,6 +998,9 @@ impl Config {
         self.access.validate().map_err(ConfigError::Invalid)?;
         if let Some(forward_auth) = &self.forward_auth {
             forward_auth.validate().map_err(ConfigError::Invalid)?;
+        }
+        if let Some(openid) = &self.openid_provider {
+            openid.validate().map_err(ConfigError::Invalid)?;
         }
         self.exposure.validate().map_err(ConfigError::Invalid)?;
         self.interface

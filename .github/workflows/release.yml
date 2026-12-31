@@ -193,14 +193,6 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             builder: cargo
-          # Both macOS targets are built on the Intel runner: the arm64 ones
-          # are often out of capacity, and Apple's linker signs either.
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            builder: cargo
-          - target: aarch64-apple-darwin
-            os: macos-15-intel
-            builder: cargo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -295,6 +287,19 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  macos:
+    # The programs of macOS, which no job names in its `needs`: the owner of
+    # the project has no Mac, so no release waits for one or fails with one.
+    # `manifests` takes what is ready by then.
+    name: macOS
+    needs: [meta]
+    if: needs.meta.outputs.program == 'all'
+    uses: ./.github/workflows/macos-programs.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.meta.outputs.version }}
+
   agent-android:
     # The agent for a phone, under Termux (ADR 51): Android's own target, so
     # that names resolve through the system. The NDK is the one of ci.yml's
@@ -364,10 +369,6 @@ jobs:
             os: ubuntu-22.04
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-          - target: aarch64-apple-darwin
-            os: macos-15-intel
     env:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.meta.outputs.version }}
@@ -402,8 +403,6 @@ jobs:
             tar -C pkg -czf "dist/$name.tar.gz" "$name"
           fi
       - name: Start it
-        # Not the arm64 one: it is built on an Intel Mac.
-        if: matrix.target != 'aarch64-apple-darwin'
         shell: bash
         run: '"target/$TARGET/release/paapeos-desktop" --version | grep -F "$VERSION"'
       - name: The MSI
@@ -791,6 +790,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      # The archives of macOS the index and the formulas were written from.
+      macos: ${{ steps.macos.outputs.files }}
     env:
       PROGRAM: ${{ needs.meta.outputs.program }}
       VERSION: ${{ needs.meta.outputs.version }}
@@ -803,6 +805,10 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - name: The archives of macOS that are here
+        id: macos
+        run: |
+          echo "files=$(cd dist && compgen -G '*-apple-darwin.tar.gz' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Install the pinned toolchain (no cache)
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
@@ -890,6 +896,18 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - name: Leave out what of macOS came after the manifests
+        # The index and the formulas do not have it: it is not of this release.
+        env:
+          LISTED: ${{ needs.manifests.outputs.macos }}
+        run: |
+          for file in dist/*-apple-darwin.tar.gz; do
+            [ -e "$file" ] || continue
+            if [[ " $LISTED " != *" ${file#dist/} "* ]]; then
+              echo "::notice::${file#dist/} was built too late for this release"
+              rm "$file"
+            fi
+          done
       - name: Checksums of everything, the manifests included
         if: needs.meta.outputs.program == 'all'
         run: |
@@ -926,6 +944,13 @@ jobs:
             echo "Image: \`$(cat dist/image-digest.txt)\`, signed with cosign (keyless), with an SBOM and build provenance."
             echo "\`SHA256SUMS\` is signed too (\`SHA256SUMS.sigstore.json\`). See docs/how-to/verify-a-release.md."
           } >> notes.md
+          # Three programs for each of two processors.
+          macos=$({ compgen -G 'dist/*-apple-darwin.tar.gz' || true; } | wc -l)
+          if [ "$macos" -eq 0 ]; then
+            printf '\nThis version has no macOS programs.\n' >> notes.md
+          elif [ "$macos" -lt 6 ]; then
+            printf '\nThis version has only some of the macOS programs.\n' >> notes.md
+          fi
       - name: The files a release may lack, the Android packages and the apps' manifests
         id: optional
         if: needs.meta.outputs.program == 'all'
@@ -997,3 +1022,20 @@ jobs:
             dist/index.json
             dist/SHA256SUMS
             dist/SHA256SUMS.sigstore.json
+
+  site:
+    # pages.yml serves the package repositories of the newest full release. It
+    # is asked to as soon as the release is published: the run goes on while
+    # macOS is built, and main alone may deploy.
+    name: publish the site and the package repositories
+    needs: [meta, publish]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      # To start pages.yml.
+      actions: write
+    steps:
+      - name: Start the pages workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main

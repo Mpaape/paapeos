@@ -1,6 +1,6 @@
 # 30. Settings: a checked overlay over the file, applied live
 
-Date: 2026-12-17. Status: proposed. Amended by [ADR 44](0044-people-in-settings.md) (the overlay holds the people) and [ADR 86](0086-signing-in-without-a-token.md) (`interface.theme` unset is the approved theme, and applies to every page).
+Date: 2026-12-17. Status: proposed. Amended by [ADR 44](0044-people-in-settings.md) (the overlay holds the people) and [ADR 86](0086-signing-in-without-a-token.md) (`interface.theme` unset is the approved theme, and applies to every page). The recovery of decision 5 is amended [below](#amendment-2026-12-30-only-what-does-not-fit-is-left-out).
 
 ## Context
 
@@ -32,6 +32,7 @@ other key, the file. Precisely:
 | `services.<id>` | The whole `[[services]]` entry with that `id`: it replaces the file's entry with the same id, or is added after the file's entries. Fields are not merged one by one: a service is read from one place. |
 | `services.<id>` disabled | The service is left out of the result, whether it came from the file or from here. |
 | `network.resolvers`, `network.names` | The whole list replaces the file's list. |
+| `network.measure` | The value replaces the file's ([ADR 94](0094-the-network-measures-itself.md)). |
 | `comms.routes` | The whole list replaces the file's list. Channels, their secrets, users and quiet hours stay in the file. |
 | `server.default_lang`, `server.shell` | The value replaces the file's. |
 | `interface.theme` | The value replaces the file's. |
@@ -192,3 +193,32 @@ web draws them at `/settings`.
 - **Restart instead of applying live.** Simpler, but a saved setting would
   take effect only when someone restarts the server, and a mistake would
   surface only then.
+
+## Amendment, 2026-12-30: only what does not fit is left out
+
+Decision 5 dropped every change when one of them did not fit the file, and the
+server did not start when that one was about people. Now each is judged alone
+(`paapeos_core::settings::settle`): the settings are laid over the file and
+checked, and the first with which the result fails is found by halves and left
+out, until the rest passes.
+
+What may be left out follows one rule: what decides who reaches something is
+never dropped, it closes. The interface, the network and the routes go back to
+the file's value. An access rule becomes one that grants nobody anything. A
+service is the file's, closed to everybody, since its saved entry may have
+disabled it or taken somebody out of it. Of a person, a section that names no
+readers and an account that is another person's in the file are left out; one
+whom neither side gives a role any more is removed. That somebody was removed,
+their role and their generation are not left out: when these do not pass, the
+server does not start, since it would not know whom it lets in.
+
+What is left out stays saved, is shown with its reason, and does not keep other
+settings from being changed. A change that would add another is refused, as
+before. Who may use a service that is left out, or is linked to it, cannot be
+changed until the service is repaired, and it is repaired from what was saved,
+not from the file's entry, which may name whom Settings took out.
+
+`paaped --check` checks the file with the settings saved in the server, which
+it asks of the server that runs on the same machine, with the key of
+[ADR 86](0086-signing-in-without-a-token.md), or reads in the state of one that
+is stopped. It says so when it could not.

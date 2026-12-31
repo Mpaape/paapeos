@@ -35,6 +35,10 @@
 //!
 //! Tokens, session secrets and CSRF tokens are compared in constant time.
 
+mod second_factor;
+
+pub(crate) use second_factor::CodeError;
+
 use paapeos_app::approvals::{Approvals, Given};
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
@@ -43,9 +47,11 @@ use paapeos_app::device_login::{
     Poll, Redeemer, Redeeming, Waiting, Whom,
 };
 use paapeos_app::forward_auth::Passes;
+use paapeos_app::openid::OpenId;
 use paapeos_app::passwords::{
     Checked as CheckedPassword, Chosen, Holder, PasswordError, Passwords,
 };
+use paapeos_app::second_factor::SecondFactors;
 use paapeos_app::sessions::{
     Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
     FIRST_DAY,
@@ -86,6 +92,9 @@ pub(crate) const OLD_SESSION_COOKIE: &str = "paapeos_session";
 /// approval. With the prefix for the same reason: a planted one would show
 /// the planter's code, and hand the approval to whoever planted it.
 pub(crate) const DEVICE_LOGIN_COOKIE: &str = "__Host-paapeos_device_login";
+/// The cookie of a browser whose name and password were right and that is
+/// asked for a code (ADR 90). It opens nothing: it names that sign-in alone.
+pub(crate) const CODE_COOKIE: &str = "__Host-paapeos_code";
 /// The page of a browser that waits for approval.
 pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
 /// Seconds the waiting cookie outlives its code, for the page to say that
@@ -391,6 +400,22 @@ impl Caller {
             .is_some_and(|principal| principal.role.for_people())
     }
 
+    /// The person behind a request and the session it came with: of their
+    /// browser, or of an application on a device of their own (ADR 44). A
+    /// program that acts for somebody has none.
+    pub(crate) fn person_in_session(&self) -> Option<(&Principal, &str)> {
+        let person = self.principal.as_ref().filter(|_| self.is_person())?;
+        let own = self.via == Via::Session || self.kind == Some(ActorKind::Person);
+        Some((person, self.session.as_deref().filter(|_| own)?))
+    }
+
+    /// Whether a form that sent `csrf` is the caller's own. No page of another
+    /// site has a browser add the credential of an application, as it does a
+    /// cookie: that one needs nothing more.
+    pub(crate) fn sent_the_form(&self, csrf: &str) -> bool {
+        self.via == Via::Token || self.csrf_matches(csrf)
+    }
+
     /// Who asks, for the use cases that decide whose own things a caller
     /// reads (ADR 31). A caller of no known kind is never a person.
     #[must_use]
@@ -525,6 +550,21 @@ impl SessionCookie {
         )
     }
 
+    /// The `Set-Cookie` header value of a sign-in that waits for a code,
+    /// named by `ticket`. It outlives it a little, for the page to say that it
+    /// ended.
+    pub(crate) fn code(ticket: &str) -> String {
+        let max_age = paapeos_app::second_factor::SIGN_IN_FOR + DEVICE_LOGIN_GRACE;
+        format!(
+            "{CODE_COOKIE}={ticket}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
+        )
+    }
+
+    /// The `Set-Cookie` header value that removes that cookie.
+    pub(crate) fn clear_code() -> String {
+        format!("{CODE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+    }
+
     /// The `Set-Cookie` header value that removes the device-code cookie.
     pub(crate) fn clear_device_login() -> String {
         format!("{DEVICE_LOGIN_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
@@ -655,6 +695,17 @@ pub(crate) enum Collected {
     Credential(DeviceCredential),
 }
 
+impl Collected {
+    /// The session that was opened, by its id.
+    pub(crate) fn session(&self) -> Option<&str> {
+        match self {
+            Collected::Cookie(cookie) => cookie.value.split_once('.').map(|(id, _)| id),
+            Collected::Credential(credential) => Some(&credential.session),
+            _ => None,
+        }
+    }
+}
+
 /// Why signing in from another device failed.
 #[derive(Debug)]
 pub(crate) enum DeviceLoginError {
@@ -698,8 +749,19 @@ pub(crate) struct LetIn {
     pub(crate) session: Option<String>,
 }
 
-/// A password that was taken back with the approval of a device.
-pub(crate) struct LostPassword {
+/// What was taken back with the approval of a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostWhat {
+    /// The password chosen on it.
+    Password,
+    /// The second factor turned on from it (ADR 90).
+    SecondFactor,
+}
+
+/// A password, or a second factor, that was taken back with the approval of a
+/// device.
+pub(crate) struct Lost {
+    pub(crate) what: LostWhat,
     /// Whose it was.
     pub(crate) user: String,
     /// The rough name of the device it was chosen on.
@@ -822,8 +884,16 @@ pub struct Auth {
     /// The tickets and passes to the applications behind the reverse proxy
     /// (ADR 85), once the composition root adds them.
     pub(crate) passes: Option<Arc<Passes>>,
+    /// What the applications that sign people in with paapeOS are given
+    /// (ADR 85), once the composition root adds it.
+    pub(crate) openid: Option<Arc<OpenId>>,
     /// The passwords of users (ADR 89), once the composition root adds them.
     passwords: Option<Arc<Passwords>>,
+    /// Their second factors (ADR 90): wherever passwords are, so that none is
+    /// ever asked without the other being looked for.
+    second_factors: Option<Arc<SecondFactors>>,
+    /// The versions of the programs that came by.
+    programs: Arc<second_factor::Programs>,
     /// Shared by whoever lets a device in, from the look at the session that
     /// gives its word to the writing; held alone while an approval is undone
     /// or a session is revoked. Nothing is on its way then: what was done
@@ -856,7 +926,10 @@ impl Default for Auth {
             audit: None,
             command: Arc::default(),
             passes: None,
+            openid: None,
             passwords: None,
+            second_factors: None,
+            programs: Arc::default(),
             letting_in: Arc::default(),
             founding: Arc::default(),
         }
@@ -977,7 +1050,10 @@ impl Auth {
             roster: Arc::new(RwLock::new(roster)),
             media_playback: Arc::default(),
             passes: None,
+            openid: None,
             passwords: None,
+            second_factors: None,
+            programs: Arc::default(),
             letting_in: Arc::default(),
             founding: Arc::default(),
             mode: settings.mode,
@@ -1211,9 +1287,12 @@ impl Auth {
     }
 
     /// Lets users sign in with their name and a password (ADR 89), kept in
-    /// `store`. Who has one is read by [`Auth::remember_passwords`].
+    /// `store`. Who has one is read by [`Auth::remember_passwords`]. The second
+    /// factors that go with them are kept there too (ADR 90).
     #[must_use]
     pub fn with_passwords(mut self, store: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Auth {
+        let factors = SecondFactors::new(store.clone(), audit.clone());
+        self.second_factors = Some(Arc::new(factors));
         self.passwords = Some(Arc::new(Passwords::new(store, audit)));
         self
     }
@@ -1269,10 +1348,34 @@ impl Auth {
         whole && !(first_day.is_some() && principal.role.may_read())
     }
 
+    /// [`look_at_password`](Self::look_at_password), where nothing is asked
+    /// after it: the right one forgets the attempts of its address.
+    pub(crate) async fn by_password(
+        &self,
+        typed: &str,
+        password: &str,
+        place: &str,
+        now: u64,
+    ) -> Result<Option<(Person, CheckedPassword)>, PasswordError> {
+        let right = self.look_at_password(typed, password, place, now).await?;
+        if let Some((person, _)) = &right {
+            self.came_in(person, place, 1);
+        }
+        Ok(right)
+    }
+
+    /// `person` came in from `place` with `right` attempts that were right.
+    pub(crate) fn came_in(&self, person: &Person, place: &str, right: u32) {
+        if let Some(passwords) = &self.passwords {
+            passwords.came_in(Holder::from(person), place, right);
+        }
+    }
+
     /// Whether `password` is the one of the user a typed name means: by the
     /// name, or by an account's address. The user, when it is, and which
-    /// password it was.
-    pub(crate) async fn by_password(
+    /// password it was. It stays counted among the attempts until
+    /// [`came_in`](Self::came_in).
+    pub(crate) async fn look_at_password(
         &self,
         typed: &str,
         password: &str,
@@ -1286,7 +1389,7 @@ impl Auth {
         let roster = self.roster();
         let person = roster.called(typed).or_else(|| roster.account(typed));
         let holder = person.and_then(|person| holder_in(&roster, &person.name));
-        let right = passwords.right(holder, typed, password, place, now).await?;
+        let right = passwords.look(holder, typed, password, place, now).await?;
         Ok(person.cloned().zip(right))
     }
 
@@ -1296,6 +1399,20 @@ impl Auth {
         let passwords = self.passwords.as_ref().filter(|_| self.takes_passwords())?;
         let roster = self.roster.read().ok()?;
         passwords.confirms(holder_in(&roster, name)?)
+    }
+
+    /// Whether the password of the user `name` was chosen on a device in its
+    /// first day: what it opens has that day too.
+    pub(crate) async fn password_is_of_today(&self, name: &str) -> bool {
+        let roster = self.roster();
+        let (Some(passwords), Some(who)) = (&self.passwords, holder_in(&roster, name)) else {
+            return false;
+        };
+        match passwords.chosen_under(who).await {
+            Ok(Some(id)) => self.first_day_under(&id, time::now_unix()).await.is_some(),
+            // One that cannot be read signs nobody in either.
+            Ok(None) | Err(_) => false,
+        }
     }
 
     /// Makes `password` the one of the user `name`, by the word of `by`, from
@@ -1400,7 +1517,7 @@ impl Auth {
     }
 
     /// The session `id`, live or not.
-    async fn record_of(&self, id: &str) -> Option<SessionRecord> {
+    pub(crate) async fn record_of(&self, id: &str) -> Option<SessionRecord> {
         self.sessions.as_ref()?.session(id).await.ok()?
     }
 
@@ -1416,6 +1533,13 @@ impl Auth {
     #[must_use]
     pub fn with_passes(mut self, store: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Auth {
         self.passes = Some(Arc::new(Passes::new(store, audit)));
+        self
+    }
+
+    /// Signs people in to the applications of `[openid_provider]` (ADR 85).
+    #[must_use]
+    pub fn with_openid(mut self, openid: OpenId) -> Auth {
+        self.openid = Some(Arc::new(openid));
         self
     }
 
@@ -2311,10 +2435,7 @@ impl Auth {
             SessionKind::Browser => !self.just_proved(&record, now),
             _ => record.unproven,
         };
-        // A program such a device approved (`ana/laptop`) has a person's
-        // origin too, but is a program all the same.
-        let for_person =
-            record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/');
+        let for_person = of_a_person(&record);
         let mut first_day = FirstDay::of(&record, now);
         // A password that was chosen on such a device does not end its day.
         // Whatever it opened is no older than the device: a day on, both are over.
@@ -2367,11 +2488,13 @@ impl Auth {
         }
     }
 
-    /// Who the browser session `id` is of, when it lives at `now`, for a
-    /// pass to an application (ADR 85): the checks of [`resume`](Self::resume)
+    /// Who the session `id` is of, when it lives at `now`, for a pass to an
+    /// application (ADR 85): the checks of [`resume`](Self::resume)
     /// without the secret, which is neither presented nor replaced. It
-    /// counts as a use of the session. With them, whether the browser is
-    /// remembered: what it is given then outlives its closing.
+    /// counts as a use of the session. With them, whether the device is
+    /// remembered: what it is given then outlives its closing. The session is
+    /// a browser's or that of an application on the person's own device: a
+    /// program that acts for somebody passes nowhere as them.
     pub(crate) async fn behind_a_pass(&self, id: &str, now: u64) -> Option<(Principal, bool)> {
         let sessions = self.sessions.as_ref()?;
         let record = match sessions.live(id, now).await {
@@ -2381,7 +2504,10 @@ impl Auth {
                 return None;
             }
         };
-        let principal = self.standing(&record, SessionKind::Browser, now).await?;
+        if record.kind != SessionKind::Browser && !of_a_person(&record) {
+            return None;
+        }
+        let principal = self.standing(&record, record.kind, now).await?;
         if let Err(error) = sessions.touch(&record, now).await {
             report(&error);
         }
@@ -2584,6 +2710,13 @@ impl Auth {
     pub(crate) async fn refused_password(&self, place: &str) {
         if let Some(sessions) = &self.sessions {
             sessions.refused_password(place, time::now_unix()).await;
+        }
+    }
+
+    /// The same of a code of a second factor (ADR 90).
+    pub(crate) async fn refused_code(&self, place: &str) {
+        if let Some(sessions) = &self.sessions {
+            sessions.refused_code(place, time::now_unix()).await;
         }
     }
 
@@ -2836,6 +2969,14 @@ impl Auth {
         let (id, secret) = split_cookie(cookie).ok_or(OpenError::Unavailable)?;
         let fresh = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
         let now = time::now_unix();
+        // Before it is open: a code typed before it was signed out lets
+        // nobody into an application (ADR 85).
+        if let Some(openid) = &self.openid {
+            openid.forget(id);
+        }
+        if let Some(factors) = &self.second_factors {
+            factors.forget_proved(id);
+        }
         let unlocked = sessions
             .unlock(
                 id,
@@ -3033,7 +3174,8 @@ impl Auth {
     /// password chosen under it, its session with those that the password
     /// opened, the credentials issued from one of those, and what was given
     /// from one and nobody used yet. What could not be recorded is put in
-    /// `wrong`, and stops nothing; whose password was taken, in `lost`.
+    /// `wrong`, and stops nothing; whose password or second factor was taken,
+    /// in `lost`.
     /// Returns the users that these approvals and invitations created.
     async fn undo_one(
         &self,
@@ -3041,7 +3183,7 @@ impl Auth {
         one: &Given,
         now: u64,
         wrong: &mut Option<SessionError>,
-        lost: &mut Vec<LostPassword>,
+        lost: &mut Vec<Lost>,
     ) -> Result<Vec<(String, Role)>, SessionError> {
         let sessions = self
             .sessions
@@ -3059,12 +3201,20 @@ impl Auth {
         while more {
             // The password before what it opened: a sign-in looks at it again
             // once its session is open.
-            more = self.take_back_password(by, one, now, wrong).await?;
-            if more {
-                lost.push(LostPassword {
-                    user: one.user().to_string(),
-                    device: one.device.clone(),
-                });
+            let password = self.take_back_password(by, one, now, wrong).await?;
+            let second = self.take_back_second_factor(by, one, now, wrong).await?;
+            more = password || second;
+            for (taken, what) in [
+                (password, LostWhat::Password),
+                (second, LostWhat::SecondFactor),
+            ] {
+                if taken {
+                    lost.push(Lost {
+                        what,
+                        user: one.user().to_string(),
+                        device: one.device.clone(),
+                    });
+                }
             }
             match sessions.undo(&acting, id, now).await {
                 Ok(ended) => more |= ended.is_some(),
@@ -3137,13 +3287,13 @@ impl Auth {
     /// opened (ADR 89), and so is every device let in from one of those, with
     /// what came of it in turn, whoever it is of. Whatever else its user did
     /// stays. `None` when there is nothing to undo. An undoing that failed can
-    /// be done again. Whose password was taken is put in `lost`, also when it
-    /// failed after that: they are told.
+    /// be done again. Whose password or second factor was taken is put in
+    /// `lost`, also when it failed after that: they are told.
     pub(crate) async fn undo(
         &self,
         by: &Principal,
         id: &str,
-        lost: &mut Vec<LostPassword>,
+        lost: &mut Vec<Lost>,
     ) -> Result<Option<Undone>, SessionError> {
         let Some(devices) = &self.devices else {
             return Ok(None);
@@ -3975,6 +4125,12 @@ fn as_person(
     }
 }
 
+/// Whether `record` is of somebody's own device, and not of a program: one
+/// that such a device approved (`ana/laptop`) has a person's origin too.
+fn of_a_person(record: &SessionRecord) -> bool {
+    record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/')
+}
+
 /// An error of the sessions use case met while serving a request is not the
 /// caller's business: the request goes on as if it carried no session. It
 /// goes to the standard error, which the service manager's log collects.
@@ -4300,6 +4456,63 @@ mod tests {
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(parse_hash(&hash), Some(digest(&one)));
         assert_eq!(hash_token(&format!(" {one}\n")), hash, "spaces are trimmed");
+    }
+
+    impl Auth {
+        /// A program signed in on a device as `name`, who is of the roster:
+        /// the id of its session, and its credential.
+        pub(crate) async fn opened_on_a_device(&self, name: &str, role: Role) -> (String, String) {
+            let person = paapeos_core::credentials::holder(name);
+            let generation = self.roster().get(person).map(|one| one.access_generation);
+            let new = |id, secret| NewSession {
+                id,
+                secret,
+                principal: Principal {
+                    name: name.to_string(),
+                    role,
+                },
+                origin: paapeos_core::roster::person_origin(person, generation.unwrap_or(0)),
+                origin_role: role,
+                kind: SessionKind::Device,
+                device: "paapeOS Android".to_string(),
+                approved_from: None,
+                approved_by: None,
+                reads: Vec::new(),
+                owner_generation: None,
+                approval: None,
+                password_of: None,
+                unproven: false,
+                first_day: None,
+                remember: true,
+            };
+            let opened = self.open(new, time::now_unix()).await;
+            let Ok((record, secret)) = opened else {
+                panic!("a session of {name}");
+            };
+            let credential = format!("{DEVICE_CREDENTIAL_PREFIX}{}_{secret}", record.id);
+            (record.id, credential)
+        }
+    }
+
+    /// A pass stands for a browser or for the person's own device: the
+    /// session of a program that acts for them is worth nothing there.
+    #[tokio::test]
+    async fn only_a_persons_own_session_is_behind_a_pass() {
+        let store: Arc<MemoryStore> = Arc::default();
+        let auth = with_store(&entry("phone", "operator", PHONE), &store);
+        auth.set_roster(roster("[people.ana]\nrole = \"viewer\"\n"));
+        let now = time::now_unix();
+        for (name, passes) in [("ana", true), ("ana/laptop", false)] {
+            let (id, credential) = auth.opened_on_a_device(name, Role::Viewer).await;
+            assert!(auth.resume_credential(&credential, now).await.is_some());
+            let behind = auth.behind_a_pass(&id, now).await;
+            assert_eq!(
+                behind.map(|(who, _)| who.name),
+                passes.then(|| name.to_string())
+            );
+            auth.end_session(&id).await;
+            assert!(auth.behind_a_pass(&id, now).await.is_none());
+        }
     }
 
     #[tokio::test]

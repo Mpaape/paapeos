@@ -31,6 +31,8 @@ mod example_app;
 mod provider;
 #[path = "support/test_dir.rs"]
 mod test_dir;
+#[path = "shell_browser/two_steps.rs"]
+mod two_steps;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -52,7 +54,7 @@ struct Lab {
     /// Held open: the lab stops when it closes.
     input: Option<ChildStdin>,
     /// Where the server keeps its state: removed once the lab has ended.
-    _dir: test_dir::TestDir,
+    dir: test_dir::TestDir,
     url: String,
     token: String,
     /// The tokens of the members ana and bo.
@@ -84,6 +86,21 @@ impl Lab {
     /// The lab behind a reverse proxy that asks it about a wiki.
     fn behind_a_proxy() -> Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)), None)
+    }
+
+    /// The lab with the machines of the day the figures are drawn with.
+    fn on_a_day(day: &str) -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
+    }
+
+    /// A server that was told of no cable, on a network that measures itself.
+    fn measured() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_NETWORK", "measured")), None)
+    }
+
+    /// The lab with services that only its cluster reaches.
+    fn with_places() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_PLACES", "1")), None)
     }
 
     /// A server with nothing on it but the pages of signing in, in one of
@@ -151,7 +168,7 @@ impl Lab {
         Lab {
             process,
             input,
-            _dir: dir,
+            dir,
             url: url.unwrap(),
             token: token.unwrap(),
             // The pages of signing in alone have no members.
@@ -486,23 +503,35 @@ impl Browser {
     }
 
     /// Waits until `condition`, a script, is true on the page.
+    #[track_caller]
     fn wait_for(&mut self, what: &str, condition: &str) {
         let started = Instant::now();
         loop {
-            // A page on its way to the next one is asked again there.
-            let asked = self.eval_unless_it_left(&format!("!!({condition})"));
+            // A page on its way to the next one is asked again there, and for
+            // a moment the next one is a document with nothing in it.
+            let asked =
+                self.eval_unless_it_left(&format!("!!(document.documentElement && ({condition}))"));
             if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
             if started.elapsed() >= PATIENCE {
                 let there = self.eval_unless_it_left(
                     "location.href + ' | ' + document.readyState + ' | ' \
-                     + (document.querySelector('h1')?.textContent || 'no title')",
+                     + (document.querySelector('h1')?.textContent || 'no title') + ' | windows: ' \
+                     + [...document.querySelectorAll('#wins>*')].map(w => w.innerText.slice(0, 80)).join(' / ') \
+                     + ' | focus: ' + (document.activeElement?.outerHTML || '').slice(0, 160)",
                 );
                 panic!("the page never showed {what} ({condition}): {there:?}");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Leaves for a page of no server: one whose server goes first would ask
+    /// it in vain.
+    fn leave(&mut self) {
+        self.open("about:blank");
+        self.wait_for("a blank page", "location.href === 'about:blank'");
     }
 
     /// Clicks the element `selector` finds, as a person would.
@@ -563,6 +592,30 @@ impl Browser {
                 "Input.dispatchTouchEvent",
                 serde_json::json!({ "type": kind, "touchPoints": points }),
             );
+        }
+    }
+
+    /// Slides a finger from one point to another, and lifts it unless it
+    /// `stays` there.
+    fn slide(&mut self, from: (f64, f64), to: (f64, f64), stays: bool) {
+        let touch = |browser: &mut Browser, kind: &str, points: serde_json::Value| {
+            browser.call(
+                "Input.dispatchTouchEvent",
+                serde_json::json!({ "type": kind, "touchPoints": points }),
+            );
+        };
+        touch(
+            self,
+            "touchStart",
+            serde_json::json!([{ "x": from.0, "y": from.1 }]),
+        );
+        for step in 1..=4 {
+            let along = |a: f64, b: f64| a + (b - a) * f64::from(step) / 4.0;
+            let (x, y) = (along(from.0, to.0), along(from.1, to.1));
+            touch(self, "touchMove", serde_json::json!([{ "x": x, "y": y }]));
+        }
+        if !stays {
+            touch(self, "touchEnd", serde_json::json!([]));
         }
     }
 
@@ -722,9 +775,23 @@ fn home(browser: &mut Browser) {
     );
 }
 
+/// Gives whoever is signed in a home of their own hand: every group, in an
+/// order the server does not give, six to a page. The home shows the groups a
+/// person made something of, and nobody else's.
+fn arrange_by_hand(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    let kept = browser.eval(
+        "(ids => paapeosShell.savePrefs(prefs => { const pages = []; while (ids.length) pages.push(ids.splice(0, 6)); prefs.arrangement = { pages }; }))\
+         ([...document.querySelectorAll('template[id^=group-]')].map(t => t.id.slice(6)).reverse())",
+    );
+    assert_eq!(kept, true, "the home arranged by hand is kept");
+}
+
 /// One walk through the shell at one size and colour scheme.
 fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let shot = |browser: &mut Browser, step: &str| browser.shot(&format!("{size}-{step}"));
+    arrange_by_hand(browser, base);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // A browser's session installs the shell's worker (ADR 5).
@@ -743,7 +810,8 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     assert_eq!(cut, 0, "{size}: dock icons cut at the screen's edge");
 
-    // The groups are on the home screen at every size, each with its name.
+    // The groups a person arranged are on the home at every size, each with
+    // its name.
     let groups = browser.eval(
         "[...document.querySelectorAll('#pages [data-group]')].filter(g => g.offsetParent !== null && g.querySelector('.nm').textContent.trim()).length",
     );
@@ -751,8 +819,9 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         groups.as_u64().unwrap_or(0) > 0,
         "{size}: the home screen shows no group"
     );
-    // The dock holds what is pinned and open, not every group; each of its
-    // icons has a name, and on a desktop a tooltip says it.
+    // The dock holds the places of every day, what is pinned and what is
+    // open, not every group; each of its icons has a name, and on a desktop a
+    // tooltip says it.
     let unnamed = browser.eval(
         "[...document.querySelectorAll('#dock .di')].filter(d => !(d.getAttribute('aria-label') || '').trim()).length",
     );
@@ -776,8 +845,11 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     assert_eq!(named, true, "{size}: the first Tab stop has no name");
 
-    // A group: one icon, its apps in a balloon.
-    browser.click("a group", "#pages [data-group]");
+    // A group: one icon, its apps in a panel; one of one app opens the app.
+    browser.click(
+        "a group",
+        "#pages [data-group='media'][aria-haspopup='dialog']",
+    );
     browser.wait_for(
         "the group's apps",
         "document.querySelector('#layers .pop .gi')",
@@ -878,7 +950,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     let apps = browser.eval(
-        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"]'; \
+        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"], [data-open^=\"network:\"]'; \
          const all = [...document.querySelectorAll(q), ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll(q)])]; \
          return [...new Set(all.map(a => a.dataset.open))]; })()",
     );
@@ -890,7 +962,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "section:projects",
         "section:files",
         "section:updates",
-        "place:topology",
+        "network:map",
     ] {
         assert!(
             apps.iter().any(|app| app == wanted),
@@ -906,47 +978,125 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         ));
         browser.wait_for(
             &format!("the window of {app}"),
-            "document.querySelector('#wins .wb .scr')",
+            // The files draw themselves (ADR 93).
+            "document.querySelector('#wins .wb .scr, #wins .fxw .fx-scroll [data-id]')",
         );
         shot(browser, &format!("8-{}", app.replace(':', "-")));
         browser.nothing_went_wrong(&format!("{size}: {app}"));
     }
 
-    // The lab topology, from Infrastructure's card, in the same window.
+    // The network is one window: from the machines to the map by its tabs, and
+    // each of the four from before opens the tab it is.
     browser.open(&format!("{base}/shell"));
     home(browser);
-    browser.eval("window.paapeosShell.open('module:infra', null, null)");
-    browser.click(
-        "the card of the lab topology",
-        "#wins .wb .card[data-kind='topology']",
-    );
+    for (module, tab) in [
+        ("infra", 1),
+        ("network", 2),
+        ("networking", 3),
+        ("monitoring", 4),
+    ] {
+        browser.eval(&format!(
+            "window.paapeosShell.open('module:{module}', null, null)"
+        ));
+        browser.wait_for(
+            &format!("the tab of {module}"),
+            &format!("[...document.querySelectorAll('#wins .netw .pbar button')].findIndex(b => b.getAttribute('aria-current') === 'page') === {tab}"),
+        );
+        assert_eq!(
+            browser.eval("document.querySelectorAll('#wins>*').length"),
+            1,
+            "{size}: {module} opened a window of its own"
+        );
+    }
+    browser.click("the map", "#wins .netw .pbar button:first-child");
     browser.wait_for(
-        "the topology in the window",
-        "[...document.querySelectorAll('#wins .tt')].some(t => /topolog(?:y|ia)/i.test(t.textContent)) && document.querySelector('#wins .wb .scr')",
+        "the machines on the map",
+        "document.querySelectorAll('#wins .fr .k-map .alvos [data-open^=\"machine:\"]').length > 1",
     );
-    shot(browser, "10-topology");
-    browser.nothing_went_wrong(&format!("{size}: the topology"));
+    shot(browser, "10-map");
+    // A machine opens its own screen over it, and back is the map.
+    browser.eval("document.querySelector('#wins .k-map .alvos [data-open^=\"machine:\"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    browser.wait_for(
+        "a machine of the map",
+        "document.querySelector('#wins .fr .fig:not(.k-map)') && !document.querySelector('#wins .fr .cab .pbar')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the map again",
+        "document.querySelector('#wins .fr .k-map')",
+    );
+    browser.nothing_went_wrong(&format!("{size}: the network"));
 
-    // All apps, by function and A to Z.
+    // All apps: what is used every day, the system, and one way to the tools.
+    // No program of the registry stands there, and the search finds each.
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
     shot(browser, "11-all-apps");
-    browser.click("A to Z", "#layers .lpm [data-view='az']");
-    browser.wait_for(
-        "All apps from A to Z",
-        "document.querySelector('#layers .fgs[data-view=\"az\"]:not([hidden]) .gi')",
+    let shelves = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .shelf')].map(s => [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key))",
     );
+    let shelves: Vec<Vec<String>> = serde_json::from_value(shelves).expect("the shelves");
+    assert_eq!(shelves.len(), 2, "{size}: {shelves:?}");
+    for (shelf, key) in [
+        (0, "m:media"),
+        (0, "s:files"),
+        (1, "sys:network"),
+        (1, "sys:settings"),
+    ] {
+        assert!(
+            shelves[shelf].iter().any(|one| one == key),
+            "{size}: {key} is not on its shelf: {shelves:?}"
+        );
+    }
+    assert!(
+        !shelves
+            .concat()
+            .iter()
+            .any(|key| key.starts_with("svc:") || key.starts_with("web:")),
+        "{size}: a program among the places: {shelves:?}"
+    );
+    browser.click("the tools", "#layers .lpw .tools");
+    browser.wait_for(
+        "the folder of the tools",
+        "[...document.querySelectorAll('#layers .lpw .folder .gi')].filter(one => one.offsetParent).length > 10",
+    );
+    browser.click("all of the tools", "#layers .lpw .folder .lnk");
+    browser.wait_for(
+        "the window of the tools",
+        "document.querySelectorAll('#wins .sv').length > 10",
+    );
+    // One that is used every day goes to the dock by its menu, and out of it.
+    let docked = "document.querySelector('#dock .di.mv[data-key^=\"svc:\"]')";
+    for (from, word, then) in [
+        ("#wins .sv[data-key^='svc:']", "pin", docked.to_string()),
+        (
+            "#dock .di.mv[data-key^='svc:']",
+            "unpin",
+            format!("!{docked}"),
+        ),
+    ] {
+        browser.eval(&format!(
+            "document.querySelector(\"{from}\").dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true }}))"
+        ));
+        browser.eval(&format!(
+            "[...document.querySelectorAll('#layers .cm [role=menuitem]')].find(b => b.textContent === JSON.parse(document.getElementById('shell-data').textContent).texts.{word}).click()"
+        ));
+        browser.wait_for(&format!("a tool after {word}"), &then);
+    }
     browser.nothing_went_wrong(&format!("{size}: All apps"));
 
     // Health, then notifications: each a layer of the bar.
     browser.open(&format!("{base}/shell"));
     home(browser);
-    browser.click("health", "#b-health");
+    // The ring says it round the moon, and the bar anywhere else.
+    browser.eval(
+        "document.querySelector(document.querySelector('#os').hasAttribute('data-moon') ? '#ring .hit' : '#b-health').dispatchEvent(new MouseEvent('click', { bubbles: true }))",
+    );
     browser.wait_for(
-        "the health sentence",
-        "document.querySelector('#layers .hb .hl')",
+        "the state in sentences",
+        "document.querySelector('#layers .hb :is(.hl, .none)')",
     );
     shot(browser, "12-health");
     browser.nothing_went_wrong(&format!("{size}: health"));
@@ -1216,10 +1366,16 @@ fn walk_back(browser: &mut Browser, base: &str) {
         );
     };
     let views = "window.paapeosShell.window.W.values().next().value.views.length";
-    let card = "#wins .wb .card[data-kind='topology']";
+    let card = "#wins .fr .k-map .alvos [data-open^='machine:']";
+    let press = |browser: &mut Browser, what: &str| {
+        browser.wait_for(what, &format!("document.querySelector(\"{card}\")"));
+        browser.eval(&format!(
+            "document.querySelector(\"{card}\").dispatchEvent(new MouseEvent('click', {{ bubbles: true }}))"
+        ));
+    };
 
-    start(browser, "module:infra");
-    browser.click("a view in the window", card);
+    start(browser, "network:map");
+    press(browser, "a view in the window");
     browser.wait_for("the view", &format!("{views} === 2"));
     back(browser);
     browser.wait_for(
@@ -1231,9 +1387,10 @@ fn walk_back(browser: &mut Browser, base: &str) {
 
     // The second view fails: back leaves the failure, not the window.
     browser.held = (502, "no answer from the service");
-    start(browser, "module:infra");
+    start(browser, "network:map");
+    browser.wait_for("the map", &format!("document.querySelector(\"{card}\")"));
     browser.hold(&["*/api/v1/ui/open*"]);
-    browser.click("a view that fails", card);
+    press(browser, "a view that fails");
     browser.wait_for("the failure", "document.querySelector('#wins .fail')");
     back(browser);
     browser.wait_for(
@@ -1420,8 +1577,7 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
     let shown = "[document.querySelector('[data-phone] code').textContent.includes('{token}'), !document.querySelector('[data-phone] button').disabled, document.querySelector('[data-phone-missing]').hidden, location.href]"
         .replace("{token}", &token);
     let page = format!("{base}/pool/phone");
-    browser.open("about:blank");
-    browser.wait_for("a blank page", "location.href === 'about:blank'");
+    browser.leave();
     browser.requests.clear();
 
     browser.open(&format!("{page}#paapeos_enrol_short"));
@@ -1500,7 +1656,9 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
         browser.wait_for(name, condition);
         browser.wait_for(
             "its pictures",
-            "[...document.querySelectorAll('#wins .ci')].filter(i => { const r = i.getBoundingClientRect(); return r.top < innerHeight && r.left < innerWidth; }).every(i => i.complete && i.naturalWidth > 0)",
+            // Those in the part of the window that is in sight: one further
+            // on is asked for when somebody goes there.
+            "(seen => [...document.querySelectorAll('#wins .ci')].filter(i => { const r = i.getBoundingClientRect(); return r.top < Math.min(innerHeight, seen.bottom) && r.left < Math.min(innerWidth, seen.right); }).every(i => i.complete && i.naturalWidth > 0))(document.querySelector('#wins .wb').getBoundingClientRect())",
         );
         // Neither the page nor the window grows wider than what it is in.
         let wide = browser.eval(
@@ -1924,12 +2082,25 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     open_window(browser, "module:pool");
     browser.wait_for(
         "the pool's machines and when they were read",
-        "document.querySelector('#wins .win.on .wb td button') && !document.querySelector('#wins .win.on .foot').hidden",
+        "document.querySelector('#wins .win.on .tray .rw') && !document.querySelector('#wins .win.on .foot').hidden",
     );
-    let buttons = "[...document.querySelectorAll('#wins .win.on .wb td button')].map(b => b.textContent).join()";
-    let before = browser.eval(buttons);
-    // Wider than its window, and scrolled: it stays where it was.
-    browser.eval("document.styleSheets[0].insertRule('#wins .tw table { width: 3000px }'); document.querySelector('#wins .win.on .tw').scrollLeft = 120");
+    let rows = "[...document.querySelectorAll('#wins .win.on .tray .rw')].map(row => row.textContent.replace(/[0-9]+[a-z]+ ago/, '')).join()";
+    let before = browser.eval(rows);
+    // Longer than its sheet, and scrolled: it stays where it was.
+    browser.eval("document.styleSheets[0].insertRule('#wins .tray .pb { flex: none; height: 90px; overflow: auto }'); document.querySelector('#wins .win.on .tray .pb').scrollTop = 40");
+    // So does a table wider than its window, in another one.
+    browser.eval(
+        "(() => { const real = window.fetch; window.read = 'before'; \
+         const wide = () => ({ title: 'Wide', blocks: [{ type: 'table', title: '', columns: [{ label: 'What' }], rows: [[{ type: 'text', text: window.read }]] }] }); \
+         window.fetch = (path, options) => String(path).endsWith('/sections/home/screen') \
+           ? Promise.resolve(new Response(JSON.stringify(wide()), { headers: { 'content-type': 'application/json' } })) : real(path, options); })()",
+    );
+    open_window(browser, "section:home");
+    browser.wait_for(
+        "the wide table",
+        "document.querySelector('#wins .win.on .tw')",
+    );
+    browser.eval("document.styleSheets[0].insertRule('#wins .tw table { width: 3000px }'); document.querySelector('#wins .win.on .tw').scrollLeft = 120; window.read = 'after'");
     let machine = ask(browser, "GET", "/api/v1/pool/machines", "undefined");
     let first = &machine["machines"][0];
     let id = first["id"]
@@ -1950,7 +2121,17 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     browser.click("the pool's icon", "#dock .di[data-key='m:pool']");
     browser.wait_for(
         "the change made behind the window",
-        &format!("{buttons} !== {before}"),
+        &format!("{rows} !== {before}"),
+    );
+    assert_eq!(
+        browser.eval("document.querySelector('#wins .win.on .tray .pb').scrollTop"),
+        40,
+        "a list read again lost its place"
+    );
+    browser.click("the wide window's icon", "#dock .di[data-key='s:home']");
+    browser.wait_for(
+        "the table read again",
+        "document.querySelector('#wins .win.on .tw').textContent.includes('after')",
     );
     assert_eq!(
         browser.eval("document.querySelector('#wins .win.on .tw').scrollLeft"),
@@ -2046,9 +2227,9 @@ fn walk_choices(browser: &mut Browser, base: &str) {
         browser.click("the bell", "#b-bell");
         browser.wait_for(
             "a notice, and the way to the choices",
-            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .panel>div>.lnk')",
+            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .nts>div>.lnk')",
         );
-        browser.click("choosing what to be told", "#layers .panel>div>.lnk");
+        browser.click("choosing what to be told", "#layers .nts>div>.lnk");
         browser.wait_for(
             "the news and the choices",
             "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
@@ -2997,7 +3178,10 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     browser.emulate(360, 640, true, false);
     walk_marks(&mut browser, &lab.url);
     walk_places(&mut browser, &lab.url);
+    walk_results(&mut browser, &lab.url);
     walk_figure(&mut browser, &lab.url);
+    walk_inside(&mut browser, &lab.url);
+    walk_home(&mut browser, &lab.url);
 }
 
 /// Opens the bookmarks app by its own icon, among all the apps, and waits for
@@ -3206,6 +3390,72 @@ fn walk_places(browser: &mut Browser, base: &str) {
     browser.nothing_went_wrong("the pages of an app");
 }
 
+/// What an app found, on telephones: a link, two values and an action each,
+/// a search above them, and four places in the bar beside the way back. The
+/// app itself is the example's, whose window it is; the answer is this one.
+fn walk_results(browser: &mut Browser, base: &str) {
+    let place = |screen: &str| serde_json::json!({ "kind": "app_screen", "app": "bookmarks", "screen": screen, "item": null });
+    let places: Vec<_> = ["Pesquisar", "Favoritos", "Monitores", "Ajustes"]
+        .iter()
+        .enumerate()
+        .map(|(i, title)| serde_json::json!({ "title": title, "target": place(["all", "sites", "third", "fourth"][i]), "current": i == 0 }))
+        .collect();
+    let call = |confirm: Option<&str>| serde_json::json!({ "action": "call", "id": "bookmarks.add", "params": {}, "confirm": confirm });
+    let rows: Vec<_> = (1..=3)
+        .map(|n| {
+            serde_json::json!([
+                { "type": "link", "text": format!("Monitor de 27 polegadas com suporte ajustável, modelo {n}"), "url": "https://example.org/item" },
+                { "type": "text", "text": "R$ 1.299,90" },
+                { "type": "text", "text": "loja de exemplo" },
+                { "type": "command", "label": "Favoritar", "command": call(None) },
+            ])
+        })
+        .collect();
+    let screen = serde_json::json!({ "module": "apps", "title": "Pesquisar", "blocks": [
+        { "type": "places", "app": "bookmarks", "name": "Favoritos", "icon": "apps", "section": "apps", "places": places },
+        { "type": "form", "title": "O que procurar", "note": null, "submit": "Buscar", "error": null, "command": call(None),
+          "fields": [{ "name": "q", "label": "Produto", "value": "monitor", "required": true, "hint": null, "error": null, "group": null, "kind": { "type": "text" } }] },
+        { "type": "table", "title": "Resultados", "note": null, "rows": rows, "columns": [
+            { "label": "Produto", "numeric": false }, { "label": "Preço", "numeric": true },
+            { "label": "Loja", "numeric": false }, { "label": "Ação", "numeric": false } ] },
+    ] });
+    for (width, height) in [(320, 640), (360, 640), (412, 915)] {
+        browser.emulate(width, height, true, true);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval(&format!(
+            "(() => {{ const ask = window.fetch, screen = {screen}; \
+             window.fetch = (path, how) => path === '/api/v1/ui/open' ? Promise.resolve(new Response(JSON.stringify(screen))) : ask(path, how); }})()",
+        ));
+        open_window(browser, "app:bookmarks/all");
+        browser.wait_for(
+            "the results",
+            "document.querySelectorAll('.appw .linked-results tbody tr').length === 3",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{width}-app-results"));
+        let sits = browser.eval(
+            "(() => { const all = sel => [...document.querySelectorAll('.appw ' + sel)], box = e => e.getBoundingClientRect(); \
+             const within = e => box(e).left >= 0 && box(e).right <= innerWidth + 1, one = e => box(e).height; \
+             const bar = all('.pbar button'), back = box(document.querySelector('.appw .pe .bk')); \
+             return { rows: all('.linked-results tr :is(th,td), .linked-results .btn').filter(e => e.closest('tbody')).every(within), \
+               still: document.querySelector('.appw .tw').scrollWidth <= document.querySelector('.appw .tw').clientWidth + 1, \
+               action: all('.linked-results .btn').every(b => one(b) >= 44), \
+               search: Math.abs(box(all('.frm input[type=text]')[0]).bottom - box(all('.frm .btn')[0]).bottom) <= 1, \
+               bar: bar.length === 4 && bar.every(b => within(b) && b.scrollWidth <= b.clientWidth + 1 && box(b).left >= back.right), \
+               line: bar.every(b => { const r = document.createRange(); r.selectNodeContents(b); return r.getClientRects().length === 1; }), \
+               headings: all('.linked-results thead th').length === 4 }; })()",
+        );
+        assert_eq!(
+            sits,
+            serde_json::json!({ "rows": true, "still": true, "action": true, "search": true, "bar": true, "line": true, "headings": true }),
+            "at {width}"
+        );
+        assert_eq!(sticking_out(browser), "", "at {width}");
+    }
+    browser.nothing_went_wrong("what an app found");
+}
+
 /// A screen that holds a figure, its answer, a table and a main button, and
 /// its drawing with two parts that lead somewhere: no module has one yet.
 /// `facts` are those of its hero.
@@ -3218,7 +3468,7 @@ fn screen_with_a_figure(facts: &serde_json::Value) -> serde_json::Value {
         { "type": "places", "app": "checks", "name": "Verificações", "icon": "apps", "section": "apps",
           "places": [{ "title": "Hoje", "target": place, "current": true }] },
         { "type": "figure", "summary": "Fotos não responde há 3 horas e 40 minutos.",
-          "figure": { "kind": "day", "now": 1, "spans": [] } },
+          "figure": { "kind": "reach", "things": [] } },
         { "type": "hero", "eyebrow": "Sem resposta desde 18:36. As outras 21 respondem.",
           "headline": "Fotos não responde", "health": "down", "facts": facts },
         { "type": "table", "title": "Máquinas", "note": null,
@@ -3229,7 +3479,7 @@ fn screen_with_a_figure(facts: &serde_json::Value) -> serde_json::Value {
     ] })
 }
 
-const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="services" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
+const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="{&quot;kind&quot;:&quot;topology&quot;}" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
 
 /// Opens that screen in the window of a module, the server answering all else.
 fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
@@ -3237,12 +3487,12 @@ fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
     home(browser);
     browser.eval(&format!(
         "(() => {{ const ask = window.fetch, screen = {}, drawing = {}; \
-         window.fetch = (path, how) => path === '/api/v1/ui/infra' ? Promise.resolve(new Response(JSON.stringify(screen))) \
+         window.fetch = (path, how) => path === '/api/v1/ui/media' ? Promise.resolve(new Response(JSON.stringify(screen))) \
          : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
         screen_with_a_figure(facts),
         serde_json::json!(DRAWING),
     ));
-    open_window(browser, "module:infra");
+    open_window(browser, "module:media");
     browser.wait_for(
         "the figure in its place",
         "document.querySelector('#wins .fr .fig>svg')",
@@ -3250,8 +3500,397 @@ fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
     browser.wait_for("the window at rest", AT_REST);
 }
 
+/// The home in the approved theme (ADR 88): the ring round the moon, the
+/// group that opens in the place of the groups, the state in sentences and
+/// the search, by the keyboard; then the way back and the small telephones.
+fn walk_home(browser: &mut Browser, base: &str) {
+    let fresh = |browser: &mut Browser| {
+        // Looked at once the page before it is gone.
+        browser.eval("window.before = true");
+        browser.open(&format!("{base}/shell"));
+        browser.wait_for("another page", "!window.before && window.paapeosShell");
+        home(browser);
+        browser.wait_for("the home at rest", AT_REST);
+    };
+    let holds = |browser: &mut Browser, what: &str, condition: &str| {
+        assert_eq!(
+            browser.eval(&format!("!!({condition})")),
+            true,
+            "{what}: {condition}"
+        );
+    };
+    browser.emulate(1440, 900, false, true);
+    arrange_by_hand(browser, base);
+    fresh(browser);
+    browser.eval(
+        "localStorage.setItem('paapeos.shell.single', '1'); localStorage.removeItem('paapeos.shell.hint'); \
+         window.paapeosShell.savePrefs(prefs => { prefs.theme = 'cyberpunk'; })",
+    );
+    fresh(browser);
+    browser.shot("home-1440");
+    holds(
+        browser,
+        "the ring is the home's one indicator",
+        "document.querySelector('#ring').getClientRects().length && !document.querySelector('#b-health').offsetParent",
+    );
+    // The ring's middle is the moon's: the picture covers the screen.
+    let round_the_moon = "(r => { const s = Math.max(innerWidth / 1672, innerHeight / 941); \
+         return Math.abs(r.left + r.width / 2 - (innerWidth / 2 + 386 * s)) < 2 && Math.abs(r.top + r.height / 2 - (innerHeight / 2 - 229.5 * s)) < 2; })\
+         (document.querySelector('#ring .hit').getBoundingClientRect())";
+    holds(browser, "the ring goes round the moon", round_the_moon);
+
+    // From the bell on: the ring, the search, the glasses, the pages, the
+    // groups.
+    browser.eval("document.querySelector('#b-bell').focus()");
+    let stop = "(a => a.id || (a.matches('.finder') ? 'search' : a.matches('.wdg') ? 'glass' : a.closest('#dots') ? 'page' : a.dataset.group ? 'group' : a.className))(document.activeElement)";
+    let mut stops = Vec::new();
+    for _ in 0..16 {
+        browser.key("Tab", 9, 0);
+        let stop = browser.eval(stop);
+        let stop = stop.as_str().expect("a stop").to_string();
+        if stops.last() != Some(&stop) {
+            stops.push(stop);
+        }
+        if stops.last().is_some_and(|stop| stop == "group") {
+            break;
+        }
+    }
+    assert_eq!(stops, ["ring", "search", "glass", "page", "group"]);
+
+    // Enter on the ring: up to three sentences, each to its screen.
+    browser.eval("document.querySelector('#ring').focus()");
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "the state in sentences",
+        "document.querySelector('#layers .hb .hl')",
+    );
+    holds(
+        browser,
+        "three sentences, and how many more",
+        "(rows => rows.filter(r => r.offsetParent).length === Math.min(3, rows.length) && rows.every(r => r.querySelector('svg') && r.dataset.open))([...document.querySelectorAll('#layers .hb .hl')])",
+    );
+    browser.key("Escape", 27, 0);
+    holds(
+        browser,
+        "Escape goes back to the ring",
+        "!document.querySelector('#layers > *') && document.activeElement.id === 'ring'",
+    );
+
+    // A group opens in the place of the groups, and Escape closes it.
+    // Most hold one app and open it: this one has several, on whichever page.
+    let group = "[...document.querySelectorAll('#pages [data-group]')].find(g => document.getElementById('group-' + g.dataset.group).content.querySelectorAll('.gi').length > 1)";
+    browser.eval(&format!(
+        "window.tile = {group}; window.tile.scrollIntoView({{ behavior: 'instant', block: 'nearest', inline: 'center' }}); window.tile.focus({{ preventScroll: true }})"
+    ));
+    browser.wait_for(
+        "its page",
+        "(r => r.left >= 0 && r.right < innerWidth / 2 + 80)(window.tile.getBoundingClientRect())",
+    );
+    browser.enter();
+    browser.wait_for("the group", "document.querySelector('#layers .pop .gi')");
+    browser.wait_for("the group at rest", AT_REST);
+    browser.shot("home-1440-group");
+    holds(
+        browser,
+        "the group stands where the groups stood",
+        "((p, g) => ['left', 'top', 'width'].every(k => Math.abs(p[k] - g[k]) < 2))(document.querySelector('.pop').getBoundingClientRect(), document.querySelector('#pages').getBoundingClientRect())",
+    );
+    browser.key("Escape", 27, 0);
+    holds(
+        browser,
+        "Escape goes back to its tile",
+        "!document.querySelector('#layers > *') && document.activeElement === window.tile && !document.querySelector('#os').classList.contains('opened')",
+    );
+
+    // The search by its key: what a person calls the storage.
+    browser.key("/", 191, 0);
+    browser.wait_for("the search", "document.querySelector('#search-res')");
+    browser.type_text("disco");
+    browser.wait_for(
+        "the storage app, first",
+        "(r => r && r.getAttribute('aria-selected') === 'true')([...document.querySelectorAll('#search-res .r')][0])",
+    );
+    // Asked for by its name, it is one answer: its group is not another.
+    let once = browser.eval(
+        "(input => { const names = () => [...document.querySelectorAll('#search-res .r b')].map(b => b.textContent); \
+         const ask = text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); return names(); }; \
+         const name = names()[0], all = ask(name).filter(one => one === name).length; ask('disco'); return all; })\
+         (document.querySelector('#layers input'))",
+    );
+    assert_eq!(once, 1, "a place is one answer of the search");
+    browser.shot("home-1440-search");
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "its window",
+        "window.paapeosShell.window.W.has('m:storage') && document.querySelector('#wins .wb .scr')",
+    );
+    holds(
+        browser,
+        "over a window the bar says the state",
+        "document.querySelector('#b-health').offsetParent",
+    );
+    browser.nothing_went_wrong("the home by the keyboard");
+
+    // A telephone: back goes from the app to its group, and to the home.
+    browser.eval("localStorage.removeItem('paapeos.shell.hint')");
+    // A tab holds 50 steps: it starts with none, as in `walk_back`. The same
+    // address opened again would keep the step the window above took.
+    browser.open("about:blank");
+    browser.call("Page.resetNavigationHistory", serde_json::json!({}));
+    browser.emulate(393, 852, true, true);
+    fresh(browser);
+    browser.shot("home-393");
+    holds(
+        browser,
+        "the first hint is whole over the dock",
+        "(h => h.offsetParent && h.getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top)(document.querySelector('#hint'))",
+    );
+    holds(
+        browser,
+        "the ring goes round the moon of the telephone",
+        "(r => { const s = innerHeight / 941 * .847; return Math.abs(r.left + r.width / 2 - innerWidth / 2) < 2 && Math.abs(r.top + r.height / 2 - 241 * s) < 2; })\
+         (document.querySelector('#ring .hit').getBoundingClientRect())",
+    );
+    let first = "document.querySelector('#layers .pop .gi[data-open^=\"module:\"], #layers .pop .gi[data-open^=\"section:\"]')";
+    for way in ["the button at the foot", "the browser"] {
+        browser.eval(
+            "window.paapeosShell.openGroup('media', document.querySelector('#pages [data-group=\"media\"]'))",
+        );
+        browser.wait_for("the group", first);
+        browser.eval(&format!("{first}.click()"));
+        browser.wait_for("the app", "document.querySelector('#wins .wb .scr')");
+        if way == "the browser" {
+            browser.eval("history.back()");
+        } else {
+            browser.click("back", "#wins .bk");
+        }
+        browser.wait_for(
+            &format!("the group again, by {way}"),
+            &format!("!document.querySelector('#wins > *') && {first}"),
+        );
+        browser.key("Escape", 27, 0);
+        browser.wait_for(
+            &format!("the home, by {way}"),
+            "!document.querySelector('#layers > *') && history.state === null",
+        );
+    }
+    // The notices come from the top, and go when their grip is pulled up.
+    browser.click("the bell", "#b-bell");
+    browser.wait_for(
+        "the notices",
+        "document.querySelector('#layers .nts.from-top .n')",
+    );
+    browser.wait_for("the notices at rest", AT_REST);
+    browser.shot("home-393-notices");
+    holds(
+        browser,
+        "the notices are as wide as the screen, which did not move",
+        "(r => r.left === 0 && r.top === 0 && r.right === innerWidth)(document.querySelector('.nts').getBoundingClientRect())",
+    );
+    holds(
+        browser,
+        "every notice of the last day has its line",
+        "[...document.querySelectorAll('.nts .n')].some(n => n.querySelector('.day24 i'))",
+    );
+    browser.key("Escape", 27, 0);
+
+    // A short one: four groups to a page, each 64 high, and the same groups.
+    let groups =
+        "[...document.querySelectorAll('#pages [data-group]')].map(g => g.dataset.group).join()";
+    let all = browser.eval(groups);
+    browser.emulate(360, 640, true, true);
+    fresh(browser);
+    browser.shot("home-360");
+    holds(
+        browser,
+        "four groups to a page, 64 high with 8 between",
+        "(pages => pages.length > 1 && pages.slice(0, -1).every(p => p.children.length === 4) && (([a, , b]) => a.height === 64 && b.top - a.bottom === 8)([...pages[0].children].map(g => g.getBoundingClientRect())))([...document.querySelectorAll('#pages .pg')])",
+    );
+    holds(
+        browser,
+        "the wordmark is whole, under the head of the figure",
+        "(r => r.height > 0 && r.top >= innerHeight * .847 * 290 / 941 - 1)(document.querySelector('#workspace .wordmark').getBoundingClientRect())",
+    );
+    assert_eq!(browser.eval(groups), all, "no group is lost");
+    browser.nothing_went_wrong("the home on a telephone");
+}
+
 /// Nothing on the page moves.
 const AT_REST: &str = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
+
+/// A place of an app that is not begun, and the repositories of the code: what
+/// the shell makes of the blocks of each (ADR 88), on a computer and a phone.
+fn walk_inside(browser: &mut Browser, base: &str) {
+    let field = |name: &str, kind: serde_json::Value, required: bool| {
+        serde_json::json!({ "name": name, "label": name, "kind": kind, "required": required,
+            "value": "", "hint": null, "error": null })
+    };
+    let text = || serde_json::json!({ "type": "text" });
+    let how = serde_json::json!({ "type": "choice", "options": [
+        { "value": "a", "label": "Todos os dias" }, { "value": "b", "label": "Dias" }] });
+    let unbegun = serde_json::json!({ "module": "apps", "title": "Metas", "blocks": [
+        { "type": "notice", "title": "", "tone": "empty", "text": "Nenhuma missão ainda.",
+          "detail": "Beber água, ler, caminhar.", "code": null },
+        { "type": "form", "title": "A primeira missão", "note": null, "error": null,
+          "submit": "Criar a primeira missão", "command": { "action": "call", "id": "goals" },
+          "fields": [field("nome", text(), true), field("como", how, false),
+              field("quais", text(), false), field("vezes", text(), false)] },
+    ] });
+    let rows = |title: &str, names: &[&str]| {
+        let cards: Vec<_> = names
+            .iter()
+            .map(|name| {
+                serde_json::json!({ "title": format!("ana/{name}"), "icon": "code",
+                    "eyebrow": "2 abertas", "value": "há 3 h", "lines": [], "meters": [],
+                    "url": format!("https://git.example.org/ana/{name}") })
+            })
+            .collect();
+        serde_json::json!({ "type": "cards", "title": title, "style": "row", "cards": cards })
+    };
+    let code = serde_json::json!({ "module": "code", "title": "Código", "blocks": [
+        { "type": "figure", "summary": "2 mudaram.",
+          "figure": { "kind": "trace", "points": [], "days": [1.0, 2.0] } },
+        { "type": "hero", "eyebrow": "6 repositórios.", "headline": "portal mudou há 3 h",
+          "health": "up", "facts": [{ "value": "17", "label": "issues abertas" }] },
+        rows("Últimas 24 horas", &["portal", "servidor"]),
+        rows("Antes", &["um", "dois", "tres", "quatro"]),
+    ] });
+    let way = |title: &str| serde_json::json!({ "title": title, "target": { "kind": "topology" }, "lines": [], "meters": [] });
+    let behind = serde_json::json!({ "module": "updates", "title": "Atualizações", "blocks": [
+        { "type": "figure", "summary": "Tudo em dia.",
+          "figure": { "kind": "phase", "total": 1, "behind": 0, "urgent": 0 } },
+        { "type": "hero", "eyebrow": "", "headline": "Tudo está em dia", "health": "up",
+          "facts": [{ "value": "1", "label": "em dia" }] },
+        { "type": "cards", "title": "Certificados", "style": "row", "cards": [way("Um"), way("Dois")] },
+        { "type": "cards", "title": "1 a ver", "style": "row", "cards": [
+            { "title": "cold", "subtitle": "931 GB livres", "lines": [], "meters": [],
+              "status": { "health": "degraded", "label": "Pede atenção" } }] },
+        { "type": "table", "title": "Programas", "note": null,
+          "columns": [{ "label": "Programa", "numeric": false }, { "label": "Versão", "numeric": false },
+              { "label": "Baixar", "numeric": false }],
+          "rows": [
+              [{ "type": "text", "text": "Cliente" }, { "type": "code", "text": "1.0" },
+               { "type": "link", "text": "arm64 · 15 MB", "url": "https://example.org/arm64" }],
+              [{ "type": "text", "text": "Cliente" }, { "type": "code", "text": "1.0" },
+               { "type": "link", "text": "x86_64 · 15 MB", "url": "https://example.org/x86_64" }],
+              [{ "type": "text", "text": "Agente" }, { "type": "code", "text": "1.0" },
+               { "type": "link", "text": "arm64 · 9 MB", "url": "https://example.org/agent" }]] },
+        { "type": "notice", "title": "Índices", "tone": "not_configured",
+          "text": "Nenhum índice é consultado", "detail": "Adicione o endereço de um.", "code": null },
+        { "type": "form", "title": "Adicionar um índice", "note": "Só de quem você confia.", "error": null,
+          "submit": "Adicionar", "command": { "action": "call", "id": "index" },
+          "fields": [field("endereco", text(), true)] },
+    ] });
+    let nothing = serde_json::json!({ "module": "apps", "title": "Metas", "blocks": [
+        { "type": "notice", "title": "", "tone": "empty",
+          "text": "Nenhum aplicativo está instalado nesta seção.", "detail": null, "code": null },
+    ] });
+    let opened = |browser: &mut Browser, screen: &serde_json::Value| {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval(&format!(
+            "(() => {{ const ask = window.fetch, screen = {screen}, drawing = {}; \
+             window.fetch = (path, how) => path === '/api/v1/ui/media' ? Promise.resolve(new Response(JSON.stringify(screen))) \
+             : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
+            serde_json::json!(DRAWING),
+        ));
+        open_window(browser, "module:media");
+        browser.wait_for("the place", "document.querySelector('#wins .fr .fig>svg')");
+        browser.wait_for("the window at rest", AT_REST);
+    };
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 393, 851, true)] {
+        browser.emulate(width, height, phone, false);
+        opened(browser, &unbegun);
+        browser.shot(&format!("{size}-unbegun"));
+        assert_eq!(
+            browser.eval("(f => [f.querySelector('.val').textContent, !!f.querySelector('.waits.none .hole'), f.querySelector('.mainb .full').textContent, !!f.querySelector('.resp .frm')])(document.querySelector('#wins .fr'))"),
+            serde_json::json!(["Nenhuma missão ainda", true, "Criar a primeira missão", false]),
+            "{size}: a sentence, its hollow and one button"
+        );
+        browser.click("the first one", "#wins .fr .mainb");
+        browser.wait_for(
+            "the form",
+            "document.querySelector('#wins .tray.open[data-tray=act] .frm')",
+        );
+        assert_eq!(
+            browser.eval("(f => [[...f.querySelectorAll(':scope>.fl .lb,:scope>.fl>label')].map(l => l.textContent), f.querySelector('.mopt').open, f.querySelectorAll('.mopt .fl').length])(document.querySelector('#wins .tray.open .frm'))"),
+            serde_json::json!([["nome", "como"], false, 2]),
+            "{size}: what is needed first, the rest folded"
+        );
+        browser.key("Escape", 27, 0);
+        opened(browser, &code);
+        browser.shot(&format!("{size}-code"));
+        assert_eq!(
+            browser.eval("(f => [f.querySelectorAll('.bes>.blk:not(.far) .rep').length, f.querySelector('.far').open, f.querySelectorAll('.far .rep').length, !!f.querySelector('.lst'), f.querySelector('.rep b').textContent, f.querySelector('.rep').target])(document.querySelector('#wins .fr'))"),
+            serde_json::json!([2, false, 4, false, "ana/portal", "_blank"]),
+            "{size}: the repositories in sight, those of before folded"
+        );
+        // A list one step behind: its rows only lead somewhere, so it is not
+        // called by a count; the words of a setting and a form are a row each.
+        opened(browser, &behind);
+        browser.shot(&format!("{size}-behind"));
+        assert_eq!(
+            browser.eval("(f => [f.querySelector('.lst span').textContent, [...f.querySelectorAll('[data-tray=list] .rw b')].map(b => b.textContent), !!f.querySelector('[data-tray=list] :is(.frm,.notice)')])(document.querySelector('#wins .fr'))"),
+            serde_json::json!(["Certificados", ["Um", "Dois", "cold", "Cliente", "Cliente", "Agente", "Índices", "Adicionar um índice"], false]),
+            "{size}: rows, and neither a form nor a paragraph among them"
+        );
+        // Two rows of one name say under it what tells them apart, and a
+        // row that no other is named like says no more than before.
+        assert_eq!(
+            browser.eval("[...document.querySelectorAll('#wins .fr [data-tray=list] .rw')].filter(r => ['Cliente', 'Agente'].includes(r.querySelector('b').textContent)).map(r => (r.querySelector('.ru') || {}).textContent || null)"),
+            serde_json::json!(["arm64 · 15 MB", "x86_64 · 15 MB", null]),
+            "{size}: two programs of one name"
+        );
+        // On a light glass the name of what asks for attention is dark enough
+        // to be read: 4.5 to 1 against white, the lightest it can stand on.
+        browser.eval("paapeosShell.savePrefs(p => { p.theme = 'clear'; }).then(() => paapeosShell.reloadTheme())");
+        browser.wait_for(
+            "the light theme",
+            "document.querySelector('#os').dataset.base === 'light'",
+        );
+        assert_eq!(
+            browser.eval("(c => { const of = v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => of(c.startsWith('color(') ? +v : v / 255)); return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.5; })(getComputedStyle(document.querySelector('#wins .fr [data-tray=list] .rw.w-degraded .rl b')).color)"),
+            serde_json::json!(true),
+            "{size}: amber on a light glass"
+        );
+        browser.eval("paapeosShell.savePrefs(p => { p.theme = 'cyberpunk'; }).then(() => paapeosShell.reloadTheme())");
+        browser.wait_for(
+            "the approved theme again",
+            "document.querySelector('#os').dataset.base !== 'light'",
+        );
+        if phone {
+            browser.click("the list", "#wins .fr .lst");
+            browser.wait_for(
+                "the list, which hides what is under it",
+                "(t => t && getComputedStyle(t).backgroundColor.startsWith('rgb('))(document.querySelector('#wins .fr>.tray.open[data-tray=list]'))",
+            );
+        }
+        browser.click(
+            "the row of the form",
+            "#wins .fr [data-tray=list] .blk:last-child .rw:nth-child(2)",
+        );
+        browser.wait_for(
+            "the form, one step further",
+            "(t => t && t.querySelector('.frm input') && t.querySelector('.h').textContent === 'Adicionar um índice' && t.textContent.includes('Só de quem você confia.'))(document.querySelector('#wins .fr>.tray.open[data-tray=one]'))",
+        );
+        browser.shot(&format!("{size}-behind-form"));
+        browser.key("Escape", 27, 0);
+        browser.wait_for(
+            "the form gone",
+            "!document.querySelector('#wins .fr>[data-tray=one]')",
+        );
+        // A place that only says it has nothing: that sentence, beside its
+        // hollow, and nothing to press.
+        opened(browser, &nothing);
+        browser.shot(&format!("{size}-nothing"));
+        assert_eq!(
+            browser.eval("(f => [!!f.querySelector('.waits.none .hole'), f.querySelector('.resp .s').textContent, !!f.querySelector('.val'), !!f.querySelector('.mainb')])(document.querySelector('#wins .fr'))"),
+            serde_json::json!([true, "Nenhum aplicativo está instalado nesta seção", false, false]),
+            "{size}: a sentence beside its hollow"
+        );
+        browser.nothing_went_wrong(&format!("{size}: the inside of the places"));
+    }
+}
 
 /// The frame of a screen with a figure (ADR 88), in Portuguese: on two
 /// telephones and on two computers.
@@ -3285,7 +3924,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     let controls = "(c => c.length === 3 && c.every(e => { const r = e.getBoundingClientRect(); return r.height >= 56 && Math.abs(r.top - c[0].getBoundingClientRect().top) < 1 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }))([...document.querySelectorAll('.fr .pe button')])";
     holds(browser, "three controls on one line", controls);
     assert_eq!(
-        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
+        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .resp .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
         serde_json::json!(["Monitoramento", "3h40", "Fotos não responde", "Sem resposta desde 18:36. As outras 21 respondem.", "Fotos não responde há 3 horas e 40 minutos."])
     );
     holds(
@@ -3303,7 +3942,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
         assert_eq!(
             browser.eval(&format!(
                 "[{more}.getAttribute('aria-label'), {sheet}.getAttribute('role'), {sheet}.getAttribute('aria-modal'), document.getElementById({sheet}.getAttribute('aria-labelledby')).textContent, \
-                 {sheet}.contains(document.activeElement), document.querySelector('.fr .pe').inert, [...{sheet}.querySelectorAll('tbody tr')].filter(r => !r.hidden).length]"
+                 {sheet}.contains(document.activeElement), document.querySelector('.fr .pe').inert, [...{sheet}.querySelectorAll('.rw')].filter(r => !r.hidden).length]"
             )),
             serde_json::json!(["10 máquinas, abrir a lista", "dialog", "true", "Monitoramento", true, true, 8])
         );
@@ -3341,6 +3980,20 @@ fn walk_figure(browser: &mut Browser, base: &str) {
         browser.wait_for("its step gone", "history.state?.shell === 1");
     }
 
+    // A part that leads to a place opens it in the same window, and back leads
+    // to the part.
+    browser.eval("document.querySelector('.fr .alvos [role]').focus()");
+    browser.enter();
+    browser.wait_for(
+        "the place in the same window",
+        "document.querySelectorAll('#wins>*').length === 1 && !document.querySelector('.fw') && document.querySelector('#wins table')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the figure again, and the focus on its part",
+        "document.activeElement.getAttribute('aria-label') === 'fotos'",
+    );
+
     // One stop of Tab; the arrows go from part to part, and Enter follows one.
     assert_eq!(
         browser.eval("[...document.querySelectorAll('.fr .alvos [role]')].map(p => p.getAttribute('tabindex'))"),
@@ -3371,7 +4024,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "nothing is cut",
-        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
+        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .resp .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
     );
 
     // A computer: the list is open at the right, the action under the answer.
@@ -3383,6 +4036,13 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     ]);
     open_figure(browser, base, &pair);
     browser.shot("1440-figure");
+    holds(
+        browser,
+        "the window is over the width between the bar and the dock, which are whole at both ends of it",
+        "((win, bar, dock) => win.left === 8 && win.right === innerWidth - 8 && win.top >= bar.bottom && win.bottom <= dock.top \
+         && [...document.querySelectorAll('#dock .di')].filter(e => e.offsetParent).length > 3 && document.querySelector('#appname').textContent !== '')\
+         (...['#wins>.fw', '#pil-l', '#dock'].map(q => document.querySelector(q).getBoundingClientRect()))",
+    );
     let about = |a: &str, b: u32| format!("Math.abs({a} - {b}) < 1");
     holds(
         browser,
@@ -3399,7 +4059,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "the list open at the right",
-        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1344 && !document.querySelector('.fr .lst').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
+        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1404 && !document.querySelector('.fr .lst').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
     );
     holds(
         browser,
@@ -3410,7 +4070,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "ten rows",
-        "[...document.querySelectorAll('.fr .tray tbody tr')].every(r => !r.hidden) && !document.querySelector('.fr .tray .all')",
+        "(all => all.length === 10 && all.every(r => !r.hidden))([...document.querySelectorAll('.fr .tray .rw')]) && !document.querySelector('.fr .tray .all')",
     );
 
     // Narrower: the list is a button, and opens as a panel at the right.
@@ -3436,7 +4096,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "a panel at the right",
-        &format!("{sheet}.offsetWidth === 420 && {sheet}.getBoundingClientRect().right === 1076"),
+        &format!("{sheet}.offsetWidth === 420 && {sheet}.getBoundingClientRect().right === 1084"),
     );
     browser.key("Escape", 27, 0);
     browser.wait_for(
@@ -3448,9 +4108,1507 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     browser.nothing_went_wrong("a screen with a figure");
 }
 
+/// Opens the screen of `support/moving_figure.js` by its own icon, as a person does,
+/// and gives the script that finds what the focus goes back to.
+fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'static str {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(include_str!("support/moving_figure.js"));
+    let (tile, app) = if phone {
+        browser.eval("document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]').click()");
+        (
+            "document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]')",
+            "#layers [data-open='module:media']",
+        )
+    } else {
+        (
+            "document.querySelector('#pages [data-open=\"module:media\"]')",
+            "#pages [data-open='module:media']",
+        )
+    };
+    browser.click("the app's icon", app);
+    shows(browser, "Máquinas");
+    tile
+}
+
+/// Waits for the screen called `title`, with its figure, to be at rest.
+#[track_caller]
+fn shows(browser: &mut Browser, title: &str) {
+    browser.wait_for(
+        title,
+        &format!("document.querySelector('#wins .fr .cab')?.textContent === '{title}' && document.querySelector('#wins .fr .fig>svg') && !motion.running && document.getAnimations().every(a => a.playState !== 'running' || a.animationName === 'flui' || a.effect.getComputedTiming().iterations === Infinity)"),
+    );
+}
+
+/// What moves, and when (ADR 88): a figure from one reading to the next, a
+/// screen from what was touched and back to it, and what a finger does.
+#[test]
+fn a_figure_moves_to_its_next_reading_and_a_screen_opens_from_what_was_touched() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let focused = "document.activeElement.getAttribute('aria-label')";
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    arrange_by_hand(browser, &lab.url);
+    let tile = open_moving_figure(browser, &lab.url, false);
+
+    // The same elements: the number moves in the drawing that was there, and
+    // the answer waits for it.
+    browser.eval("document.querySelector('.fr .fig>svg').kept = true; motion.read(120)");
+    let seen = browser.eval("motion.after([200, 700])");
+    let (half, end) = (&seen[0], &seen[1]);
+    let r = half[0].as_f64().expect("a radius");
+    assert!(
+        40.0 < r && r < 120.0,
+        "nothing moved, or all at once: {seen}"
+    );
+    assert_eq!((&half[1], &half[2]), (&"120".into(), &"40%".into()));
+    assert_eq!(
+        *end,
+        serde_json::json!([120, "120", "120%", "M195 98A140 140 0 1 1 120 378"])
+    );
+    let flows = "document.querySelector('.fr .fig').classList.contains('flow')";
+    assert_eq!(
+        browser.eval(&format!(
+            "[document.querySelector('.fr .fig>svg').kept, {flows}]"
+        )),
+        serde_json::json!([true, true])
+    );
+    browser.eval("new Promise(done => setTimeout(done, motion.asked + 6000 - performance.now()))");
+    assert_eq!(browser.eval(flows), false, "what flows stops");
+
+    // One element more: another drawing, at its last state from the first frame.
+    browser.eval("motion.more = true; motion.read(60)");
+    assert_eq!(browser.eval("motion.after([0])")[0][0], 60);
+    assert_eq!(
+        browser.eval("document.querySelector('.fr .fig>svg').kept === undefined"),
+        true
+    );
+
+    // A part, the next one of its kind, and back to it; then the home.
+    browser.eval("document.querySelectorAll('.fr .alvos [role]')[1].focus()");
+    browser.enter();
+    shows(browser, "beta");
+    browser.key("PageDown", 34, 0);
+    shows(browser, "gama");
+    browser.key("Escape", 27, 0);
+    shows(browser, "Máquinas");
+    assert_eq!(browser.eval(focused), "gama");
+    // The state of something changed meanwhile, and the home was drawn anew
+    // under the window: its way back still leads to the icon.
+    browser.eval("paapeosShell.redraw().then(() => true)");
+    browser.key("Escape", 27, 0);
+    let left = "!document.querySelector('#wins>*') && !motion.running";
+    browser.wait_for("the home", left);
+    assert_eq!(
+        browser.eval(&format!(
+            "document.activeElement === {tile} || document.activeElement.outerHTML.slice(0, 160)"
+        )),
+        true
+    );
+    assert_eq!(
+        browser.eval("motion.passes"),
+        serde_json::json!([
+            ["", "fig"],
+            ["entra", "fig"],
+            ["troca", "none"],
+            ["sai", "fig"],
+            ["", "ic"]
+        ])
+    );
+
+    // A finger: the list goes with it and closes past 70 px; sideways is the
+    // next thing; from the left edge is back.
+    browser.emulate(390, 844, true, true);
+    let group = open_moving_figure(browser, &lab.url, true);
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    let sheet = "document.querySelector('.fr>.tray.open')";
+    let top = format!("{sheet}.getBoundingClientRect().top");
+    let grip = browser.eval(&top).as_f64().expect("a height");
+    browser.slide((195.0, grip + 12.0), (195.0, grip + 52.0), true);
+    browser.wait_for(
+        "the list under the finger",
+        &format!("{top} === {}", grip + 40.0),
+    );
+    browser.call(
+        "Input.dispatchTouchEvent",
+        serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+    );
+    browser.wait_for("the list back in its place", &format!("{top} === {grip}"));
+    browser.slide((195.0, grip + 12.0), (195.0, grip + 92.0), false);
+    browser.wait_for("the list closed", &format!("!{sheet}"));
+    browser.eval("document.querySelector('.fr .alvos [role]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    shows(browser, "alfa");
+    browser.slide((300.0, 250.0), (200.0, 255.0), false);
+    shows(browser, "beta");
+    browser.slide((100.0, 250.0), (200.0, 255.0), false);
+    shows(browser, "alfa");
+    browser.slide((10.0, 300.0), (90.0, 305.0), false);
+    shows(browser, "Máquinas");
+    assert_eq!(browser.eval(focused), "alfa");
+    // Another window takes the place of this one, and its step of the history.
+    browser
+        .eval("paapeosShell.open('services', null, document.querySelector('.fr .alvos [role]'))");
+    browser.wait_for("the other window", "document.querySelector('#wins .svc')");
+    browser.eval("history.back()");
+    browser.wait_for("the home", &format!("{left} && history.state === null"));
+    assert_eq!(
+        browser.eval(&format!("document.activeElement === {group}")),
+        true
+    );
+    // The bar pulled down is the notices, the wallpaper the search.
+    browser.slide((195.0, 20.0), (195.0, 65.0), false);
+    browser.wait_for("the notices", "document.querySelector('#layers .nl')");
+    browser.key("Escape", 27, 0);
+    browser.slide((195.0, 200.0), (195.0, 280.0), false);
+    browser.wait_for("the search", "document.querySelector('#layers input')");
+
+    // Less motion: every change is its last state.
+    browser.call(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({ "features": [{ "name": "prefers-reduced-motion", "value": "reduce" }] }),
+    );
+    open_moving_figure(browser, &lab.url, true);
+    browser.eval("motion.read(120)");
+    assert_eq!(
+        browser.eval("motion.after([0])")[0],
+        serde_json::json!([120, "120", "120%", "M195 98A140 140 0 1 1 120 378"])
+    );
+    assert_eq!(
+        browser.eval(&format!("[{flows}, motion.passes.length]")),
+        serde_json::json!([false, 0])
+    );
+    browser.nothing_went_wrong("what moves");
+}
+
+/// The window of the machines, with their figure in its place.
+fn open_machines(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:infra");
+    browser.wait_for(
+        "the machines",
+        "document.querySelectorAll('#wins .fr .alvos [role=button]').length === 5",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// Waits for the screen of the machine `name`, its drawing with it: `parts`
+/// controls stand over it.
+#[track_caller]
+fn one_machine(browser: &mut Browser, name: &str, parts: usize) {
+    browser.wait_for(
+        &format!("{name} with its {parts} parts"),
+        &format!(
+            "document.querySelector('#wins .fr .cab .h')?.textContent === '{name}' && document.querySelectorAll('#wins .fr .fig>svg .alvos [role=button]').length === {parts}"
+        ),
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// The machines against their limits, one of them and what fills it, and the
+/// rows of both (ADR 88), in Portuguese, on a telephone and on a computer.
+fn walk_machines(browser: &mut Browser, base: &str) {
+    let answer =
+        "[...document.querySelectorAll('.fr .val,.fr .resp .s,.fr .resp .nt')].map(e => e.textContent)";
+    let focus = "document.activeElement.dataset.open || document.activeElement.className";
+    let sheet = "document.querySelector('.fr>.tray[data-tray=one].open')";
+
+    browser.emulate(390, 844, true, true);
+    open_machines(browser, base);
+    browser.shot("390-machines");
+    assert_eq!(
+        browser.eval(answer),
+        serde_json::json!(["94%", "gama: memória acima do limite", "O limite é 85%."])
+    );
+
+    // The list: each a drawn row, that leads where its sector does.
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    browser.shot("390-machines-list");
+    assert_eq!(
+        browser.eval(
+            "(rows => rows.map(r => [r.querySelector('b').textContent, r.querySelector('em').textContent, r.querySelectorAll('.bar').length, r.querySelectorAll('.ov').length, r.querySelectorAll('.hg').length]))([...document.querySelectorAll('.fr .tray .rw')].slice(0, 5))"
+        ),
+        serde_json::json!([
+            ["alfa", "61%", 3, 0, 0],
+            ["beta", "71%", 3, 0, 0],
+            ["delta", "71%", 3, 0, 0],
+            ["eco", "58%", 3, 0, 0],
+            ["gama", "94%", 3, 1, 1]
+        ])
+    );
+    let hatched = browser.eval(
+        "(o => { const w = o.parentNode.getBoundingClientRect(), r = o.getBoundingClientRect(); return [Math.round((r.left - w.left) / w.width * 100), Math.round((r.right - w.left) / w.width * 100)]; })(document.querySelector('.fr .rw .ov'))",
+    );
+    assert_eq!(hatched, serde_json::json!([85, 94]), "past the limit");
+    // From a row to its machine, and back to the row, the list still open.
+    browser.click("the row of delta", ".fr .rw[data-open='machine:delta']");
+    one_machine(browser, "delta", 0);
+    browser.eval("history.back()");
+    browser.wait_for(
+        "the list again, and the focus on its row",
+        "document.querySelector('.fr>.tray.open') && document.activeElement.dataset.open === 'machine:delta'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        "!document.querySelector('.fr>.tray.open')",
+    );
+
+    // Tab reaches the figure once, the arrows pass round it, Enter opens one.
+    browser.eval("document.querySelector('.fr .cab .h').focus()");
+    let mut stops = 0;
+    for _ in 0..6 {
+        browser.key("Tab", 9, 0);
+        if browser.eval("!!document.activeElement.closest('.alvos')") == true {
+            stops += 1;
+        }
+    }
+    assert_eq!(stops, 1, "the figure is one stop");
+    browser.eval("document.querySelector('.fr .alvos [tabindex=\"0\"]').focus()");
+    let mut passed = Vec::new();
+    for _ in 0..5 {
+        browser.key("ArrowRight", 39, 0);
+        passed.push(browser.eval(focus));
+    }
+    assert_eq!(
+        passed,
+        [
+            "machine:beta",
+            "machine:delta",
+            "machine:eco",
+            "machine:gama",
+            "machine:alfa"
+        ]
+    );
+    browser.key("ArrowLeft", 37, 0);
+    assert_eq!(
+        browser.eval("document.activeElement.getAttribute('aria-label')"),
+        "gama: processador 57%, memória 94%, disco 63%, acima do limite"
+    );
+    browser.enter();
+    one_machine(browser, "gama", 8);
+    browser.shot("390-machine");
+    assert_eq!(
+        browser.eval(answer),
+        serde_json::json!([
+            "94%",
+            "Memória acima do limite",
+            "indexador usa 5,9 GB de 16 GB."
+        ])
+    );
+
+    // Another measure, by its tape: the same view, and the focus stays on it.
+    browser.eval("document.querySelector('.fr .tps [aria-checked=true]').focus()");
+    browser.key("ArrowRight", 39, 0);
+    browser.key("ArrowRight", 39, 0);
+    browser.wait_for(
+        "the disk",
+        "document.querySelector('.fr .resp .s').textContent === 'Disco dentro do limite' && document.querySelector('.fr .tps [aria-checked=true]') === document.activeElement",
+    );
+    browser.wait_for("its figure", "!document.querySelector('.fr .alvos [role]')");
+    browser.shot("390-machine-disk");
+    browser.key("ArrowRight", 39, 0);
+    one_machine(browser, "gama", 8);
+
+    // A part opens its sheet, with what a restart costs and its button.
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"part:0\"]').focus()");
+    browser.enter();
+    browser.wait_for("the sheet of the part", sheet);
+    browser.wait_for("the sheet at rest", AT_REST);
+    browser.shot("390-restart");
+    let said = browser.eval(&format!("{sheet}.innerText"));
+    let said = said.as_str().unwrap_or_default();
+    for word in [
+        "indexador",
+        "5,9 GB de 16 GB de memória. Reiniciar deixa indexador fora do ar até voltar a responder.",
+        "Reiniciar indexador",
+    ] {
+        assert!(said.contains(word), "{word}: {said}");
+    }
+    // Its measure is a tape, as those under the answer: white, over its scale.
+    assert_eq!(
+        browser.eval(&format!(
+            "(bar => [getComputedStyle(bar.firstChild).backgroundColor === getComputedStyle(document.querySelector('.fr .tps .bar i')).backgroundColor, getComputedStyle(bar, '::after').content])({sheet}.querySelector('.pb>.bar'))"
+        )),
+        serde_json::json!([true, "\"\""]),
+        "the measure of a service"
+    );
+    // It asks as it did, and nothing is sent before the answer.
+    browser.click("the restart", ".tray[data-tray=one] .ract .btn");
+    browser.wait_for(
+        "the question",
+        "document.activeElement.matches('.tray[data-tray=one] .confirm .danger')",
+    );
+    browser.shot("390-restart-asked");
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the sheet closed, and the focus on its part",
+        "!document.querySelector('[data-tray=one]') && document.activeElement.dataset.open === 'part:0'",
+    );
+    // From the list the same sheet stands over it, and gives the focus back.
+    browser.click("the list", ".fr .lst");
+    browser.click("the second row", ".fr .tray .rw:nth-child(2)");
+    browser.wait_for("its sheet over the list", sheet);
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.fr>.tray.open').length, document.querySelector('[data-tray=list]').inert]"),
+        serde_json::json!([2, true])
+    );
+    browser.eval("history.back()");
+    browser.wait_for(
+        "the list, and the focus on the row",
+        "!document.querySelector('[data-tray=one]') && !document.querySelector('[data-tray=list]').inert && document.activeElement.matches('.rw:nth-child(2)')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        "!document.querySelector('.fr>.tray.open')",
+    );
+
+    // The next one takes its place, and back leads to it among them.
+    browser.key("PageDown", 34, 0);
+    one_machine(browser, "alfa", 0);
+    browser.shot("390-machine-alfa");
+    browser.key("PageUp", 33, 0);
+    one_machine(browser, "gama", 8);
+    // So does a finger sideways, and a part under it is not pressed.
+    for (from, to, name, parts) in [(320.0, 120.0, "alfa", 0), (120.0, 320.0, "gama", 8)] {
+        for (kind, x) in [
+            ("touchStart", from),
+            ("touchMove", f64::midpoint(from, to)),
+            ("touchMove", to),
+        ] {
+            browser.call(
+                "Input.dispatchTouchEvent",
+                serde_json::json!({ "type": kind, "touchPoints": [{ "x": x, "y": 320.0 }] }),
+            );
+        }
+        browser.call(
+            "Input.dispatchTouchEvent",
+            serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+        );
+        one_machine(browser, name, parts);
+    }
+    assert_eq!(
+        browser.eval("history.state.shell"),
+        2,
+        "one step for one machine"
+    );
+    browser.eval("document.querySelector('.fr .cab .h').focus()");
+    browser.key("PageUp", 33, 0);
+    one_machine(browser, "eco", 0);
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the machines, and the focus on eco",
+        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:eco'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    browser.nothing_went_wrong("the machines on a telephone");
+
+    // With a day kept, which takes hours to read: where each usually is, and
+    // the line of it under the bars.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "(() => { const ask = window.fetch; window.fetch = async (path, how) => { const got = await ask(path, how); if (path !== '/api/v1/ui/open') return got; \
+         const screen = await got.json(), table = screen.blocks.find(b => b.type === 'table'); table.columns.splice(5, 0, { label: 'Memória, 24 h', numeric: false }); \
+         table.rows.forEach((row, at) => { row.forEach(c => { if (c.type === 'meter') c.usual = [c.percent * .7, Math.min(c.percent * 1.12, 96)]; }); \
+         row.splice(5, 0, { type: 'trend', label: 'Memória, 24 h', points: Array.from({ length: 96 }, (_, i) => i < 4 ? null : .5 + .2 * Math.sin(i / 9 + at)) }); }); \
+         return new Response(JSON.stringify(screen)); }; })()",
+    );
+    open_window(browser, "module:infra");
+    browser.wait_for("the machines", "document.querySelector('#wins .fr .alvos')");
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    browser.shot("390-machines-day");
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.fr .rw .us').length, document.querySelectorAll('.fr .rw .trend').length, document.querySelector('.fr .leg').textContent]"),
+        serde_json::json!([15, 5, "Processador · Memória · Disco · Memória, 24 h"])
+    );
+
+    // A narrow telephone: the tapes and the answer fit.
+    browser.emulate(360, 640, true, true);
+    open_machines(browser, base);
+    browser.shot("360-machines");
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:gama\"]').focus()");
+    browser.enter();
+    one_machine(browser, "gama", 8);
+    browser.shot("360-machine");
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight, [...document.querySelectorAll('.fr .tps button')].every(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth)]"),
+        serde_json::json!([true, true]),
+        "nothing is cut"
+    );
+
+    // A computer: the machines with their list, then one beside the others.
+    browser.emulate(1440, 900, false, true);
+    open_machines(browser, base);
+    browser.shot("1440-machines");
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:gama\"]').focus()");
+    browser.enter();
+    one_machine(browser, "gama", 13);
+    browser.shot("1440-machine");
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr .fig>svg').getAttribute('viewBox'), document.querySelector('.fr .alvos [tabindex=\"0\"]').dataset.open, document.querySelector('.fr .lst').offsetParent !== null]"),
+        serde_json::json!(["0 0 824 680", "machine:gama", true])
+    );
+    // Another of them takes its place, and the way back is still one step.
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:beta\"]').focus()");
+    browser.enter();
+    one_machine(browser, "beta", 5);
+    browser.click("the way back", ".fr .cab .bk");
+    browser.wait_for(
+        "the machines, and the focus on beta",
+        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:beta'",
+    );
+    browser.nothing_went_wrong("the machines on a computer");
+
+    // Without a script: the same drawing, still, and a link a measure.
+    browser.emulate(390, 844, true, true);
+    browser.open(&format!("{base}/infra/machines/gama"));
+    browser.wait_for(
+        "the page of a machine",
+        "document.readyState === 'complete' && document.querySelector('.figure-box svg') && document.querySelectorAll('.measures a').length === 3",
+    );
+    assert_eq!(sticking_out(browser), "");
+    browser.shot("390-machine-page");
+    browser.click("the disk", ".measures a:last-child");
+    browser.wait_for(
+        "the disk of it",
+        "document.querySelector('.answer h2')?.textContent === 'Disco dentro do limite'",
+    );
+    browser.nothing_went_wrong("the page of a machine");
+}
+
+#[test]
+fn the_machines_are_drawn_against_their_limits() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let mut browser = Browser::start(&chromium);
+    for day in ["busy", "calm", "stopped"] {
+        let lab = Lab::on_a_day(day);
+        sign_in(&mut browser, &lab.url, &lab.token);
+        browser.speak("pt");
+        if day == "busy" {
+            walk_machines(&mut browser, &lab.url);
+            browser.leave();
+            continue;
+        }
+        browser.emulate(390, 844, true, true);
+        open_machines(&mut browser, &lab.url);
+        browser.shot(&format!("390-machines-{day}"));
+        let marks = "[document.querySelectorAll('.fr .desenho [fill=\"#ffc24b\"]').length, document.querySelectorAll('.fr .desenho [stroke=\"#ff6b78\"]').length, document.querySelector('.fr .resp .s').textContent]";
+        let said = if day == "calm" {
+            serde_json::json!([0, 0, "Dentro do limite"])
+        } else {
+            serde_json::json!([3, 1, "delta não responde"])
+        };
+        assert_eq!(browser.eval(marks), said, "{day}");
+        let one = if day == "calm" { "gama" } else { "delta" };
+        browser.eval(&format!(
+            "document.querySelector('.fr .alvos [data-open=\"machine:{one}\"]').focus()"
+        ));
+        browser.enter();
+        one_machine(&mut browser, one, if day == "calm" { 8 } else { 0 });
+        browser.shot(&format!("390-machine-{day}"));
+        browser.nothing_went_wrong(day);
+        browser.leave();
+    }
+}
+
+/// The launcher at one size: over the whole window, by the keyboard alone and
+/// with less motion.
+fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    let step = |name: &str| format!("{size}: {name}");
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("document.querySelector('#dock [data-sys=launcher]').focus()");
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("the launcher", "document.querySelector('.lpw .gi')");
+    // Once it stopped moving.
+    browser.wait_for(
+        "the launcher at rest",
+        "document.querySelector('.lpw').getAnimations().every(one => one.playState === 'finished')",
+    );
+    let covers = "(() => { const r = document.querySelector('.lpw').getBoundingClientRect(); \
+         return [r.left, r.top, r.right - innerWidth, r.bottom - innerHeight].map(Math.round); })()";
+    assert_eq!(
+        browser.eval(covers),
+        serde_json::json!([0, 0, 0, 0]),
+        "{size}: the launcher does not cover the window"
+    );
+    // Nothing of the home is in reach at its edges, nor in the middle of them.
+    let through = browser.eval(
+        "[[2, innerHeight / 2], [innerWidth - 2, innerHeight / 2], [innerWidth / 2, innerHeight - 2], [2, innerHeight - 2], [innerWidth - 2, innerHeight - 2], [innerWidth / 2, innerHeight / 2]] \
+         .map(([x, y]) => document.elementFromPoint(x, y)).filter(one => !one.closest('.lpw')).map(one => one.outerHTML.slice(0, 80))",
+    );
+    assert_eq!(through, serde_json::json!([]), "{size}: under the launcher");
+    // It is a dialog with a name, and what is in it is named too.
+    let named = browser.eval(
+        "(box => box.getAttribute('role') === 'dialog' && box.getAttribute('aria-modal') === 'true' && !!box.getAttribute('aria-label') \
+           && [...box.querySelectorAll('button, a, input:not([type=hidden])')].every(one => (one.getAttribute('aria-label') || one.textContent).trim() !== ''))(document.querySelector('.lpw'))",
+    );
+    assert_eq!(named, true, "{}", step("a control has no name"));
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-1").replace(": ", "-"));
+
+    // The arrows go from icon to icon.
+    let focused = "(document.activeElement.closest('.lpw .gi') || { dataset: {} }).dataset.key";
+    let first = browser.eval(focused);
+    assert_eq!(
+        first,
+        browser.eval("document.querySelector('.lpw .gi').dataset.key"),
+        "{}",
+        step("where the focus begins")
+    );
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(
+        browser.eval(focused),
+        browser.eval("document.querySelectorAll('.lpw .gi')[1].dataset.key"),
+        "{}",
+        step("the right arrow")
+    );
+    browser.key("ArrowDown", 40, 0);
+    let below = browser.eval(
+        "document.activeElement.getBoundingClientRect().top > document.querySelectorAll('.lpw .gi')[1].getBoundingClientRect().bottom - 9",
+    );
+    assert_eq!(below, true, "{}", step("the down arrow"));
+
+    // The folder opens in its place, whole and in sight, and Esc closes it.
+    let programs =
+        "[...document.querySelectorAll('.lpw .folder .gi')].filter(one => one.offsetParent).length";
+    assert_eq!(browser.eval(programs), 0, "{}", step("the folder is shut"));
+    browser.eval("document.querySelector('.lpw .tools').focus()");
+    browser.click("the folder of the tools", ".lpw .tools");
+    browser.wait_for("its programs", &format!("{programs} > 10"));
+    assert_eq!(
+        browser.eval("document.querySelector('.lpw .tools').getAttribute('aria-expanded')"),
+        "true",
+        "{size}"
+    );
+    browser.shot(&step("launcher-2-folder").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the folder shut again", &format!("{programs} === 0"));
+    assert_eq!(
+        browser.eval("document.activeElement.matches('.lpw .tools')"),
+        true,
+        "{}",
+        step("the focus after the folder")
+    );
+
+    // A letter goes to the search, which finds what is behind the places, and
+    // Esc steps back one thing at a time.
+    browser.eval("document.querySelector('.lpw input').focus()");
+    browser.type_text("metri");
+    browser.wait_for(
+        "the best result",
+        "document.querySelector('.lp-best mark')?.textContent.toLowerCase() === 'metri'",
+    );
+    browser.wait_for(
+        "how many there are, told",
+        "/[1-9]/.test(document.querySelector('.lp-n[role=status]').textContent)",
+    );
+    browser.shot(&step("launcher-3-search").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the shelves again",
+        "document.querySelector('.lpw .shelf').offsetParent && document.querySelector('.lpw input').value === ''",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    assert_eq!(
+        browser.eval("document.activeElement.matches('#dock [data-sys=launcher]')"),
+        true,
+        "{}",
+        step("the focus goes back to its button")
+    );
+
+    // Where less motion is asked for, it is there at once.
+    browser.call(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]}),
+    );
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    let lasts = browser
+        .eval("Math.max(...getComputedStyle(document.querySelector('.lpw')).animationDuration.split(',').map(parseFloat))");
+    assert!(
+        lasts.as_f64().is_some_and(|seconds| seconds < 0.001),
+        "{size}: it moves for {lasts}"
+    );
+    browser.click("the way out", ".lpw .lp-x");
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    browser.nothing_went_wrong(&step("the launcher"));
+    browser.emulate(
+        if phone { 393 } else { 1440 },
+        if phone { 851 } else { 900 },
+        phone,
+        true,
+    );
+}
+
+#[test]
+fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in [
+        ("computer", 1440, 900, false),
+        ("telephone", 393, 851, true),
+    ] {
+        browser.emulate(width, height, phone, true);
+        walk_launcher(&mut browser, &lab.url, size, phone);
+    }
+}
+
+/// The files as one window: the shared folders, a folder, and what may be
+/// done in it, all of it taken back again; where they are only read, nothing
+/// that writes is there.
+fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    let step = |name: &str| format!("{size}: {name}");
+    let item = |name: &str| format!("document.querySelector('.fx-scroll [data-id$=\"{name}\"]')");
+    let open = |browser: &mut Browser, source: &str, path: &str| {
+        browser.eval(&format!(
+            "window.paapeosShell.openFiles({{ kind: 'folder', source: '{source}', path: '{path}' }})"
+        ));
+        browser.wait_for(
+            "the folder",
+            &format!("window.paapeosShell.files?.place.source === '{source}' && window.paapeosShell.files.place.path === '{path}' && window.paapeosShell.files.state === 'ready'"),
+        );
+    };
+    let undo = |browser: &mut Browser, what: &str, then: &str| {
+        browser.wait_for(
+            &format!("{what}: the way back"),
+            "document.querySelector('.fx-toast .glass-toast__action')",
+        );
+        browser.click(what, ".fx-toast .glass-toast__action");
+        browser.wait_for(what, then);
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("window.paapeosShell.open('section:files', null, null)");
+    // The first level is the shared folders, and nothing else.
+    browser.wait_for(
+        "the shared folders",
+        "document.querySelectorAll('.fx-scroll [data-id]').length === 2",
+    );
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins>*').length"),
+        1
+    );
+    browser.shot(&step("files-1-places").replace(": ", "-"));
+
+    // Where they are only read, no button writes.
+    open(browser, "shelf", "");
+    browser.wait_for("its files", &item("read me.txt"));
+    let writes = "[...document.querySelectorAll('.fxw button')].filter(b => b.querySelector('.gp') && b.offsetParent).map(b => b.getAttribute('aria-label') || b.textContent)\
+        .filter(name => ['send', 'new_folder', 'add', 'to_trash', 'rename'].some(key => window.paapeosShell.files.t(key) === name))";
+    assert_eq!(browser.eval(writes), serde_json::json!([]), "{size}");
+
+    // Every control has a name, and nothing is wider than the window.
+    open(browser, "my-files", "documents");
+    browser.wait_for("its files", &item("notes.md"));
+    assert_ne!(browser.eval(writes), serde_json::json!([]), "{size}");
+    let unnamed = browser.eval(
+        "[...document.querySelectorAll('.fxw button, .fxw input, .fxw [role=option], .fxw [role=treeitem]')].filter(one => (one.getAttribute('aria-label') || one.textContent).trim() === '').map(one => one.outerHTML.slice(0, 90))",
+    );
+    assert_eq!(
+        unnamed,
+        serde_json::json!([]),
+        "{size}: a control has no name"
+    );
+    let wide = browser.eval("(fx => fx.scrollWidth > fx.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth)(document.querySelector('.fx'))");
+    assert_eq!(
+        wide,
+        false,
+        "{}",
+        step("the files are wider than the window")
+    );
+    browser.shot(&step("files-2-folder").replace(": ", "-"));
+
+    // A file comes from the device, by a hand that lets it go.
+    browser.eval(
+        "(() => { const data = new DataTransfer(); data.items.add(new File(['from the device'], 'sent.txt', { type: 'text/plain' })); \
+          document.querySelector('.fx-scroll').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); })()",
+    );
+    browser.wait_for("the file that was sent", &item("sent.txt"));
+
+    // Its name is changed in its place, and changed back.
+    browser.eval("window.paapeosShell.files.deeds([window.paapeosShell.files.entries.find(one => one.entry.name === 'sent.txt')]).rename.run()");
+    browser.wait_for(
+        "the name to write",
+        "document.activeElement.matches('.fx-edit')",
+    );
+    browser.type_text("renamed");
+    browser.key("Enter", 13, 0);
+    browser.wait_for("the new name", &item("renamed.txt"));
+    undo(browser, "the old name again", &item("sent.txt"));
+
+    // To the trash and back, and then for good.
+    let to_trash = "window.paapeosShell.files.deeds([window.paapeosShell.files.entries.find(one => one.entry.name === 'sent.txt')]).trash.run()";
+    browser.eval(to_trash);
+    browser.wait_for("the folder without it", &format!("!{}", item("sent.txt")));
+    undo(browser, "back from the trash", &item("sent.txt"));
+    browser.eval(to_trash);
+    browser.wait_for("the folder without it", &format!("!{}", item("sent.txt")));
+    browser.eval("window.paapeosShell.files.go({ kind: 'trash' })");
+    browser.wait_for("the trash", &item("documents/sent.txt"));
+    browser.shot(&step("files-3-trash").replace(": ", "-"));
+    browser.eval("window.paapeosShell.files.deeds(window.paapeosShell.files.entries).erase.run(document.body)");
+    browser.click("for good", ".fx-lay.ask .glass-btn--danger");
+    browser.wait_for(
+        "the empty trash",
+        "document.querySelector('.fxw .fx-empty')",
+    );
+
+    // A file over the window, and the way out of it.
+    open(browser, "my-files", "documents");
+    browser.wait_for("its files", &item("shopping.txt"));
+    browser.eval("window.paapeosShell.files.see(window.paapeosShell.files.entries.find(one => one.entry.name === 'shopping.txt'))");
+    browser.wait_for(
+        "its text",
+        "document.querySelectorAll('.fx-text li').length === 3",
+    );
+    browser.shot(&step("files-4-text").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the folder again", "!document.querySelector('.fx-see') && document.querySelector('.fxw .fx-scroll [data-id]').offsetParent");
+
+    // Back goes up the places of a phone, and at last out of the files.
+    if phone {
+        for _ in 0..20 {
+            if browser.eval("!!document.querySelector('.fxw')") == false {
+                break;
+            }
+            browser.eval("history.back()");
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        browser.wait_for(
+            "the home",
+            "!document.querySelector('.fxw') && location.pathname === '/shell'",
+        );
+    }
+    browser.nothing_went_wrong(&step("the files"));
+}
+
+/// A folder of more files than one page holds: in the order of their numbers,
+/// all chosen when all is asked for, to the trash and back; and files sent
+/// while there is no connection, which go when it is back.
+fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    const FILES: &str = "window.paapeosShell.files";
+    let holds = |many: usize| {
+        format!("{FILES}?.place.path === 'many' && {FILES}.state === 'ready' && {FILES}.total === {many}")
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "window.paapeosShell.openFiles({ kind: 'folder', source: 'my-files', path: 'many' })",
+    );
+    browser.wait_for("the folder", &holds(MANY_FILES));
+    assert_eq!(
+        browser.eval(&format!(
+            "{FILES}.entries.slice(0, 3).map(one => one.entry.name)"
+        )),
+        serde_json::json!(["photo 1.txt", "photo 2.txt", "photo 3.txt"]),
+        "{size}"
+    );
+    assert_eq!(browser.eval(&format!("{FILES}.entries.length")), 100);
+    if phone {
+        browser.eval(&format!("{FILES}.choose([], true)"));
+        browser.click("all of them", ".fx-all");
+    } else {
+        browser.eval("document.querySelector('.fx-scroll [data-id]').focus()");
+        browser.key("a", 65, 2);
+    }
+    browser.wait_for(
+        "all of them chosen",
+        &format!("{FILES}.sel.size === {MANY_FILES}"),
+    );
+    browser.eval(&format!("{FILES}.deeds({FILES}.chosen()).trash.run()"));
+    browser.wait_for("the empty folder", &holds(0));
+    browser.wait_for(
+        "the way back",
+        "document.querySelector('.fx-toast .glass-toast__action')",
+    );
+    browser.click("all of them back", ".fx-toast .glass-toast__action");
+    browser.wait_for("all of them again", &holds(MANY_FILES));
+
+    // No connection: each file waits for it, and none is given up.
+    browser.eval(
+        "(() => { const fetch = window.fetch, data = new DataTransfer(); \
+          window.connected = () => { window.fetch = fetch; dispatchEvent(new Event('online')); }; \
+          window.fetch = (what, how) => String(what).includes('files_upload_open') ? Promise.reject(new TypeError('no connection')) : fetch(what, how); \
+          for (const name of ['one', 'two', 'three']) data.items.add(new File([name], `sent ${name}.md`, { type: 'text/plain' })); \
+          document.querySelector('.fx-scroll').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); })()",
+    );
+    browser.wait_for(
+        "that it waits",
+        &format!("document.querySelector('.fx-jobs')?.textContent.includes({FILES}.t('waits'))"),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        browser.eval("document.querySelectorAll('.fx-jobs li.failed').length"),
+        0,
+        "{size}"
+    );
+    browser.shot(&format!("{size}-files-5-waits"));
+    browser.eval("window.connected()");
+    browser.wait_for("the files that were sent", &holds(MANY_FILES + 3));
+    browser.eval(&format!(
+        "{FILES}.deeds(['one', 'two', 'three'].map(name => ({{ service: 'my-files', entry: {{ kind: 'file', name: `sent ${{name}}.md`, path: `many/sent ${{name}}.md` }} }}))).trash.run()"
+    ));
+    browser.wait_for("the folder as it was", &holds(MANY_FILES));
+
+    // A phone turned on its side is as wide as a computer, and back.
+    if phone {
+        browser.emulate(851, 393, true, true);
+        browser.wait_for(
+            "the window of a computer",
+            "document.querySelector('.win.fxw .fx-cab')?.offsetWidth > 0 && !document.querySelector('.fx-top')",
+        );
+        browser.wait_for("the same folder", &holds(MANY_FILES));
+        browser.emulate(393, 851, true, true);
+        browser.wait_for(
+            "the screen of a phone",
+            "document.querySelector('.mapp.fxw .fx-top')?.offsetWidth > 0 && !document.querySelector('.fx-cab')",
+        );
+        browser.wait_for("the same folder", &holds(MANY_FILES));
+    }
+    browser.nothing_went_wrong(&format!("{size}: many files"));
+}
+
+/// More than a page of a folder, which is 100.
+const MANY_FILES: usize = 130;
+
+#[test]
+fn the_files_are_one_window_that_changes_and_takes_back() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let many = lab.dir.path().join("files").join("many");
+    std::fs::create_dir_all(&many).expect("a folder");
+    for number in 1..=MANY_FILES {
+        std::fs::write(many.join(format!("photo {number}.txt")), "a photo").expect("a file");
+    }
+    let mut browser = Browser::start(&chromium);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in [
+        ("computer", 1440, 900, false),
+        ("telephone", 393, 851, true),
+    ] {
+        browser.emulate(width, height, phone, true);
+        walk_files(&mut browser, &lab.url, size, phone);
+        walk_many_files(&mut browser, &lab.url, size, phone);
+    }
+}
+
+/// Where the first thing `selector` finds stands: left, top, right, bottom.
+fn stands(browser: &mut Browser, selector: &str) -> Vec<f64> {
+    let at = browser.eval(&format!(
+        "(r => [r.left, r.top, r.right, r.bottom])(document.querySelector(\"{selector}\").getBoundingClientRect())"
+    ));
+    serde_json::from_value(at).expect("four numbers")
+}
+
+/// Takes the window in front by its bar and lets it go at `to`; `on the way`
+/// is what the page says before the button is up.
+fn drag_window(browser: &mut Browser, to: (f64, f64), on_the_way: &str) -> serde_json::Value {
+    let bar = stands(browser, "#wins>.on .tt");
+    let from = (bar[0] + 40.0, f64::midpoint(bar[1], bar[3]));
+    let mouse = |browser: &mut Browser, kind: &str, (x, y): (f64, f64)| {
+        browser.call(
+            "Input.dispatchMouseEvent",
+            serde_json::json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1 }),
+        );
+    };
+    mouse(browser, "mousePressed", from);
+    for part in [0.1, 0.5, 1.0] {
+        let along = |a: f64, b: f64| a + (b - a) * part;
+        mouse(
+            browser,
+            "mouseMoved",
+            (along(from.0, to.0), along(from.1, to.1)),
+        );
+    }
+    let seen = browser.eval(on_the_way);
+    mouse(browser, "mouseReleased", to);
+    browser.wait_for("the window at rest", AT_REST);
+    seen
+}
+
+/// The home nobody arranged, the dock, the windows and the control centre of a
+/// computer.
+fn walk_desk(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    // One thing that was read on each glass, and each leads somewhere.
+    let glasses = browser.eval(
+        "[...document.querySelectorAll('#glasses .wdg')].map(g => [g.querySelector('.wd-v').textContent.trim() !== '', !!g.dataset.open, !!g.getAttribute('aria-label')])",
+    );
+    let glasses: Vec<[bool; 3]> = serde_json::from_value(glasses).expect("the glasses");
+    assert!((1..=4).contains(&glasses.len()), "{glasses:?}");
+    assert!(glasses.iter().flatten().all(|one| *one), "{glasses:?}");
+    // Nothing is told twice: no group, no icon of a place, one search beside
+    // the dock's, one state, and what plays only on its glass.
+    assert_eq!(
+        browser.eval(
+            "[document.querySelectorAll('#pages [data-group]').length, ...['#everyday', '#b-search', '#b-health', '.isl'].map(q => document.querySelector(q)).map(e => !!e && e.getClientRects().length > 0)]"
+        ),
+        serde_json::json!([0, false, false, false, false])
+    );
+    // The dock has the places of every day, in the order of their shelf.
+    let same = browser.eval(
+        "(dock => dock.length > 5 && dock.length <= 10 && dock.every((key, i) => key === [...document.querySelector('#launcher').content.querySelectorAll('[data-shelf=everyday] .gi')][i].dataset.key))([...document.querySelectorAll('#dock .di.day')].map(d => d.dataset.key))",
+    );
+    assert_eq!(same, true, "the dock and the shelf of every day");
+    browser.shot("desk-1-home");
+
+    // A window is over the whole width, and the home steps back.
+    let full = [8.0, 52.0, 1432.0, 804.0];
+    browser.click("the media", "#dock .di[data-key='m:media']");
+    browser.wait_for("its screen", "document.querySelector('#wins .on .scr')");
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(stands(browser, "#wins>.on"), full);
+    assert_eq!(
+        browser.eval("[getComputedStyle(document.querySelector('#workspace')).visibility, document.querySelector('#dock .di[data-key=\"m:media\"]').classList.contains('open')]"),
+        serde_json::json!(["hidden", true])
+    );
+    browser.shot("desk-2-window");
+    // Another one stands over it, and by the keys they share the width.
+    browser.click("the files", "#dock .di[data-key='s:files']");
+    browser.wait_for(
+        "its screen",
+        "document.querySelector('#wins .on.fxw .fx-scroll [data-id]') && document.querySelectorAll('#wins>.under').length === 1",
+    );
+    let (left, right) = ([8.0, 52.0, 716.0, 804.0], [724.0, 52.0, 1432.0, 804.0]);
+    browser.key("ArrowLeft", 37, 3);
+    browser.wait_for("the halves at rest", AT_REST);
+    assert_eq!(stands(browser, "#wins>.on"), left);
+    assert_eq!(stands(browser, "#wins>:not(.on)"), right);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins>.under').length"),
+        0
+    );
+    browser.shot("desk-3-halves");
+    // By its bar to the other edge: a pane shows the place, and they change.
+    let pane =
+        "[document.querySelector('#snap').hidden, document.querySelector('#snap').dataset.place]";
+    let seen = drag_window(browser, (1436.0, 400.0), pane);
+    assert_eq!(seen, serde_json::json!([false, "right"]));
+    assert_eq!(stands(browser, "#wins>.on"), right);
+    assert_eq!(stands(browser, "#wins>:not(.on)"), left);
+    // Anywhere else it is loose, where it was let go, and up it is whole.
+    let seen = drag_window(browser, (800.0, 300.0), pane);
+    assert_eq!(seen[0], true, "no pane away from an edge");
+    let loose = stands(browser, "#wins>.on");
+    assert!(
+        loose[2] - loose[0] < 1000.0 && loose[1] > 200.0,
+        "{loose:?}"
+    );
+    browser.shot("desk-4-loose");
+    drag_window(browser, (800.0, 4.0), pane);
+    assert_eq!(stands(browser, "#wins>.on"), full);
+    // The menu of the window says the same places in words.
+    browser.click("the menu of the window", "#b-window");
+    browser.click(
+        "the right half",
+        "#layers [role=menuitem][data-stand=right]",
+    );
+    browser.wait_for("the halves at rest", AT_REST);
+    assert_eq!(stands(browser, "#wins>.on"), right);
+    // Closed one by one, the home is back.
+    for _ in 0..2 {
+        browser.click("closing it", "#wins>.on .ctl2 .wc:last-child");
+    }
+    browser.wait_for(
+        "the home",
+        "!document.querySelector('#wins>*') && getComputedStyle(document.querySelector('#workspace')).visibility === 'visible'",
+    );
+    browser.nothing_went_wrong("the windows of a computer");
+
+    // What closes and what opens at once, as the control centre and the panel
+    // that adds a device, keep the page: the way back is one step, here.
+    for _ in 0..3 {
+        browser.eval(
+            "['pushStep', 'dropStep', 'pushStep', 'pushStep', 'dropStep'].forEach(step => window.paapeosShell[step]())",
+        );
+        browser.wait_for("one step", "history.state?.shell === 1");
+        browser.eval("window.paapeosShell.dropStep()");
+        browser.wait_for(
+            "no step, in the same page",
+            "history.state === null && location.pathname === '/shell'",
+        );
+    }
+
+    // The control centre: the four themes, less motion and no blur, each at
+    // once, and what this device was asked stays with it.
+    browser.click("the control centre", "#b-control");
+    browser.wait_for(
+        "its themes",
+        "document.querySelectorAll('#layers .cs [data-light]').length === 4",
+    );
+    browser.shot("desk-5-control");
+    let lit = "getComputedStyle(document.documentElement).getPropertyValue('--lit').trim()";
+    for (theme, moon) in [
+        ("clear", "#ee4468"),
+        ("deep-blue", "#7fb2ff"),
+        ("graphite", "#d8d9dd"),
+        ("cyberpunk", "#ff3d63"),
+    ] {
+        browser.click("a theme", &format!("#layers .cs [data-light='{theme}']"));
+        browser.wait_for(
+            &format!("the light of {theme}"),
+            &format!("{lit} === '{moon}' && document.querySelector('#os').hasAttribute('data-moon') && document.querySelector('#layers .cs [data-light=\"{theme}\"]').getAttribute('aria-pressed') === 'true'"),
+        );
+    }
+    browser.click("no blur", "#layers .cs [data-switch=solid]");
+    assert_eq!(
+        browser.eval("[document.querySelector('#os').dataset.glass, getComputedStyle(document.querySelector('#dock .gl')).backdropFilter, document.querySelector('#layers .cs [data-switch=solid]').getAttribute('aria-checked')]"),
+        serde_json::json!(["solid", "none", "true"])
+    );
+    browser.click("less motion", "#layers .cs [data-switch=still]");
+    assert_eq!(
+        browser.eval("document.querySelector('#os').dataset.motion"),
+        "none"
+    );
+    browser.open(&format!("{base}/shell?again"));
+    home(browser);
+    browser.wait_for(
+        "both, on this device",
+        "document.querySelector('#os').dataset.glass === 'solid' && document.querySelector('#os').dataset.motion === 'none'",
+    );
+    browser.eval("['solid', 'still'].forEach(k => localStorage.removeItem('paapeos.shell.' + k))");
+
+    // A place taken off the dock does not come back, and may be put there.
+    let docked = "!!document.querySelector('#dock .di.mv[data-key=\"s:files\"]')";
+    for (from, word, then) in [
+        ("#dock .di[data-key='s:files']", "unpin", false),
+        ("#wins .on", "", false),
+    ] {
+        if word.is_empty() {
+            browser.open(&format!("{base}/shell?dock"));
+            home(browser);
+        } else {
+            browser.eval(&format!("document.querySelector(\"{from}\").dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true }}))"));
+            browser.eval(&format!("[...document.querySelectorAll('#layers .cm [role=menuitem]')].find(b => b.textContent === paapeosShell.T.{word}).click()"));
+        }
+        browser.wait_for("the dock", &format!("{docked} === {then}"));
+    }
+    assert_eq!(
+        browser.eval(
+            "paapeosShell.savePrefs(prefs => { prefs.arrangement = {}; prefs.theme = 'default'; })"
+        ),
+        true
+    );
+    browser.nothing_went_wrong("the control centre and the dock");
+}
+
+/// The home and the shell nobody arranged: on a computer, and what a phone
+/// shows in place of the dock's places.
+#[test]
+fn a_computer_has_a_dock_windows_side_by_side_and_a_control_centre() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, base, &lab.token);
+    browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    walk_desk(browser, base);
+
+    browser.emulate(393, 851, true, true);
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    // The places of every day are on the home, whole over the dock, and the
+    // dock does not say them again: the search takes their room.
+    assert_eq!(
+        browser.eval(
+            "(grid => [grid.length <= 8 && grid.length > 3, grid.every(g => g.getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top), \
+              [...document.querySelectorAll('#dock .day')].some(d => d.getClientRects().length), document.querySelector('#dock [data-sys=search]').offsetWidth > 200])([...document.querySelectorAll('#everyday .gi')])"
+        ),
+        serde_json::json!([true, true, false, true])
+    );
+    assert_eq!(sticking_out(browser), "");
+    browser.shot("desk-phone-home");
+    browser.click("the control centre", "#b-control");
+    browser.wait_for(
+        "its themes",
+        "document.querySelector('#layers .cs.from-top [data-light]')",
+    );
+    browser.wait_for("the sheet at rest", AT_REST);
+    assert_eq!(sticking_out(browser), "");
+    browser.shot("desk-phone-control");
+    browser.eval("history.back()");
+    browser.wait_for("the home", "!document.querySelector('#layers>*')");
+    browser.nothing_went_wrong("the home of a phone");
+}
+
+/// What a wide window holds stands whole in it: the map of the network laid
+/// out for its room, the tabs of the network on the line of the title also
+/// over a page that scrolls, and a page with its first number large beside
+/// its lists. A loose window is never left under the dock.
+fn walk_wide_window(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "network:map");
+    browser.wait_for(
+        "the map, laid out for the room of its box",
+        "(fig => fig && fig.room && fig.querySelector('svg')?.getAttribute('viewBox') === `0 0 ${fig.room[0]} ${fig.room[1]}`)(document.querySelector('#wins .on .fig.k-map'))",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    // Every thing of it is in sight at its real size, and nothing scrolls.
+    assert_eq!(
+        browser.eval(
+            "(fig => { const box = fig.getBoundingClientRect(), svg = fig.querySelector('svg'), things = [...fig.querySelectorAll('.alvos rect[role=button]')]; \
+             return [fig.scrollHeight <= fig.clientHeight, things.length > 3, \
+               things.every(r => (b => b.top >= box.top - 1 && b.bottom <= box.bottom + 1 && b.left >= box.left - 1 && b.right <= box.right + 1)(r.getBoundingClientRect())), \
+               Math.abs(svg.getBoundingClientRect().width - fig.room[0]) < 2, \
+               [...svg.querySelectorAll('text')].every(t => Number(t.getAttribute('font-size')) >= 12)]; })(document.querySelector('#wins .on .fig.k-map'))"
+        ),
+        serde_json::json!([true, true, true, true, true]),
+        "the map in its window"
+    );
+    // The controls of the window stay at its right, clear of the tabs.
+    let apart = "(win => win.querySelector('.pbar').getBoundingClientRect().right <= win.querySelector('.ctl2').getBoundingClientRect().left && win.querySelector('.ctl2').getBoundingClientRect().right <= win.getBoundingClientRect().right)(document.querySelector('#wins .on'))";
+    assert_eq!(browser.eval(apart), true, "the tabs and the controls");
+    browser.shot("wide-1-map");
+
+    // A tab that is a page: its tabs stand on the line of the title, over
+    // nothing of the page, and there is one bar of them.
+    browser.click("the addresses", "#wins .on .cab .pbar button:nth-child(3)");
+    browser.wait_for(
+        "the page of the addresses",
+        "document.querySelector('#wins .on .tb>.pbar [aria-current]') && document.querySelector('#wins .on .place .pflow>*')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(
+        browser.eval(
+            "(win => { const at = q => win.querySelector(q).getBoundingClientRect(), bar = at('.tb>.pbar'), line = at('.tb'); \
+             return [bar.top >= line.top && bar.bottom <= line.bottom, bar.bottom <= at('.wb').top + 1, win.querySelectorAll('.pbar').length, \
+               win.querySelector('.pbar [aria-current]') === win.querySelectorAll('.pbar button')[2]]; })(document.querySelector('#wins .on'))"
+        ),
+        serde_json::json!([true, true, 1, true]),
+        "the tabs over a page"
+    );
+    assert_eq!(browser.eval(apart), true, "the tabs and the controls");
+    // What the page says stands at the left, its first number large, and
+    // its lists beside it.
+    let page = "#wins .on .place>.pflow";
+    assert_eq!(
+        browser.eval(&format!(
+            "(page => {{ const hero = page.querySelector(':scope>.hero'), edge = hero.getBoundingClientRect().right, rest = [...page.children].filter(e => e !== hero); \
+             return [getComputedStyle(page).display, parseFloat(getComputedStyle(hero.querySelector('.hv .bv')).fontSize) >= 52, \
+               getComputedStyle(hero.querySelector('.facts>div')).display, rest.length > 0 && rest.every(e => e.getBoundingClientRect().left >= edge)]; }})(document.querySelector('{page}'))"
+        )),
+        serde_json::json!(["grid", true, "none", true]),
+        "a page in a wide window"
+    );
+    browser.shot("wide-2-page");
+    // In half the width the page is one column again, and says its first
+    // number once.
+    browser.key("ArrowLeft", 37, 3);
+    browser.wait_for(
+        "the page in one column",
+        &format!("getComputedStyle(document.querySelector('{page}')).display !== 'grid' && getComputedStyle(document.querySelector('{page} .hv')).display === 'none'"),
+    );
+    assert_eq!(
+        browser.eval(&format!(
+            "getComputedStyle(document.querySelector('{page} .facts>div')).display"
+        )),
+        "flex"
+    );
+    // Back on the map the bar of the title is the figure's own again.
+    browser.key("ArrowUp", 38, 3);
+    browser.click("the map", "#wins .on .tb>.pbar button:nth-child(1)");
+    browser.wait_for(
+        "the map again",
+        "document.querySelector('#wins .on .cab .pbar [aria-current]') && !document.querySelector('#wins .on .tb>.pbar') && document.querySelector('#wins .on .fig.k-map svg')",
+    );
+
+    // A loose window moved down by the keys stops with its bar over the dock.
+    browser.key("ArrowDown", 40, 3);
+    browser.wait_for(
+        "a loose window",
+        "document.querySelector('#wins .on').dataset.place === 'free'",
+    );
+    browser.eval("document.querySelector('#wins .on').focus()");
+    for _ in 0..40 {
+        browser.key("ArrowDown", 40, 1);
+    }
+    browser.wait_for("the window at rest", AT_REST);
+    let (bar, dock) = (stands(browser, "#wins>.on .tb"), stands(browser, "#dock"));
+    assert!(bar[3] <= dock[1], "the bar {bar:?} over the dock {dock:?}");
+    assert!(bar[1] > 400.0, "it went down: {bar:?}");
+    browser.key("Escape", 27, 0);
+    browser.nothing_went_wrong("a wide window");
+}
+
+/// What runs where, and what opens it (ADR 92): in Tools, in the sheet, on the
+/// map and in the settings, for whoever may see the machines.
+#[test]
+fn each_service_says_its_machine_and_opens_at_its_host() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::with_places();
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    sign_in(browser, base, &lab.token);
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
+        browser.emulate(width, height, phone, true);
+        // The page has a deadline: what was read before is what it draws.
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        for list in ["services", "apps"] {
+            let read = ask(browser, "GET", &format!("/api/v1/{list}"), "");
+            assert!(!read.is_null(), "{size}: the {list}");
+        }
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval("window.paapeosShell.services(null)");
+        browser.wait_for("the tools", "document.querySelector('#wins .sv')");
+        browser.shot(&format!("{size}-places-icons"));
+        browser.click("the list", "#wins [data-look='list']");
+        browser.wait_for("a list", "document.querySelector('#wins .svg.as-list')");
+        browser.shot(&format!("{size}-places-list"));
+        let said = browser.eval(
+            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:copies', 'web:charts'] \
+               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent]))",
+        );
+        assert_eq!(
+            said,
+            serde_json::json!({
+                "svc:wiki": "node-1, node-2 \u{b7} wiki.homelab.example",
+                "svc:board": "node-3 \u{b7} board.homelab.example",
+                "svc:queue": "node-2",
+                "svc:copies": "backup-1 \u{b7} 192.0.2.30:8080",
+                "web:charts": "node-2 \u{b7} charts.homelab.example",
+            }),
+            "{size}"
+        );
+        assert_eq!(sticking_out(browser), "", "{size}");
+        for (id, opens) in [
+            ("wiki", Some("https://wiki.homelab.example")),
+            ("queue", None),
+        ] {
+            browser.open(&format!("{base}/shell"));
+            home(browser);
+            browser.eval("window.paapeosShell.services(null)");
+            browser.click("a service", &format!("#wins .sv[data-svc='{id}']"));
+            browser.wait_for("its sheet", "document.querySelector('#wins .fit .h1')");
+            browser.shot(&format!("{size}-places-{id}"));
+            let to = browser.eval(
+                "document.querySelector('#wins .fit').parentElement.querySelector('.acts a')?.getAttribute('href') ?? null",
+            );
+            assert_eq!(to, serde_json::json!(opens), "{size}: {id}");
+        }
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "network:map");
+        browser.wait_for(
+            "the map",
+            "document.querySelector('#wins .fr .k-map .alvos')",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{size}-places-map"));
+        browser.open(&format!("{base}/shell?settings=services#settings"));
+        browser.click(
+            "the services of the settings",
+            "#wins .sb[data-place='services']",
+        );
+        browser.wait_for("the services", "document.querySelector('#wins .wb .scr')");
+        // What was written and what was found differ, and that is said here.
+        let differ = "[...document.querySelectorAll('#wins .scr tr')].filter(row => /node-1/.test(row.textContent) && /node-3/.test(row.textContent))";
+        assert_eq!(browser.eval(&format!("{differ}.length")), 1, "{size}");
+        browser.eval(&format!(
+            "{differ}[0].scrollIntoView({{ block: 'center' }})"
+        ));
+        browser.shot(&format!("{size}-places-settings"));
+        browser.open(&format!("{base}/services"));
+        browser.wait_for(
+            "the page of the services",
+            "document.querySelector('table')",
+        );
+        browser.shot(&format!("{size}-places-services"));
+        browser.nothing_went_wrong(&format!("{size}: what runs where"));
+    }
+}
+
+#[test]
+fn a_wide_window_holds_the_map_whole_and_a_page_beside_its_first_number() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, base, &lab.token);
+    browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    walk_wide_window(browser, base);
+    browser.emulate(1920, 1080, false, true);
+    walk_wide_window(browser, base);
+
+    // On a phone a window has the icon of its app beside its title, in a
+    // page and over a figure.
+    browser.emulate(393, 851, true, true);
+    for (open, line) in [("section:money", ".tb"), ("network:map", ".cab")] {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, open);
+        browser.wait_for(
+            "its screen",
+            &format!("document.querySelector('#wins .on {line} .ic') && document.querySelector('#wins .on .scr')"),
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        let title = if line == ".tb" { ".tt" } else { ".h" };
+        assert_eq!(
+            browser.eval(&format!(
+                "(line => {{ const icon = line.querySelector(':scope>.ic').getBoundingClientRect(), title = line.querySelector('{title}').getBoundingClientRect(); \
+                 return [icon.width >= 28, icon.right <= title.left, icon.top < title.bottom && icon.bottom > title.top]; }})(document.querySelector('#wins .on {line}'))"
+            )),
+            serde_json::json!([true, true, true]),
+            "{open}"
+        );
+        assert_eq!(sticking_out(browser), "");
+    }
+    browser.shot("wide-phone-title");
+    browser.nothing_went_wrong("a phone's window");
+}
+
+#[test]
+fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::measured();
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, base, &lab.token);
+    browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    // Five machines, the router, a printer and a television, each at one of two
+    // points, and the edge between the two.
+    eventually("the rounds that place every device", || {
+        let graph = ask(
+            browser,
+            "GET",
+            "/api/v1/infra/topology?view=physical",
+            "undefined",
+        );
+        let links = graph["links"].as_array()?;
+        let measured = links.iter().filter(|link| link["source"] == "measured");
+        let count = measured.count();
+        eprintln!("{count} of 9 places are measured");
+        (count == 9).then_some(())
+    });
+    for (width, height, phone) in [(1440, 900, false), (393, 851, true)] {
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "network:map");
+        browser.wait_for(
+            "the map",
+            "document.querySelectorAll('#wins .on .k-map .alvos [role=button]').length >= 10",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("map-measured-{width}"));
+        let said = browser.eval(
+            "[...document.querySelectorAll('#wins .on .k-map .alvos [role=button]')].map(one => one.getAttribute('aria-label')).join('\\n')",
+        );
+        let said = said.as_str().expect("the words of the map");
+        for name in [
+            "Switch detected",
+            "Meeting point",
+            "Office printer",
+            "Living room",
+            "nas-1",
+        ] {
+            assert!(said.contains(name), "{width}: no {name} in {said}");
+        }
+        assert!(
+            !said.contains("Tablet"),
+            "{width}: placed without a cable: {said}"
+        );
+        assert_eq!(sticking_out(browser), "", "{width}");
+        // The list behind it says in words how sure each place is.
+        browser.eval("document.querySelector('#wins .on .lst').click()");
+        let list = "document.querySelector('#wins .on .tray.open')";
+        browser.wait_for("the list", list);
+        browser.wait_for("the list at rest", AT_REST);
+        let said = browser.eval(&format!("{list}.textContent"));
+        let said = said.as_str().expect("the words of the list");
+        for words in [
+            "Found on the network",
+            "A switch that serves one device alone",
+            "Tabletnot known",
+            "Office printermeasured",
+        ] {
+            assert!(said.contains(words), "{width}: no {words} in {said}");
+        }
+        browser.eval(&format!(
+            "[...{list}.querySelectorAll('*')].find(one => !one.children.length && one.textContent.trim() === 'Found on the network')?.scrollIntoView({{ block: 'start' }})"
+        ));
+        browser.shot(&format!("map-measured-list-{width}"));
+        // Each row opens the whole of it, with the reason.
+        let sheet = "document.querySelector('#wins .on .tray[data-tray=one].open')";
+        for (device, words) in [
+            ("Tablet", "Not known: it has no cable to measure"),
+            ("Office printer", "Joined at the same point as"),
+        ] {
+            browser.eval(&format!(
+                "[...document.querySelectorAll('#wins .on .tray .rw')].filter(row => row.querySelector('b').textContent === '{device}').pop().click()"
+            ));
+            browser.wait_for(
+                "the sheet of a device",
+                &format!("{sheet} && {sheet}.textContent.includes('{words}')"),
+            );
+            browser.wait_for("the sheet at rest", AT_REST);
+            browser.shot(&format!(
+                "map-measured-{}-{width}",
+                device.to_lowercase().replace(' ', "-")
+            ));
+            browser.key("Escape", 27, 0);
+            browser.wait_for("the sheet closed", &format!("!{sheet}"));
+        }
+        browser.nothing_went_wrong(&format!("the measured map at {width}"));
+    }
+}
+
 /// What sticks out of the screen on the page that is open, if anything: the
 /// outermost elements, so that the repair starts there.
 fn sticking_out(browser: &mut Browser) -> String {
+    // Between two pages there is a document with nothing in it.
+    browser.wait_for(
+        "a page",
+        "document.readyState === 'complete' && document.body",
+    );
     let out = browser.eval(
         "(() => { const w = document.documentElement.clientWidth, \
          out = e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.right > w + 1; }; \
@@ -4039,9 +6197,9 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     }
 }
 
-/// How the sign-in of each application stands (ADR 85) is said where the
-/// application is and in Settings, in Portuguese, without a page wider than
-/// the phone.
+/// How the sign-in of each application stands (ADR 85) is said on the page of
+/// the applications and in Settings, in Portuguese, without a page wider than
+/// the phone; no icon of the shell wears it.
 #[test]
 fn each_application_says_how_its_sign_in_stands() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -4071,15 +6229,38 @@ fn each_application_says_how_its_sign_in_stands() {
         ] {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(path, "document.readyState === 'complete'");
-            // The tiles are in the list of all applications.
+            // The tiles are in the folder of the tools.
             if path == "/shell" {
                 home(&mut browser);
                 browser.click("All apps in the dock", "#dock [data-sys='launcher']");
+                browser.click("the tools", "#layers .lpw .tools");
+                browser.click("all of the tools", "#layers .lpw .folder .lnk");
                 browser.wait_for(
                     "all the applications",
-                    "document.querySelector('#layers .si-beside')",
+                    "document.querySelector('#wins .sv[data-key=\"web:handbook\"]')",
                 );
-                browser.eval("document.querySelector('#layers .si-beside').scrollIntoView({block: 'center'})");
+                browser.shot(&format!("{width}-sign-in-{name}"));
+                let worn = browser.eval(&format!(
+                    "[...document.querySelectorAll('[data-key]'), \
+                      ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll('[data-key]')])] \
+                     .map(e => e.textContent + (e.getAttribute('aria-label') || '')) \
+                     .filter(t => {}.some(w => t.includes(w))).join()",
+                    serde_json::json!(marks.map(|(_, words)| words))
+                ));
+                assert_eq!(worn, "", "an icon says it at {width}");
+                // The app with a site of its own opens it, once, from where
+                // its operator put it, and its link is no second icon.
+                let site = browser.eval(
+                    "[...document.querySelector('#launcher').content.querySelectorAll( \
+                       '[data-shelf=\"everyday\"] [href^=\"https://bookmarks.homelab.example\"]')] \
+                     .map(a => [a.dataset.key, a.getAttribute('href'), a.target, a.rel].join(' ')).join()",
+                );
+                assert_eq!(
+                    site,
+                    "app:bookmarks https://bookmarks.homelab.example/all _blank noopener noreferrer"
+                );
+                assert_eq!(sticking_out(&mut browser), "", "{path} at {width}");
+                continue;
             }
             browser.shot(&format!("{width}-sign-in-{name}"));
             let said = browser.eval("document.body.innerText + document.body.textContent");
@@ -4436,8 +6617,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
             "Emulation.setUserAgentOverride",
             serde_json::json!({"userAgent": agent}),
         );
-        browser.open("about:blank");
-        browser.wait_for("a blank page", "location.href === 'about:blank'");
+        browser.leave();
         browser.open(&format!("{base}/device/enrol#{ticket}"));
         browser.wait_for("the usual button", READY);
         assert_eq!(browser.eval(OFFERED), offered, "{agent} at {base}");
@@ -4503,7 +6683,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
 struct WithAccounts {
     process: Child,
     /// Removed once the process has ended.
-    _dir: test_dir::TestDir,
+    dir: test_dir::TestDir,
     url: String,
 }
 
@@ -4517,16 +6697,24 @@ impl Drop for WithAccounts {
 impl WithAccounts {
     fn start(provider: &provider::Provider, people: &str) -> WithAccounts {
         let dir = test_dir::TestDir::new("paapeos-shell-accounts-");
+        WithAccounts::run(dir, |port, state| {
+            format!(
+                "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\n\
+                 [state]\npath = {state}\n[auth]\nmode = \"oidc\"\n{}confirm = \"session\"\n{people}",
+                provider.section()
+            )
+        })
+    }
+
+    /// A server with the configuration that `text` gives for a port and for
+    /// the file of its state.
+    fn run(dir: test_dir::TestDir, text: impl FnOnce(u16, toml::Value) -> String) -> WithAccounts {
         let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = free.local_addr().expect("its address").port();
         drop(free);
         let state = toml::Value::String(dir.path().join("state.redb").display().to_string());
         let config = dir.path().join("config.toml");
-        let text = format!(
-            "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\n\
-             [state]\npath = {state}\n[auth]\nmode = \"oidc\"\n{}confirm = \"session\"\n{people}",
-            provider.section()
-        );
+        let text = text(port, state);
         std::fs::write(&config, text).expect("the configuration");
         let process = Command::new(env!("CARGO_BIN_EXE_paaped"))
             .arg("--config")
@@ -4538,11 +6726,15 @@ impl WithAccounts {
             .expect("paaped starts");
         let server = WithAccounts {
             process,
-            _dir: dir,
+            dir,
             url: format!("http://127.0.0.1:{port}"),
         };
         eventually("the server", || get(port, "/healthz"));
         server
+    }
+
+    fn config(&self) -> PathBuf {
+        self.dir.path().join("config.toml")
     }
 }
 
@@ -4736,22 +6928,44 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
     }
 }
 
-/// The home on a phone has the measures of the pages before it: 24 on each
-/// side, 56 for the search, 64 for a group and 72 for the dock; and the
-/// wordmark, where it stands, is below the whole head of the figure.
+/// The home on a phone: 16 on each side, 58 for the search under the thumb and
+/// for the way to every app; from it up the places of every day, the glasses
+/// and the wordmark, each whole and none over another; and the wordmark is
+/// below the whole head of the figure where the screen is tall. With groups of
+/// the person's own they stand in the place of the places, 64 high.
 fn stands_on_its_measures(home: &mut Browser) {
     let measured = "(() => { const r = q => document.querySelector(q).getBoundingClientRect(); \
-        const mark = r('#workspace .wordmark'), w = innerWidth; \
+        const w = innerWidth, pile = ['#workspace .wordmark', '#glasses', '#everyday', '.group-entry', '#dock'] \
+          .map(q => document.querySelector(q)).filter(e => e && e.offsetHeight).map(e => e.getBoundingClientRect()); \
         return JSON.stringify([ \
-          ...['.finder', '#pages', '#dock'].flatMap(q => [r(q).left, w - r(q).right]), \
-          r('.finder').height, r('.group-entry').height, r('#dock').height, \
-          mark.height === 0 || mark.top >= innerHeight * .847 * 290 / 941 - 1, \
-          getComputedStyle(document.querySelector('.finder')).fontFamily.startsWith('Archivo')]); })()";
-    for (width, height, group) in [(390, 844, 64), (360, 640, 52), (360, 740, 64)] {
+          ...['#workspace', '#dock'].flatMap(q => [r(q).left, w - r(q).right]), \
+          ...['launcher', 'search'].map(q => r(`#dock [data-sys=${q}]`).height), \
+          document.querySelector('#pages').offsetHeight ? r('.group-entry').height : r('#everyday').height > 100, \
+          pile[0].top >= 48 && pile.every((e, i) => !i || e.top >= pile[i - 1].bottom), \
+          getComputedStyle(document.querySelector('.wordmark')).fontFamily.startsWith('Archivo')]); })()";
+    for (width, height, by_hand) in [
+        (390, 844, false),
+        (360, 640, false),
+        (360, 740, false),
+        (390, 844, true),
+        (360, 640, true),
+    ] {
         home.emulate(width, height, true, false);
+        let base = home.eval("location.origin");
+        let base = base.as_str().expect("an origin").to_owned();
+        if by_hand {
+            arrange_by_hand(home, &base);
+        }
+        home.open(&format!("{base}/shell"));
+        crate::home(home);
         home.wait_for("the phone's home", "document.querySelector('#os.mobile')");
-        let wanted = format!("[24,24,24,24,24,24,56,{group},72,true,true]");
+        let part = if by_hand { "64" } else { "true" };
+        let wanted = format!("[16,16,16,16,58,58,{part},true,true]");
         assert_eq!(home.eval(measured), wanted.as_str(), "{width} by {height}");
+        if !by_hand {
+            home.shot(&format!("{width}x{height}-home"));
+            continue;
+        }
         // No name of a group is cut inside a word, a long one among them; and
         // the line above the dock, when it stands there, is read whole.
         assert_eq!(
@@ -4760,8 +6974,10 @@ fn stands_on_its_measures(home: &mut Browser) {
             "a group with a long word in its name"
         );
         assert_eq!(home.eval(CUT_SHORT), "", "{width} by {height}");
-        home.shot(&format!("{width}x{height}-home"));
+        home.shot(&format!("{width}x{height}-home-by-hand"));
     }
+    let restored = home.eval("paapeosShell.savePrefs(prefs => { prefs.arrangement = {}; })");
+    assert_eq!(restored, true);
 }
 
 /// The names of groups that take more lines than they have words, and the
@@ -4941,9 +7157,15 @@ fn leaves_the_password_for_later(other: &mut Browser) {
     other.eval("document.querySelector('.acts a.button').click()");
 }
 
+/// Opens the panel that adds a device, from the control centre.
+fn add_device(home: &mut Browser) {
+    home.click("the control centre", "#b-control");
+    home.click("Add device", "#layers .cs [data-act='add-device']");
+}
+
 fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
     keep_given(home, "/device/offer");
-    home.click("Add device", "#b-add");
+    add_device(home);
     home.wait_for("its panel", "document.querySelector('.dv-add .dv-qr')");
     let title = home.eval("document.querySelector('.dv h2').textContent");
     assert_eq!(title, "Adicionar dispositivo");
@@ -4984,7 +7206,7 @@ fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)
 fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
     let name = format!("Caio {}", size.0);
     keep_given(home, "/device/invitations");
-    home.click("Add device", "#b-add");
+    add_device(home);
     home.click("Invite user", ".dv-add .dv-last button");
     home.wait_for("the name", "document.querySelector('.dv-field input')");
     let title = home.eval("document.querySelector('.dv h2').textContent");
@@ -5001,8 +7223,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     // It stays there until somebody uses it.
     let link = given(home);
     other.call("Network.clearBrowserCookies", serde_json::json!({}));
-    other.open("about:blank");
-    other.wait_for("a blank page", "location.href === 'about:blank'");
+    other.leave();
     other.open(&link);
     other.wait_for(
         "their own name",
@@ -5042,15 +7263,15 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
         home.click("All apps", "#dock [data-sys='launcher']");
         home.wait_for(
             "the system's own",
-            "document.querySelector(\".lp form[action='/logout'] button\")",
+            "document.querySelector(\".lpw form[action='/logout'] button\")",
         );
         // It stands in the grid as the tiles beside it do.
         let even = home.eval(
             "(() => { const wide = q => document.querySelector(q).getBoundingClientRect().width; \
-               return Math.abs(wide(\".lp form[action='/logout'] button\") - wide('.lp .fg:last-of-type a.gi')) < 1; })()",
+               return Math.abs(wide(\".lpw form[action='/logout'] button\") - wide('.lpw a.gi')) < 1; })()",
         );
         assert_eq!(even, true, "Sign out is as wide as a tile");
-        home.click("Sign out", ".lp form[action='/logout'] button");
+        home.click("Sign out", ".lpw form[action='/logout'] button");
     } else {
         home.click("the menu", "#b-brand");
         home.click("Sign out", ".menu form[action='/logout'] button");

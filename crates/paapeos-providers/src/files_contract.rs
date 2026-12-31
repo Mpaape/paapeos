@@ -7,7 +7,9 @@
 //! adapter everything the port promises: pages, hostile names, pieces of a
 //! large file, and that nothing leads out of the root.
 
-use paapeos_core::files::{EntryKind, FileLibrary, RelPath, CHUNK_MAX};
+use paapeos_core::files::{
+    EntryKind, FileEditor, FileLibrary, Only, RelPath, View, WriteError, CHUNK_MAX,
+};
 use paapeos_core::ports::ProviderError;
 use std::path::Path;
 
@@ -110,6 +112,13 @@ pub async fn check(library: &dyn FileLibrary, links: bool) {
         "{names:?}"
     );
     assert!(!top.truncated);
+    // What is not shown is told, and only that: not the folder itself nor
+    // the one above it, which some servers list.
+    for all_shown in ["empty", "many"] {
+        let whole = library.whole(&path(all_shown)).await.expect("a folder");
+        assert_eq!(whole.left_out, 0, "{all_shown}");
+        assert_eq!(whole.entries.len(), whole.total, "{all_shown}");
+    }
 
     // A file's size and date; a folder's kind.
     let docs = library.list(&path("docs"), 0, 100).await.expect("docs");
@@ -159,6 +168,23 @@ pub async fn check(library: &dyn FileLibrary, links: bool) {
         .expect("past the end")
         .entries
         .is_empty());
+
+    // The order is over the whole folder, not over a page of it.
+    let last = View {
+        descending: true,
+        ..View::page(0, 1)
+    };
+    let last = library.view(&path("many"), &last).await.expect("the last");
+    assert_eq!(
+        (last.entries[0].name.as_str(), last.total),
+        ("f249.txt", 250)
+    );
+    let folders = View {
+        only: Some(Only::Folders),
+        ..View::page(0, 10)
+    };
+    let none = library.view(&path("many"), &folders).await.expect("none");
+    assert_eq!((none.entries.len(), none.total), (0, 0));
 
     // Hostile names: listed as they are, and read by them.
     let weird = library.list(&path("weird"), 0, 10).await.expect("weird");
@@ -237,4 +263,147 @@ pub async fn check(library: &dyn FileLibrary, links: bool) {
         is_not_found(&library.read(&path("docs"), 0, 10).await),
         "a folder read"
     );
+}
+
+/// Asks `editor`, which changes the same empty, writable root `library`
+/// reads, everything the port of writing promises (ADR 93), and panics with
+/// what it got wrong. `local` is that root on this machine: what a link
+/// leads to is looked at there.
+///
+/// # Panics
+///
+/// When the adapter breaks the contract.
+pub async fn check_writes(library: &dyn FileLibrary, editor: &dyn FileEditor, local: &Path) {
+    let read = |at: &'static str| async move {
+        library
+            .read(&path(at), 0, CHUNK_MAX)
+            .await
+            .map(|chunk| chunk.bytes)
+    };
+
+    // A folder is made once, and a taken name is never made again.
+    editor.make_folder(&path("in")).await.expect("a folder");
+    editor.make_folder(&path("in/deep")).await.expect("inside");
+    for taken in ["in", "in/deep"] {
+        assert_eq!(
+            editor.make_folder(&path(taken)).await,
+            Err(WriteError::Exists)
+        );
+        assert_eq!(
+            editor.make_file(&path(taken)).await,
+            Err(WriteError::Exists)
+        );
+    }
+    let nowhere = editor.make_folder(&path("nowhere/new")).await;
+    assert!(
+        matches!(nowhere, Err(WriteError::Source(ProviderError::NotFound(_)))),
+        "{nowhere:?}"
+    );
+
+    // A file is written a piece at a time; the same piece again changes
+    // nothing.
+    let file = path("in/a.bin");
+    editor.make_file(&file).await.expect("a file");
+    assert_eq!(library.item(&file).await.expect("it").size, Some(0));
+    for (offset, piece) in [(0, "first,"), (6, "second"), (6, "second")] {
+        editor
+            .write(&file, offset, piece.as_bytes().to_vec())
+            .await
+            .expect("a piece");
+    }
+    editor
+        .seal(&file, Some(1_600_000_000))
+        .await
+        .expect("sealed");
+    assert_eq!(read("in/a.bin").await.expect("whole"), b"first,second");
+    assert_eq!(
+        library.item(&file).await.expect("it").modified.as_deref(),
+        Some("2020-09-13T12:26:40Z")
+    );
+    assert_eq!(editor.make_file(&file).await, Err(WriteError::Exists));
+
+    // A name that is taken stops a rename, and both stay as they were.
+    let other = path("b.bin");
+    editor.make_file(&other).await.expect("another file");
+    editor
+        .write(&other, 0, b"other".to_vec())
+        .await
+        .expect("it");
+    assert_eq!(editor.rename(&file, &other).await, Err(WriteError::Exists));
+    assert_eq!(
+        editor.rename(&path("in/deep"), &path("in/a.bin")).await,
+        Err(WriteError::Exists)
+    );
+    assert_eq!(read("b.bin").await.expect("kept"), b"other");
+    assert_eq!(read("in/a.bin").await.expect("kept"), b"first,second");
+
+    // A folder goes to another folder with what it holds.
+    editor.make_folder(&path("out")).await.expect("a folder");
+    editor
+        .rename(&path("in"), &path("out/moved"))
+        .await
+        .expect("moved");
+    assert!(is_not_found(&library.item(&path("in")).await));
+    assert_eq!(
+        read("out/moved/a.bin").await.expect("whole"),
+        b"first,second"
+    );
+
+    // A copy, in pieces.
+    let copy = path("copy.bin");
+    editor.make_file(&copy).await.expect("a file");
+    for (offset, length) in [(0, 6), (6, 6)] {
+        editor
+            .copy(&path("out/moved/a.bin"), &copy, offset, length)
+            .await
+            .expect("a piece");
+    }
+    assert_eq!(read("copy.bin").await.expect("whole"), b"first,second");
+    assert!(
+        editor
+            .copy(&path("out/moved/a.bin"), &copy, 0, 100)
+            .await
+            .is_err(),
+        "a copy past the end is no copy"
+    );
+
+    // Erasing a folder takes what it holds, never what a link in it leads
+    // to: in the same root, or out of it.
+    editor.make_folder(&path("kept")).await.expect("a folder");
+    std::fs::write(local.join("kept/dear.txt"), "dear").expect("a file");
+    editor.make_folder(&path("gone")).await.expect("a folder");
+    editor.make_folder(&path("gone/sub")).await.expect("inside");
+    editor.make_file(&path("gone/sub/x")).await.expect("a file");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../../kept/dear.txt", local.join("gone/sub/file"))
+            .expect("a link");
+        editor
+            .erase(&path("gone/sub"))
+            .await
+            .expect("only the link");
+        assert_eq!(
+            std::fs::read(local.join("kept/dear.txt")).expect("still there"),
+            b"dear",
+            "a link to a file was followed while erasing"
+        );
+        std::os::unix::fs::symlink("../kept", local.join("gone/folder")).expect("a link");
+    }
+    let erased = editor.erase(&path("gone")).await;
+    assert!(
+        matches!(erased, Ok(()) | Err(WriteError::Link)),
+        "{erased:?}"
+    );
+    assert_eq!(
+        std::fs::read(local.join("kept/dear.txt")).expect("still there"),
+        b"dear",
+        "a link was followed while erasing"
+    );
+    if erased.is_ok() {
+        assert!(is_not_found(&library.item(&path("gone")).await));
+    }
+    editor.erase(&path("out")).await.expect("erased");
+    editor.erase(&path("b.bin")).await.expect("erased");
+    editor.erase(&path("b.bin")).await.expect("gone already");
+    assert!(is_not_found(&library.item(&path("out")).await));
 }

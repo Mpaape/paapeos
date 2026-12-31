@@ -108,6 +108,7 @@ impl AppState {
             titles: self.service.has_titles(&caller.asker()),
             requests: self.service.has_requests(&caller.asker()),
             forward_auth: self.config.forward_auth.as_ref(),
+            openid: self.auth.openid.as_deref().map(|openid| openid.clients()),
         }
     }
 
@@ -225,6 +226,7 @@ pub fn router(state: AppState) -> Router {
     // The caller is known before any route is chosen: what they may reach
     // decides over which service the routes answer (ADR 49).
     let asked_by_a_proxy = controllers::forward_auth::routes(shared.clone());
+    let asked_by_applications = controllers::openid::routes(shared.clone());
     let everything_else = Router::new()
         .fallback_service(tower::service_fn(move |request: Request| {
             let views = views.clone();
@@ -239,7 +241,11 @@ pub fn router(state: AppState) -> Router {
     // Outside those layers (ADR 85): a proxy lets a request through at any
     // `2xx`, and one of them answers `204` to whoever says it is paapeOS;
     // another refuses a bearer token that is an application's own.
-    asked_by_a_proxy.fallback_service(everything_else)
+    // So do the questions of the programs that sign people in with paapeOS:
+    // the secrets they bring are not credentials of the API.
+    asked_by_a_proxy
+        .merge(asked_by_applications)
+        .fallback_service(everything_else)
 }
 
 /// Every route of the catalog, each with its guard, over `shared`: for
@@ -424,6 +430,11 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         let mut owner = None;
         if device {
             session = state.auth.resume_credential(&token, arrived).await;
+            let agent = request.headers().get(header::USER_AGENT);
+            let agent = agent.and_then(|value| value.to_str().ok());
+            if let (Some(session), Some(agent)) = (&session, agent) {
+                state.auth.note_program(&session.id, agent);
+            }
             // A program a person approved from another device; or, let in
             // for a person (ADR 44), that person's own device.
             kind = if session.as_ref().is_some_and(|session| session.for_person) {
@@ -1147,6 +1158,12 @@ mod tests {
                 _ if route.path == "/forward-auth" || route.path == "/login/continue" => {
                     StatusCode::NOT_FOUND
                 }
+                // Nor any of these without `[openid_provider]`.
+                _ if route.path.starts_with("/openid/")
+                    || route.path.starts_with("/.well-known/") =>
+                {
+                    StatusCode::NOT_FOUND
+                }
                 // It names what to play in its query.
                 _ if matches!(route.path, "/games/send" | "/games/play") => StatusCode::NOT_FOUND,
                 // No pool here: no install script.
@@ -1296,7 +1313,7 @@ mod tests {
         for lang in Lang::ALL {
             let (_, body) = get_page("/", "accept-language", lang.code()).await;
             assert!(body.contains(&format!("<html lang=\"{}\"", lang.code())));
-            assert!(body.contains(i18n.t(lang, "nav.monitoring")));
+            assert!(body.contains(i18n.t(lang, "nav.storage")));
         }
     }
 

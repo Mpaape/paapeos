@@ -155,7 +155,11 @@ web app) opens here in a window of paapeOS, titled with the service's name
 and its logo, when its address is one your server lists, under
 `/api/v1/services` or `/api/v1/apps`. Any other address opens in your
 browser, and so does a link inside a service's window that leaves that
-service. The service's own sign-in is its own: its window keeps its
+service. An application behind [the server's
+sign-in](put-apps-behind-the-same-provider.md#way-2-forward-authentication-at-the-reverse-proxy)
+opens signed in as you, when you signed in here with your name and password or
+the device was let in for you; else it opens in your browser. It also does when the
+client knows the server by another address than `server.public_url`. Any other service's own sign-in is its own: its window keeps its
 cookies, and paapeOS's credential is never sent to it.
 
 A service's window has no address bar. paapeOS asks for your password in one
@@ -248,6 +252,7 @@ approved again the next time it talks to the server.
 | The server is not answering (`D-NET-…`) | The address is wrong or the server is down. The window asks again by itself, after 5 seconds, 10, then every 30, and opens the shell when the server comes back. **Change the server** asks for the address again; **Details** says what the connection said. |
 | paapeOS ended unexpectedly last time | The program crashed. The page shows a [report](read-reports.md#from-the-other-applications) you can send to your server or throw away. |
 | Wrong name or password | Which of the two is not said. Forgot it? [Choose another one](sign-in-on-a-new-device.md#with-your-name-and-your-password). |
+| Wrong name or password, and they are right | Your user has [two-step verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too) and this program is older than 0.19.0: update it. |
 | Too many attempts | The page says how long to wait before the next one. |
 | This server now asks you to sign in | It let everybody in until now. Type your name and your password, or approve the code from a device where you are signed in. |
 | The sign-in was denied, or the code expired | **Try again** asks for a new code. |

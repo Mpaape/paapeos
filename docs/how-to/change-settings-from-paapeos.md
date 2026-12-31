@@ -60,11 +60,21 @@ paapeOS never takes, stores or shows the secret itself.
 
 ## When a change no longer fits the file
 
-If the file changes so that the settings changed here no longer fit (a
-service they change left the file), the server starts on the file with the
-roster changes applied, logs why, and the settings screens say so. Then either fix it from the
-screens, or, with the server stopped. If the stored overlay cannot be read
-at all, startup refuses until the roster can be established.
+If the file changes so that a setting changed here no longer fits (a service
+it changes left the file), the server starts without that one and with every
+other, logs why, and the settings screens say so. What it was about stays
+closed ([what runs instead](../reference/configuration.md#a-change-that-does-not-fit-the-file)).
+Change it there, or press **Back to the file's value**; the other settings can
+be changed meanwhile. To know before the server starts again,
+[check the new file](../reference/configuration.md#checking-a-new-file) with
+the settings saved in the server:
+
+```sh
+docker exec -i paapeos paaped --check --config - < new.toml
+```
+
+If the saved settings cannot be read at all, or who the users are does not fit
+the file, the server does not start. With the server stopped:
 
 ```sh
 paaped --config /etc/paapeos/config.toml settings reset   # forget every change, keep the history

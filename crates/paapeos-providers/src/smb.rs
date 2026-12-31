@@ -1,6 +1,7 @@
-//! A share of an SMB server as a source of files (ADR 36), read only,
+//! A share of an SMB server as a source of files (ADR 36),
 //! through `smb2`, a client in pure Rust: no `mount`, no `smbclient`, no C
-//! library.
+//! library. What changes it, once the operator says who may, is in
+//! `write.rs`.
 //!
 //! What it insists on, whatever the server would allow:
 //!
@@ -25,7 +26,7 @@
 use crate::http::secret;
 use async_trait::async_trait;
 use paapeos_core::files::{
-    check_name, Chunk, Entry, FileLibrary, Listing, RelPath, CHUNK_MAX, LIST_MAX,
+    check_name, Chunk, Entry, FileLibrary, Listing, RelPath, View, CHUNK_MAX, LIST_MAX,
 };
 use paapeos_core::model::time::rfc3339;
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -186,6 +187,10 @@ struct Session {
     client: SmbClient,
     tree: Tree,
 }
+
+/// What is asked of a session.
+type Work<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, smb2::Error>> + Send + 'a>>;
 
 /// A [`FileLibrary`] on a share of an SMB server.
 pub struct Smb {
@@ -370,15 +375,23 @@ impl Smb {
     /// drops it, so a session left half way is never used again.
     async fn with_session<T>(
         &self,
-        work: impl for<'a> Fn(
-            &'a mut Session,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<T, smb2::Error>> + Send + 'a>,
-        >,
+        work: impl for<'a> Fn(&'a mut Session) -> Work<'a, T>,
     ) -> ProviderResult<T> {
+        self.attempts(2, smb_error, work).await
+    }
+
+    /// [`Smb::with_session`], tried at most `tries` times, a failure told by
+    /// `told`. What must not happen twice is tried once: an answer that was
+    /// lost does not say whether it happened.
+    async fn attempts<T, E: From<ProviderError>>(
+        &self,
+        tries: usize,
+        told: fn(&smb2::Error) -> E,
+        work: impl for<'a> Fn(&'a mut Session) -> Work<'a, T>,
+    ) -> Result<T, E> {
         let attempts = async {
             let mut held = self.session.lock().await;
-            for attempt in 0..2 {
+            for attempt in 1..=tries {
                 let mut session = match held.take() {
                     Some(session) => session,
                     None => self.connect().await?,
@@ -389,25 +402,27 @@ impl Smb {
                         return Ok(value);
                     }
                     // The session is dropped: the next attempt signs in again.
-                    Err(error) if lost(&error) && attempt == 0 => {}
+                    Err(error) if lost(&error) && attempt < tries => {}
                     Err(error) => {
                         if !lost(&error) {
                             *held = Some(session);
                         }
-                        return Err(smb_error(&error));
+                        return Err(told(&error));
                     }
                 }
             }
-            Err(ProviderError::Unreachable(format!(
-                "{ADAPTER}: the server could not be read"
-            )))
+            Err(
+                ProviderError::Unreachable(format!("{ADAPTER}: the server could not be read"))
+                    .into(),
+            )
         };
         tokio::time::timeout(self.settings.timeout, attempts)
             .await
             .unwrap_or_else(|_| {
-                Err(ProviderError::Timeout(format!(
-                    "{ADAPTER}: the server did not answer in time"
-                )))
+                Err(
+                    ProviderError::Timeout(format!("{ADAPTER}: the server did not answer in time"))
+                        .into(),
+                )
             })
     }
 
@@ -473,7 +488,7 @@ impl FileLibrary for Smb {
         Ok(entry_of(path.clone(), &info))
     }
 
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing> {
         if !self.stat(path).await?.is_directory {
             return Err(ProviderError::NotFound(format!(
                 "{ADAPTER}: no such folder"
@@ -484,7 +499,7 @@ impl FileLibrary for Smb {
         // million entries is never held whole. A link the server marks as
         // one is left out; a link it would not follow out of the share it
         // does not list (Samba with `wide links = no`).
-        let (items, truncated) = self
+        let (items, truncated, left_out) = self
             .with_session(|session| {
                 let remote = remote.clone();
                 Box::pin(async move {
@@ -494,9 +509,15 @@ impl FileLibrary for Smb {
                         .await?;
                     let mut items = Vec::new();
                     let mut truncated = false;
+                    let mut left_out = 0;
                     while let Some(batch) = reader.next_batch().await? {
                         for item in batch {
+                            // The folder itself and the one above it.
+                            if item.name == "." || item.name == ".." {
+                                continue;
+                            }
                             if item.is_link() || check_name(&item.name).is_err() {
+                                left_out += 1;
                                 continue;
                             }
                             if items.len() >= LIST_MAX {
@@ -510,7 +531,7 @@ impl FileLibrary for Smb {
                         }
                     }
                     let _ = reader.close().await;
-                    Ok((items, truncated))
+                    Ok((items, truncated, left_out))
                 })
             })
             .await?;
@@ -518,7 +539,10 @@ impl FileLibrary for Smb {
             .iter()
             .filter_map(|item| Some(listed(path.join(&item.name).ok()?, item)))
             .collect();
-        Ok(Listing::page(entries, offset, limit, truncated))
+        Ok(Listing {
+            left_out,
+            ..Listing::view(entries, view, truncated)
+        })
     }
 
     async fn read(&self, path: &RelPath, offset: u64, length: usize) -> ProviderResult<Chunk> {
@@ -566,6 +590,8 @@ impl FileLibrary for Smb {
         })
     }
 }
+
+mod write;
 
 #[cfg(test)]
 mod tests;

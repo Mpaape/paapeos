@@ -10,6 +10,7 @@ use crate::controllers::device::{
 };
 use crate::controllers::pages::expired;
 use crate::controllers::password;
+use crate::controllers::second_factor::offered_with;
 use crate::controllers::sso;
 use crate::gate_view::{self, Ended, Over, Prove, SignIn, With};
 use crate::views::{self, LoginProblem};
@@ -133,6 +134,13 @@ pub(crate) struct LogoutForm {
     /// Present on "Sign out and forget this device".
     #[serde(default)]
     forget: Option<String>,
+}
+
+impl LogoutForm {
+    /// "Sign out", with the token of the form it was on.
+    pub(crate) fn sent_with(csrf: String) -> LogoutForm {
+        LogoutForm { csrf, forget: None }
+    }
 }
 
 /// The buttons of the page of a signed-out device.
@@ -327,7 +335,11 @@ pub(crate) async fn come_back(
     };
     match state.auth.unlock(cookie).await {
         Ok(opened) => {
-            let mut response = Redirect::to(&landing(&state, principal, &next)).into_response();
+            let mut to = landing(&state, principal.clone(), &next);
+            if let Some(cookie) = &opened {
+                to = offered_with(&state, cookie, &principal, to).await;
+            }
+            let mut response = Redirect::to(&to).into_response();
             if let Some(Ok(value)) = opened.map(|cookie| cookie.header().parse()) {
                 response.headers_mut().append(header::SET_COOKIE, value);
             }
@@ -385,7 +397,9 @@ pub(crate) async fn login(
         Ok(Some((principal, cookie))) => {
             let old = crate::session_cookie(&headers);
             state.auth.replace_session(&caller, old).await;
-            let to = crate::reach::sent(&landing(&state, principal, &next));
+            let to = landing(&state, principal.clone(), &next);
+            let to = offered_with(&state, &cookie, &principal, to).await;
+            let to = crate::reach::sent(&to);
             let opened = [(header::SET_COOKIE, cookie.header())];
             let response = (opened, Redirect::to(&to)).into_response();
             return no_longer_waits(&state, &headers, response).await;
@@ -494,8 +508,9 @@ pub(crate) async fn sessions_page(
     headers: HeaderMap,
 ) -> Response {
     let list = session_list(&state, &caller).await;
+    let two_steps = state.auth.two_steps_of(&caller).await;
     let cx = state.ctx(&headers, &caller, None);
-    page(views::sessions(&cx, &state.auth, &list))
+    page(views::sessions(&cx, &state.auth, &list, two_steps))
 }
 
 #[derive(Deserialize)]

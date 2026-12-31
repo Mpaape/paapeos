@@ -7,12 +7,9 @@ on:
   push:
     branches: [main]
     paths: ["site/**", ".github/workflows/pages.yml"]
+  # By hand, and by release.yml once a release is published: the environment
+  # github-pages allows only main, so the tag's own run cannot deploy.
   workflow_dispatch:
-  # After a release. The environment github-pages allows only main, so the
-  # tag's own run cannot deploy; this one runs from main.
-  workflow_run:
-    workflows: [release]
-    types: [completed]
 
 permissions:
   contents: read
@@ -25,8 +22,6 @@ concurrency:
 
 jobs:
   deploy:
-    # A release that failed published nothing to serve.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

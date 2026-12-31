@@ -485,6 +485,36 @@ async fn an_action_is_told_to_its_actor_and_to_who_has_nothing_hidden() {
 }
 
 #[tokio::test]
+async fn a_device_that_moved_is_told_to_who_reads_the_lab_and_to_no_member() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let notifier = house(&store, &bus, "").await;
+    for name in ["ana", "ops", "kid"] {
+        notifier
+            .subscribe(name, vec![Topic::Attention])
+            .await
+            .unwrap();
+    }
+    // It names devices by what they announce, which may be a person's name.
+    let moved = EventKind::DeviceMoved {
+        device: "Upstairs".into(),
+        from: vec!["alfa".into()],
+        to: vec!["desk".into()],
+    };
+    bus.publish(moved.clone()).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "ana").await, [1]);
+    assert_eq!(unread_ids(&notifier, "ops").await, [1]);
+    assert!(unread_ids(&notifier, "kid").await.is_empty());
+    // Nor to one from whom a service is kept: no rule says who may know of
+    // a device that no service answers for.
+    notifier.set_access(toml::from_str("[services.diary.people]\nbo = \"read\"\n").unwrap());
+    bus.publish(moved).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "ana").await, [1]);
+}
+
+#[tokio::test]
 async fn what_was_delivered_or_logged_is_read_by_the_rules_of_now() {
     let store = Arc::new(MemoryStore::default());
     let bus = bus(&store, 1000, 4).await;

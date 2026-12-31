@@ -133,7 +133,7 @@ subtitle manager for a subtitle. With `open`
 she has a tile that leads to the product, which still decides by itself who
 gets in; with `discover`, a tile with its name and state that opens nothing.
 On the home screen a tile joins the member's section whose id or name is the
-app's category, and otherwise is under "All apps".
+app's category, and otherwise is under "All apps", among the things of every day.
 
 A television approved from her account has what she has: its menu is the
 library, the title search and the diagnosis. Playing needs a device

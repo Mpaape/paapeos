@@ -456,8 +456,9 @@ impl paapeos_core::exposure::reach::PublishedRoutes for Proxy {
                 sign_in_by: None,
                 tls: None,
                 may_take: Vec::new(),
+                partial: false,
             }],
-            listeners: vec![],
+            ..Published::default()
         })
     }
 }
@@ -540,6 +541,7 @@ fn reach_lab() -> (Router, Arc<Proxy>) {
     };
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_services(vec![paapeos_core::service::ServiceInfo {
+            place: None,
             id: "player".into(),
             name: "Player".into(),
             adapter: "web".into(),

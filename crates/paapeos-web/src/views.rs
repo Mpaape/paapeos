@@ -21,6 +21,7 @@ use paapeos_core::presentation::ui::Block;
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::session::SessionKind;
 use paapeos_core::session::SessionList;
+use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::Section;
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -29,8 +30,8 @@ use std::time::Duration;
 const PRIMARY: [Module; 4] = [
     Module::Overview,
     Module::Apps,
-    Module::Infra,
-    Module::Monitoring,
+    Module::Media,
+    Module::Network,
 ];
 
 /// Seconds before a page that is still loading asks again.
@@ -61,6 +62,8 @@ pub struct Ctx<'a> {
     pub requests: bool,
     /// The applications behind the reverse proxy (ADR 85).
     pub(crate) forward_auth: Option<&'a paapeos_core::forward_auth::ForwardAuth>,
+    /// The applications that sign people in with paapeOS (ADR 85).
+    pub(crate) openid: Option<&'a paapeos_core::openid::OpenIdProvider>,
 }
 
 /// What a command left to say on the page it came back to: one of three
@@ -150,6 +153,14 @@ pub(crate) fn asked() -> Asked {
 impl Ctx<'_> {
     pub(crate) fn t<'k>(&'k self, key: &'k str) -> &'k str {
         self.i18n.t(self.lang, key)
+    }
+
+    /// The words of a figure on this page.
+    pub(crate) fn words(&self) -> crate::shell::figures::Words<'_> {
+        crate::shell::figures::Words {
+            i18n: self.i18n,
+            lang: self.lang,
+        }
     }
 
     /// The session's CSRF token, for forms; `None` without a session.
@@ -260,10 +271,28 @@ fn preferences(cx: &Ctx, with_refresh: bool) -> Html {
     }
 }
 
+/// Whether `module` is a tab of the network and not its own entry (ADR 92):
+/// the entry of the network stands for all of them.
+fn within_network(module: Module) -> bool {
+    module != Module::Network && NetworkTab::of(module).is_some()
+}
+
 fn nav_link(cx: &Ctx, module: Module) -> Html {
+    let active = cx.active.map(|active| {
+        if within_network(active) {
+            Module::Network
+        } else {
+            active
+        }
+    });
+    let path = if module == Module::Network {
+        crate::routes::network_path(NetworkTab::Map).unwrap_or("/network")
+    } else {
+        crate::routes::page_path(module)
+    };
     html! {
-        a class="nav-link" href=(crate::routes::page_path(module))
-            aria-current=[(Some(module) == cx.active).then_some("page")] {
+        a class="nav-link" href=(path)
+            aria-current=[(Some(module) == active).then_some("page")] {
             (module_icon(module))
             span { (cx.t(module.text_key())) }
         }
@@ -360,6 +389,38 @@ pub(crate) fn layout(cx: &Ctx, heading: &str, body: Html) -> Html {
     layout_with(cx, heading, cx.refresh(), body)
 }
 
+/// The bar of the network's tabs, over a page of one of them (ADR 92);
+/// nothing over any other page.
+fn network_bar(cx: &Ctx) -> Html {
+    let path = asked().path;
+    let path = path.split('?').next().unwrap_or_default();
+    let under = |tab: NetworkTab| {
+        let own = crate::routes::network_path(tab)?;
+        let rest = path.strip_prefix(own)?;
+        (rest.is_empty() || rest.starts_with('/')).then_some((own.len(), tab, rest.is_empty()))
+    };
+    // The longest address is the nearest: the map's is under the machines'.
+    let here = NetworkTab::ALL.into_iter().filter_map(under);
+    let Some((_, here, exact)) = here.max_by_key(|(length, ..)| *length) else {
+        return html! {};
+    };
+    html! {
+        nav class="place-bar network-bar" aria-label=(cx.t("nav.network")) {
+            ul {
+                @for tab in NetworkTab::ALL {
+                    @if let Some(path) = crate::routes::network_path(tab) {
+                        li {
+                            a href=(path) aria-current=[(tab == here).then_some(if exact { "page" } else { "true" })] {
+                                (cx.i18n.t(cx.lang, &format!("map.tab.{}", tab.slug())))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The page of a module that must not reload by itself: a form, whose
 /// typing a refresh would lose, or the answer to a form.
 pub(crate) fn still(cx: &Ctx, heading: &str, body: Html) -> Html {
@@ -367,7 +428,17 @@ pub(crate) fn still(cx: &Ctx, heading: &str, body: Html) -> Html {
 }
 
 fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
-    let more_active = cx.active.is_some_and(|active| !PRIMARY.contains(&active));
+    let more_active = cx
+        .active
+        .is_some_and(|active| !PRIMARY.contains(&active) && !within_network(active));
+    let shown = cx.sections.shown_to(cx.caller.principal.as_ref());
+    let network = shown
+        .iter()
+        .any(|section| section.module == Some(Module::Network));
+    let entries: Vec<_> = shown
+        .iter()
+        .filter(|section| !(network && section.module.is_some_and(within_network)))
+        .collect();
     let content = html! {
         a class="skip" href="#main" { (cx.t("a11y.skip")) }
         header class="topbar" { (brand(cx)) }
@@ -375,7 +446,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
             nav class="rail" aria-label=(cx.t("nav.label")) {
                 (brand(cx))
                 ul class="nav-list" {
-                    @for section in &cx.sections.shown_to(cx.caller.principal.as_ref()) { li { (section_link(cx, section)) } }
+                    @for section in &entries { li { (section_link(cx, section)) } }
                     (titles_link(cx))
                 }
                 div class="rail-foot" {
@@ -392,6 +463,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
                         span { (cx.t(said.key())) }
                     }
                 }
+                (network_bar(cx))
                 (body)
                 footer class="page-foot" {
                     // Pages with a refresh of their own (loading, not found)
@@ -425,7 +497,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
                         }
                         div class="sheet" {
                             ul class="sheet-grid" aria-label=(cx.t("nav.label")) {
-                                @for section in &cx.sections.shown_to(cx.caller.principal.as_ref()) {
+                                @for section in &entries {
                                     @if !section.module.is_some_and(|module| PRIMARY.contains(&module)) {
                                         li { (section_link(cx, section)) }
                                     }
@@ -605,8 +677,9 @@ fn this_browser(list: &SessionList) -> Option<&paapeos_core::session::SessionInf
 }
 
 /// The Devices page: the sessions the caller may see, with a button to
-/// sign out of this one and to revoke each other one.
-pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
+/// sign out of this one and to revoke each other one. `two_steps` is whether
+/// the reader's two-step verification is on, where they may say so.
+pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList, two_steps: Option<bool>) -> Html {
     let title = cx.t("sessions.title");
     let body = html! {
         (page_head(title, None))
@@ -615,11 +688,20 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
             p { a class="button" href="/device" { (icon("devices")) span { (cx.t("device.approve_title")) } } }
         }
         // Theirs alone, where they may: not a program that acts for them.
-        @if let Some(has) = cx.caller.principal.as_ref()
-            .filter(|who| cx.caller.is_person() && auth.may_choose_password(who, cx.caller.first_day))
-            .and_then(|who| auth.has_password(&who.name))
+        @if let Some(has) = cx.caller.person_in_session()
+            .filter(|(who, _)| auth.may_choose_password(who, cx.caller.first_day))
+            .and_then(|(who, _)| auth.has_password(&who.name))
         {
-            p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
+            // An application is not where a password is chosen.
+            @if cx.caller.via == crate::Via::Session {
+                p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
+            }
+            @if has || two_steps.is_some() {
+                p { a class="button" href="/second-factor" { (icon("shield")) span { (cx.t("second.title")) } } }
+            }
+            @if let Some(on) = two_steps {
+                p class="note" { (cx.t(if on { "second.settings.on" } else { "second.settings.off" })) }
+            }
         }
         @if let (Some(csrf), Some(here)) = (cx.csrf(), this_browser(list)) {
             form method="post" action="/sessions/approves" {
@@ -977,7 +1059,7 @@ fn ago(cx: &Ctx, then: u64) -> String {
 
 /// `at`, an RFC 3339 time gone by, as how long ago it was: nobody has to
 /// know how far their clock is from UTC.
-fn lately(cx: &Ctx, at: &str) -> String {
+pub(crate) fn lately(cx: &Ctx, at: &str) -> String {
     let Some(then) = time::unix(at) else {
         return format::timestamp(at);
     };

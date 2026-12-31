@@ -36,6 +36,7 @@ pub mod audit;
 pub mod comms;
 pub mod consoles;
 pub mod credentials;
+pub mod detect;
 pub mod device_login;
 pub mod device_notices;
 pub mod domains;
@@ -48,6 +49,7 @@ pub mod gaming;
 pub mod home;
 pub mod household;
 pub mod kept_sessions;
+mod machines;
 mod media_asked;
 pub mod media_catalog;
 mod media_follow;
@@ -61,7 +63,9 @@ mod media_wanted;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
+pub mod network_place;
 pub mod notices;
+pub mod openid;
 pub mod passwords;
 pub mod people;
 pub mod personal;
@@ -70,17 +74,21 @@ pub mod pool;
 pub mod projects;
 pub mod reports;
 pub mod screens;
+pub mod second_factor;
 pub mod security;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
 pub mod sign_in;
+pub mod sites;
 pub mod speedtest;
 pub mod sso;
 pub mod studio;
 pub mod study;
+mod told_once;
 mod topology;
 pub mod updates;
+pub mod whereabouts;
 pub mod workloads;
 
 pub use paapeos_core::ports::Providers;
@@ -109,6 +117,10 @@ const SAMPLE_AGE: Duration = Duration::from_secs(5);
 const SLOW_TTL: Duration = Duration::from_secs(30);
 /// How many health samples a service's sparkline shows.
 pub const TREND_POINTS: usize = 60;
+
+/// The most samples read for the last day of one service: one every half a
+/// minute, with room to spare.
+const DAY_SAMPLES: usize = 3000;
 /// How many probes or lookups run at the same time.
 pub const PARALLEL: usize = 16;
 
@@ -203,7 +215,11 @@ impl<T: Clone> Cached<T> {
 struct Caches {
     overview: Cached<attention::Looked>,
     infra: Cached<Infra>,
-    relations: Cached<Vec<topology::Batch>>,
+    memory: Cached<Section<Vec<paapeos_core::model::WorkloadMemory>>>,
+    relations: Cached<topology::Discovered>,
+    /// What the proxies publish, and whether one of them did not answer.
+    routes: Cached<(Arc<paapeos_core::exposure::reach::Published>, bool)>,
+    whereabouts: Cached<Arc<paapeos_core::whereabouts::Clues>>,
     storage: Cached<Storage>,
     network: Cached<Network>,
     networking: Cached<Networking>,
@@ -219,7 +235,10 @@ impl Caches {
         Caches {
             overview: Cached::new(DATA_TTL),
             infra: Cached::new(DATA_TTL),
+            memory: Cached::new(DATA_TTL),
             relations: Cached::new(DATA_TTL),
+            routes: Cached::new(SLOW_TTL),
+            whereabouts: Cached::new(DATA_TTL),
             storage: Cached::new(DATA_TTL),
             network: Cached::new(DATA_TTL),
             networking: Cached::new(PROBE_TTL),
@@ -434,6 +453,8 @@ pub struct Service {
     measures: Option<Arc<dyn paapeos_core::ports::MeasureHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
+    /// The machines by the names people gave them.
+    inventory: Vec<paapeos_core::config::HostEntry>,
     declared_agents: Vec<AgentEntry>,
     network: NetworkConfig,
     networking: NetworkingConfig,
@@ -481,6 +502,8 @@ pub struct Service {
     updates: Option<Arc<updates::Updates>>,
     /// The programs kept for devices (ADR 59), also while updates are off.
     programs: Option<Arc<updates::Programs>>,
+    /// The network that measures itself (ADR 94).
+    detector: Option<Arc<detect::Detector>>,
     /// The sections, built-in and declared: who among the household sees
     /// the home and the games (ADR 31).
     sections: paapeos_core::sections::SectionCatalog,
@@ -497,8 +520,8 @@ pub struct Service {
     /// The applications a reverse proxy asks about, and what is seen of
     /// each (ADR 85).
     sign_in: sign_in::SignInPart,
-    /// The permits to read files' content (ADR 36).
-    file_reads: files::Reads,
+    /// What reading and writing files share over every request (ADR 36, 93).
+    files_part: Arc<files::FilesPart>,
     /// The language of what is written with no reader to ask (`[server]
     /// default_lang`).
     language: Lang,
@@ -602,6 +625,7 @@ impl Service {
             measures: None,
             retention: None,
             declared_apps,
+            inventory: Vec::new(),
             declared_agents: Vec::new(),
             network: NetworkConfig::default(),
             networking: NetworkingConfig::default(),
@@ -636,6 +660,7 @@ impl Service {
             studio: studio::Studio::default(),
             updates: None,
             programs: None,
+            detector: None,
             sections: paapeos_core::sections::SectionCatalog::default(),
             settings: None,
             people: None,
@@ -643,7 +668,7 @@ impl Service {
             certificates: None,
             security: security::SecurityPart::default(),
             sign_in: sign_in::SignInPart::default(),
-            file_reads: files::Reads::default(),
+            files_part: Arc::default(),
             language: Lang::En,
             access: Arc::default(),
             view: None,
@@ -674,6 +699,7 @@ impl Service {
         self.sends = previous.sends.clone();
         self.played = previous.played.clone();
         self.subtitle_asks = previous.subtitle_asks.clone();
+        self.files_part = previous.files_part.clone();
         self
     }
 
@@ -917,6 +943,22 @@ impl Service {
     pub fn with_updates(mut self, updates: Arc<updates::Updates>) -> Service {
         self.updates = Some(updates);
         self
+    }
+
+    /// What measures the network the server is on (ADR 94).
+    #[must_use]
+    pub fn with_detector(mut self, detector: Arc<detect::Detector>) -> Service {
+        self.detector = Some(detector);
+        self
+    }
+
+    /// What the network measured of itself; nothing, and off, without a
+    /// detector.
+    pub async fn detected(&self) -> detect::Detected {
+        match &self.detector {
+            Some(detector) => detector.detected().await,
+            None => detect::Detected::default(),
+        }
     }
 
     /// Updates, when they are on.
@@ -1313,6 +1355,27 @@ impl Service {
         )
     }
 
+    /// The kind of program the service `id` is: the adapter that reads it.
+    fn program_of(&self, id: &str) -> Option<String> {
+        let service = self.services.iter().find(|service| service.id == id)?;
+        Some(service.adapter.clone())
+    }
+
+    /// What is kept of the vault's health over the last day.
+    async fn vault_kept(&self) -> screens::vault::Kept {
+        let id = self.providers.vault.as_ref().map(|vault| &vault.source);
+        let samples = match id {
+            Some(id) => self.history(id, DAY_SAMPLES).await,
+            None => None,
+        };
+        let samples = samples.and_then(|samples| samples.ready().cloned());
+        screens::vault::Kept::of(
+            time::now_unix(),
+            id.and_then(|id| self.program_of(id)),
+            &samples.unwrap_or_default(),
+        )
+    }
+
     /// Takes one health sample of every service at `unix` seconds and drops
     /// the samples older than the retention. Returns how many were taken.
     ///
@@ -1519,7 +1582,8 @@ impl Service {
         };
 
         let mut list = attention::List::new(&self.services);
-        let (joined_machines, mut sources) = join("machines", machines.clone());
+        let (mut joined_machines, mut sources) = join("machines", machines.clone());
+        told_once::machines(&mut joined_machines);
         let (joined_alerts, from_alerts) = join("alerts", alerts.clone());
         let (joined_checks, from_checks) = join("checks", checks.clone());
         sources.extend(from_alerts);
@@ -1566,6 +1630,7 @@ impl Service {
             parts,
             ..
         } = list;
+        told_once::attention(&mut attention);
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
@@ -1595,16 +1660,20 @@ impl Service {
 
     /// The apps and whether each answers, probed at most once every `PROBE_TTL`.
     pub async fn apps(&self) -> Section<Vec<App>> {
-        let (apps, seen) = tokio::join!(self.listed_apps(), self.sign_ins());
+        let (apps, seen, clues) =
+            tokio::join!(self.listed_apps(), self.sign_ins(), self.whereabouts());
         match apps {
-            Section::Ready(apps) => Section::Ready(self.marked(apps, &seen)),
+            Section::Ready(apps) => {
+                Section::Ready(self.marked(self.located_apps(apps, &clues), &seen))
+            }
             other => other,
         }
     }
 
-    /// The same apps without how their sign-in stands, which waits for the
-    /// reverse proxies and for the applications' own addresses: for a page
-    /// that has a deadline and marks them itself ([`Service::marked`]).
+    /// The same apps without how their sign-in stands and where they run,
+    /// which waits for the reverse proxies, the clusters and the applications'
+    /// own addresses: for a page that has a deadline and marks them itself
+    /// ([`Service::marked`], [`Service::located_apps`]).
     pub async fn listed_apps(&self) -> Section<Vec<App>> {
         self.apps_cache.get(|| self.probe_apps()).await.apps
     }
@@ -1683,7 +1752,8 @@ impl Service {
                 data: section(Some(provider.speed_tests()), self.limit).await,
             }
         }));
-        let (bandwidth, speed_tests) = tokio::join!(bandwidth, speed_tests);
+        let (mut bandwidth, speed_tests) = tokio::join!(bandwidth, speed_tests);
+        told_once::bandwidth(&mut bandwidth);
         let builtin_speedtest = self.builtin_speedtest().await;
         let limit = self.limit;
         let ports = match (&p.network_prober, self.networking.ports.is_empty()) {
@@ -1792,7 +1862,7 @@ impl Service {
         }
         let mut names: Vec<String> = self.network.names.clone();
         if self.network.check_app_hosts {
-            let apps = self.apps().await;
+            let apps = self.listed_apps().await;
             for app in apps.ready().into_iter().flatten() {
                 names.extend(dns_name_of(&app.url));
             }
@@ -1846,7 +1916,9 @@ impl Service {
                 category: entry.category.clone(),
                 source: AppSource::Declared,
                 health: Health::Unknown,
+                place: entry.place,
                 sign_in: None,
+                found: Default::default(),
             })
             .collect();
         // Those this caller knows by name alone: asked at their address
@@ -1859,7 +1931,9 @@ impl Service {
             category: entry.category.clone(),
             source: AppSource::Declared,
             health: Health::Unknown,
+            place: entry.place,
             sign_in: None,
+            found: Default::default(),
         }));
         let named = opened..apps.len();
         let (discovered, outcomes) = joined(&self.providers.cluster, "apps", self.limit, |c| {
@@ -1911,7 +1985,7 @@ impl Service {
         let p = &self.providers;
         let limit = self.limit;
         let (
-            (machines, mut sources),
+            (mut machines, mut sources),
             (nodes, from_nodes),
             (workloads, from_workloads),
             (jobs, from_jobs),
@@ -1921,6 +1995,7 @@ impl Service {
             all_workloads(p, limit),
             joined(&p.cluster, "jobs", limit, |c| c.jobs()),
         );
+        told_once::machines(&mut machines);
         sources.extend(from_nodes);
         sources.extend(from_workloads);
         sources.extend(from_jobs);
@@ -1942,9 +2017,9 @@ impl Service {
         let p = &self.providers;
         let limit = self.limit;
         let (
-            (filesystems, mut sources),
-            (pools, from_pools),
-            (disks, from_disks),
+            (mut filesystems, mut sources),
+            (mut pools, from_pools),
+            (mut disks, from_disks),
             (claims, from_claims),
             (volumes, from_volumes),
         ) = tokio::join!(
@@ -1957,6 +2032,9 @@ impl Service {
         for more in [from_pools, from_disks, from_claims, from_volumes] {
             sources.extend(more);
         }
+        told_once::filesystems(&mut filesystems);
+        told_once::pools(&mut pools);
+        told_once::disks(&mut disks);
         Storage {
             filesystems,
             pools,
@@ -1974,11 +2052,12 @@ impl Service {
 
     async fn load_monitoring(&self) -> Monitoring {
         let p = &self.providers;
-        let ((alerts, mut sources), (checks, from_checks)) = tokio::join!(
+        let ((mut alerts, mut sources), (checks, from_checks)) = tokio::join!(
             joined(&p.alerts, "alerts", self.limit, |a| a.alerts()),
             joined(&p.checks, "checks", self.limit, |c| c.checks()),
         );
         sources.extend(from_checks);
+        told_once::alerts(&mut alerts);
         Monitoring {
             alerts,
             checks,
@@ -2050,19 +2129,32 @@ impl Service {
             Module::Overview => screens::overview(tx, &self.overview().await),
             Module::Apps => screens::apps(tx, &self.apps().await),
             Module::Media => {
-                let (media, followed) = tokio::join!(self.media(), self.followed_by_source(tx));
-                screens::media(tx, &media, &followed)
-            }
-            Module::Code => screens::code(tx, &self.code().await),
-            Module::Agents => screens::agents(tx, &self.agents().await),
-            Module::Infra => {
-                let caller = tx.caller;
-                let restartable = |workload: &Workload| {
-                    WorkloadKind::ALL.contains(&workload.kind)
-                        && workload.can(paapeos_core::model::WorkloadVerb::Restart)
-                        && self.may_restart(caller, &workload.source, &workload.scope)
+                let titles = self.has_titles(tx.asker);
+                let home = async {
+                    if titles {
+                        self.media_home(tx.asker).await.ok()
+                    } else {
+                        None
+                    }
                 };
-                screens::infra(tx, &self.infra().await, &restartable)
+                let (media, followed, home) =
+                    tokio::join!(self.media(), self.followed_by_source(tx), home);
+                let shown = screens::media::Shown {
+                    media: &media,
+                    followed: &followed,
+                    home: home.as_ref(),
+                    titles,
+                    requests: self.has_requests(tx.asker),
+                };
+                screens::media::media(tx, &shown)
+            }
+            Module::Code => screens::code::code(tx, &self.code().await, time::now_unix()),
+            Module::Agents => screens::agents::agents(tx, &self.agents().await),
+            Module::Infra => {
+                let restartable = |workload: &Workload| self.restarts(tx.caller, workload);
+                let infra = self.infra().await;
+                let kept = self.kept_of(&infra.machines).await;
+                screens::infra(tx, &infra, &kept, &restartable)
             }
             Module::Storage => screens::storage(tx, &self.storage().await),
             Module::Network => {
@@ -2086,8 +2178,12 @@ impl Service {
             Module::Security => screens::security::overview(tx, &*self.security().await),
             Module::Networking => screens::networking::screen(tx, &self.networking().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
-            Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
-            Module::Vault => screens::vault(tx, &self.vault().await),
+            Module::Ml => screens::models::machine_learning(tx, &self.machine_learning().await),
+            Module::Vault => {
+                let (vault, kept, services) =
+                    tokio::join!(self.vault(), self.vault_kept(), self.services());
+                screens::vault::vault(tx, &vault, &kept, &services)
+            }
             Module::Pool => {
                 let data = screens::pool::PoolOverview::load(
                     self.pool.as_deref(),
@@ -2110,8 +2206,17 @@ impl Service {
         &self.services
     }
 
-    /// The service map: every registered service and whether it answers.
+    /// The service map: every registered service, whether it answers, the
+    /// machine it runs on and the address that opens it.
     pub async fn services(&self) -> Vec<ServiceStatus> {
+        let (services, clues) = tokio::join!(self.listed_services(), self.whereabouts());
+        self.located(services, &clues)
+    }
+
+    /// The same services without where they are, which waits for the clusters
+    /// and the reverse proxies: for a page that has a deadline and tells it
+    /// itself ([`Service::located`]).
+    pub async fn listed_services(&self) -> Vec<ServiceStatus> {
         self.services_cache.get(|| self.probe_services()).await
     }
 
@@ -2178,6 +2283,7 @@ impl Service {
             ServiceStatus {
                 service: service.clone(),
                 health,
+                found: Default::default(),
             }
         });
         bounded(probes, PARALLEL).await
@@ -2235,6 +2341,7 @@ impl Service {
         let hosts = join_all(self.providers.code.iter().map(|provider| async move {
             CodeHost {
                 name: provider.name(),
+                program: self.program_of(&provider.source),
                 repositories: section(Some(provider.repositories()), self.limit).await,
             }
         }))
@@ -2717,6 +2824,7 @@ mod tests {
             ..Providers::default()
         };
         let declared = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "http://wiki.example.test".to_string(),
             category: "docs".to_string(),
@@ -2746,6 +2854,7 @@ mod tests {
             ..Providers::default()
         };
         let declared = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "http://wiki.example.test".to_string(),
             category: "docs".to_string(),
@@ -3093,6 +3202,7 @@ mod tests {
     async fn health_is_sampled_kept_and_pruned() {
         let store = Arc::new(MemoryStore::default());
         let services = vec![ServiceInfo {
+            place: None,
             id: "wiki".to_string(),
             name: "Wiki".to_string(),
             adapter: "web".to_string(),
@@ -3227,6 +3337,7 @@ mod tests {
 
     fn info(id: &str, health_url: Option<&str>) -> ServiceInfo {
         ServiceInfo {
+            place: None,
             id: id.into(),
             name: id.into(),
             adapter: "prometheus".into(),
@@ -3547,6 +3658,7 @@ mod tests {
         };
         let url = "http://192.0.2.9:9090";
         let app = AppEntry {
+            place: None,
             name: "metrics".into(),
             url: url.into(),
             category: "lab".into(),
@@ -3580,6 +3692,7 @@ mod tests {
         );
         // A service nobody can ask how it is, and an app that is no service.
         let other = AppEntry {
+            place: None,
             name: "Wiki".into(),
             url: "https://wiki.example.org".into(),
             category: "docs".into(),
@@ -3726,9 +3839,7 @@ mod tests {
                 })
                 .collect(),
             names: names.iter().map(|name| name.to_string()).collect(),
-            check_app_hosts: true,
-            query_log: false,
-            remote_access: false,
+            ..NetworkConfig::default()
         }
     }
 
@@ -3743,6 +3854,7 @@ mod tests {
             ..Providers::default()
         };
         let declared = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "http://Wiki.home.test:8080/start".to_string(),
             category: "docs".to_string(),
@@ -3861,6 +3973,7 @@ mod tests {
             ..Providers::default()
         };
         let apps = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "https://wiki.example.com".to_string(),
             category: "docs".to_string(),
@@ -4030,17 +4143,17 @@ mod tests {
             Ok(paapeos_core::files::Entry::folder(path.clone(), None))
         }
 
-        async fn list(
+        async fn view(
             &self,
             _path: &paapeos_core::files::RelPath,
-            _offset: usize,
-            _limit: usize,
+            _view: &paapeos_core::files::View,
         ) -> ProviderResult<paapeos_core::files::Listing> {
             if self.0 {
                 Ok(paapeos_core::files::Listing {
                     entries: Vec::new(),
                     total: 0,
                     truncated: false,
+                    left_out: 0,
                 })
             } else {
                 Err(ProviderError::Unreachable("smb: connection refused".into()))
@@ -4073,6 +4186,7 @@ mod tests {
             name: id.to_string(),
             holder: Holder::Person("ana".into()),
             library: Arc::new(Root(answers)),
+            writing: None,
         };
         let providers = Providers {
             // What the HTTP prober says of an address it cannot speak to.
@@ -4088,6 +4202,7 @@ mod tests {
             .services
             .iter()
             .map(|entry| ServiceInfo {
+                place: None,
                 id: entry.id.clone(),
                 name: entry.display_name().to_string(),
                 adapter: entry.adapter.clone(),

@@ -27,6 +27,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod catalog;
+mod files_calls;
 mod media_calls;
 pub mod operations;
 pub(crate) mod resource;
@@ -609,7 +610,7 @@ impl Service {
     async fn listed(&self, asker: Option<&Asker>) -> Vec<ActionSpec> {
         let mut specs: Vec<ActionSpec> = native()
             .into_iter()
-            .filter(|spec| self.offers(&spec.id))
+            .filter(|spec| self.offers(&spec.id) && self.offers_to(asker, &spec.id))
             .collect();
         if let Some(apps) = self.installed_apps().filter(|apps| apps.enabled()) {
             specs.extend(apps.action_specs(asker).await);
@@ -666,6 +667,8 @@ impl Service {
             !self.providers.games.is_empty() || !self.providers.gaming.is_empty()
         } else if id.starts_with("consoles_") {
             !self.providers.converters.is_empty()
+        } else if id.starts_with("files_") {
+            self.files_written(None)
         } else if id.starts_with("messages_") {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
@@ -684,6 +687,17 @@ impl Service {
             self.state_store.is_some()
         } else {
             true
+        }
+    }
+
+    /// Whether the native action `id` is listed to `asker`: one on files
+    /// only to whoever may do it in some source.
+    fn offers_to(&self, asker: Option<&Asker>, id: &str) -> bool {
+        match asker {
+            Some(asker) if id.starts_with("files_") => {
+                self.files_written(Some((asker, file_right(id))))
+            }
+            _ => true,
         }
     }
 
@@ -837,6 +851,8 @@ impl Service {
                     .unwrap_or(operation);
                 if let Some(searched) = searched.filter(|_| ran.state == OperationState::Running) {
                     self.follow_subtitle(&updated, searched, lang);
+                } else if spec.id.starts_with("files_") {
+                    // The work ends the operation itself.
                 } else if spec.follows && ran.state == OperationState::Running {
                     match ran
                         .result
@@ -939,6 +955,7 @@ impl Service {
             CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
                 self.run_consoles(asker, &spec.id, arguments).await
             }
+            id if id.starts_with("files_") => self.run_files(asker, id, arguments).await,
             id if id.starts_with("messages_") => self.run_messages(asker, id, arguments).await,
             id if id.starts_with("study_") => self.run_study(asker, id, arguments).await,
             id if id.starts_with("updates_") => self.run_updates(actor, id, arguments).await,

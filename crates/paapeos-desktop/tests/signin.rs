@@ -11,8 +11,12 @@ use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::config::Config;
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::roster::Roster;
-use paapeos_core::session::PasswordSignIn;
-use paapeos_desktop::signin::{self, Credential, PasswordError, Refused, Standing, Start, Wake};
+use paapeos_core::session::{ApplicationSignIn, CodeSignIn, PasswordSignIn};
+use paapeos_desktop::links::{Declared, DeclaredApp};
+use paapeos_desktop::signin::{
+    self, AsksCode, CodeError, CodeRefused, Credential, PasswordError, Refused, Standing, Start,
+    TypedCode, Wake,
+};
 use paapeos_desktop::vault::{Keeper, Kept, MemoryVault, Vault};
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings, ServerCommand};
@@ -480,6 +484,149 @@ async fn each_answer_to_a_password_is_told_apart() {
         let body: PasswordSignIn = serde_json::from_str(body).unwrap();
         assert_eq!(body, typed("ana", PASSWORD));
         assert!(body.device.starts_with("paapeOS desktop"));
+    }
+}
+
+/// A user with a second factor (ADR 90): the ticket goes with the code, and
+/// each answer has its page.
+#[tokio::test]
+async fn a_code_is_sent_with_the_ticket_of_its_sign_in() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let kept = sent.clone();
+    let code = move |Json(ask): Json<CodeSignIn>| async move {
+        let refused =
+            |status: u16, body: Value| (StatusCode::from_u16(status).unwrap(), Json(body));
+        let answer = match ask.code.as_str() {
+            "123456" => refused(
+                200,
+                json!({
+                    "access_token": "paapeos_device_a_b", "token_type": "Bearer",
+                    "expires_in": 3600, "session": "s1", "name": "ana", "role": "member"
+                }),
+            ),
+            "late" => refused(401, json!({ "error": "sign_in_over" })),
+            "often" => refused(
+                429,
+                json!({ "error": "too_many_attempts", "retry_after": 90 }),
+            ),
+            "down" => refused(503, json!({ "error": "unavailable" })),
+            _ => refused(401, json!({ "error": "wrong_code" })),
+        };
+        kept.lock().unwrap().push(ask.ticket);
+        answer
+    };
+    let asks = json!({ "error": "second_factor", "ticket": "the ticket" });
+    let routes = Router::new()
+        .route(
+            "/api/v1/session/password",
+            post(move || async move { (StatusCode::UNAUTHORIZED, Json(asks)) }),
+        )
+        .route("/api/v1/session/code", post(code));
+    let config = answers(routes).await;
+    let asked = signin::with_password(&config, typed("ana", PASSWORD)).await;
+    let Err(PasswordError::AsksCode(asks)) = asked else {
+        panic!("{asked:?}")
+    };
+    assert_eq!(asks.name, "ana");
+    assert!(!format!("{asks:?}").contains("the ticket"));
+    let with = |code: &str| signin::with_code(&config, &asks, TypedCode(code.into()));
+    let wrong = with("000000").await;
+    assert!(
+        matches!(wrong, Err(CodeError::Refused(CodeRefused::Wrong))),
+        "{wrong:?}"
+    );
+    let often = with("often").await;
+    assert!(
+        matches!(
+            often,
+            Err(CodeError::Refused(CodeRefused::TooMany { wait: 90 }))
+        ),
+        "{often:?}"
+    );
+    assert!(matches!(with("late").await, Err(CodeError::Over)));
+    let down = with("down").await;
+    assert!(
+        matches!(&down, Err(CodeError::Client(error)) if error.failure().unwrap().0.recovers()),
+        "{down:?}"
+    );
+    let credential = with("123456").await.unwrap();
+    assert_eq!(credential.expose(), "paapeos_device_a_b");
+    assert_eq!(*sent.lock().unwrap(), ["the ticket"; 5]);
+}
+
+/// The telephone keeps it while the person reads the code in another
+/// application, and no longer than the server does.
+/// The window of an application goes only where that application takes a
+/// ticket, whatever a server answers, and the credential goes to the server.
+#[tokio::test]
+async fn a_window_is_let_in_at_its_own_application_alone() {
+    let apps = [paapeos_core::model::App {
+        place: None,
+        name: "Tasks".into(),
+        url: "https://tasks.homelab.example".into(),
+        category: "apps".into(),
+        source: paapeos_core::model::AppSource::Declared,
+        health: paapeos_core::model::Health::Up,
+        sign_in: None,
+        found: Default::default(),
+    }];
+    let page = "https://tasks.homelab.example/week";
+    let server = "https://paapeos.homelab.example".parse().unwrap();
+    let declared = Declared::from_lists(&server, &[], &apps);
+    let app: DeclaredApp = declared.find(&page.parse().unwrap()).unwrap().clone();
+    let asked = ApplicationSignIn {
+        to: page.into(),
+        attempt: "A".repeat(43),
+    };
+    let own = "https://tasks.homelab.example/.paapeos/enter?ticket=x";
+    for (answer, taken) in [
+        (own, true),
+        (
+            "https://notes.homelab.example/.paapeos/enter?ticket=x",
+            false,
+        ),
+        ("https://tasks.homelab.example/other?ticket=x", false),
+        (
+            "http://tasks.homelab.example/.paapeos/enter?ticket=x",
+            false,
+        ),
+        ("javascript:alert(1)", false),
+        ("", false),
+    ] {
+        let heard: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+        let kept = heard.clone();
+        let hears = move |headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+            let who = headers["authorization"].to_str().unwrap().to_string();
+            kept.lock().unwrap().push((who, body));
+            Json(json!({ "enter": answer }))
+        };
+        let routes = Router::new().route("/api/v1/session/application", post(hears));
+        let config = answers(routes).await.with_token("synthetic");
+        let entrance = signin::enter(config, &app, &asked).await;
+        assert_eq!(entrance.is_some(), taken, "{answer}");
+        let sent = json!({ "to": page, "try": asked.attempt });
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [("Bearer synthetic".to_string(), sent)]
+        );
+    }
+    // A server that refuses, or is older than the question, lets nobody in.
+    for status in [StatusCode::FORBIDDEN, StatusCode::NOT_FOUND] {
+        let refuses = move || async move { (status, Json(json!({ "error": "no" }))) };
+        let routes = Router::new().route("/api/v1/session/application", post(refuses));
+        let config = answers(routes).await.with_token("synthetic");
+        assert_eq!(signin::enter(config, &app, &asked).await, None);
+    }
+}
+
+#[test]
+fn a_sign_in_that_waits_for_a_code_is_kept_for_five_minutes() {
+    let now = 1_800_000_000;
+    let asks = AsksCode::new("ana", "the ticket", now);
+    let kept = asks.stored();
+    assert_eq!(AsksCode::restore(&kept, now + 299), Some(asks));
+    for (text, at) in [(kept.as_str(), now + 300), (&kept, now - 1), ("{}", now)] {
+        assert_eq!(AsksCode::restore(text, at), None, "{at}");
     }
 }
 

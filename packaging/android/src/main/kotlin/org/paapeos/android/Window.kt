@@ -12,8 +12,12 @@ import androidx.core.view.WindowInsetsCompat.Type
 // has the activity that Wry generates call these; the rest of the client is in
 // crates/paapeos-android.
 
-/** Whether the page at this address is one of the client's own (`OWN_PAGE` in crates/paapeos-desktop). */
-private fun own(address: String?) = address == null || address == "about:blank"
+/**
+ * Whether the page at this address is one of the client's own. On the screen it is at
+ * `about:blank` (`OWN_PAGE` in crates/paapeos-desktop); in the list of the pages behind,
+ * it has the address of what it was made from, which is `data:`.
+ */
+private fun own(address: String?) = address == null || address == "about:blank" || address.startsWith("data:")
 
 /**
  * Keeps what `webView` shows clear of the system's bars and of the keyboard.
@@ -51,7 +55,16 @@ internal fun WryActivity.fit(webView: WebView) {
     })
 }
 
-/** Another page is in `webView`, which may be one of the client's own or not. */
+/**
+ * Another page is in `webView`, or a step of the same one. When it is the first
+ * after one of the client's own, those behind only led there: they are forgotten
+ * now, before the page adds a step of its own for Back to undo.
+ */
 internal fun refit(webView: WebView) {
+    val pages = webView.copyBackForwardList()
+    val at = pages.currentIndex
+    if (at > 0 && !own(pages.getItemAtIndex(at).url) && own(pages.getItemAtIndex(at - 1).url)) {
+        webView.clearHistory()
+    }
     ViewCompat.requestApplyInsets(webView)
 }

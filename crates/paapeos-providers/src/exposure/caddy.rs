@@ -43,6 +43,9 @@ struct Passed {
     asks: Vec<String>,
     /// The networks let in; `None` for everyone.
     allowed: Option<Vec<Network>>,
+    /// Whether only some requests came this way, by their path or something
+    /// else that they say.
+    some: bool,
 }
 
 impl Passed {
@@ -51,6 +54,7 @@ impl Passed {
             sign_in: Some(false),
             asks: Vec::new(),
             allowed: None,
+            some: false,
         }
     }
 
@@ -166,6 +170,7 @@ impl Site {
             sign_in_by: None,
             tls: self.tls,
             may_take: self.may_take.clone(),
+            partial: self.contents.iter().all(|content| content.passed.some),
         }
     }
 }
@@ -226,6 +231,20 @@ fn hosts(route: &Value) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether `route` takes only some of the requests for its hosts: every set of
+/// its matchers asks more than for whom and from where.
+fn takes_some(route: &Value) -> bool {
+    let sets = list(route, "match");
+    let of_all = ["host", "remote_ip", "client_ip", "protocol", "not"];
+    let every = |path: &Value| matches!(path.as_str(), Some("*" | "/*"));
+    let narrows = |set: &Value| {
+        let keys = set.as_object().into_iter().flatten();
+        let mut asked = keys.filter(|(key, _)| !of_all.contains(&key.as_str()));
+        asked.any(|(key, _)| key != "path" || !list(set, "path").iter().any(every))
+    };
+    !sets.is_empty() && sets.iter().all(narrows)
 }
 
 /// The one matcher set of a route, when it has just one.
@@ -441,6 +460,7 @@ impl Walk<'_> {
             if let Some(networks) = only_set(route).and_then(|set| addresses(set, self.trusts)) {
                 inside.narrow(networks);
             }
+            inside.some |= takes_some(route);
             let handlers = list(route, "handle");
             let after = self.handlers(handlers, &format!("{path}/handle"), inside, site, depth);
             let terminal = route.get("terminal").and_then(Value::as_bool) == Some(true);
@@ -1017,7 +1037,7 @@ impl PublishedRoutes for Caddy {
                 .iter()
                 .map(|site| site.route(&self.front, self.machine))
                 .collect(),
-            listeners: Vec::new(),
+            ..Published::default()
         })
     }
 }

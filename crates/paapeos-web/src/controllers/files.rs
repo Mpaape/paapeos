@@ -4,7 +4,9 @@
 //!
 //! A refusal is `{"error": true, "kind", "message"}`: `404` not one of the
 //! caller's sources, folders or files (someone else's reads the same),
-//! `400` invalid, `429` too many reads at once, `502` the source failed.
+//! `400` invalid, `429` too many reads at once, `502` the source failed. What
+//! comes with writing (ADR 93) is in `files_write`: `403` read only for the
+//! caller, `409` a taken name or a part out of its turn, `507` a full storage.
 //!
 //! Content is data nobody vouched for. It is streamed a piece at a time
 //! (one `Range: bytes=` honoured), typed from its bytes, shown in a browser
@@ -21,7 +23,8 @@ use axum::{Extension, Json};
 use paapeos_app::files::OpenFile;
 use paapeos_app::screens::files as screens;
 use paapeos_core::files::{
-    content_disposition, FilesRefusal, FilesRefusalKind, MediaKind, CHUNK_MAX, DOWNLOAD_TYPE,
+    content_disposition, FilesRefusal, FilesRefusalKind, MediaKind, Only, SortBy, CHUNK_MAX,
+    DOWNLOAD_TYPE, PAGE_DEFAULT,
 };
 use serde::Deserialize;
 
@@ -29,12 +32,16 @@ pub(crate) fn status_of(kind: FilesRefusalKind) -> StatusCode {
     match kind {
         FilesRefusalKind::NotFound => StatusCode::NOT_FOUND,
         FilesRefusalKind::TooMany => StatusCode::TOO_MANY_REQUESTS,
-        FilesRefusalKind::Failed => StatusCode::BAD_GATEWAY,
+        FilesRefusalKind::Failed | FilesRefusalKind::StorageReadOnly => StatusCode::BAD_GATEWAY,
+        FilesRefusalKind::ReadOnly => StatusCode::FORBIDDEN,
+        FilesRefusalKind::Exists | FilesRefusalKind::OutOfStep => StatusCode::CONFLICT,
+        FilesRefusalKind::Full => StatusCode::INSUFFICIENT_STORAGE,
+        FilesRefusalKind::NoPicture => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         _ => StatusCode::BAD_REQUEST,
     }
 }
 
-fn refusal(refused: FilesRefusal) -> Response {
+pub(crate) fn refusal(refused: FilesRefusal) -> Response {
     (status_of(refused.kind), Json(refused)).into_response()
 }
 
@@ -113,11 +120,18 @@ pub(crate) struct FolderQuery {
     #[serde(default)]
     limit: Option<usize>,
     #[serde(default)]
+    sort: SortBy,
+    /// `desc`: from the last to the first.
+    #[serde(default)]
+    dir: Option<String>,
+    #[serde(default)]
+    only: Option<Only>,
+    #[serde(default)]
     view: Option<String>,
 }
 
-/// `GET /api/v1/files/{source}?path=`: one page of a folder; `&view=ui`
-/// for a screen.
+/// `GET /api/v1/files/{source}?path=`: one page of a folder, in the order
+/// and of the kind asked for; `&view=ui` for a screen.
 pub(crate) async fn folder(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -126,9 +140,16 @@ pub(crate) async fn folder(
     Query(query): Query<FolderQuery>,
 ) -> Response {
     let asker = caller.asker();
+    let asked = paapeos_core::files::View {
+        offset: query.offset,
+        limit: query.limit.unwrap_or(PAGE_DEFAULT),
+        sort: query.sort,
+        descending: query.dir.as_deref() == Some("desc"),
+        only: query.only,
+    };
     match state
         .service
-        .file_folder(&asker, &source, &query.path, query.offset, query.limit)
+        .file_view(&asker, &source, &query.path, asked)
         .await
     {
         Ok(folder) if query.view.as_deref() == Some("ui") => {

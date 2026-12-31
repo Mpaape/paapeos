@@ -46,6 +46,68 @@ the page says how long.
 At a terminal, `paapeos login --url https://paapeos.homelab.example --user ana`
 asks for the password and saves a credential of this computer's own.
 
+### With a code of an authenticator app too
+
+With **Two-step verification** on, a password that somebody else knows does not
+open the server. After the right one, paapeOS asks for the code that an
+authenticator app shows: any app that makes time-based codes (TOTP), and a
+password manager that makes them. It is yours alone, and off until you turn it on.
+
+Right after you sign in, once, paapeOS asks whether you want it. **Later** goes on
+to the home, and you are not asked again: it is then in the control centre
+(**Turn on two steps**), in **Settings** under your name, under **Devices**, in the
+system's menu, in the search of the home and at `/second-factor`, in a browser or in
+the application.
+
+**On the telephone that has the authenticator app:**
+
+1. Choose **Turn on now**. If you typed your password less than five minutes ago to
+   sign in, it is not asked again.
+2. Choose **Open in the authenticator app**, accept the account there, copy the code
+   and come back.
+3. Type or paste the six digits. The last one sends them.
+4. Choose **Keep the codes** and send the ten recovery codes to a place away from the
+   telephone, then **Done**.
+
+Without such an app, the page says which kind is needed and opens the store.
+
+**On a computer:** choose **Turn on now**, read the QR code with the authenticator app
+of the telephone and type the six digits beside it; then **Save as a file** and
+**Done**. **Type the key by hand** has the key in letters.
+
+The **recovery codes** are shown this once. If you lose the telephone, choose **Use a
+recovery code** when you sign in; each one works once.
+
+If an application of paapeOS on one of your devices is too old to ask for a code, the
+page names it: update it first, or it says that your password was not accepted.
+
+When an app that you open with your account of paapeOS asks for a code and you have
+none, it leads to the same steps, and opens at the end.
+
+**"Not yet from this device"?** A device that another one let in does not change how you
+sign in on its first day, when you read the whole system. Type your password there and
+it goes on. Without a password, do it from the device the page names, or from this one
+after the hour it says; or have a password given on the server, with `paaped password`.
+
+To turn it off, open the same page and type your password and a code, or a
+recovery code. For new recovery codes, turn it off and on again.
+
+**Lost the telephone and the recovery codes?** On the server:
+
+```sh
+paaped second-factor --user ana --off
+```
+
+In a container, put `docker exec -it paapeos` before it; in Kubernetes,
+`kubectl exec -it deploy/paapeos --`.
+
+A code is asked in a browser, in the applications and by `paapeos login --user`.
+It is not asked when another device lets you in, nor of the identity provider or
+a token. Each code works once, and five wrong ones lead back to the password. You
+are told among your notifications when it is turned on or off, and when a recovery
+code is used. **Undo** of an approval also turns off one that was turned on from
+the device it let in.
+
 The page asks for a name and a password once some user of the server has one.
 Before that it asks for the name alone. **Sign in with a password** is also the
 first button of a request that nobody answered: signing in withdraws the

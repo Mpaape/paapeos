@@ -16,7 +16,7 @@ use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::{Block, Screen};
 use paapeos_core::roster::Roster;
 use paapeos_core::service::Capability;
-use paapeos_core::settings::{SettingsPart, Version};
+use paapeos_core::settings::{service_key, SettingsPart, Version};
 
 /// The narrower of two audiences: who sees an app is in its own and in its
 /// section's.
@@ -85,12 +85,20 @@ impl Service {
         let merged = self.cut_settings(settings.merged());
         let file = self.cut_settings(settings.file().clone());
         let ignored = self.cut_reason(settings.ignored());
+        let left_out = self.told_left_out(tx.asker, settings.left_out());
+        let named = if screens::reads_roster(tx) {
+            settings.named_in_file()
+        } else {
+            Vec::new()
+        };
         let basis = Basis {
             file: &file,
             merged: &merged,
             current: &current,
             ignored: ignored.as_deref(),
             enabled: settings.policy().enabled,
+            left_out: &left_out,
+            named: &named,
         };
         let Some(part) = part else {
             return (200, screens::index(tx, &basis));
@@ -308,12 +316,9 @@ impl Service {
         item: Option<&str>,
     ) -> (Status, Screen) {
         let statuses = self.services().await;
-        let health = |id: &str| {
-            statuses
-                .iter()
-                .find(|status| status.service.id == id)
-                .map_or(Health::Unknown, |status| status.health)
-        };
+        let now = |id: &str| statuses.iter().find(|status| status.service.id == id);
+        let health = |id: &str| now(id).map_or(Health::Unknown, |status| status.health);
+        let found = |id: &str| now(id).map(|one| one.found.clone()).unwrap_or_default();
         let mut rows: Vec<ServiceRow> = Vec::new();
         let running: Vec<ServiceEntry> = basis
             .merged
@@ -323,11 +328,20 @@ impl Service {
             .flatten()
             .filter_map(|entry| entry.clone().try_into().ok())
             .collect();
-        for entry in running {
+        for mut entry in running {
             let id = entry.id.clone();
+            // One that does not fit the file is repaired from what was saved,
+            // never from the file's, which may name whom it took out.
+            if basis.is_left_out(&service_key(&id)) {
+                let saved = basis.current.overlay.services.get(&id);
+                if let Some(saved) = saved.and_then(|change| change.entry.clone()) {
+                    entry = saved;
+                }
+            }
             rows.push(ServiceRow {
                 entry,
                 health: Some(health(&id)),
+                found: found(&id),
             });
         }
         // The services of `[providers]`, read as services, are running too.
@@ -342,16 +356,20 @@ impl Service {
                         ..ServiceEntry::default()
                     },
                     health: Some(health(&info.id)),
+                    found: found(&info.id),
                 });
             }
         }
         for (id, change) in &basis.current.overlay.services {
-            if change.disabled {
+            // One that does not fit the file is there to be repaired.
+            let shown = rows.iter().any(|row| row.entry.id == *id);
+            if change.disabled || (!shown && basis.is_left_out(&service_key(id))) {
                 let entry = change.entry.clone().or_else(|| service_in(basis.file, id));
                 if let Some(entry) = entry {
                     rows.push(ServiceRow {
                         entry,
                         health: None,
+                        found: Default::default(),
                     });
                 }
             }

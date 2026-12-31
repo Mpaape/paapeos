@@ -6,13 +6,13 @@
 /// How the terminal interface reaches a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tui {
-    /// A tab of the sidebar, by its slug: a module's, or `pool`; `*` for
+    /// A tab, by its slug: a module's, or `pool`; `*` for
     /// every module.
     Module(&'static str),
     /// The confirmation dialog of a restart (Enter on a row with ↻).
     RestartDialog,
-    /// The header (who is signed in, the server).
-    Header,
+    /// The help of `?` (who is signed in, the server).
+    Help,
     /// A tab per declared section, after the modules' tabs: what the
     /// section shows first, then its apps.
     Section,
@@ -85,6 +85,9 @@ const COMMS: &str = "the outbox is a screen of the web and the shell; in the ter
 const REPLY: &str =
     "the interface opens a conversation and marks it read, but has no text box; paapeos messages reply answers";
 
+/// Why changing files, and what comes with it, are commands only.
+const FILES_CHANGED: &str = "the interface only shows your roots; paapeos files changes them, and lists the trash, the uploads and what is recent";
+
 /// Why a folder, a search and a download are commands only.
 const FILES: &str = "the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads";
 
@@ -130,6 +133,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
+    entry("GET", "/infra/machines/{name}", "open", Tui::Opened),
     entry(
         "GET",
         "/workloads/{source}/{scope}/{name}",
@@ -270,6 +274,30 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a user chooses their password in a browser; paaped password does on the server"),
     ),
     entry(
+        "GET",
+        "/login/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
+    ),
+    entry(
+        "POST",
+        "/login/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
+    ),
+    entry(
+        "GET",
+        "/second-factor",
+        "--",
+        Tui::Gap("a user turns it on and off in a browser; paaped second-factor turns it off on the server"),
+    ),
+    entry(
+        "POST",
+        "/second-factor",
+        "--",
+        Tui::Gap("a user turns it on and off in a browser; paaped second-factor turns it off on the server"),
+    ),
+    entry(
         "POST",
         "/logout",
         "logout",
@@ -342,6 +370,42 @@ pub const ROUTES: &[Entry] = &[
         "/login/continue",
         "--",
         Tui::Gap("a browser on its way to an application behind the reverse proxy"),
+    ),
+    entry(
+        "GET",
+        "/openid/authorize",
+        "--",
+        Tui::Gap("a browser on its way to an application that signs people in with paapeOS"),
+    ),
+    entry(
+        "POST",
+        "/openid/authorize",
+        "--",
+        Tui::Gap("a browser on its way to an application that signs people in with paapeOS"),
+    ),
+    entry(
+        "GET",
+        "/openid/confirm",
+        "--",
+        Tui::Gap("a code typed in a browser on its way to an application"),
+    ),
+    entry(
+        "POST",
+        "/openid/confirm",
+        "--",
+        Tui::Gap("a code typed in a browser on its way to an application"),
+    ),
+    entry(
+        "GET",
+        "/openid/sign-out",
+        "--",
+        Tui::Gap("a browser that an application sends to sign out"),
+    ),
+    entry(
+        "POST",
+        "/openid/sign-out",
+        "--",
+        Tui::Gap("a browser that an application sends to sign out"),
     ),
     entry(
         "GET",
@@ -452,7 +516,7 @@ pub const ROUTES: &[Entry] = &[
         "routes",
         Tui::Gap("a reference, not a state"),
     ),
-    entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry("GET", "/api/v1/version", "version", Tui::Help),
     entry(
         "GET",
         "/api/v1/schema",
@@ -490,7 +554,7 @@ pub const ROUTES: &[Entry] = &[
         "actions run",
         Tui::Gap("the settings tab only shows; the command runs the action"),
     ),
-    entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
+    entry("GET", "/api/v1/whoami", "whoami", Tui::Help),
     entry(
         "POST",
         "/api/v1/device/invite",
@@ -570,6 +634,18 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/session/password",
         "login",
         Tui::Gap("sign in with paapeos login --user"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/session/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/session/application",
+        "--",
+        Tui::Gap("a window of the desktop or phone client on its way to an application"),
     ),
     entry("GET", "/api/v1/settings", "settings show", Tui::Module("settings")),
     entry(
@@ -792,7 +868,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/apps/search",
         "app search",
-        Tui::Gap("no global search in the interface yet; its line filter (/) searches the open screen"),
+        Tui::Gap("the search of the interface (/) finds tabs, things and actions; the global search is the command"),
     ),
     entry(
         "GET",
@@ -984,7 +1060,13 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/search", "files find", Tui::Gap(FILES)),
     entry("PUT", "/api/v1/files/sent", "actions run", Tui::Gap(APP_BYTES)),
+    entry("GET", "/api/v1/files/recent", "files recent", Tui::Gap(FILES_CHANGED)),
     entry("GET", "/api/v1/files/{source}", "files ls", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/{source}/thumb", "files thumb", Tui::Gap(FILES_CHANGED)),
+    entry("GET", "/api/v1/files/{source}/trash", "files trash", Tui::Gap(FILES_CHANGED)),
+    entry("GET", "/api/v1/files/{source}/uploads", "files uploads", Tui::Gap(FILES_CHANGED)),
+    entry("GET", "/api/v1/files/{source}/uploads/{upload}", "files put", Tui::Gap(FILES_CHANGED)),
+    entry("PUT", "/api/v1/files/{source}/uploads/{upload}", "files put", Tui::Gap(FILES_CHANGED)),
     entry("GET", "/api/v1/files/{source}/item", "files ls", Tui::Gap(FILES)),
     entry("GET", "/api/v1/files/{source}/content", "files get", Tui::Gap(FILES)),
     entry("GET", "/api/v1/messages", "messages", Tui::Module("messages")),
@@ -1176,7 +1258,37 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap(STUDIO_ACTS),
     ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
-    entry("GET", "/healthz", "ping", Tui::Header),
+    entry(
+        "GET",
+        "/.well-known/openid-configuration",
+        "--",
+        Tui::Gap("asked by an application, never by a person"),
+    ),
+    entry(
+        "GET",
+        "/openid/keys",
+        "--",
+        Tui::Gap("asked by an application, never by a person"),
+    ),
+    entry(
+        "POST",
+        "/openid/token",
+        "--",
+        Tui::Gap("asked by an application, never by a person"),
+    ),
+    entry(
+        "GET",
+        "/openid/userinfo",
+        "--",
+        Tui::Gap("asked by an application, never by a person"),
+    ),
+    entry(
+        "POST",
+        "/openid/userinfo",
+        "--",
+        Tui::Gap("asked by an application, never by a person"),
+    ),
+    entry("GET", "/healthz", "ping", Tui::Help),
     entry(
         "GET",
         "/forward-auth",

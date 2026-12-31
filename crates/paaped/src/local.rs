@@ -11,10 +11,12 @@
 use anyhow::Context;
 use paapeos_core::model::Role;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::settings::Version;
 use paapeos_store::StateSettings;
 use paapeos_web::auth::{CommandLine, Installation, ServerCommand};
 use paapeos_web::local::{
-    AnswerBody, ApproveBody, Asks, PasswordBody, Standing, User, PREFIX, SCHEME,
+    AnswerBody, ApproveBody, Asks, PasswordBody, SecondFactorOff, SecondFactorOffBody, Standing,
+    User, PREFIX, SCHEME,
 };
 use paapeos_web::ServerSettings;
 use std::fmt::Write as _;
@@ -344,6 +346,17 @@ enum Failure {
 }
 
 impl Server {
+    fn new(base: String, key: String) -> reqwest::Result<Server> {
+        let client = reqwest::Client::builder()
+            // Straight to this machine, whatever proxy the environment names.
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .user_agent("paaped")
+            .build()?;
+        Ok(Server { client, base, key })
+    }
+
     async fn call<T: serde::de::DeserializeOwned>(
         &self,
         request: reqwest::RequestBuilder,
@@ -377,6 +390,13 @@ impl Server {
             .ok_or_else(|| Failure::Other("no answer".into()))
     }
 
+    async fn settings(&self) -> Result<Version, Failure> {
+        let url = format!("{}{PREFIX}settings", self.base);
+        self.call(self.client.get(url))
+            .await?
+            .ok_or_else(|| Failure::Other("no answer".into()))
+    }
+
     async fn answer(&self, code: &str, listed: Option<Vec<String>>) -> Result<Asks, Failure> {
         let url = format!("{}{PREFIX}answer", self.base);
         let body = AnswerBody {
@@ -397,6 +417,18 @@ impl Server {
         self.call::<serde_json::Value>(self.client.post(url).json(&body))
             .await
             .map(|_| ())
+    }
+
+    /// Whether it was on.
+    async fn second_factor_off(&self, user: &str) -> Result<bool, Failure> {
+        let url = format!("{}{PREFIX}second-factor", self.base);
+        let body = SecondFactorOffBody {
+            user: user.to_string(),
+        };
+        self.call::<SecondFactorOff>(self.client.post(url).json(&body))
+            .await?
+            .map(|off| off.was_on)
+            .ok_or_else(|| Failure::Other("no answer".into()))
     }
 
     async fn approve(&self, id: &str, user: Option<&str>) -> Result<(), Failure> {
@@ -457,14 +489,19 @@ fn connect(
             return Ok((say, None));
         }
     };
-    let client = reqwest::Client::builder()
-        // Straight to this machine, whatever proxy the environment names.
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .user_agent("paaped")
-        .build()?;
-    Ok((say, Some(Server { client, base, key })))
+    Ok((say, Some(Server::new(base, key)?)))
+}
+
+/// The settings saved in the server of this configuration, when it runs on
+/// this machine and this account may ask it: nothing is said otherwise.
+pub(crate) async fn saved_settings(
+    state: &StateSettings,
+    server: &ServerSettings,
+) -> Option<Version> {
+    let base = base(&server.listen)?;
+    let key = std::fs::read_to_string(key_path(state, &server.listen)).ok()?;
+    let server = Server::new(base, key.trim().to_string()).ok()?;
+    server.settings().await.ok()
 }
 
 /// `paaped password --user NAME`; returns the exit code. The password is
@@ -495,6 +532,37 @@ pub(crate) async fn password(
     let text = match server.password(user, password).await {
         Ok(()) => {
             println!("{}", say.with("cli.password.set", &name));
+            return Ok(End::Approved as i32);
+        }
+        Err(Failure::NoServer | Failure::WrongKey) => {
+            say.with("cli.approve.no_server", &[("address", &server.base)])
+        }
+        Err(Failure::Gone | Failure::Mismatch) => say.with("cli.password.no_user", &name),
+        Err(Failure::Other(why)) => why,
+    };
+    eprintln!("{text}");
+    Ok(End::Refused as i32)
+}
+
+/// `paaped second-factor --user NAME --off` (ADR 90); returns the exit code.
+/// The user that it is off for already is no failure.
+pub(crate) async fn second_factor_off(
+    state: &StateSettings,
+    server: &ServerSettings,
+    user: &str,
+) -> anyhow::Result<i32> {
+    let (say, server) = connect(state, server)?;
+    let Some(server) = server else {
+        return Ok(End::Refused as i32);
+    };
+    let name = [("name", user)];
+    let text = match server.second_factor_off(user).await {
+        Ok(was_on) => {
+            let said = match was_on {
+                true => "cli.second.off",
+                false => "cli.second.none",
+            };
+            println!("{}", say.with(said, &name));
             return Ok(End::Approved as i32);
         }
         Err(Failure::NoServer | Failure::WrongKey) => {

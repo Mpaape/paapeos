@@ -685,6 +685,13 @@ fn event_line(event: &Event) -> Line {
                 _ => Role::Plain,
             },
         ),
+        EventKind::DeviceMoved { device, from, to } => {
+            let list = |all: &[String]| clean(&all.join(", "));
+            (
+                format!("{} · {} → {}", clean(device), list(from), list(to)),
+                Role::Warn,
+            )
+        }
         EventKind::Message {
             subject,
             source,
@@ -700,7 +707,8 @@ fn event_line(event: &Event) -> Line {
             },
         ),
         EventKind::DeviceAdmitted { subject, text, .. }
-        | EventKind::PasswordChanged { subject, text, .. } => {
+        | EventKind::PasswordChanged { subject, text, .. }
+        | EventKind::SecondFactorChanged { subject, text, .. } => {
             (format!("{} · {}", clean(subject), clean(text)), Role::Warn)
         }
         EventKind::DeviceAsking { text, .. } => (clean(text), Role::Warn),

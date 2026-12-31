@@ -1,6 +1,6 @@
 # 88. One figure a screen: the server reads what a screen holds and draws it
 
-Date: 2026-12-24. Status: proposed. Amends [ADR 19](0019-screens-are-the-front-end-contract.md) (one new block, four
+Date: 2026-12-24. Status: proposed; amended by [ADR 92](0092-one-place-each.md). Amends [ADR 19](0019-screens-are-the-front-end-contract.md) (one new block, four
 optional members) and [ADR 87](0087-the-screen-language-of-an-app.md) (how its pieces are drawn). Builds on
 [ADR 21](0021-public-contract-and-extension.md), [ADR 63](0063-what-is-told-without-being-looked-at.md),
 [ADR 65](0065-what-an-apps-screen-may-hold.md) and [ADR 66](0066-modules-are-neutral-apis.md).
@@ -37,6 +37,11 @@ front end draws that data in its own material: SVG, cells, or not at all.**
    day before, the level a month ago) is drawn when the series exists and left out when it does not. A reading older
    than two of its periods is "no reading".
 
+6. **A place always opens as its figure.** With nothing to show it is hollow: its outline, dashed, a sentence that says
+   what is missing, and the one action that changes it. When what it reads from does not answer, the same outline has
+   the cut and the "×", and the sentence says which thing does not answer, in the reader's words; what the program
+   itself answered is one step behind. While it is read, the outline has an arc that moves. A failure is said once.
+
 ### The block
 
 Directly after `places` when there is one, else first:
@@ -57,15 +62,16 @@ the figure. `state` is the `Health` of ADR 19; absent means in order. A `target`
 | `load` | One measure of one thing, and what fills it or how it went | `measure`, `unit`, `percent`, `limit`, `before`; `parts` (`name`, `share`, `value`, `state`, `target`) or `history` (`every` in seconds, `points`, `full_in` periods when it is a store that fills); `others` (the measures one may choose: `id`, `name`, `percent`, `limit`) |
 | `links` | Things joined by paths that carry something | `nodes` (`id`, `name`, `role`: `outside`, `router`, `resolver`, `machine`, `service`; `count`; `state`); `links` (`from`, `to`, `rate`, `state`); `received`, `sent` (the last hour, a point a minute); `disagree` (ids of resolvers that answer differently) |
 | `store` | Pools of room, and the devices under them | `pools` (`name`, `capacity`, `parts`: `name`, `bytes`; `limit`; `before`; `state`); `devices` grouped by `machine` (`state`, `life` 0 to 1) |
-| `day` | A period, and what failed in it | `now`, `slots` (96 values or null), `spans` (`name`, `from`, `to` or null while it lasts, `solved`, `target`) |
-| `reach` | Things by how far they can be reached | `things` (`name`, `reach`: `server`, `network`, `outside`; `declared`; `measured`; `target`); `refused` (counts by direction, or empty) |
+| `day` | A period, and what failed in it | `now`, `since` (from when anything is known of it), `program` (whose day it is, when it is of one program: its mark), `slots` (96 values or null), `spans` (`name`, `from`, `to` or null while it lasts, `solved`, `target`) |
+| `reach` | Things by how far they can be reached | `things` (`name`, `reach`: `server`, `network`, `vpn`, `outside`; `within`: the reach declared, when what answers goes beyond it; `declared`; `measured`; `target`); `refused` (counts by direction, or empty) |
 | `playing` | A title in play, and what arrives | `title`, `picture`, `where`, `position` 0 to 1, `left` in minutes; `arriving` (`title`, `picture`, `share`, `target`) |
 | `phase` | How much of a set is behind | `total`, `behind`, `urgent`; `job` (`name`, `steps`, `at`, `failed`) |
 | `tasks` | Things a person does today | `tasks` (`name`, `share`, `value`, `mark`); `week` (seven days, each the shares of that day, or null) |
 | `trace` | A value over days, against a plan or within a range | `points`, `plan`, `range`, `target`, `days` (a second series as bars), `whole`, `axis` (ADR 87, 3.3), `named` (index and word), `over` (a name past its own limit) |
-| `workers` | Agents, and the job each has in hand | `workers` (`name`, `state`, `step`, `steps`, `waits`) |
-| `queue` | What a pool is committed to | `capacity`, `running` (`name`, `amount`), `waiting`, `done`, `failed`, `providers` (`name`, `amount`, `accepting`) |
+| `workers` | Agents, and the job each has in hand | `workers` (`name`, `state`, `step`, `steps`, `waits`, `note`: what it is there for, `value`: how it is in words, `opens`: its row leads to its own pages) |
+| `queue` | What a pool is committed to | `capacity`, `running` (`name`, `amount`), `waiting`, `done`, `failed`, `providers` (`name`, `amount`, `free`: what may still be given out, `accepting`) |
 | `decks` | Sets of things due, and how far each was done | `decks` (`name`, `due`, `done`), `ahead` (counts for the next days) |
+| `board` | Things by the steps that what they hold is in, and what of it waits for somebody | `steps` (3 to 5 names, the last one the end); `things` (`name`, `note`, `counts`: one a step, `waiting`, `failing`, `state`, `target`) |
 
 A kind a front end does not know is `Unknown` (ADR 21): it draws no figure and the blocks that follow.
 
@@ -96,7 +102,15 @@ In order, the first that fits; at most one figure a screen.
 
 `hero` is the answer of the screen everywhere: its first fact is the value, its headline the sentence, its eyebrow the
 note. `main` and its form (ADR 87, 1.3) are the one action; a form whose one field is a ruler stands under a `trace`
-as its control.
+as its control. A button that opens the pages of a program is a card with nothing but its `action` after a `main`.
+
+Three kinds have their list in sight, since it is the place itself: under the figure or beside it what was added lately
+(`playing`) and the repositories (`trace` of `days` alone), and under the answer what waits (`board`) and what the
+services say (`playing`). The rows that lead to the lanes of a board are not drawn beside it again.
+
+What an app has when it is not begun, one notice of tone `empty` and one form, is drawn as a place with nothing in it: a
+hollow disc, the notice as its sentence, and the form behind its button, whether or not the app wrote `main`. A form
+opened that way shows what is `required` and its first choice; the others are folded under one line.
 
 ### The front ends
 
@@ -121,8 +135,9 @@ control over the drawing: a button or a slider with a name.
 | Pools of `store`; devices | 4 and the rest in the list; 64 |
 | `slots` of `day`; spans | 96; 24 |
 | Things of `reach`; tasks of `tasks`; workers | 60; 8; 6 |
+| Things of `board`; steps; a note | 12; 5; 48 bytes |
 | Points of `trace`; of `history` | 92; 96 |
-| A figure as SVG | 12 KB, 150 elements |
+| A figure as SVG | 12 KB, 150 elements; `map` and `board`, one thing after another, 32 KB |
 | Drawing one, on the server | 1 millisecond; 5 for the parts of `load`, remembered by their values |
 
 ### Words

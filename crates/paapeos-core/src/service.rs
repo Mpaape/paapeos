@@ -5,6 +5,7 @@
 //! is the job of the adapters (`paapeos-providers`).
 
 use crate::model::{Health, Module};
+use crate::whereabouts::Found;
 use serde::{Deserialize, Serialize};
 
 /// What a service can give paapeOS.
@@ -332,6 +333,10 @@ pub struct ServiceInfo {
     pub url: Option<String>,
     /// Where it runs, in the owner's words: a machine, a cluster, a namespace.
     pub runs_on: Option<String>,
+    /// Where its operator put it in the launcher (ADR 92); absent when only
+    /// its kind says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::shell::launcher::Shelf>,
     /// The address asked to learn whether the service answers.
     #[serde(skip)]
     pub health_url: Option<String>,
@@ -347,6 +352,10 @@ pub struct ServiceStatus {
     /// Whether it answered its health address, or, for a source of files,
     /// whether its root lists; `unknown` without either.
     pub health: Health,
+    /// The machines it runs on now, and what a browser opens in place of its
+    /// own address.
+    #[serde(default, skip_serializing_if = "Found::is_empty")]
+    pub found: Found,
 }
 
 /// Whether an adapter reads the service's `token_file`.

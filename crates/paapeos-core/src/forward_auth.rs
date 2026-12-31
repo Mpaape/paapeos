@@ -44,7 +44,6 @@
 use crate::access::{link_slug, Resource};
 use crate::config::Config;
 use crate::exposure::reach::{Route, SignInBy};
-use crate::model::Audience;
 use crate::sections::check_text;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -122,14 +121,11 @@ impl Entry {
     /// names none or several, which [`ForwardAuth::validate`] refuses.
     #[must_use]
     pub fn resource(&self) -> Option<Resource<'_>> {
-        match (&self.link, &self.service, &self.app) {
-            (Some(link), None, None) => Some(Resource::Link(link)),
-            (None, Some(service), None) => Some(Resource::Service(service)),
-            // It always has a rule ([`ForwardAuth::check`]), so this
-            // audience is never asked; were it, it is the narrowest.
-            (None, None, Some(app)) => Some(Resource::App(app, Audience::Operator)),
-            _ => None,
-        }
+        Resource::named(
+            self.link.as_deref(),
+            self.service.as_deref(),
+            self.app.as_deref(),
+        )
     }
 
     /// Whether the application answers for `path` by itself. `path` is
@@ -594,29 +590,37 @@ impl ForwardAuth {
                     entry.host
                 ));
             }
-            let missing = match entry.resource() {
-                Some(Resource::Link(slug)) => {
-                    (!config.apps.iter().any(|link| link_slug(&link.name) == slug))
-                        .then(|| format!("{key}.link: no [[apps]] entry has the slug \"{slug}\""))
-                }
-                Some(Resource::Service(service)) => {
-                    (!config.services.iter().any(|one| one.id == service))
-                        .then(|| format!("{key}.service: no service \"{service}\""))
-                }
-                // Which apps are installed is not in the configuration, so
-                // the rule itself is what must be there.
-                Some(Resource::App(app, _)) => (!config.access.apps.contains_key(app)).then(|| {
-                    format!("{key}.app: write who may open \"{app}\" in [access.apps.{app}]")
-                }),
-                Some(Resource::Television(_)) | None => {
-                    Some(format!("{key}: give one of link, service and app"))
-                }
-            };
-            if let Some(missing) = missing {
+            if let Some(missing) = missing_from(config, &key, entry.resource()) {
                 return Err(missing);
             }
         }
         Ok(())
+    }
+}
+
+/// What is missing from `config` of the `resource` that the entry `key` names.
+pub(crate) fn missing_from(
+    config: &Config,
+    key: &str,
+    resource: Option<Resource<'_>>,
+) -> Option<String> {
+    match resource {
+        Some(Resource::Link(slug)) => {
+            (!config.apps.iter().any(|link| link_slug(&link.name) == slug))
+                .then(|| format!("{key}.link: no [[apps]] entry has the slug \"{slug}\""))
+        }
+        // One that left with the only people it named is not there, and its
+        // rule says who gets in (ADR 44).
+        Some(Resource::Service(service)) => (!config.services.iter().any(|one| one.id == service)
+            && !config.access.services.contains_key(service))
+        .then(|| format!("{key}.service: no service \"{service}\"")),
+        // Which apps are installed is not in the configuration, so the rule
+        // itself is what must be there.
+        Some(Resource::App(app, _)) => (!config.access.apps.contains_key(app))
+            .then(|| format!("{key}.app: write who may open \"{app}\" in [access.apps.{app}]")),
+        Some(Resource::Television(_)) | None => {
+            Some(format!("{key}: give one of link, service and app"))
+        }
     }
 }
 

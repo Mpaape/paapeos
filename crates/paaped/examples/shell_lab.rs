@@ -30,7 +30,8 @@
 //! its API: this computer joins the pool with the real agent (its state in
 //! `<dir>/agent`), runs one task (`paaped --version`), the operator gets a
 //! study deck, and an app is installed that answers with the manifest and the
-//! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`.
+//! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`, which
+//! the operator may change, and `<dir>/shelf` is one they only read.
 //!
 //! `--door <state>` opens the pages of signing in (ADR 86) instead, on a
 //! server with nothing else on it, and prints `LOGIN_URL=...`,
@@ -55,8 +56,20 @@
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
-//! example to draw its chart).
+//! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm`,
+//! `stopped` or `alike`: the machines and the services of the day the figures are drawn
+//! with (`shell_lab/day.rs`), whose scope may be restarted.
+//! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
+//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_NETWORK` set to `measured` the
+//! server is told of no machine and no cable, and invented machines measure the
+//! network they are on (`shell_lab/network.rs`).
 
+#[path = "shell_lab/day.rs"]
+mod day;
+#[path = "shell_lab/network.rs"]
+mod network;
+#[path = "shell_lab/places.rs"]
+mod places;
 #[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
 #[allow(dead_code)]
 mod stand_in;
@@ -401,6 +414,9 @@ fn prometheus(asked: &Asked) -> Option<Reply> {
         return None;
     }
     let query = asked.param("query").unwrap_or_default();
+    if let Some(reply) = day::asked().and_then(|day| day::metrics(&day, &query)) {
+        return Some(reply);
+    }
     let reply = if query.starts_with("last_over_time(node_uname_info") {
         Reply::raw(fixtures::PROMETHEUS_NAMES)
     } else if query.contains("node_zfs_zpool_state") {
@@ -553,6 +569,12 @@ const DEPLOYMENTS: [(&str, &str, u64, u64); 6] = [
 ];
 
 fn kubernetes(asked: &Asked) -> Option<Reply> {
+    if let Some(reply) = places::cluster(asked.path) {
+        return Some(reply);
+    }
+    if let Some(reply) = day::asked().and_then(|day| day::cluster(&day, asked.path)) {
+        return Some(reply);
+    }
     let reply = match asked.path {
         "/api/v1/nodes" => list(
             "NodeList",
@@ -1473,7 +1495,8 @@ fn secrets(dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(secrets)
 }
 
-/// The files of the lab's folder source.
+/// The files of the lab's folder source, which the operator may change, and
+/// beside it those of `shelf`, shared and only read.
 fn folder(dir: &Path) -> anyhow::Result<PathBuf> {
     let files = dir.join("files");
     std::fs::create_dir_all(files.join("documents"))?;
@@ -1487,6 +1510,9 @@ fn folder(dir: &Path) -> anyhow::Result<PathBuf> {
         "# Notes\n\nThe lab of the shell.\n",
     )?;
     std::fs::write(files.join("photos").join("pixel.png"), PIXEL_PNG)?;
+    let shelf = dir.join("shelf");
+    std::fs::create_dir_all(shelf.join("manuals"))?;
+    std::fs::write(shelf.join("read me.txt"), "Only to read.\n")?;
     Ok(files)
 }
 
@@ -1744,6 +1770,7 @@ retention = 1000
 allow = ["light.*", "switch.*", "lock.front_door"]
 
 [network]
+measure = false
 remote_access = true
 query_log = true
 names = ["nas.example.org", "tv.example.org", "git.example.org"]
@@ -1826,7 +1853,7 @@ repository = "https://git.example.org/ana/maze.git"
 exports = [{{ preset = "Web", file = "maze.zip" }}, {{ preset = "Linux", file = "maze.x86_64" }}]
 
 [actions.allowed_scopes]
-cluster = ["web", "media"]
+cluster = ["web", "media", "apps"]
 
 [[studio.images.workflows]]
 id = "poster"
@@ -1893,8 +1920,17 @@ adapter = "folder"
 [services.options]
 path = {files}
 person = "{OPERATOR}"
+writers = {{ {OPERATOR} = ["all"] }}
 
-"#
+[[services]]
+id = "shelf"
+adapter = "folder"
+[services.options]
+path = {shelf}
+readers = ["{OPERATOR}"]
+
+"#,
+        shelf = toml_path(&dir.join("shelf"))
     ));
     let sections = [
         ("home", "home", 15, "Home", "Casa", "Casa", None),
@@ -2011,6 +2047,13 @@ person = "{OPERATOR}"
                  [forward_auth.apps.{id}]\nhost = \"{host}\"\nname = \"{name}\"\nlink = \"{id}\"\n\n"
             ));
         }
+        // The installed app has a site of its own there too, which its
+        // operator put among the things of every day (ADR 92).
+        text.push_str(&format!(
+            "[[apps]]\nname = \"Links\"\nurl = \"https://bookmarks.homelab.example/all\"\nplace = \"everyday\"\n\n\
+             [forward_auth.apps.bookmarks]\nhost = \"bookmarks.homelab.example\"\nname = \"Bookmarks\"\napp = \"bookmarks\"\n\n\
+             [access.apps.bookmarks]\npeople = {{ {OPERATOR} = \"operate\" }}\n\n"
+        ));
         text.push_str(&format!(
             "[[services]]\nid = \"proxy\"\nname = \"Proxy\"\nadapter = \"traefik\"\nurl = {url}\n\n",
             url = at("traefik")
@@ -2095,6 +2138,9 @@ label = "1 GbE"
 "#,
         assistant = at("apps/assistant"),
     ));
+    if places::asked() {
+        text.push_str(places::CONFIG);
+    }
     Ok(text)
 }
 
@@ -2249,6 +2295,8 @@ async fn serve(
                 "RUST_LOG",
                 std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
             )
+            // The rounds of a lab follow each other at once.
+            .env("PAAPEOS_MEASURE_PAUSE_SECONDS", "0")
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -2455,6 +2503,9 @@ async fn main() -> anyhow::Result<()> {
         let app = axum::Router::new().fallback(answer);
         let _ = axum::serve(listener, app).await;
     });
+    if network::asked() {
+        return network::open(&dir, &upstream, until_stdin_closes).await;
+    }
 
     let dns = Resolvers {
         router: dns_server(false).await?,

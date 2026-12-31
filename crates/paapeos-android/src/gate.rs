@@ -30,6 +30,9 @@ const TYPE_AT: &str = "/assets/archivo.woff2";
 /// the page is.
 const MORE: &str = "\
 .gate{padding-top:48px}\
+.gate .offer{position:static;display:flex;margin:8px 24px auto}\
+@media (max-width:379px){.gate .offer b{font-size:15px;letter-spacing:-.01em}}\
+@media (min-width:900px){.gate .offer{width:432px;margin:0 0 24px}}\
 .gate .last button{text-align:left}\
 .moon.code.letters{font-size:calc(42 * var(--s))}\
 .zone p b{white-space:nowrap}\
@@ -118,6 +121,16 @@ pub fn read_message(text: &str) -> Option<Message> {
 pub enum Moon<'a> {
     /// The hour of the phone, which the script writes.
     Hour,
+    /// Nothing: where the hour would be, a newer version of the client is
+    /// offered, as the server's page offers the client to a phone.
+    Newer {
+        /// Which one, as text.
+        says: &'a str,
+        /// What its button says.
+        act: &'a str,
+        /// Where that leads, in the browser.
+        page: &'a str,
+    },
     /// A code, and its name for who hears the page.
     Code(&'a str, &'a str),
 }
@@ -161,15 +174,25 @@ pub fn fields(lang: Lang, moon: Moon<'_>, panel: &Panel<'_>) -> String {
 
 /// The whole page of a body shared with the desktop client.
 #[must_use]
-pub fn shared(lang: Lang, body: &str) -> String {
+pub fn shared(lang: Lang, moon: Moon<'_>, body: &str) -> String {
     let body = format!("<section class=\"panel shared\">{body}</section>");
-    page(lang, "form", Moon::Hour, &body)
+    page(lang, "form", moon, &body)
 }
 
 /// `frame` is the stylesheet's name for the height of the panel, on which the
 /// size of the picture depends.
 fn page(lang: Lang, frame: &str, moon: Moon<'_>, column: &str) -> String {
+    let offer = match moon {
+        Moon::Newer { says, act, page } => format!(
+            "<a class=\"offer\" href=\"{}\"><span><b>{}</b></span><i>{}</i></a>",
+            escape(page),
+            escape(says),
+            escape(act)
+        ),
+        Moon::Hour | Moon::Code(..) => String::new(),
+    };
     let moon = match moon {
+        Moon::Newer { .. } => String::new(),
         Moon::Hour => "<p class=\"day\" data-day></p>\
                        <p class=\"moon hour\" data-hour aria-hidden=\"true\"></p>"
             .to_owned(),
@@ -194,7 +217,7 @@ fn page(lang: Lang, frame: &str, moon: Moon<'_>, column: &str) -> String {
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\
          <title>paapeOS</title><style>{}</style></head>\
-         <body class=\"{frame}\"><div class=\"sky\">{moon}</div><main class=\"gate\"><div class=\"column\">\
+         <body class=\"{frame}\"><div class=\"sky\">{moon}</div><main class=\"gate\">{offer}<div class=\"column\">\
          <p class=\"wordmark\">paapeOS</p>{column}</div></main>\
          <script>{SCRIPT}</script><script>{SENDS}</script><script>{KEYBOARD}</script>\
          <script>{GATE}</script></body></html>",
@@ -210,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_page_holds_everything_it_shows() {
-        let shown = shared(Lang::Pt, "<h1>x</h1>");
+        let shown = shared(Lang::Pt, Moon::Hour, "<h1>x</h1>");
         assert!(shown.contains("data:image/webp;base64,UklGR"));
         assert!(shown.contains("data:font/woff2;base64,d09GMg"));
         // Nothing is left to ask a server for.

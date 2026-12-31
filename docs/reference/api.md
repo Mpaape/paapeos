@@ -432,6 +432,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
 | `GET` | `/infra/topology` | page | read | Lab topology, direct neighbours and SVG download |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
+| `GET` | `/infra/machines/{name}` | page | read | One machine against its limits, and what fills its memory (?measure=processor, memory or disk) |
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
@@ -483,6 +484,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login` | page | public | Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie |
 | `GET` | `/password` | page | act | Where a signed-in user chooses their password (ADR 89) |
 | `POST` | `/password` | page | act | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
+| `GET` | `/login/code` | page | public | Asks for the code of the authenticator app after the right password, or for a recovery code (?with=recovery) (ADR 90) |
+| `POST` | `/login/code` | page | public | The code of a sign-in whose password was right (form: code, with): sets the session cookie; same site only |
+| `GET` | `/second-factor` | page | act | Where a signed-in user turns their second factor on and off (ADR 90) |
+| `POST` | `/second-factor` | page | act | A step of turning the second factor of the signed-in user on or off (form: csrf, step = begin, later, password, create, prove, on or off, next, username, password, code); same site only |
 | `POST` | `/login/known` | page | public | The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only |
 | `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
@@ -498,6 +503,12 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/login/provider/{file}` | system | public | What a page of signing in draws the provider's own button with, when it prescribes one: button.css, mark.png, font.woff2 and its licence, font-OFL.txt |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
+| `GET` | `/openid/authorize` | page | public | Sign in to an [application that signs people in with paapeOS](#openid-connect-provider): a page that moves on there with a code, else to sign in or type a code first |
+| `POST` | `/openid/authorize` | page | public | The same, asked with a form of the application's page |
+| `GET` | `/openid/confirm` | page | public | The code of an authenticator app that such an application asks for |
+| `POST` | `/openid/confirm` | page | public | That code (form: `csrf`, `code`, `with` = `recovery`): on to the application, or another one; same site only |
+| `GET` | `/openid/sign-out` | page | public | Such an application sends its person here to sign out (`post_logout_redirect_uri`, `client_id`, `state`): they are asked |
+| `POST` | `/openid/sign-out` | page | public | Sign out (form: `csrf`) and go on to where the application said, when it is declared; same site only |
 | `GET` | `/login/continue` | page | public | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) (`to`, `try`): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first |
 | `GET` | `/login/device` | page | public | The page of a browser that waits to be let in: its verification code, looked at again until answered (`every`: the command for each kind of installation) |
 | `GET` | `/login/device/state` | page | public | How the request of this browser stands, for the waiting page's script: `{"state": "waiting"}`, `quiet` (nobody answered for a minute), `answered`, `none`, or `removed` for a browser whose approval was undone |
@@ -521,7 +532,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/context` | api | read | Markdown for agents: the owner's notes, then the live state of every module |
 | `GET` | `/context.md` | api | read | Same document as /api/v1/context |
 | `GET` | `/api/v1/routes` | api | read | This catalog |
-| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`) and the `features` ([compatibility](compatibility.md)) |
+| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`), the `features` and the Android client it hands out (`android`) ([compatibility](compatibility.md)) |
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |
@@ -544,9 +555,11 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/device/lookup` | api | act | What waits with a short code (kind, name, address, when), to see before approving it, with a personal API token ({code}) |
 | `POST` | `/api/v1/device/code` | api | public | Ask to sign in from another device (RFC 8628, form: device_name): device code, user code, approval link, QR code |
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
-| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
+| `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied` (whether all of it is in force), `ignored` (why it is not), `left_out` (each setting that [does not fit the file](configuration.md#a-change-that-does-not-fit-the-file): `key`, `why`), `named_in_file` (for an operator person, what the file gives by name to [users made in Settings](configuration.md#names-of-users-made-in-settings): `person`, `key`, `written`), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
 | `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person, and the key of a service that is gone only to who administers the server |
 | `POST` | `/api/v1/session/password` | api | public | Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89) |
+| `POST` | `/api/v1/session/code` | api | public | The second step of that sign-in, for a user with a second factor ({ticket, code}): answers as the first (ADR 90) |
+| `POST` | `/api/v1/session/application` | api | act | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) in a window of paapeOS on a person's own device (`{to, try}`): its address with a ticket |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
@@ -691,16 +704,16 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
-| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, or `?app=&screen=&item=`; `&frame=phone`, `wide` or `mini`); 404 when it has none (ADR 88) |
+| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?section=`, `?app=&screen=&item=`, `?network=` with a tab, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`, and for a wide one the box it is shown in, `&w=&h=`), or, of their home, the ring (`?home=ring`) or the glasses as a piece of the page (`?home=glasses`); 404 when it has none (ADR 88) |
 | `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
 | `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
-| `GET` | `/shell/assets/{file}` | system | public | The shell's script and stylesheet |
+| `GET` | `/shell/assets/{file}` | system | public | The shell's scripts, stylesheets, the picture behind its launcher and the map of its lens |
 | `GET` | `/shell/logos/{file}` | system | public | A logo of the dashboard-icons collection (Apache-2.0), for the shell |
 
 `PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
-`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words.
+`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. A map of many things is taller than its box, never wider. With `frame=wide&w=&h=`, the width and the height of the box in the units of the screen (560 to 2400 by 320 to 1600), a map is laid out for that box: every machine in sight while a line of it can be read, one column of them and then two, and only after that taller than the box; no text of it is under 12 units. The wide one of a machine has the other machines beside it. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words. With `home=ring` it is the ring of the caller's home, over the approved wallpaper in its own units (1672 by 941): one piece for each thing the home watches, with the count of each state as its `aria-label`. With `home=glasses` the answer is `text/html`: the glasses of the caller's home (what plays, the machines, the first number of the apps of every day), as the page holds them, for a page that is open to put in place.
 
 ### Communications
 
@@ -807,7 +820,7 @@ A television is a session that asked `/api/v1/games/sent` at least once with the
 
 ### Files
 
-A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)), read only: a source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 reads run at once on a server, 3 for one person, a search included; a read that goes a minute without a piece asked for gives its place up), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. Reads are not audited.
+A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)); what changes them is [below](#changing-files). A source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 reads run at once on a server, 3 for one person, a search included; a read that goes a minute without a piece asked for gives its place up), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. Reads are not audited.
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
@@ -815,9 +828,63 @@ A person's own folders and the folders shared with them ([ADR 36](../adr/0036-fi
 | `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
 | `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
 | `PUT` | `/api/v1/files/sent` | api | act | A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited |
-| `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
+| `GET` | `/api/v1/files/recent` | api | act | What the caller last did with their files through paapeOS (limit=), the newest first, only what is still there (ADR 93) |
+| `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; sort= name, modified, size or kind, dir=desc; only= folders, pictures, videos, sound or documents; view=ui for a screen); someone else's is 404 |
 | `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
 | `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |
+| `GET` | `/api/v1/files/{source}/thumb` | api | act | A small picture of a picture of the caller's source (path=, size= for its longest side: 160, 320 or 640), made by the server; 415 for any other file (ADR 93) |
+| `GET` | `/api/v1/files/{source}/trash` | api | act | What the trash of the caller's source holds (offset=, limit=), the newest first: what it was, who threw it away and until when it is kept (ADR 93) |
+| `GET` | `/api/v1/files/{source}/uploads` | api | act | The caller's uploads to the source that did not end (ADR 93) |
+| `GET` | `/api/v1/files/{source}/uploads/{upload}` | api | act | How far one of the caller's uploads got: where its next part starts (ADR 93) |
+| `PUT` | `/api/v1/files/{source}/uploads/{upload}` | api | act | The next part of an upload (offset=; the raw body, at most 32 MiB); what came of a part that was cut is kept, and 409 says to ask where to go on (ADR 93) |
+
+#### Changing files
+
+A source is read only until the operator writes who may change it
+([who writes](adapters.md#who-writes), [ADR 93](../adr/0093-writing-files.md)).
+`rights` of each root in `GET /api/v1/files` lists what the caller may do there;
+absent, it is read only for them. Every change is an [action](#action-catalog),
+listed only to whoever may do it somewhere:
+
+| Action | Arguments | Answers |
+|---|---|---|
+| `files_new_folder` | `source`, `path` | `{service, entry}` |
+| `files_rename` | `source`, `path`, `name`, `if_exists` | `{service, entry, replaced?}` |
+| `files_move`, `files_copy` | `source`, `path`, `to_source`, `folder`, `if_exists` | The same, with `left_out` when entries of a folder could not be copied. A copy, and a move to another source, go on in the [operation](#get-apiv1operationsid): while it is `running`, `result` is `{files_done, files, bytes_done, bytes}`, and once `failed`, `{kind, needs}` as in the envelope of an error |
+| `files_copy_stop` | `operation` | Nothing is left of the copy, and the original stays |
+| `files_trash` | `source`, `path` | `{id, service, entry, by, at, until}` |
+| `files_restore` | `source`, `id`, `if_exists` | `{service, entry, replaced?}` |
+| `files_erase` | `source`, `id` | `{erased}`: that one, or all the trash holds without `id` |
+| `files_upload_open` | `source`, `path`, `size`, `modified`, `if_exists` | `{id, service, path, size, received, modified?, part_max, until}` |
+| `files_upload_part` | `source`, `upload`, `offset`, `data` (base64, at most 512 KiB of bytes) | The same, further on |
+| `files_upload_finish` | `source`, `upload`, `if_exists` | `{service, entry, replaced?}` |
+| `files_upload_cancel` | `source`, `upload` | The upload is dropped |
+
+`if_exists` says what a name that is taken does: `refuse` (when left out),
+`keep_both`, under the next free name, or `replace`, which sends what is there
+to the trash: `replaced` is its id. Nothing has the name of an upload or of a
+copy before it is whole.
+
+To send a file: open the upload, `PUT` its bytes in order, at most `part_max` at
+a time, each at the offset `received` says, and finish it. After a connection
+that fell, `GET` the upload and go on from its `received`; it waits 7 days for
+its next part. Only a full storage (`507`) drops it, with what came of it. Another day, go on with one that waits only when its `path`, `size`
+and `modified` are those of the file: a part of one file is never put after a part
+of another.
+
+```sh
+curl -s -X PUT -H "Authorization: Bearer $PAAPEOS_TOKEN" --data-binary @part-2 \
+  'https://paapeos.homelab.example/api/v1/files/family/uploads/0197a1b2c3d47e5f8a9b0c1d2e3f4a5b?offset=33554432'
+```
+
+The refusals of the routes, besides those above: `403` `read_only` (the
+configuration does not let the caller), `409` `exists` or `out_of_step` (another
+offset, or another part being written), `415` `no_picture`, `502`
+`storage_read_only` (the storage refuses the account paapeOS uses), `507`
+`full`. In the envelope of an action: `forbidden` with `needs`
+`options.writers`, `conflict` with `if_exists`, `state` with `offset`, and
+`failed`, with `needs` `room` or `write_access` for the last two.
+
 ### Projects
 
 How the work on the repositories the owner named is going, read from their code hosts and never stored ([ADR 37](../adr/0037-projects.md), [reference](projects.md)); a declared section with the id `projects` shows it before its apps. Viewers and operators read it; a member only when that section's audience and readers admit them, `404` otherwise. One project as a screen is `POST /api/v1/ui/open` with `{"kind": "project", "project": "service/owner/name"}`.
@@ -853,7 +920,7 @@ A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-h
 | `GET` | `/api/v1/updates` | api | read | Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision |
 | `GET` | `/api/v1/updates/ui` | api | read | Updates as a screen of generic blocks, translated |
 | `GET` | `/api/v1/updates/runs` | api | read | The runs of updates, newest first ({item, limit} in the query) |
-| `GET` | `/api/v1/study` | api | act | The caller's own study decks: cards, how many are due and new, the next review (ADR 26) |
+| `GET` | `/api/v1/study` | api | act | The caller's own study decks: cards, how many are due and new, how many were answered today, the next review (ADR 26) |
 | `GET` | `/api/v1/study/ui` | api | act | The caller's study decks as a screen of generic blocks, translated |
 | `POST` | `/api/v1/study/decks` | api | act | Make a study deck ({name}) for the caller |
 | `DELETE` | `/api/v1/study/decks/{id}` | api | act | Remove one of the caller's decks and its cards |
@@ -898,6 +965,11 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/forward-auth` | system | public | Asked by a reverse proxy: whether a request may go on to its application ([below](#applications-behind-the-reverse-proxy)); `404` without `[forward_auth]` |
+| `GET` | `/.well-known/openid-configuration` | system | public | OpenID Connect discovery ([below](#openid-connect-provider)); `404` without `[openid_provider]`, as the four after it |
+| `GET` | `/openid/keys` | system | public | The public keys that ID tokens are signed with |
+| `POST` | `/openid/token` | system | public | An application changes a code for an ID token and an access token |
+| `GET` | `/openid/userinfo` | system | public | Who signed in, for the access token of an application |
+| `POST` | `/openid/userinfo` | system | public | The same |
 | `GET` | `/healthz` | system | public | Liveness probe |
 | `GET` | `/assets/{file}` | system | public | Files of the web interface: app.css, pwa.js, icon.svg and the app icons |
 | `GET` | `/tv/` | system | public | The television client when `PAAPEOS_TV_ASSETS` is set |
@@ -996,11 +1068,79 @@ A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: n
 
 `GET /forward-auth?style=status` is for a proxy that reads only `2xx`, `401` and `403` of the answer, as the `auth_request` of nginx does. The two rows above that answer `302` about a request (what came by `http`, and a page being opened) answer `401` instead, with the address in `X-Forward-Auth-Location` and the same `Set-Cookie`, and the proxy's configuration sends the redirect. The other rows do not change.
 
-`GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: only a person's browser session opens an application.
+`GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: this page is for browsers.
+
+`POST /api/v1/session/application` is the same for paapeOS on a computer or a phone, whose window of an application was sent to `/login/continue`: the program sends the `to` and the `try` of that address, `{"to", "try"}`, with its own credential, which the window never holds. The answer is `{"enter": "<address>"}`, on the application's own host, with a ticket as above. The window goes there and is let in as the person.
+
+| Error | Status | Why |
+|---|---|---|
+| `device_session_required` | 403 | The caller is not a person's own device: a browser, an API token, a program that acts for somebody |
+| `not_granted` | 403 | The person is not granted `open` |
+| `unknown_application`, `not_configured` | 404 | No entry names the host of `to`, or it is not an `https` address |
+| `bad_try` | 400 | `try` is not one that `/forward-auth` made |
+
+### Where a service runs and what opens it
+
+Each entry of `GET /api/v1/services` and `GET /api/v1/apps` has `found`, when
+something was found that its own `url` does not say
+([how](../explanation/visual-shell.md#where-a-service-runs)):
+
+```json
+{ "id": "wiki", "url": "http://wiki.media.svc:3000", "runs_on": "cluster, media",
+  "found": { "machines": ["rack-1", "rack-2"], "opens": "https://wiki.example.org",
+             "inside": true } }
+```
+
+| Member | What |
+|---|---|
+| `machines` | The machines it runs on now, by name. Absent when that is not known |
+| `opens` | The address that a browser opens in place of `url` |
+| `inside` | `true` when no browser reaches `url`, because only the cluster does. Without `opens` there is then no address to open |
+| `declared` | The machine that `runs_on` names, when it was found on others |
+
+Whoever knows only that a service is there (`discover`) is not told any of it. A
+member who may open it is told `machines` and `declared`, and a `runs_on` that is
+the name of a machine, only when a rule lets them read the machines or the
+cluster.
 
 ### How the sign-in of an application stands
 
 `GET /api/v1/apps` gives `sign_in` for the apps an entry of [`[forward_auth.apps]`](configuration.md#forward_auth) names: `state` is `required`, `beside` or `unknown` ([what each means](../adr/0085-forward-authentication.md#what-is-seen)). With `beside`, `address` is the one that answers without the sign-in, for whom may open the application, and `direct` is `true` when that address asks for a sign-in of its own and the application, told who asks, is open there all the same. What a caller is not granted is not in the answer. The overview's list of what needs attention has an item of kind `sign_in` for each one open beside.
+
+## OpenID Connect provider
+
+The applications of [`[openid_provider]`](configuration.md#openid_provider) sign people in with paapeOS ([how](../how-to/sign-in-to-apps-with-paapeos.md), [ADR 85](../adr/0085-forward-authentication.md#an-openid-connect-provider)), with the authorization code flow of [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html). `GET /.well-known/openid-configuration` says where everything is; its `issuer` is `server.public_url`. The secret and the tokens of an application open no other route, and a credential of the API opens none of these.
+
+`GET /openid/authorize` takes `client_id`, `redirect_uri`, `response_type=code`, `scope` (with `openid`; also `profile`, `email` and `groups`), `code_challenge` with `code_challenge_method=S256`, and may take `state`, `nonce`, `max_age`, and `prompt` = `none`, `login` or `select_account`. The first row that applies answers:
+
+| When | Answer |
+|---|---|
+| The `client_id` is not declared, or the `redirect_uri` is not one of its addresses, letter by letter | `400`, a page. The browser goes nowhere |
+| Anything else is missing, sent twice or not answered here | Back to the application with `error` = `invalid_request`, `invalid_scope`, `unsupported_response_type`, `request_not_supported` or `request_uri_not_supported` |
+| Nobody is signed in | To `/login`, and back here; with `prompt=none`, `error=login_required` |
+| A bearer token | `403 {"error":"browser_session_required"}` |
+| They are not granted the application, or are no user of this server | `403`, a page; with `prompt=none`, `error=access_denied` |
+| The application asks for a code, and the last one is older than `ask_again_hours` or `max_age`, or `prompt=login` | To `/openid/confirm`, and back here; `403`, a page that turns it on and comes back here, for who has no second factor; with `prompt=none`, `error=login_required` |
+| Else | Back to the application with `code`, `state` and `iss` |
+
+`POST /openid/token` takes a form with `grant_type=authorization_code`, `code`, `redirect_uri` and `code_verifier`, and the secret in `Authorization: Basic` or as `client_id` and `client_secret`. A code is good for 60 seconds and once; one that comes again ends the token given for it. The answer has `id_token` (RS256, ten minutes), `access_token` (one hour, for `/openid/userinfo` alone), `token_type`, `expires_in` and `scope`. There is no refresh token.
+
+| Error | Status | Why |
+|---|---|---|
+| `invalid_client` | 401 | The application is not declared, its secret is not right, or the header and the form name two |
+| `invalid_grant` | 400 | The code is not known, was used, is older than a minute, is another application's, address's or browser's, or its session ended or lost the application |
+| `invalid_request`, `unsupported_grant_type` | 400 | No form, or another kind of grant |
+| `temporarily_unavailable` | 503 | The state store or the audit log could not be used. Nobody entered |
+
+`GET /openid/userinfo`, with the access token in `Authorization: Bearer`, answers while the session it was given in lives and its user is granted the application; else `401`.
+
+| Claim | With the scope | What it is |
+|---|---|---|
+| `sub` | `openid` | The user's name; with `#` and a number for one added in Settings. It never goes to another user |
+| `name`, `preferred_username` | `profile` | The name people read, and the name everything records |
+| `email`, `email_verified` | `email` | The first of the user's `accounts`, which an administrator wrote; neither when there is none |
+| `groups` | `groups` | One word, the role of the session: `operator`, `viewer` or `member` |
+| `auth_time`, `amr` | in the ID token | When they last proved who they are, and `["otp"]` when it was with a code of an authenticator app |
 
 ## Machine pool
 
@@ -1167,7 +1307,7 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders; absent when it runs without one |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends; `games_send`, until somebody at the television answered and it opened, or the time is over; `gaming_wake` and `gaming_play`, until the computer answers or its wait ends) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends; `files_copy`, `files_move` to another source and `files_erase`, until all of it is done; `games_send`, until somebody at the television answered and it opened, or the time is over; `gaming_wake` and `gaming_play`, until the computer answers or its wait ends) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
@@ -1175,6 +1315,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `gaming_play`, `gaming_release`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
+`files_new_folder`, `files_rename`, `files_move`, `files_copy`, `files_copy_stop`, `files_trash`, `files_restore`, `files_erase`, `files_upload_open`, `files_upload_part`, `files_upload_finish`, `files_upload_cancel`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `reports_solve`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
@@ -1649,16 +1790,41 @@ announces the feature `password` in `GET /api/v1/version`.
 
 Send it as `application/json`. The answer is the credential that an approved
 device collects ([below](#post-apiv1devicetoken)). A refusal is
-`{ "error", "error_description", "retry_after" }`:
+`{ "error", "error_description", "retry_after", "ticket" }`, the last two only
+where the table names them:
 
 | Status | `error` | Meaning |
 |---|---|---|
 | `401` | `wrong_password` | The name and the password are not those of a user. Which one is wrong is not said |
+| `401` | `second_factor` | They are right, and this user has a second factor ([ADR 90](../adr/0090-a-second-factor.md)): ask for a code and send it with `ticket` to [`POST /api/v1/session/code`](#post-apiv1sessioncode). A program that does not know this says that the password was not accepted |
 | `429` | `too_many_attempts` | Wait `retry_after` seconds, also in `Retry-After` |
 | `404` | `not_offered` | No user of this server has a password |
 | `415` | `unknown` | The body is not said to be `application/json`: a page of another site can send any other kind without asking. It is not counted as an attempt |
 | `400` | `unknown` | The body is not the one above |
 | `503` | `unavailable` | The server cannot sign anybody in now |
+
+### `POST /api/v1/session/code`
+
+The second step of the sign-in above, for a user with a second factor
+([ADR 90](../adr/0090-a-second-factor.md)); announced by the feature
+`second_factor`:
+
+```json
+{ "ticket": "...", "code": "123456" }
+```
+
+`ticket` is the one of the refusal; it lasts five minutes and opens nothing by
+itself. `code` is what the authenticator app shows now, or one of the recovery
+codes, as it was typed: spaces, `-` and the case do not count. Each is good once.
+Send it as `application/json`. The answer is the credential, and a refusal is as
+above:
+
+| Status | `error` | Meaning |
+|---|---|---|
+| `401` | `wrong_code` | It is not right, or was used before. Another one may be typed |
+| `401` | `sign_in_over` | Five wrong codes, five minutes, or no sign-in of that ticket: ask for the name and the password again |
+| `429` | `too_many_attempts` | Wait `retry_after` seconds: codes count among the attempts of the user and of the address |
+| `415`, `400`, `503` | | As above |
 
 ### `POST /api/v1/device/token`
 
@@ -1770,7 +1936,7 @@ one share), so no caller can take them all.
 
 The kinds are `health_changed`, `action_ran`, `app_installed`, `app_updated`,
 `app_removed`, `app_state_changed`, `task_finished`, `attention_changed`,
-`app_event` and `request_changed`. An `attention_changed` says that an item of the overview's
+`app_event`, `request_changed` and `device_moved`. An `attention_changed` says that an item of the overview's
 `attention` began, got worse, or is `over`:
 
 ```json
@@ -1797,6 +1963,18 @@ request manager is given it:
 `what` is `movie` or `tv`; `state` is `asked`, `partial`, `stuck`,
 `available`, `declined` or `failed`.
 
+A `device_moved` says that a device of the network is joined elsewhere than it
+was, as [the network measured](../how-to/measure-the-network.md). It is told once,
+of the topic `attention`, to those from whom no service is hidden:
+
+```json
+{ "seq": 67, "at": "2026-12-30T18:20:00Z", "kind": "device_moved",
+  "device": "node-3", "from": ["node-1", "node-2"], "to": ["desk-1"] }
+```
+
+`from` are the devices it is no longer joined at the same point as, `to` those it
+is at the same point as now; either may be empty.
+
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
 `apps`, `tasks`, `attention`, `media`, `app:<id>` or `mine:<id>`, which is
@@ -1809,7 +1987,10 @@ Its `place`, when it has one, is the [place](blocks.md#target) it leads to. So i
 user whose password was chosen, changed or taken back, by one of kind
 `password_changed`: `subject` and `text` are in the reader's language, `what` is
 `created`, `changed` or `removed`, `device` and `from` say where it was done, and
-`by` who did it when that was not the user (`server` for the server's command). An app's events notify only while it is
+`by` who did it when that was not the user (`server` for the server's command). What was
+done to a user's second factor is told to them in the same way, by one of kind
+`second_factor_changed`, whose `what` is `turned_on`, `turned_off`, `recovery_used` or
+`removed`. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

@@ -114,6 +114,10 @@ fn sign_in_row(tx: &Texts<'_>, entry: &SignIn, granted: Option<u64>) -> Card {
         Of::App(id) => ("forward.of.app", id),
     };
     let rule = tx.t(rule).replace("{id}", id);
+    let inside = entry
+        .inside
+        .as_ref()
+        .map(|own| crate::screens::security::in_cluster(tx, &own.address, own.alone));
     let users = granted.map(|count| tx.count("settings.forward.granted", count));
     let headers = entry
         .identity_headers
@@ -129,7 +133,7 @@ fn sign_in_row(tx: &Texts<'_>, entry: &SignIn, granted: Option<u64>) -> Card {
             health: sign_in_health(entry.state),
             label: state,
         }),
-        lines: [sentence, users, headers, skip]
+        lines: [sentence, inside, users, headers, skip]
             .into_iter()
             .flatten()
             .collect(),
@@ -164,6 +168,7 @@ mod tests {
             by_route: false,
             asked: true,
             direct: false,
+            inside: None,
             identity_headers: open,
             skip: if open {
                 vec!["/api".into()]

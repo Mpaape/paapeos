@@ -86,6 +86,10 @@ credential into a private directory emptied at each start, and hands the file,
 with permission to read that one, to the application the person has for it. The
 address is never handed over: it would need the credential.
 
+**An application behind the server's sign-in** (ADR 85) opens in a service's
+screen without a second sign-in: the client answers for the screen, by the
+desktop's rules (ADR 42), with its credential, which the screen never holds.
+
 **The client's own pages** (the form, the connection and the approval)
 take their texts from `locales/` in the system's language, and follow the
 desktop client's pages. They are heard only while one of them is shown:

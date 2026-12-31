@@ -50,6 +50,7 @@ apply; see also [CONTRIBUTING.md](CONTRIBUTING.md).
 | `crates/paapeos-app-sdk` | the app SDK: write an app in Rust, outside this repository (public contract, ADR 21) |
 | `crates/paapeos-docs` | `docs/reference` compiled into the binaries, for `/api/v1/docs`, MCP resources and `paapeos docs` |
 | `crates/paapeos-agent` | `paapeos-agent`, the machine agent: joins a machine to the pool and runs its tasks (Linux, macOS, Windows) |
+| `crates/paapeos-probe` | where a machine stands on its network and how long echoes take (ADR 94), for the agent and the server; what the times mean is decided in `paapeos_core::detect` |
 | `crates/paapeos-release` | `paapeos-release`, run by the release workflow and never shipped: the winget manifest and the Homebrew formulas from a release's sums (ADR 43), the update index (ADR 59) and the television's module file |
 | `crates/paapeos-service` | installs the two binaries as services of any system: a pure plan per system (systemd, OpenRC, launchd, Windows) and an executor that undoes a failed run |
 | `crates/paapeos-tv` | the television client (ADR 38, ADR 45): rules of focus and navigation in plain Rust, and a half compiled only for `wasm32-unknown-unknown`; `app/` holds its page, manifest and style, `art/` the drawings of its icons, `android/` the Android TV host and manifest |

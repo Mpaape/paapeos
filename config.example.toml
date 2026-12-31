@@ -153,6 +153,7 @@ adapter = "kubernetes"
 [services.options]
 discover_ingresses = true
 longhorn = false
+# endpoints = true   # where a service without a selector sends; needs `list` on endpointslices
 # ca_file = "/etc/paapeos/kubernetes-ca.crt"
 
 # Nodes, virtual machines and containers of a Proxmox VE cluster. Read-only:
@@ -508,6 +509,12 @@ query_log = false
 # Letting a device in through a way in from outside makes the lab reachable
 # by that device from anywhere: off by default. Taking one out always works.
 remote_access = false
+# The machines of the pool on this server's own network time small echoes to the
+# devices there, one machine at a time, so that the map shows where each is
+# joined. On by default; false sends nothing and forgets what was measured.
+measure = true
+# Networks of machines enrolled elsewhere, to measure them too.
+# measure_networks = ["198.51.100.0/24"]
 
 [[network.resolvers]]
 name = "Main DNS"
@@ -883,7 +890,8 @@ machine_labels = { trust = "builds" }
 # names = { en = "Study", es = "Estudio", pt = "Estudo" }
 
 # Files (ADR 36): folders of a machine (folder) or shares of an SMB 3
-# server (smb), read only. Each is one person's (person) or shared with the
+# server (smb), read only until writers says who may change them (ADR 93).
+# Each is one person's (person) or shared with the
 # people it names (readers), never neither: nobody else sees it, operators
 # included. A declared section whose id is files shows the reader's own.
 # [[services]]
@@ -901,6 +909,9 @@ machine_labels = { trust = "builds" }
 # [services.options]
 # user = "paapeos"                 # never guest
 # readers = ["ana", "bruno"]
+# # new_folder, rename, move, copy, upload, trash, restore, erase; or all
+# writers = { ana = ["all"], bruno = ["upload"] }
+# agents = { ana = ["new_folder", "upload"] }    # what her programs may do
 # # encryption = "required"        # refuse a server that cannot encrypt
 # [[sections]]
 # id = "files"
@@ -942,6 +953,20 @@ machine_labels = { trust = "builds" }
 # link = "wiki"                     # or service, or app: its rule of [access]
 # skip = ["/api/"]                  # let through for anybody
 # identity_headers = false          # Remote-User and the others
+
+# Applications that sign people in with paapeOS by themselves (OpenID
+# Connect, ADR 85). Needs [auth] mode = "token" or "oidc" and an https
+# [server] public_url, which is the issuer the application is given. What
+# signs in with a token of its own goes on as before.
+# "models" is the client_id. See docs/how-to/sign-in-to-apps-with-paapeos.md.
+# [openid_provider.clients.models]
+# name = "Models"
+# secret_file = "/etc/paapeos/secrets/openid-models"   # openssl rand -hex 32
+# redirect_uris = ["https://models.home.example.org/auth/oidc/paapeos/callback"]
+# link = "models"                     # or service, or app: its rule of [access]
+# second_factor = true                # ask for a code of an authenticator app
+# ask_again_hours = 12                # and again after so long; 0: every time
+# sign_out_uris = []                  # where a sign-out begun there may go back to
 
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and

@@ -230,6 +230,25 @@ pub trait ClusterProvider: Send + Sync {
         ))
     }
 
+    /// The same relations, with where each of its programs is and the hosts
+    /// that lead to it, all of one reading.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClusterProvider::relations`].
+    async fn sight(&self) -> ProviderResult<crate::whereabouts::Sight> {
+        Ok(crate::whereabouts::Sight {
+            relations: self.relations().await?,
+            ..Default::default()
+        })
+    }
+
+    /// Whether what runs in it answers at names of its own. While it is not
+    /// read, such a name may be of it or of another.
+    fn names_programs(&self) -> bool {
+        false
+    }
+
     /// The nodes of the cluster.
     ///
     /// # Errors
@@ -243,6 +262,18 @@ pub trait ClusterProvider: Send + Sync {
     ///
     /// As [`ClusterProvider::nodes`].
     async fn workloads(&self) -> ProviderResult<Vec<Workload>>;
+
+    /// What each workload has in use of the memory of each machine it runs
+    /// on, the source of each left empty.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClusterProvider::jobs`].
+    async fn memory(&self) -> ProviderResult<Vec<crate::workload::WorkloadMemory>> {
+        Err(ProviderError::Unsupported(
+            "the memory of workloads is not supported".to_string(),
+        ))
+    }
 
     /// Web apps the cluster exposes. Health is left as `Unknown`.
     ///

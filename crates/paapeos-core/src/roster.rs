@@ -270,7 +270,7 @@ pub struct Roster {
     provider_operators: bool,
 }
 
-fn role_of(text: &str) -> Option<Role> {
+pub(crate) fn role_of(text: &str) -> Option<Role> {
     match text {
         "operator" => Some(Role::Operator),
         "viewer" => Some(Role::Viewer),

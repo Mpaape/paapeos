@@ -216,8 +216,10 @@ pub enum Block {
         places: Vec<PlaceLink>,
     },
     /// The [`Block::Form`] directly after this one is the screen's main
-    /// button (ADR 87), at most one a screen: a front end keeps it in reach.
-    /// One that does not know the mark draws the form where it stands.
+    /// button (ADR 87), at most one a screen of an app: a front end keeps it
+    /// in reach. A screen of the core with a [`Block::Figure`] may mark a
+    /// second one, a lesser button beside it. A front end that does not know
+    /// the mark draws the form where it stands.
     Main,
     /// Days one after another, each done, of rest or without a record
     /// (ADR 87): one series as weeks, Monday first, or up to eight as a line
@@ -1174,6 +1176,22 @@ pub enum Target {
     /// The lab's topology: its links and devices, the textual equivalent
     /// of the diagram.
     Topology,
+    /// The network in one place (ADR 92): the map, the machines, the
+    /// addresses, the connection and the alerts, each a tab of it.
+    Network {
+        /// The tab that is read; the map when absent.
+        #[serde(default)]
+        tab: crate::shell::launcher::NetworkTab,
+    },
+    /// One machine: what fills the measure that is shown (ADR 88).
+    Machine {
+        /// Its name, as the Infra screen says it.
+        machine: String,
+        /// The measure to show: the id of one that its figure offers; the
+        /// memory when absent, or when it offers no such one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        measure: Option<String>,
+    },
     /// What was asked of the request managers, followed to where each request
     /// is now (ADR 64).
     MediaRequests,
@@ -1209,6 +1227,7 @@ impl Target {
     pub fn audience(&self) -> crate::model::Audience {
         match self {
             Target::Module { module } => module.audience(),
+            Target::Machine { .. } => Module::Infra.audience(),
             // A person's own things: the use case shows each only theirs.
             Target::Conversation { .. }
             | Target::StudyDeck { .. }

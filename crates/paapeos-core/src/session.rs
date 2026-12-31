@@ -581,6 +581,34 @@ impl std::fmt::Debug for PasswordSignIn {
     }
 }
 
+/// `POST /api/v1/session/application`: an application of paapeOS on a
+/// person's own device was sent to sign in, in the window of an application
+/// behind the reverse proxy (ADR 85), and asks to be let in as that person.
+/// The two values are those of the address the window was sent to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplicationSignIn {
+    /// The page the window was opening: an `https` address of the application.
+    pub to: String,
+    /// What ties the answer to that window: the digest of a secret in one of
+    /// its cookies.
+    #[serde(rename = "try")]
+    pub attempt: String,
+}
+
+/// The answer: where that window goes on to.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplicationEntrance {
+    /// An address of the application's own host, with a ticket: good once, for
+    /// a minute, and only in the window that asked.
+    pub enter: String,
+}
+
+impl std::fmt::Debug for ApplicationEntrance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApplicationEntrance { enter: \"<redacted>\" }")
+    }
+}
+
 /// Why a name and a password opened nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -591,6 +619,15 @@ pub enum PasswordRefusal {
     /// Too many attempts: [`PasswordRefusalBody::retry_after`] says when to
     /// try again.
     TooManyAttempts,
+    /// They are right, and a code of the user's authenticator app is asked
+    /// too (ADR 90): send it with [`PasswordRefusalBody::ticket`] to
+    /// `POST /api/v1/session/code`.
+    SecondFactor,
+    /// The code is not right, or was used before; another one may be typed.
+    WrongCode,
+    /// The ticket is of no sign-in that waits: five wrong codes, five
+    /// minutes, or none at all. The password is typed again.
+    SignInOver,
     /// Nobody signs in to this server with a password.
     NotOffered,
     /// The server cannot answer now.
@@ -600,8 +637,29 @@ pub enum PasswordRefusal {
     Unknown,
 }
 
-/// The body of a refused [`PasswordSignIn`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// For how many seconds a sign-in whose password was right waits for its code
+/// (ADR 90).
+pub const CODE_WAITS_FOR: u64 = 5 * 60;
+
+/// `POST /api/v1/session/code`: the second step of a [`PasswordSignIn`] whose
+/// user has a second factor (ADR 90). The answer is as for the first.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeSignIn {
+    /// What names the sign-in: [`PasswordRefusalBody::ticket`].
+    pub ticket: String,
+    /// The code the authenticator app shows, or a recovery code, as it was
+    /// typed.
+    pub code: String,
+}
+
+impl std::fmt::Debug for CodeSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CodeSignIn(<redacted>)")
+    }
+}
+
+/// The body of a refused [`PasswordSignIn`] or [`CodeSignIn`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PasswordRefusalBody {
     /// Why.
     pub error: PasswordRefusal,
@@ -611,6 +669,21 @@ pub struct PasswordRefusalBody {
     /// Seconds to wait before the next attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u64>,
+    /// With [`PasswordRefusal::SecondFactor`]: what names this sign-in, for
+    /// five minutes. It opens nothing without a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+}
+
+impl std::fmt::Debug for PasswordRefusalBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordRefusalBody")
+            .field("error", &self.error)
+            .field("error_description", &self.error_description)
+            .field("retry_after", &self.retry_after)
+            .field("ticket", &self.ticket.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// What an approved device collects: a credential of its own, sent as a

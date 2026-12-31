@@ -4,6 +4,7 @@
 
 pub mod access;
 pub mod firewall;
+pub mod map;
 
 use super::Texts;
 use paapeos_core::model::{Health, Module};

@@ -147,6 +147,16 @@ pub enum EventKind {
         /// `available`, `declined` or `failed`.
         state: String,
     },
+    /// A device of the network is joined elsewhere than it was, as its own
+    /// measurements say (ADR 94). Told once for each move.
+    DeviceMoved {
+        /// The device's name, or its address.
+        device: String,
+        /// The devices it is no longer joined at the same point as.
+        from: Vec<String>,
+        /// The devices it is joined at the same point as now.
+        to: Vec<String>,
+    },
     /// A message of the communications layer, in one person's notification
     /// centre (ADR 18). It is never appended to the event log nor given to
     /// subscribers: the in-product channel writes it for its one recipient.
@@ -230,6 +240,29 @@ pub enum EventKind {
         /// own command, or who took it back. Empty for its user.
         by: String,
     },
+    /// The second factor of a user was turned on or off, or taken back, or a
+    /// recovery code of theirs was used (ADR 90). Written only to that user's
+    /// centre, never to the event log.
+    SecondFactorChanged {
+        /// The notice's title, in the server's language.
+        subject: String,
+        /// What was done to it, by whom and from where, in the server's
+        /// language. Both are written from the parts when they are read, in
+        /// the reader's.
+        text: String,
+        /// What was done to it.
+        what: SecondFactorChange,
+        /// The device it was done on, by its rough name; of one that was
+        /// taken back, the device it was turned on from. Empty for the
+        /// server's own command.
+        device: String,
+        /// Where that device was; empty for the server's own command, and
+        /// for one that was taken back.
+        from: String,
+        /// Who did it, when it was not its user: `server` for the server's
+        /// own command, or who took it back. Empty for its user.
+        by: String,
+    },
     /// A kind this build does not know, read from a newer server or state
     /// file. It is never published, and notifies nobody.
     #[serde(other)]
@@ -254,6 +287,27 @@ pub enum PasswordChange {
     Unknown,
 }
 
+/// What was done to a user's second factor.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondFactorChange {
+    /// It is asked from now on.
+    TurnedOn,
+    /// It is not asked any more.
+    TurnedOff,
+    /// A recovery code took the place of the app's, and is spent.
+    RecoveryUsed,
+    /// It was taken back with the approval of the device it was turned on
+    /// from.
+    Removed,
+    /// A word of a newer server.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 impl EventKind {
     /// The topic a person subscribes to in order to be notified of it;
     /// `None` for a kind this build does not know.
@@ -267,13 +321,14 @@ impl EventKind {
             | EventKind::AppRemoved { .. }
             | EventKind::AppStateChanged { .. } => Topic::Apps,
             EventKind::TaskFinished { .. } => Topic::Tasks,
-            EventKind::AttentionChanged { .. } => Topic::Attention,
+            EventKind::AttentionChanged { .. } | EventKind::DeviceMoved { .. } => Topic::Attention,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
             EventKind::RequestChanged { .. } => Topic::Media,
             EventKind::Message { .. }
             | EventKind::DeviceAdmitted { .. }
             | EventKind::DeviceAsking { .. }
             | EventKind::PasswordChanged { .. }
+            | EventKind::SecondFactorChanged { .. }
             | EventKind::Unknown => return None,
         })
     }
@@ -293,10 +348,12 @@ impl EventKind {
             EventKind::AttentionChanged { .. } => "attention_changed",
             EventKind::AppEvent { .. } => "app_event",
             EventKind::RequestChanged { .. } => "request_changed",
+            EventKind::DeviceMoved { .. } => "device_moved",
             EventKind::Message { .. } => "message",
             EventKind::DeviceAdmitted { .. } => "device_admitted",
             EventKind::DeviceAsking { .. } => "device_asking",
             EventKind::PasswordChanged { .. } => "password_changed",
+            EventKind::SecondFactorChanged { .. } => "second_factor_changed",
             EventKind::Unknown => "unknown",
         }
     }
@@ -340,7 +397,8 @@ pub enum Topic {
     Apps,
     /// A task of the pool finished.
     Tasks,
-    /// Something began to need attention, or is over.
+    /// Something began to need attention, or is over; or a device of the
+    /// network is joined elsewhere than it was.
     Attention,
     /// A title was asked for, arrived or got stuck.
     Media,

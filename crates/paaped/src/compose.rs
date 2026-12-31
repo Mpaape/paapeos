@@ -15,6 +15,7 @@
 use crate::settings::Settings;
 use paapeos_app::apps::Apps;
 use paapeos_app::comms::{Addresses, Comms};
+use paapeos_app::detect::{Detector, Rules};
 use paapeos_app::events::Notifier;
 use paapeos_app::pool::Pool;
 use paapeos_app::settings::{Apply, Prepared, Probe};
@@ -65,6 +66,8 @@ pub(crate) struct Runtime {
     pub comms: Option<Arc<Comms>>,
     /// The machine pool, when on.
     pub pool: Option<Arc<Pool>>,
+    /// The network that measures itself (ADR 94).
+    pub detector: Arc<Detector>,
     /// The programs kept for devices, also while updates are off (ADR 59).
     pub programs: Option<Arc<paapeos_app::updates::Programs>>,
     /// Updates, when on (ADR 34).
@@ -108,9 +111,13 @@ impl Runtime {
         if !providers.projects.is_empty() {
             sections = sections.with_implicit("projects");
         }
+        if !providers.files.is_empty() {
+            sections = sections.with_implicit("files");
+        }
         let sections = sections.laid_out(&config.interface);
         let mut service = Service::new(providers, config.declared_apps(), self.limit)
             .with_agents(config.agents.clone())
+            .with_inventory(config.inventory.clone())
             .with_network(config.network.clone())
             .with_networking(config.networking.clone())
             .with_state(self.state.clone())
@@ -132,6 +139,7 @@ impl Runtime {
             .with_notifier(self.notifier.clone())
             .with_language(settings.server.default_lang)
             .with_apps(self.apps.clone())
+            .with_detector(self.detector.clone())
             .with_people(Arc::new(self.auth.clone()))
             .with_interface(config.interface.clone())
             .with_sections(sections.clone())
@@ -254,6 +262,10 @@ impl Prepared for Ready {
             comms.set_language(self.state.server.default_lang);
             comms.set_addresses(addresses(self.state.server.public_url.as_deref()));
         }
+        let rules = Rules::from(&self.state.config.network);
+        if let Err(error) = self.runtime.detector.set_rules(rules).await {
+            tracing::warn!(%error, "what was measured of the network is not forgotten yet");
+        }
         let service = self.state.service.clone();
         self.runtime.serve(self.state);
         self.runtime.auth.reconcile_roster_access("settings").await;
@@ -325,6 +337,10 @@ impl Apply for Applier {
             state,
             notes,
         }))
+    }
+
+    fn check(&self, merged: &toml::Table) -> Result<(), String> {
+        crate::saved::checked(merged, &self.0.http).map(drop)
     }
 
     async fn probe(&self, merged: &toml::Table, id: &str) -> Result<Probe, String> {

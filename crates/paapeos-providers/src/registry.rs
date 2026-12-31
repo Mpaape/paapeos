@@ -293,7 +293,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes; what its ingresses publish, and applying a reach (ADR 33)",
         capabilities: &[Capability::Cluster, Capability::Volumes, Capability::Routes],
         needs_url: false,
-        options: &["ca_file", "discover_ingresses", "longhorn"],
+        options: &["ca_file", "discover_ingresses", "endpoints", "longhorn"],
         token: TokenUse::Optional,
         accounts: Accounts::Unknown,
         build: kubernetes,
@@ -589,20 +589,20 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "folder",
-        summary: "A folder of this machine, local or mounted, read only and never left by a link; one person's or shared with the people it names",
+        summary: "A folder of this machine, local or mounted, never left by a link; one person's or shared with the people it names; read only until the configuration says who writes",
         capabilities: &[Capability::Files],
         needs_url: false,
-        options: &["path", "person", "readers"],
+        options: &["path", "person", "readers", "writers", "agents"],
         token: TokenUse::None,
         accounts: Accounts::Shared,
         build: folder,
     },
     Adapter {
         name: "smb",
-        summary: "A share of an SMB 3 server, read only, signed and encrypted when the server offers it, never as a guest; one person's or shared with the people it names",
+        summary: "A share of an SMB 3 server, signed and encrypted when the server offers it, never as a guest; one person's or shared with the people it names; read only until the configuration says who writes",
         capabilities: &[Capability::Files],
         needs_url: true,
-        options: &["user", "domain", "encryption", "person", "readers"],
+        options: &["user", "domain", "encryption", "person", "readers", "writers", "agents"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: smb,
@@ -896,6 +896,10 @@ fn kubernetes(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             .unwrap_or(true),
         longhorn: entry
             .boolean("longhorn")
+            .map_err(|e| e.to_string())?
+            .unwrap_or(false),
+        endpoints: entry
+            .boolean("endpoints")
             .map_err(|e| e.to_string())?
             .unwrap_or(false),
     };
@@ -1389,24 +1393,70 @@ fn holder(entry: &ServiceEntry) -> Result<paapeos_core::files::Holder, String> {
 
 /// The ids a source of files cannot have: they are routes of their own
 /// under `/api/v1/files/`.
-const FILES_RESERVED_IDS: [&str; 2] = ["search", "ui"];
+const FILES_RESERVED_IDS: [&str; 3] = ["search", "ui", "recent"];
 
-fn files_source(
+/// Who may change a source of files, and what: `options.writers`, by person,
+/// and `options.agents`, by the person whose programs they are (ADR 93).
+/// `None` while the operator wrote neither: the source is read only.
+fn writing(
     entry: &ServiceEntry,
-    library: Arc<dyn paapeos_core::files::FileLibrary>,
-) -> Result<Plug, String> {
+    holder: &paapeos_core::files::Holder,
+    editor: Arc<dyn paapeos_core::files::FileEditor>,
+) -> Result<Option<paapeos_core::files::Writing>, String> {
+    use paapeos_core::files::{FileRight, Writing};
+    let table = |key: &str| {
+        let named = entry
+            .string_lists(key)
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+        let mut rights = std::collections::BTreeMap::new();
+        for (person, words) in named {
+            if !holder.admits(&person) {
+                return Err(format!(
+                    "options.{key} names {person}, who does not read this source: options.person or options.readers must name them too"
+                ));
+            }
+            let given = FileRight::parse_all(&words).map_err(|word| {
+                let words = FileRight::ALL.map(FileRight::slug).join(", ");
+                format!("options.{key} gives {person} \"{word}\", which is none of: {words}, all")
+            })?;
+            rights.insert(person, given);
+        }
+        Ok(rights)
+    };
+    let people = table("writers")?;
+    let programs = table("agents")?;
+    if let Some(person) = programs.keys().find(|person| !people.contains_key(*person)) {
+        return Err(format!(
+            "options.agents names {person}, whom options.writers does not: a program never does more than its person"
+        ));
+    }
+    Ok((!people.is_empty()).then_some(Writing {
+        editor,
+        people,
+        programs,
+    }))
+}
+
+fn files_source<S>(entry: &ServiceEntry, source: S) -> Result<Plug, String>
+where
+    S: paapeos_core::files::FileLibrary + paapeos_core::files::FileEditor + 'static,
+{
     if FILES_RESERVED_IDS.contains(&entry.id.as_str()) {
         return Err(format!(
             "a source of files cannot be called {}: /api/v1/files/{} is a route of its own",
             entry.id, entry.id
         ));
     }
+    let holder = holder(entry)?;
+    let source = Arc::new(source);
     Ok(Plug {
         files: Some(paapeos_core::files::FileSource {
             service: entry.id.clone(),
             name: entry.display_name().to_string(),
-            holder: holder(entry)?,
-            library,
+            writing: writing(entry, &holder, source.clone())?,
+            holder,
+            library: source,
         }),
         ..Plug::default()
     })
@@ -1421,7 +1471,7 @@ fn folder(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
     if !path.is_absolute() {
         return Err("options.path must be an absolute path".to_string());
     }
-    files_source(entry, Arc::new(crate::folder::Folder::new(path)))
+    files_source(entry, crate::folder::Folder::new(path))
 }
 
 /// How long one call of an SMB source may take: the HTTP time limit, which
@@ -1458,7 +1508,7 @@ fn smb(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
         encryption,
         smb_timeout(cx.http),
     )?;
-    files_source(entry, Arc::new(Smb::new(settings)))
+    files_source(entry, Smb::new(settings))
 }
 
 fn comfyui(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
@@ -1483,6 +1533,7 @@ fn cert_manager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             .map(PathBuf::from),
         discover_ingresses: false,
         longhorn: false,
+        endpoints: false,
     };
     let file = entry.string("authority_file").map_err(|e| e.to_string())?;
     let map = entry
@@ -2182,6 +2233,7 @@ pub fn build(
             health_url: entry.health_url(),
             url: entry.url.clone(),
             runs_on: entry.runs_on.clone(),
+            place: entry.place,
             id: entry.id.clone(),
         });
     }
@@ -2993,7 +3045,7 @@ mod tests {
         ] {
             assert!(folder(wrong).is_err(), "{wrong}");
         }
-        for id in ["search", "ui"] {
+        for id in ["search", "ui", "recent"] {
             let taken = format!(
                 "[[services]]\nid = \"{id}\"\nadapter = \"folder\"\n[services.options]\npath = \"{FOLDER_ROOT}\"\nperson = \"ana\"\n"
             );
@@ -3001,6 +3053,40 @@ mod tests {
         }
         let relative = "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"files\"\nperson = \"ana\"\n";
         assert!(built(relative).err().unwrap().contains("absolute"));
+    }
+
+    #[test]
+    fn a_source_of_files_is_read_only_until_the_configuration_says_who_writes() {
+        use paapeos_core::files::FileRight;
+        let folder = |options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"f\"\nadapter = \"folder\"\n[services.options]\npath = \"{FOLDER_ROOT}/files\"\nreaders = [\"ana\", \"bruno\"]\n{options}\n"
+            ))
+        };
+        for none in ["", "writers = {}"] {
+            let (providers, _) = folder(none).unwrap();
+            assert!(providers.files[0].writing.is_none(), "{none}");
+        }
+        let (providers, _) = folder(
+            "writers = { ana = [\"all\"], bruno = [\"upload\"] }\nagents = { ana = [\"new_folder\"] }",
+        )
+        .unwrap();
+        let writing = providers.files[0].writing.as_ref().unwrap();
+        assert_eq!(writing.rights("ana", false).len(), FileRight::ALL.len());
+        assert_eq!(
+            writing.rights("ana", true),
+            [FileRight::NewFolder].into_iter().collect()
+        );
+        assert!(writing.rights("bruno", true).is_empty());
+        for (wrong, says) in [
+            ("writers = { carla = [\"all\"] }", "carla"),
+            ("writers = { ana = [\"write\"] }", "new_folder"),
+            ("writers = [\"ana\"]", "table"),
+            ("agents = { ana = [\"all\"] }", "options.writers"),
+        ] {
+            let why = folder(wrong).err().unwrap();
+            assert!(why.contains(says), "{wrong}: {why}");
+        }
     }
 
     #[test]

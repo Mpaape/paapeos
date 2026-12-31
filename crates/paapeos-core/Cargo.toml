@@ -23,10 +23,17 @@ rust_decimal = { version = "1", default-features = false }
 # The accents of a game's name taken off, to find it on another computer; the
 # tables are the ones `url` already brings.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# The names of files in order, `photo 2` before `photo 10`.
+alphanumeric-sort = { version = "1.5", default-features = false }
 # Which characters show nothing, so that a name that is typed holds none.
 icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
 # Calendar days: that one exists, its day of the week, the month after it.
 jiff = { version = "1", default-features = false }
+# The network that measures itself (ADR 94): the least squares of the tree, the
+# draws of the error, and the hardware address of a device.
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }
+fastrand = { version = "2", default-features = false, features = ["alloc"] }
+mac-addr = { version = "0.3", features = ["serde"] }
 serde.workspace = true
 sha2.workspace = true
 subtle = { version = "2.6", default-features = false }

@@ -137,6 +137,17 @@ pub fn open(settings: &StateSettings) -> ProviderResult<Stores> {
     }
 }
 
+/// What is kept under `key` in the state file at `path`, read without
+/// changing the file; `None` when nothing is.
+///
+/// # Errors
+///
+/// When the file is not a redb database, was not closed properly, or is open
+/// in another process, as it is while the server runs.
+pub fn peek(path: &std::path::Path, key: &str) -> ProviderResult<Option<Vec<u8>>> {
+    redb_store::peek(path, key)
+}
+
 /// Health as one byte in the history table.
 fn health_code(health: Health) -> u8 {
     match health {

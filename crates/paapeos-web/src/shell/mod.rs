@@ -13,23 +13,34 @@
 //! (their theme and the arrangement of their home screen), checked by the
 //! core and kept by the server.
 
+mod bar;
+mod dials;
+mod dock;
+mod explorer;
 pub(crate) mod figures;
+mod folder;
+mod glasses;
 pub(crate) mod home;
 pub(crate) mod icons;
+mod launcher;
 pub(crate) mod page;
+mod state;
 pub(crate) mod wallpapers;
 
 use crate::auth::{Caller, Via};
+use crate::controllers::second_factor::offered_first;
 use crate::{AppState, Shared};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Json};
 use maud::{html, Html};
 use paapeos_core::model::{Module, Principal};
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::palette::Rgb;
 use paapeos_core::presentation::ui::{Screen, Target};
+use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::shell::prefs::{Prefs, PrefsError, SERVER_THEME};
 use paapeos_core::shell::theme::{self, Base, Role, Theme, ThemeError, WallpaperName};
 use serde::Deserialize;
@@ -487,13 +498,33 @@ fn plain_base(text: &str) -> Option<Base> {
 /// A built-in wallpaper, served only by its exact name, whether or not the
 /// shell is on: the pages before the sign-in stand on one too.
 pub(crate) async fn wallpaper(Path(file): Path<String>) -> Response {
-    if file == "night-city.png" {
+    let painted: Option<(&str, &[u8])> = match file.as_str() {
+        "night-city.png" => Some((
+            "image/png",
+            include_bytes!("../../../paapeos-tv/app/night-city.png").as_slice(),
+        )),
+        // The same picture in the light of the three other themes.
+        "city-day.webp" => Some((
+            "image/webp",
+            include_bytes!("../../assets/shell/city-day.webp").as_slice(),
+        )),
+        "city-blue.webp" => Some((
+            "image/webp",
+            include_bytes!("../../assets/shell/city-blue.webp").as_slice(),
+        )),
+        "city-graphite.webp" => Some((
+            "image/webp",
+            include_bytes!("../../assets/shell/city-graphite.webp").as_slice(),
+        )),
+        _ => None,
+    };
+    if let Some((kind, picture)) = painted {
         return (
             [
-                (header::CONTENT_TYPE, "image/png"),
+                (header::CONTENT_TYPE, kind),
                 (header::CACHE_CONTROL, "public, max-age=86400"),
             ],
-            include_bytes!("../../../paapeos-tv/app/night-city.png").as_slice(),
+            picture,
         )
             .into_response();
     }
@@ -510,26 +541,89 @@ pub(crate) async fn wallpaper(Path(file): Path<String>) -> Response {
     }
 }
 
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
 const SCRIPT: &str = include_str!("../../assets/shell/shell.js");
 const STYLESHEET: &str = include_str!("../../assets/shell/shell.css");
+const LAUNCHER_SCRIPT: &str = include_str!("../../assets/shell/launcher.js");
+const LAUNCHER_STYLESHEET: &str = include_str!("../../assets/shell/launcher.css");
+const LENS_SCRIPT: &str = include_str!("../../assets/shell/lens.js");
+const DESK_SCRIPT: &str = include_str!("../../assets/shell/desk.js");
+const GLASS_STYLESHEET: &str = include_str!("../../assets/shell/glass.css");
 
-/// `GET /shell/assets/{file}`: the shell's script, its stylesheet and the
-/// icons a row may name.
+/// Where the controls of glass are served: `GlassKit` as it was published (see
+/// `assets/shell/glasskit/NOTICE.md`), kept by the browser until its version,
+/// which is in the name, is another.
+pub(crate) const GLASSKIT: &str = "/shell/assets/glasskit-1.50.0.css";
+/// How long a browser keeps a file whose name changes with what it holds.
+const FOR_GOOD: &str = "public, max-age=31536000, immutable";
+
+/// A piece of the map of the lens (see `assets/shell/lens/LICENSE`): how far
+/// each point of an edge or of a corner of the glass bends what is behind it.
+fn lens(file: &str) -> Option<&'static [u8]> {
+    Some(match file.strip_prefix("lens-")?.strip_suffix(".png")? {
+        "corner-tl" => include_bytes!("../../assets/shell/lens/corner-tl.png").as_slice(),
+        "corner-tr" => include_bytes!("../../assets/shell/lens/corner-tr.png").as_slice(),
+        "corner-bl" => include_bytes!("../../assets/shell/lens/corner-bl.png").as_slice(),
+        "corner-br" => include_bytes!("../../assets/shell/lens/corner-br.png").as_slice(),
+        "edge-t" => include_bytes!("../../assets/shell/lens/edge-t.png").as_slice(),
+        "edge-b" => include_bytes!("../../assets/shell/lens/edge-b.png").as_slice(),
+        "edge-l" => include_bytes!("../../assets/shell/lens/edge-l.png").as_slice(),
+        "edge-r" => include_bytes!("../../assets/shell/lens/edge-r.png").as_slice(),
+        _ => return None,
+    })
+}
+
+/// `GET /shell/assets/{file}`: the shell's scripts, its stylesheets, the icons
+/// a row may name and the picture behind the launcher.
 pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>) -> Response {
     if !enabled(&state) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let (kind, body) = match file.as_str() {
-        "shell.js" => ("text/javascript; charset=utf-8", SCRIPT),
-        "shell.css" => ("text/css; charset=utf-8", STYLESHEET),
-        "icons.svg" => ("image/svg+xml", icons::sheet()),
-        _ => return StatusCode::NOT_FOUND.into_response(),
+    let (kind, kept, body) = match file.as_str() {
+        "shell.js" => (JS, "no-cache", SCRIPT.as_bytes()),
+        "launcher.js" => (JS, "no-cache", LAUNCHER_SCRIPT.as_bytes()),
+        "lens.js" => (JS, "no-cache", LENS_SCRIPT.as_bytes()),
+        "desk.js" => (JS, "no-cache", DESK_SCRIPT.as_bytes()),
+        "shell.css" => (CSS, "no-cache", STYLESHEET.as_bytes()),
+        "launcher.css" => (CSS, "no-cache", LAUNCHER_STYLESHEET.as_bytes()),
+        "glass.css" => (CSS, "no-cache", GLASS_STYLESHEET.as_bytes()),
+        "glasskit-1.50.0.css" => (
+            CSS,
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/glasskit/glasskit.min.css").as_slice(),
+        ),
+        "icons.svg" => ("image/svg+xml", "no-cache", icons::sheet().as_bytes()),
+        // The city of the approved picture, blurred beforehand: 1.5 kB, and
+        // nothing for a telephone to blur.
+        "city-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-soft.webp").as_slice(),
+        ),
+        "city-day-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-day-soft.webp").as_slice(),
+        ),
+        "city-blue-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-blue-soft.webp").as_slice(),
+        ),
+        "city-graphite-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-graphite-soft.webp").as_slice(),
+        ),
+        other => match (lens(other), explorer::asset(other)) {
+            (Some(piece), _) => ("image/png", FOR_GOOD, piece),
+            (None, Some((kind, body))) => (kind, "no-cache", body),
+            (None, None) => return StatusCode::NOT_FOUND.into_response(),
+        },
     };
     (
-        [
-            (header::CONTENT_TYPE, kind),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, kept)],
         body,
     )
         .into_response()
@@ -558,36 +652,70 @@ pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) 
     }
 }
 
-/// Whose figure is asked for: a module's, or that of a screen of an app.
+/// Whose figure is asked for: a module's, that of a screen of an app, that
+/// of one machine, or the ring of the home.
 #[derive(Deserialize)]
 pub(crate) struct FigureQuery {
+    home: Option<Part>,
     module: Option<String>,
     app: Option<String>,
     screen: Option<String>,
     item: Option<String>,
+    machine: Option<String>,
+    measure: Option<String>,
+    network: Option<NetworkTab>,
+    /// A section of the system, such as the updates.
+    section: Option<String>,
     #[serde(default)]
     frame: figures::Frame,
+    /// The width and the height of the box a wide one is shown in.
+    w: Option<u32>,
+    h: Option<u32>,
+}
+
+/// A drawing of the home that is asked for by itself.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Part {
+    /// The state of everything it watches.
+    Ring,
+    /// Its glasses, and what plays: a piece of the page rather than a figure.
+    Glasses,
 }
 
 impl FigureQuery {
+    /// The box that was told, within what a window can be.
+    fn room(&self) -> Option<(u32, u32)> {
+        Some((self.w?.clamp(560, 2400), self.h?.clamp(320, 1600)))
+    }
+
     fn target(self) -> Option<Target> {
-        match (self.module, self.app, self.screen) {
-            (Some(module), None, None) => Some(Target::Module {
+        if let Some(tab) = self.network {
+            return Some(Target::Network { tab });
+        }
+        match (self.module, self.app, self.screen, self.machine) {
+            (Some(module), None, None, None) => Some(Target::Module {
                 module: Module::from_slug(&module)?,
             }),
-            (None, Some(app), Some(screen)) => Some(Target::AppScreen {
+            (None, Some(app), Some(screen), None) => Some(Target::AppScreen {
                 app,
                 screen,
                 item: self.item,
+            }),
+            (None, None, None, Some(machine)) => Some(Target::Machine {
+                machine,
+                measure: self.measure,
             }),
             _ => None,
         }
     }
 }
 
-/// `GET /shell/figure?module=` or `?app=&screen=&item=`, with `&frame=`: the
+/// `GET /shell/figure?module=`, `?section=`, `?app=&screen=&item=`,
+/// `?network=` or `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
+/// shown in (`&w=&h=`): the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
-/// screen is.
+/// screen is. With `?home=ring`, the ring of their home.
 pub(crate) async fn figure(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -597,7 +725,27 @@ pub(crate) async fn figure(
     if !enabled(&state) {
         return off();
     }
-    let frame = asked.frame;
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    if let (Some(Part::Glasses), None, None) = (asked.home, &asked.module, &asked.app) {
+        return glasses_alone(&state, &caller, lang).await;
+    }
+    if let (Some(Part::Ring), None, None) = (asked.home, &asked.module, &asked.app) {
+        let watched = read_home(&state, &caller, lang).await.home.watched();
+        let name = state::state_of(&state.i18n, lang, &watched);
+        return svg(figures::ring(&watched, &name));
+    }
+    let (frame, room) = (asked.frame, asked.room());
+    let words = figures::Words {
+        i18n: &state.i18n,
+        lang,
+    };
+    if let (Some(section), None, None) = (&asked.section, &asked.module, &asked.app) {
+        let screen = crate::controllers::personal::section_screen(&state, &caller, lang, section);
+        return match Box::pin(screen).await {
+            Some((_, screen)) => drawn(&screen, frame, &words),
+            None => no_figure(),
+        };
+    }
     let Some(target) = asked.target() else {
         return no_figure();
     };
@@ -609,28 +757,62 @@ pub(crate) async fn figure(
     if !shown {
         return crate::controllers::api::not_shown();
     }
-    let lang = crate::lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
     let place = crate::controllers::pages::place_screen(&state, &caller, &texts, &target);
-    match Box::pin(place).await {
-        Some((_, screen)) => drawn(&screen, frame),
-        None => no_figure(),
+    let Some((_, screen)) = Box::pin(place).await else {
+        return no_figure();
+    };
+    if let (figures::Frame::Wide, Target::Machine { machine, .. }) = (frame, &target) {
+        // The machines it is one of stand beside it.
+        let all = Box::pin(state.service.screen(Module::Infra, &texts)).await;
+        return figures::chosen(&screen, &all, machine, &words).map_or_else(no_figure, svg);
     }
+    if let (figures::Frame::Wide, Some(room)) = (frame, room) {
+        return figures::fitted(&screen, room, &words).map_or_else(no_figure, svg);
+    }
+    drawn(&screen, frame, &words)
+}
+
+/// The glasses of the home of `caller` and the line of the bar that says what
+/// plays, as they are now.
+async fn glasses_alone(state: &Shared, caller: &Caller, lang: Lang) -> Response {
+    let Read {
+        overview, mut home, ..
+    } = read_home(state, caller, lang).await;
+    let (seen, playing) = tokio::join!(
+        dials::read(state, caller, lang, &home),
+        glasses::playing(state, caller),
+    );
+    (home.dials, home.numbers) = (seen.dials, seen.numbers);
+    let lab = paapeos_core::model::Audience::Viewer.admits(caller.principal.as_ref());
+    let tx = page::Tx::new(&state.i18n, lang);
+    let overview = overview.as_ref().filter(|_| lab);
+    let markup = html! {
+        (glasses::draw(&glasses::all(&tx, &home, overview, playing.as_ref())))
+        (glasses::island(&tx, &home, playing.as_ref()))
+        (dials::sheet(&home))
+    };
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::response::Html(markup.into_string()),
+    )
+        .into_response()
 }
 
 /// The figure of `screen` as the answer to a request.
-pub(crate) fn drawn(screen: &Screen, frame: figures::Frame) -> Response {
-    let Some(svg) = figures::of(screen, frame) else {
-        return no_figure();
-    };
+pub(crate) fn drawn(screen: &Screen, frame: figures::Frame, words: &figures::Words) -> Response {
+    figures::of(screen, frame, words).map_or_else(no_figure, svg)
+}
+
+fn svg(drawing: String) -> Response {
     (
         [
             (header::CONTENT_TYPE, "image/svg+xml"),
             (header::CACHE_CONTROL, "no-store"),
             (header::CONTENT_SECURITY_POLICY, SVG_POLICY),
         ],
-        svg,
+        drawing,
     )
         .into_response()
 }
@@ -669,18 +851,18 @@ async fn devices_of(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Opt
     })
 }
 
-/// `GET /shell`: the shell, drawn from what the API knows for this caller.
-/// Each source has the page's deadline; one that does not answer in time
-/// is drawn as unknown, never made up.
-pub(crate) async fn shell_page(
-    State(state): State<Shared>,
-    Extension(caller): Extension<Caller>,
-    headers: HeaderMap,
-) -> Response {
-    if !enabled(&state) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let lang = crate::lang_from(&headers, state.server.default_lang);
+/// What the home of one caller is drawn from.
+struct Read {
+    prefs: Prefs,
+    kept: bool,
+    services: Vec<paapeos_core::service::ServiceStatus>,
+    overview: Option<paapeos_core::api::Overview>,
+    home: home::Home,
+}
+
+/// Reads what the home of `caller` shows. Each source has the page's
+/// deadline; one that does not answer in time is unknown, never made up.
+async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     let deadline = state.server.deadline();
     let in_time = |future| tokio::time::timeout(deadline, future);
     let installed = async {
@@ -692,20 +874,26 @@ pub(crate) async fn shell_page(
             _ => Vec::new(),
         }
     };
-    // Read in a task of its own: a proxy that does not answer, or an address
-    // that is closed to this server, may take longer than the page has, and
-    // what was seen in the end is there for the next one.
-    let seeing = tokio::spawn({
+    // Read in a task of its own, and not waited for: a proxy that does not
+    // answer, or an address that is closed to this server, may take longer
+    // than the page has, and the overview of the next page finds it read.
+    tokio::spawn({
         let state = state.clone();
         async move { state.service.sign_ins().await }
     });
-    let ((prefs, kept), services, apps, overview, installed, sign_ins) = tokio::join!(
-        prefs_of(&state, &caller),
-        in_time(state.service.services()),
+    // So are the clusters and the proxies, which say where each thing runs: a
+    // reading that is late goes on, and the last one tells until it ends.
+    let clues = tokio::spawn({
+        let state = state.clone();
+        async move { state.service.whereabouts().await }
+    });
+    let ((prefs, kept), services, clues, apps, overview, installed) = tokio::join!(
+        prefs_of(state, caller),
+        in_time(state.service.listed_services()),
+        tokio::time::timeout(deadline, clues),
         tokio::time::timeout(deadline, state.service.listed_apps()),
         tokio::time::timeout(deadline, state.service.overview()),
         tokio::time::timeout(deadline, installed),
-        tokio::time::timeout(deadline, seeing),
     );
     // The registry is known without asking anyone; only health takes time.
     let services = services.unwrap_or_else(|_| {
@@ -716,6 +904,7 @@ pub(crate) async fn shell_page(
             .map(|info| paapeos_core::service::ServiceStatus {
                 service: info.clone(),
                 health: paapeos_core::model::Health::Unknown,
+                found: Default::default(),
             })
             .collect()
     });
@@ -723,20 +912,29 @@ pub(crate) async fn shell_page(
         Ok(paapeos_core::Section::Ready(apps)) => apps,
         _ => Vec::new(),
     };
+    let clues = match clues {
+        Ok(Ok(clues)) => clues,
+        _ => state.service.last_whereabouts(),
+    };
+    let services = state.service.located(services, &clues);
+    let apps = state.service.located_apps(apps, &clues);
     let installed = installed.unwrap_or_default();
-    // Without an answer in time there is no mark, and none says "required".
-    let sign_ins = sign_ins.ok().and_then(Result::ok).unwrap_or_default();
-    let apps = state.service.marked(apps, &sign_ins);
     let i18n = &state.i18n;
-    let built = home::build(
+    let overview = overview.ok();
+    let mut home = home::build(
         &home::Sources {
             lang: lang.code(),
             sections: &state.sections,
             services: &services,
             apps: &apps,
             installed: &installed,
-            sign_ins: &sign_ins,
-            topology_name: i18n.t(lang, "topology.title"),
+            attention: overview.as_ref().map(|all| all.attention.as_slice()),
+            sites: &state.service.app_sites(),
+            network_names: (
+                i18n.t(lang, "nav.network"),
+                NetworkTab::ALL.map(|tab| i18n.known(lang, "map.tab", tab.slug())),
+            ),
+            folders: &state.service.folders_of(&caller.asker()),
             titles_name: state
                 .service
                 .has_titles(&caller.asker())
@@ -746,7 +944,7 @@ pub(crate) async fn shell_page(
                 .has_requests(&caller.asker())
                 .then(|| i18n.t(lang, "requests.title")),
             own_names: (
-                i18n.t(lang, "shell.services"),
+                i18n.t(lang, "shell.tools"),
                 i18n.t(lang, "shell.settings"),
                 i18n.t(lang, "sessions.title"),
                 i18n.t(lang, "device.approve_title"),
@@ -755,13 +953,66 @@ pub(crate) async fn shell_page(
         },
         &prefs.arrangement,
     );
+    home.tells_machines = state.service.tells_machines();
+    Read {
+        prefs,
+        kept,
+        services,
+        overview,
+        home,
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Entered {
+    /// Present on the first page that an application opens once its person
+    /// signed in.
+    entered: Option<String>,
+}
+
+/// `GET /shell`: the shell, drawn from what the API knows for this caller.
+pub(crate) async fn shell_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(query): Query<Entered>,
+) -> Response {
+    if !enabled(&state) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    // An application whose person has just signed in: a browser is sent on to
+    // the offer of a second factor by the answer to its form.
+    if let (Some(_), Some(who)) = (&query.entered, &caller.principal) {
+        let home = "/shell";
+        let day = caller.first_day;
+        let own = caller.person_in_session().is_some();
+        let to = match own {
+            true => offered_first(&state, who, day, home, home.to_string()).await,
+            false => home.to_string(),
+        };
+        return Redirect::to(&to).into_response();
+    }
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    let Read {
+        prefs,
+        kept,
+        services,
+        overview,
+        home: mut built,
+    } = read_home(&state, &caller, lang).await;
+    let (seen, playing) = tokio::join!(
+        dials::read(&state, &caller, lang, &built),
+        glasses::playing(&state, &caller),
+    );
+    (built.dials, built.numbers) = (seen.dials, seen.numbers);
+    let i18n = &state.i18n;
     let server = server_theme(&state);
     let theme = prefs.effective(server, false);
     // The lab's health is for viewers and operators; a member sees the
     // health of their own apps only (ADR 22).
     let lab = paapeos_core::model::Audience::Viewer.admits(caller.principal.as_ref());
     let (health, attention) = match &overview {
-        Ok(overview) if lab => (Some(overview.health), overview.attention.as_slice()),
+        Some(overview) if lab => (Some(overview.health), overview.attention.as_slice()),
         _ if lab => (None, &[][..]),
         _ => (
             home::worst(built.items.iter().filter_map(|i| i.health)).or_else(|| {
@@ -778,23 +1029,23 @@ pub(crate) async fn shell_page(
     let devices = devices_of(&state, &caller, &headers).await;
     // As the Devices page offers it: to a person, from a session of their own.
     let password = caller
-        .principal
-        .as_ref()
-        .filter(|who| {
-            caller.is_person()
-                && caller.session.is_some()
-                && state.auth.may_choose_password(who, caller.first_day)
-        })
-        .and_then(|who| state.auth.has_password(&who.name));
+        .person_in_session()
+        .filter(|(who, _)| state.auth.may_choose_password(who, caller.first_day))
+        .and_then(|(who, _)| state.auth.has_password(&who.name));
+    let two_steps = state.auth.two_steps_of(&caller).await;
     let markup = page::render(&page::PageInput {
         devices,
         password,
+        two_steps,
         lang,
         i18n,
         site: &state.server.title,
         home: &built,
         health,
         attention,
+        overview: overview.as_ref().filter(|_| lab),
+        playing: playing.as_ref(),
+        moon: theme::has_moon(&theme),
         theme: &theme,
         csrf: caller.csrf.as_deref(),
         person: caller.principal.as_ref().map(|who| who.name.as_str()),

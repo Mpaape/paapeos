@@ -74,6 +74,10 @@ smoke_has_code() {
   SMOKE_CODE=$(desk_texts | grep -oE '\b[A-Z0-9]{4}-[A-Z0-9]{4}\b' | head -n 1)
   [ -n "$SMOKE_CODE" ]
 }
+# The code to compare, which only the window shows: the text after its name.
+smoke_verification() {
+  desk_texts | sed 's/[[:space:]]*$//' | grep . | grep -xF -A 1 "Verification code" | tail -n 1 | grep -xE '[0-9]+'
+}
 smoke_signed_in() { [ -n "$(smoke_devices)" ]; }
 # The shell's dock, which none of the program's own pages has.
 smoke_shell_shown() { desk_texts | grep -qxF "All apps"; }
@@ -81,9 +85,11 @@ smoke_gone() { ! desk_pid; }
 smoke_service_window() { desk_titles | grep -qxF "$SMOKE_SERVICE"; }
 
 # Approves the code the window shows, through the forms of the server's
-# pages, as crates/paapeos-desktop/tests/signin.rs does.
+# pages, as crates/paapeos-desktop/tests/signin.rs does: whoever approves
+# types the verification code they read there.
 smoke_approve() {
-  local jar=$LIVE_DIR/cookies csrf
+  local jar=$LIVE_DIR/cookies csrf typed
+  typed=$(smoke_verification) || live_die "the window shows no verification code"
   curl --fail --silent --show-error -o /dev/null -c "$jar" \
     --data-urlencode "token@$LIVE_DIR/token.form" --data "next=/" "$SMOKE_URL/login"
   csrf=$(curl --fail --silent --show-error -b "$jar" "$SMOKE_URL/device?code=$SMOKE_CODE" \
@@ -91,7 +97,7 @@ smoke_approve() {
   [ -n "$csrf" ] || live_die "the approval page has no form for the window's code"
   live_mask "$csrf"
   curl --fail --silent --show-error -o /dev/null -b "$jar" \
-    --data "code=$SMOKE_CODE" --data "role=viewer" --data "name=desktop" \
+    --data "code=$SMOKE_CODE" --data "role=viewer" --data "name=desktop" --data "typed=$typed" \
     --data "decision=approve" --data "csrf=$csrf" "$SMOKE_URL/device"
 }
 

@@ -1130,6 +1130,12 @@ fn form(
     error: Option<&str>,
 ) -> Html {
     if let Command::Open { target } = command {
+        // With nothing to fill in it is a link.
+        if let (true, None, Some(path)) = (fields.is_empty(), error, target_path(target)) {
+            return html! {
+                section class="shelf" { (heading(title)) a class="button" href=(path) { (submit) } }
+            };
+        }
         return search_form(cx, title, note, target, fields, submit, error);
     }
     let (Some(csrf), Ok(json)) = (cx.csrf(), serde_json::to_string(command)) else {
@@ -1277,7 +1283,7 @@ fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
     let mut main = html! {};
     let mut marked = false;
     let mut drawn = Vec::new();
-    let (head, blocks) = match figured(blocks) {
+    let (head, blocks) = match figured(&cx.words(), blocks) {
         Some((head, rest)) => (Some(head), rest),
         None => (None, blocks.iter().collect()),
     };
@@ -1426,7 +1432,7 @@ fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Html {
 }
 
 fn body(cx: &Ctx, screen: &Screen) -> Html {
-    if let Some((head, rest)) = figured(&screen.blocks) {
+    if let Some((head, rest)) = figured(&cx.words(), &screen.blocks) {
         return html! {
             (page_head(&screen.title, Some(screen.module)))
             (head)
@@ -1802,6 +1808,7 @@ mod tests {
             titles: false,
             requests: false,
             forward_auth: None,
+            openid: None,
         };
         run(&cx)
     }

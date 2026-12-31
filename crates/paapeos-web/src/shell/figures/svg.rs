@@ -17,6 +17,8 @@ pub(super) const NOW: &str = "#27e3ff";
 pub(super) const WARN: &str = "#ffc24b";
 /// The outline of what is lit.
 pub(super) const RIM: &str = "#ffb3c1";
+/// What is lit, where it is too small for its texture.
+pub(super) const FLAT: &str = "#ff3d63";
 
 /// The ids of one drawing, counted from one: two drawings of the same data
 /// are the same text.
@@ -215,6 +217,12 @@ pub(super) const CONTROLS: &str = r#"<g class="alvos">"#;
 /// and over it the controls of its parts, each with its name.
 pub(super) fn document(frame: Frame, drawing: &str, controls: &str) -> String {
     let (width, height) = frame.size();
+    sized((f64::from(width), f64::from(height)), drawing, controls)
+}
+
+/// The same in a box as tall as what it holds, for a figure that is a list.
+pub(super) fn sized((width, height): (f64, f64), drawing: &str, controls: &str) -> String {
+    let (width, height) = (f2(width), f2(height));
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">{}<g class="desenho" aria-hidden="true">{drawing}</g>{CONTROLS}{controls}</g></svg>"#,
         super::mark::defs()
@@ -224,6 +232,13 @@ pub(super) fn document(frame: Frame, drawing: &str, controls: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_amber_of_a_drawing_is_the_one_of_the_page() {
+        use paapeos_core::shell::theme::{builtin, Role};
+        let approved = builtin("cyberpunk").expect("the approved theme");
+        assert_eq!(approved.colors.get(Role::Attention).to_string(), WARN);
+    }
 
     #[test]
     fn a_number_has_two_decimals_and_no_trailing_zero() {

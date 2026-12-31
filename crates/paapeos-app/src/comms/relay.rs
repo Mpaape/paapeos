@@ -221,10 +221,27 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
                 &[("title", &clean(title, 150))],
             )
         }
+        EventKind::DeviceMoved { device, from, to } => {
+            let list = |all: &[String]| {
+                let all: Vec<String> = all.iter().map(|one| clean(one, 64)).collect();
+                all.join(", ")
+            };
+            let (from, to) = (list(from), list(to));
+            let of = match (from.is_empty(), to.is_empty()) {
+                (false, false) => "moved",
+                (false, true) => "moved_from",
+                _ => "moved_to",
+            };
+            say(
+                of,
+                &[("device", &clean(device, 64)), ("from", &from), ("to", &to)],
+            )
+        }
         EventKind::Message { .. }
         | EventKind::DeviceAdmitted { .. }
         | EventKind::DeviceAsking { .. }
         | EventKind::PasswordChanged { .. }
+        | EventKind::SecondFactorChanged { .. }
         | EventKind::Unknown => return None,
     };
     Some((

@@ -7,7 +7,8 @@ release's `SHA256SUMS` ([ADR 43](../../docs/adr/0043-installers.md)):
   `en-US` locale files, schema 1.6), to submit to `winget-pkgs`;
 - the **Homebrew** formulas `paapeos.rb` and `paapeos-agent.rb`, for macOS
   and Linux on Intel and ARM, and `paapeos-desktop.rb`, for macOS, to copy
-  into a tap.
+  into a tap. A release without the macOS archives has the Linux parts alone
+  and no desktop formula.
 
 It is run by `.github/workflows/release.yml`, in the job `manifests`, which
 has no signing token and no cache (its test `tests/workflow.rs` keeps cargo
@@ -18,7 +19,8 @@ cargo run -p paapeos-release -- --release 0.12.0 --repository Owner/paapeos --su
 ```
 
 Every URL and checksum comes from the arguments and the sums file; a file
-the release lacks is an error, never a guess.
+the release lacks is never guessed: it is an error, but for the macOS
+archives, which a release does not wait for.
 
 ## The update index
 

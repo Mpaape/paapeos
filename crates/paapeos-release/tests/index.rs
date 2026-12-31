@@ -246,6 +246,25 @@ fn a_program_without_files_keeps_its_entry() {
 }
 
 #[test]
+fn a_release_without_macos_lists_no_platform_of_it() {
+    let first = release("0.14.0", &files("0.14.0"), &[], None).unwrap();
+    let without: Vec<ReleaseFile> = files("0.15.0")
+        .into_iter()
+        .filter(|file| !file.name.contains("-apple-darwin"))
+        .collect();
+    let next = release("0.15.0", &without, &[], Some(&first.index)).unwrap();
+    for key in ["command", "agent"] {
+        let entry = entry(&next.index, key);
+        assert_eq!(entry.version.to_string(), "0.15.0");
+        assert!(!entry.files.is_empty());
+        for file in &entry.files {
+            assert!(!file.platform.starts_with("macos"), "{key}: {file:?}");
+            assert!(file.url.contains("/v0.15.0/"), "{key}: {file:?}");
+        }
+    }
+}
+
+#[test]
 fn an_app_keeps_its_file_until_its_version_changes() {
     let requirement = "paapeos = \">=0.10.0, <0.13\"\n";
     let apps = [manifest("1.0.0", requirement, "Router")];

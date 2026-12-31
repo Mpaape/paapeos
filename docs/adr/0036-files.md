@@ -1,6 +1,7 @@
 # 36. Files: each person's folders and the shared ones, read only, through a neutral port
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed; amended by [ADR 93](0093-writing-files.md)
+(writing, once the operator says who may; the recent files; small pictures).
 
 ## Context
 

@@ -1,6 +1,7 @@
 //! A single, read-only graph over the existing service registry, agent
 //! snapshots and observations. No new targets are contacted from this layer.
 
+use crate::detect::{Detected, Place};
 use crate::{section, Infra, Service, Storage};
 use futures::future::join_all;
 use paapeos_core::config::Config;
@@ -10,21 +11,33 @@ use paapeos_core::pool::{Connectivity, InterfaceAddress};
 use paapeos_core::section::SourceOutcome;
 use paapeos_core::service::ServiceInfo;
 use paapeos_core::topology::{Device, Entity, Layer, Link, Relation, Topology};
+use paapeos_core::whereabouts::Seen;
 use paapeos_core::Section;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct Batch {
-    id: String,
-    part: &'static str,
-    rows: Section<Vec<Relation>>,
+    pub(crate) id: String,
+    pub(crate) part: &'static str,
+    pub(crate) rows: Section<Vec<Relation>>,
+}
+
+/// What the sources said at one reading: their relations, and where the
+/// programs of each cluster are.
+#[derive(Clone, Default)]
+pub(super) struct Discovered {
+    pub(crate) batches: Vec<Batch>,
+    pub(crate) clusters: Vec<(String, Arc<Seen>)>,
+    /// Whether a cluster that names its programs did not answer.
+    pub(crate) silent: bool,
 }
 
 impl Service {
     /// Supplemental provider reads share the same expiry and concurrency
     /// behaviour as Infra. No query logs, workload logs or service secrets.
-    async fn discover(&self) -> Vec<Batch> {
+    pub(crate) async fn discover(&self) -> Discovered {
         let p = &self.providers;
         let machine = join_all(p.machines.iter().map(|s| async {
             Batch {
@@ -34,11 +47,21 @@ impl Service {
             }
         }));
         let clusters = join_all(p.cluster.iter().map(|s| async {
-            Batch {
+            let (rows, seen) = match section(Some(s.sight()), self.limit).await {
+                Section::Ready(sight) => (Section::Ready(sight.relations), Some(sight.seen)),
+                Section::Failed(error) => (Section::Failed(error), None),
+                Section::NotConfigured => (Section::NotConfigured, None),
+            };
+            let batch = Batch {
                 id: s.source.clone(),
                 part: "placement",
-                rows: section(Some(s.relations()), self.limit).await,
-            }
+                rows,
+            };
+            let silent = seen.is_none() && s.names_programs();
+            (
+                batch,
+                (seen.map(|seen| (s.source.clone(), Arc::new(seen))), silent),
+            )
         }));
         let filters = join_all(p.filters.iter().map(|s| async {
             let (leases, records) = tokio::join!(
@@ -59,21 +82,27 @@ impl Service {
         }));
         let (mut rows, clusters, filters, firewalls) =
             tokio::join!(machine, clusters, filters, firewalls);
-        rows.extend(clusters);
+        let (placed, clusters): (Vec<Batch>, Vec<_>) = clusters.into_iter().unzip();
+        rows.extend(placed);
         rows.extend(filters.into_iter().flatten());
         rows.extend(firewalls);
-        rows
+        Discovered {
+            batches: rows,
+            silent: clusters.iter().any(|(_, silent)| *silent),
+            clusters: clusters.into_iter().filter_map(|(seen, _)| seen).collect(),
+        }
     }
 
     /// All views are projections of one graph. Reuse the same cached data
     /// shown by the existing screens and refresh independent inputs together.
     pub async fn topology(&self, config: &Config) -> Topology {
-        let (infra, apps, storage, dns, extra, pool) = tokio::join!(
+        let (infra, apps, storage, dns, extra, detected, pool) = tokio::join!(
             self.infra(),
-            self.apps(),
+            self.listed_apps(),
             self.storage(),
             self.dns_cache.get(|| self.compare_dns()),
             self.caches.relations.get(|| self.discover()),
+            self.detected(),
             async {
                 match self.pool() {
                     Some(pool) => Some(pool.machines().await),
@@ -83,7 +112,7 @@ impl Service {
         );
         let mut graph = Graph::base(config, infra);
         graph.storage(storage);
-        for batch in extra {
+        for batch in extra.batches {
             graph.batch(batch);
         }
         if let Some(result) = pool {
@@ -132,6 +161,7 @@ impl Service {
                 Err(_) => graph.failure("pool", "machines", "pool unavailable".into()),
             }
         }
+        graph.measured(&detected);
         graph.services(self.registry());
         match apps {
             Section::Ready(apps) => {
@@ -542,6 +572,60 @@ impl Graph {
         self.sources.extend(data.sources);
     }
 
+    /// Where the network measured each device to be joined (ADR 94): the
+    /// points where its branches meet, and what is at each. Of what is not
+    /// known, nothing.
+    fn measured(&mut self, detected: &Detected) {
+        const SOURCE: &str = "measured";
+        for network in &detected.networks {
+            let before = self.links.len();
+            let point = |at: usize| Entity::new("meeting", &network.prefix, (at + 1).to_string());
+            for (at, one) in network.points.iter().enumerate() {
+                if let Some(up) = one.up {
+                    self.edge(
+                        SOURCE,
+                        Relation::new(Layer::Physical, point(up), point(at), SOURCE),
+                    );
+                }
+            }
+            for device in network.devices.iter().filter(|one| one.present) {
+                let Place::At { point: at, .. } = &device.place else {
+                    continue;
+                };
+                let held = address(device.address.into());
+                let known = format!("address:{}", device.address);
+                // The machine that holds the address, when one is known to.
+                let holder = self.links.iter().find(|link| {
+                    link.to == known
+                        && self
+                            .devices
+                            .get(&link.from)
+                            .is_some_and(|d| d.kind == "machine")
+                });
+                let holder = holder.map(|link| link.from.clone());
+                let name = device.name.clone().unwrap_or_else(|| held.name.clone());
+                let entity = match holder {
+                    Some(name) => Entity::host(name),
+                    None if device.machine => Entity::host(name),
+                    None => Entity::new("device", &network.prefix, name),
+                };
+                self.edge(
+                    SOURCE,
+                    Relation::new(Layer::Logical, entity.clone(), held, "IP"),
+                );
+                self.edge(
+                    SOURCE,
+                    Relation::new(Layer::Physical, point(*at), entity, SOURCE),
+                );
+            }
+            self.sources.push(SourceOutcome {
+                source: SOURCE.into(),
+                part: "network".into(),
+                section: Section::Ready(self.links.len() - before),
+            });
+        }
+    }
+
     fn finish(self) -> Topology {
         Topology {
             devices: self.devices.into_values().collect(),
@@ -656,12 +740,14 @@ mod tests {
     fn application_links_only_expose_the_host_and_converge_with_dns() {
         let mut g = Graph::default();
         g.application(&App {
+            place: None,
             name: "Web".into(),
             category: "".into(),
             source: paapeos_core::model::AppSource::Declared,
             url: "https://private@WWW.example.org:443/private?private".into(),
             health: Health::Up,
             sign_in: None,
+            found: Default::default(),
         });
         g.edge(
             "resolver",

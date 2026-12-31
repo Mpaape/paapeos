@@ -80,6 +80,18 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | STUDY_REVIEW
         | STUDY_DELETE_DECK
         | STUDY_DELETE_CARD
+        | FILES_NEW_FOLDER
+        | FILES_RENAME
+        | FILES_MOVE
+        | FILES_COPY
+        | FILES_COPY_STOP
+        | FILES_TRASH
+        | FILES_RESTORE
+        | FILES_ERASE
+        | FILES_UPLOAD_OPEN
+        | FILES_UPLOAD_PART
+        | FILES_UPLOAD_FINISH
+        | FILES_UPLOAD_CANCEL
         | NOTIFICATIONS_READ
         | NOTIFICATIONS_CHOOSE
         | NOTIFICATIONS_CHOOSE_APP
@@ -103,6 +115,7 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | PEOPLE_SET
         | PEOPLE_REMOVE
         | PEOPLE_LINK
+        | PEOPLE_FROM_FILE
         | PEOPLE_UNLINK_ACCOUNT
         | ACCESS_SET => About::Nothing,
         _ => return None,

@@ -2,6 +2,8 @@
 
 mod compose;
 mod local;
+mod openid;
+mod saved;
 mod service;
 mod settings;
 
@@ -10,6 +12,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use compose::{Applier, Runtime};
 use paapeos_app::apps::{Apps, AppsSettings, PersonalNotices};
 use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
+use paapeos_app::detect::{Detector, Pace, Rules};
 use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
 use paapeos_app::kept_sessions::KeptSessions;
 use paapeos_app::pool::{Pool, RunnerOptions};
@@ -35,7 +38,8 @@ use std::time::Duration;
 #[derive(Parser)]
 #[command(name = "paaped", version, about = "paapeOS server")]
 struct Cli {
-    /// Path of the configuration file.
+    /// Path of the configuration file. With `--check`, `-` reads it from the
+    /// standard input.
     #[arg(
         long,
         short,
@@ -43,7 +47,9 @@ struct Cli {
         default_value = local::DEFAULT_CONFIG
     )]
     config: PathBuf,
-    /// Validate the configuration file and exit.
+    /// Validate the configuration file and exit. Where the server runs, and
+    /// as its account, together with the settings saved in it. In a
+    /// container: `docker exec -i NAME paaped --check --config - < FILE`.
     #[arg(long)]
     check: bool,
     /// List the kinds of service this build can talk to and exit.
@@ -85,6 +91,18 @@ enum Command {
         /// The user.
         #[arg(long, value_name = "NAME")]
         user: String,
+    },
+    /// Turn off the two-step verification of a user from the server itself,
+    /// for who lost both the telephone and the recovery codes. The user then
+    /// signs in with the password alone. Run it on the server, as its
+    /// account or as root.
+    SecondFactor {
+        /// The user.
+        #[arg(long, value_name = "NAME")]
+        user: String,
+        /// Turn it off. Only the user turns it on, in a browser.
+        #[arg(long, required = true)]
+        off: bool,
     },
     /// Install paapeOS as a service of this system (systemd or `OpenRC` on
     /// Linux, launchd on macOS, a Windows service) and start it. A new
@@ -232,8 +250,14 @@ async fn serve(
         }
         return Ok(());
     }
-    let raw = std::fs::read_to_string(&cli.config)
-        .with_context(|| format!("cannot read {}", cli.config.display()))?;
+    // A container is given the new file this way: its own is mounted, and a
+    // user other than root cannot open /dev/stdin there.
+    let raw = if cli.check && cli.config == std::path::Path::new("-") {
+        std::io::read_to_string(std::io::stdin())
+    } else {
+        std::fs::read_to_string(&cli.config)
+    }
+    .with_context(|| format!("cannot read {}", cli.config.display()))?;
     let file: toml::Table = toml::from_str(&raw)
         .map_err(|error| paapeos_core::config::ConfigError::Parse(error.to_string()))?;
     let file_settings = Settings::from_table(file.clone())?;
@@ -249,6 +273,12 @@ async fn serve(
     }
     if let Some(Command::Password { user }) = &cli.command {
         let end = local::password(&file_settings.state, &file_settings.server, user).await?;
+        std::process::exit(end);
+    }
+    // Without `--off` the arguments are refused before this.
+    if let Some(Command::SecondFactor { user, off: true }) = &cli.command {
+        let end =
+            local::second_factor_off(&file_settings.state, &file_settings.server, user).await?;
         std::process::exit(end);
     }
     if let Some(Command::Settings { action }) = &cli.command {
@@ -326,9 +356,38 @@ async fn serve(
     )
     .map_err(|error| anyhow::anyhow!("[updates]: {error}"))?;
     let mut warnings = config_warnings(&config, &services, state_settings.path.is_some());
+    let mut said = Vec::new();
     if cli.check {
-        // Only a warning: people may have accounts given in Settings, which
-        // this does not read. The server itself refuses to start.
+        // With what was changed in Settings, where it can be read: the file
+        // alone does not say what the server would start with.
+        let mut people = people;
+        match saved::find(&state_settings, &server).await {
+            saved::Found::None => {}
+            saved::Found::Unread(why) => said.push(format!(
+                "the settings saved in the server were not read ({why}): this checks the file alone. Run it where the server runs, as its account; in a container: docker exec -i NAME paaped --check --config - < FILE"
+            )),
+            saved::Found::Version(saved) => {
+                let paapeos_core::settings::Version {
+                    version, overlay, ..
+                } = *saved;
+                let wanted = if cli.ignore_settings || !policy.enabled {
+                    overlay.people_only()
+                } else {
+                    overlay
+                };
+                let running = saved::in_force(&file, &file_settings, &wanted)
+                    .map_err(|error| does_not_fit(version, &error))?;
+                people = running.settings.people;
+                let unfit = running.settled.left_out;
+                warnings.extend(unfit.iter().map(left_out_of_it));
+                warnings.extend(running.warnings);
+                said.push(format!(
+                    "checked with the settings saved in the server (version {version})"
+                ));
+            }
+        }
+        // Only a warning: accounts may be given in Settings, which this may
+        // not have read. The server itself refuses to start.
         warnings.extend(
             auth_settings
                 .oidc
@@ -347,7 +406,16 @@ async fn serve(
         for note in notes(public_base.as_deref(), keeps && !written) {
             eprintln!("note: {}: {note}", cli.config.display());
         }
+        for note in &said {
+            eprintln!("note: {}: {note}", cli.config.display());
+        }
     }
+    let openid = config
+        .openid_provider
+        .as_ref()
+        .map(|apps| Ok::<_, String>((apps.clone(), openid::secrets(apps)?)))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
     // The Studio's workflow files are read and checked now, so a typo in a
     // pointer stops `--check` and the start, not someone's first job.
     studio_settings(&config, &services).map_err(anyhow::Error::msg)?;
@@ -371,32 +439,25 @@ async fn serve(
             "[state] has no path: the audit log, the health history, the browser sessions, the event log, notifications and their subscriptions are kept in memory and lost on restart, and no device can be remembered"
         );
     }
-    // Settings are laid over the file and checked. If the non-roster
-    // settings fail, the server still applies the roster changes. An
+    // Settings are laid over the file and checked. What does not fit the
+    // file is left out, closed, and the server runs with the rest. An
     // unreadable roster cannot safely be served.
     let (loaded, ignored) = overlay(&cli, &policy, stores.state.as_ref()).await?;
-    let effective = match (&ignored, loaded.overlay.is_empty()) {
-        (None, false) => match merged_settings(&file, &loaded.overlay, &http) {
-            Ok(settings) => Ok(settings),
-            Err(error) => {
-                tracing::error!(
-                    "the settings changed from paapeOS (version {}) do not pass the checks, so the server runs on the file alone with roster changes: {error}",
-                    loaded.version
-                );
-                Err(error)
-            }
-        },
-        _ => Err(String::new()),
+    let wanted = match &ignored {
+        Some(_) => loaded.overlay.people_only(),
+        None => loaded.overlay.clone(),
     };
-    let (mut effective, ignored) = match effective {
-        Ok(settings) => (settings, None),
-        Err(error) if error.is_empty() => (file_settings.clone(), ignored),
-        Err(error) => (file_settings.clone(), Some(error)),
-    };
-    // A failed service or appearance overlay must never restore access.
-    let people_only = loaded.overlay.people_only();
-    if ignored.is_some() && !people_only.is_empty() {
-        effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
+    let saved::InForce {
+        settings: effective,
+        settled,
+        warnings,
+    } = saved::in_force(&file, &file_settings, &wanted)
+        .map_err(|error| does_not_fit(loaded.version, &error))?;
+    for one in &settled.left_out {
+        tracing::error!("{}: {}", cli.config.display(), left_out_of_it(one));
+    }
+    for warning in &warnings {
+        tracing::warn!("{}: {warning}", cli.config.display());
     }
     let (command, key_file) = local::prepare(&state_settings, &server, &cli.config);
     let line = command.lines.first().map(|line| line.line.clone());
@@ -437,6 +498,13 @@ async fn serve(
             anyhow::anyhow!("[auth.oidc]: the accounts people signed in with: {error}")
         })?;
         auth = auth.with_sso(sso);
+    }
+    if let (Some((apps, secrets)), Some(issuer)) = (openid, &public_base) {
+        tracing::info!(%issuer, applications = apps.clients.len(), "[openid_provider] is on");
+        let (state, audit) = (stores.state.clone(), stores.audit.clone());
+        let openid = paapeos_app::openid::OpenId::new(issuer, apps, &secrets, state, audit)
+            .map_err(anyhow::Error::msg)?;
+        auth = auth.with_openid(openid);
     }
     // What a person removed or changed while the server was down held is
     // ended now, not only refused. After single sign-on is known, so that an
@@ -593,6 +661,7 @@ async fn serve(
     if config.app_platform.enabled {
         tokio::spawn(apps_tick(apps.clone()));
     }
+    let detector = measure(&stores.state, &bus, &effective.config).await;
     let mut pool_built = None;
     if config.pool.enabled {
         if !stores.persistent {
@@ -609,7 +678,8 @@ async fn serve(
             config.pool.clone(),
         )
         .with_artifacts(stores.artifacts.clone())
-        .with_bundles(stores.bundles.clone());
+        .with_bundles(stores.bundles.clone())
+        .with_detector(detector.clone());
         // Machines' package reports are kept only for updates (ADR 34),
         // under their own keys, never in the machines' records.
         if config.updates.enabled {
@@ -810,6 +880,7 @@ async fn serve(
         apps,
         comms: comms_built,
         pool: pool_built,
+        detector: detector.clone(),
         programs: programs_built,
         updates: updates_running,
         app_platform: config.app_platform.enabled,
@@ -817,7 +888,7 @@ async fn serve(
         live: std::sync::OnceLock::new(),
         current: std::sync::RwLock::new(None),
     });
-    let use_cases = Arc::new(paapeos_app::settings::Settings::new(
+    let use_cases = paapeos_app::settings::Settings::new(
         stores.state.clone(),
         stores.audit.clone(),
         file,
@@ -825,8 +896,10 @@ async fn serve(
         Arc::new(Applier(runtime.clone())),
         loaded,
         ignored,
-    ));
-    let _ = runtime.settings.set(use_cases);
+    );
+    let _ = runtime
+        .settings
+        .set(Arc::new(use_cases.with_settled(settled)));
     let state = runtime.assemble(&effective).map_err(anyhow::Error::msg)?;
     // A reach written and not yet checked when the server stopped is put
     // back (ADR 33).
@@ -865,8 +938,10 @@ async fn serve(
     if let Ok(mut current) = runtime.current.write() {
         *current = Some(state.service.clone());
     }
+    tokio::spawn(detector.run(Arc::new(paapeos_probe::Here::default())));
     tokio::spawn(renew_certificates(runtime.clone()));
     tokio::spawn(follow_arrivals(runtime.clone()));
+    tokio::spawn(sweep_files(runtime.clone()));
     let (router, live) = paapeos_web::live_router(state);
     let _ = runtime.live.set(live);
     // The peer's address tells a person approving a new device where the
@@ -877,6 +952,31 @@ async fn serve(
         .await?;
     drop(key_file);
     Ok(())
+}
+
+/// What measures the network the server is on (ADR 94), with what was known of
+/// it before. What cannot be read is measured again.
+async fn measure(
+    state: &Arc<dyn paapeos_core::ports::StateStore>,
+    bus: &Arc<Bus>,
+    config: &Config,
+) -> Arc<Detector> {
+    let mut detector = Detector::new(state.clone(), Arc::new(SystemClock)).with_events(bus.clone());
+    // For a lab, which has no ten minutes between two rounds.
+    let pause = std::env::var("PAAPEOS_MEASURE_PAUSE_SECONDS");
+    if let Some(first) = pause.ok().and_then(|pause| pause.parse().ok()) {
+        detector = detector.with_pace(Pace {
+            first,
+            ..Pace::default()
+        });
+    }
+    if let Err(error) = detector.load().await {
+        tracing::warn!(%error, "what was measured of the network is not read: it is measured again");
+    }
+    if let Err(error) = detector.set_rules(Rules::from(&config.network)).await {
+        tracing::warn!(%error, "what was measured of the network is not forgotten yet");
+    }
+    Arc::new(detector)
 }
 
 /// Whether health and what needs attention are sampled in the background:
@@ -946,6 +1046,21 @@ async fn follow_arrivals(runtime: Arc<Runtime>) {
     }
 }
 
+/// How often the trash of the sources of files is looked at.
+const FILES_PERIOD: Duration = Duration::from_secs(6 * 3600);
+
+/// Erases what has been in the trash of a source of files past its days, and
+/// uploads nobody went on with (ADR 93): one loop per server. A turn asks
+/// nothing of a source nobody writes.
+async fn sweep_files(runtime: Arc<Runtime>) {
+    loop {
+        if let Some(service) = runtime.service() {
+            service.sweep_files(time::now_unix()).await;
+        }
+        tokio::time::sleep(FILES_PERIOD).await;
+    }
+}
+
 /// Samples the health of every service and what needs attention once per
 /// cycle, for the history and the events, of the services served now.
 async fn sample_health(runtime: Arc<Runtime>, every: Duration) {
@@ -1010,19 +1125,17 @@ async fn overlay(
     }
 }
 
-/// The file with `overlay` over it, read and checked as the file is, and
-/// the parts built live checked too.
-fn merged_settings(
-    file: &toml::Table,
-    overlay: &paapeos_core::settings::Overlay,
-    http: &paapeos_providers::http::HttpSettings,
-) -> Result<Settings, String> {
-    let merged = paapeos_core::settings::merge(file, overlay)?;
-    let settings = Settings::from_table(merged).map_err(|error| error.to_string())?;
-    let (_, services) = registry::build(&settings.config.services, http)?;
-    studio_settings(&settings.config, &services)?;
-    SectionCatalog::new(settings.config.sections.clone()).map_err(|error| error.to_string())?;
-    Ok(settings)
+/// Why the server does not start over settings that nothing can be left out
+/// of any more.
+fn does_not_fit(version: u64, error: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "the users and rules saved in the server (settings, version {version}) do not fit this file: {error}. Correct the file, or forget every change made in Settings with `paaped settings reset`"
+    )
+}
+
+/// What is told of a saved setting that does not fit the file.
+fn left_out_of_it(one: &paapeos_core::settings::LeftOut) -> String {
+    format!("a setting changed from paapeOS does not fit the file and is left out; the others are in force, and the access it gave is closed. {one}")
 }
 
 /// `paaped settings ...`: with the server stopped, on the store the file

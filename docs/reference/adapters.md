@@ -2,7 +2,7 @@
 
 Every kind of service paapeOS can read, what it reads, and the keys each one accepts. The same list, as data, is at `GET /api/v1/adapters` and `paaped --adapters`. How services, adapters and capabilities fit together is in [Services and adapters](../explanation/services-and-adapters.md).
 
-Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`, `runs_on`, `category` and `health_path` (see [the configuration reference](configuration.md#services)). The tables below say, per adapter, whether `url` and `token_file` are used, and which `[services.options]` keys exist. An option an adapter does not know is an error that names the service.
+Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`, `runs_on`, `category`, `place` and `health_path` (see [the configuration reference](configuration.md#services)). The tables below say, per adapter, whether `url` and `token_file` are used, and which `[services.options]` keys exist. An option an adapter does not know is an error that names the service.
 
 ## Summary
 
@@ -14,7 +14,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `gatus` | checks | required | optional, bearer | – | none |
 | `uptime-kuma` | checks | required | **required**, the password of HTTP Basic (an API key) | `username` | shared |
 | `node-list` | machines (also pools) | – | refused | `nodes` (required) | none |
-| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | unknown |
+| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `endpoints`, `longhorn` | unknown |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
 | `proxmox` | cluster (read only), machines | required | **required**, `Authorization: PVEAPIToken=` | `ca_file`, `machines` | own |
 | `libvirt` | machines, cluster (read only) | optional (`tls://host[:16514]`; without it, this machine's socket) | refused | `uri`, `socket`, `ca_file`, `cert_file`, `key_file` | shared |
@@ -51,8 +51,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `gbs-control` | consoles | required, a private address over `http` | refused (it has no sign-in) | `consoles` (required), `socket_port` | none |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
 | `comfyui` | images | required | refused (ComfyUI has none) | – | none |
-| `folder` | files | none | refused | `path` (required), `person` or `readers` | shared |
-| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers` | own |
+| `folder` | files | none | refused | `path` (required), `person` or `readers`, `writers`, `agents` | shared |
+| `smb` | files | required (`smb://server[:port]/share[/folder]`) | **required**, the account's password | `user` (required), `domain`, `encryption`, `person` or `readers`, `writers`, `agents` | own |
 | `adguard-home` | dns_filter | required | optional, the password (needs `username`), HTTP Basic | `username` | shared |
 | `pihole` | dns_filter | required | optional, the password or an application password | – | shared |
 | `headscale` | access | required | **required**, bearer (API key) | `user`, `public_url` | unknown |
@@ -187,6 +187,7 @@ Nodes, workloads, scheduled jobs, storage claims, load balancers and ingresses o
 | `token_file` | Bearer token. Default: the pod's service account token |
 | `ca_file` | CA of the API server. Default: the pod's service account CA inside the cluster; the web roots with an explicit `url` |
 | `discover_ingresses` | List every Ingress host as an app. Default: `true` |
+| `endpoints` | Read the endpoint slices, where a service without a selector says the address it sends to. Grant `list` on `endpointslices` first (a commented rule of `deploy/kubernetes/paapeos.yaml`). Default: `false`, and the machine of such a service is not known |
 | `longhorn` | Read Longhorn volumes (`longhorn.io/v1beta2`) for the Storage screen. Default: `false` |
 | Paging | `limit=500` and `continue`, at most 50 pages per list |
 
@@ -194,11 +195,14 @@ Nodes, workloads, scheduled jobs, storage claims, load balancers and ingresses o
 |---|---|---|
 | nodes | `/api/v1/nodes` | Infra |
 | deployments, statefulsets, daemonsets | `/apis/apps/v1/...` | Infra (workloads), Agents |
+| pods, replicasets; pods of the metrics server | `/api/v1/pods`, `/apis/apps/v1/replicasets`, `/apis/metrics.k8s.io/v1beta1/pods` | A machine's screen: the memory of each service on it, given to the workload its owner references name; nothing where the cluster has no metrics server |
 | cronjobs, jobs | `/apis/batch/v1/...` | Infra (scheduled jobs, failed runs), overview |
 | persistentvolumeclaims | `/api/v1/persistentvolumeclaims` | Storage (claims of every storage class) |
 | services | `/api/v1/services` (only `type: LoadBalancer` is kept) | Network |
 | ingresses | `/apis/networking.k8s.io/v1/ingresses` | Network, Apps |
 | volumes (Longhorn) | `/apis/longhorn.io/v1beta2/volumes` | Storage |
+
+The pods, the services, the ingresses and the replica sets, of the same reading, also say [on which machine each service runs now](../explanation/visual-shell.md#where-a-service-runs) and which host leads to it. A pod that ended or is being deleted does not count. With `options.endpoints = true`, and only when a service has no selector, `/apis/discovery.k8s.io/v1/endpointslices` is listed too; a role that refuses it leaves those services not known.
 
 Every one needs `get` and `list` (`deploy/kubernetes/paapeos.yaml` grants exactly these). A resource the role does not allow shows as failed (HTTP 403) on its own block; the rest keeps working. A scheduled job is failing when its latest failed run is newer than its last success; a failed run that a later success of the same scheduled job made up for is not listed.
 
@@ -750,7 +754,8 @@ One person's photo library on an Immich server, read only, written from Immich's
 ## folder
 
 A folder of the machine paaped runs on, local or mounted (a disk, an NFS or
-SMB mount the system made), as a source of files, read only ([ADR 36](../adr/0036-files.md)).
+SMB mount the system made), as a source of files ([ADR 36](../adr/0036-files.md)), read only until
+`options.writers` says who may change it ([who writes](#who-writes)).
 `options.path` is its absolute path; `options.person` names the one person
 it belongs to, or `options.readers` the people it is shared with.
 
@@ -761,18 +766,18 @@ it belongs to, or `options.readers` the people it is shared with.
 | Did not answer | A root that cannot be opened (a disk not mounted) is "the folder cannot be opened", never an empty folder |
 | Windows | A `:` in any name is refused (a drive, or a stream of a file) |
 | Threads | At most 4 at a time per folder: a mount that hangs keeps its threads, not the server's |
-| Writes | Nothing |
+| Writes | Nothing without `options.writers`. With it, only beneath the root, never through a link that leads out, and never over a name that is taken: the system's rename that refuses one (Linux, macOS), or a second name for the file, which a file system without hard links does not have and then nothing is renamed |
 | Logs | Nothing; an error names `folder`, never a path |
 
 ## smb
 
 A share of an SMB server (Samba, Windows, a storage box), as a source of
-files, read only, through [`smb2`](https://crates.io/crates/smb2), a client
+files, through [`smb2`](https://crates.io/crates/smb2), a client
 in pure Rust: no `mount`, no `smbclient`, no C library ([ADR 36](../adr/0036-files.md)).
 `url` is `smb://server[:port]/share[/folder]` (port 445 by default; the
 folder, when given, is the source's root); `options.user` is the account,
 `token_file` its password; `options.person` or `options.readers` say who
-reads it.
+reads it, and `options.writers` [who writes](#who-writes): nobody without it.
 
 | | |
 |---|---|
@@ -781,9 +786,40 @@ reads it.
 | Limits | SMB 2 is refused on a connection that only negotiates, before the password is sent; a listing is read a batch at a time and stops past 10 000 entries; each call runs within `[http] timeout_seconds`, and a call cut short drops its session |
 | Names | Characters Windows forbids are carried the way macOS and Windows clients carry them (U+F0xx); on Samba, give the share `vfs objects = catia` (or `fruit`) with the same mapping, or those names are shown mangled |
 | Permissions | Those of the one account it signs in with; paapeOS decides which people see the source, the server what the account reads |
-| Writes | Nothing |
+| Writes | Nothing without `options.writers`. With it, the account needs write access to the whole source, its root included. Never over a name that is taken, and never through a link: the server is asked what it calls each place first (`FileNormalizedNameInformation`), since Samba follows links without saying so. A server that does not answer that (Windows before version 1803, SMB 3.0.2) is written, but nothing is erased there. A copy within the share is made by the server when it can |
 | Logs | Nothing; an error names `smb` and what went wrong, never a path or the password |
 | Tested | Against Samba in a container in the Linux CI (`samba` job) |
+
+### Who writes
+
+For both `folder` and `smb` ([ADR 93](../adr/0093-writing-files.md)). A source
+is read only until its options say who may do what:
+
+```toml
+[services.options]
+readers = ["ana", "bruno"]
+writers = { ana = ["all"], bruno = ["upload"] }
+agents = { ana = ["new_folder", "upload"] }
+```
+
+`writers` is by person, who must also be the `person` or among the `readers`.
+`agents` is what the programs of that person may do, with a credential
+granted `files`: never more than the person, and nothing when it is left out.
+
+| Right | What it allows |
+|---|---|
+| `new_folder` | Making a folder |
+| `rename` | Another name in the same folder |
+| `move` | Another folder; to another source, with `trash` here and `copy` there |
+| `copy` | A copy put in this source |
+| `upload` | Sending a file to it |
+| `trash` | Sending something to the trash, also to make room for what replaces it |
+| `restore` | Taking something back from the trash |
+| `erase` | Erasing what is in the trash before its 30 days end |
+| `all` | Every one of them |
+
+What paapeOS keeps in a source, the trash and what is on its way in, is in the
+folder `.paapeos` at its root. Other programs see it; paapeOS shows it nowhere.
 
 ## comfyui
 

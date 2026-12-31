@@ -5,8 +5,8 @@
 
 use super::Texts;
 use crate::actions::catalog::{
-    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
-    SETTINGS_RESTORE, SETTINGS_SERVICE,
+    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESTORE,
+    SETTINGS_SERVICE,
 };
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::{time, Health, Module};
@@ -16,13 +16,17 @@ use paapeos_core::presentation::ui::{
 };
 use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
 use paapeos_core::settings::{
-    credential_files, names_people, view, Origin, Overlay, SettingsPart, Version,
+    credential_files, names_people, view, LeftOut, NamedInFile, Origin, Overlay, SettingsPart,
+    Version,
 };
+use paapeos_core::shell::launcher::Shelf;
+use paapeos_core::whereabouts::Found;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 mod access;
 mod comms;
+mod file;
 mod people;
 mod reports;
 mod sign_in;
@@ -45,6 +49,11 @@ pub struct Basis<'a> {
     pub ignored: Option<&'a str>,
     /// `[settings] enabled`.
     pub enabled: bool,
+    /// The settings saved here that do not fit the file.
+    pub left_out: &'a [LeftOut],
+    /// What the file gives by name to users made here, for who reads the
+    /// roster.
+    pub named: &'a [NamedInFile],
 }
 
 impl Basis<'_> {
@@ -54,6 +63,12 @@ impl Basis<'_> {
 
     fn origin(&self, key: &str) -> Origin {
         self.overlay().origin(self.file, key)
+    }
+
+    /// Whether the setting `key`, saved here, does not fit the file.
+    #[must_use]
+    pub fn is_left_out(&self, key: &str) -> bool {
+        self.left_out.iter().any(|one| one.key == key)
     }
 }
 
@@ -140,6 +155,11 @@ pub fn reads_roster(tx: &Texts<'_>) -> bool {
 /// What every part starts with: why the overlay is not applied, or that
 /// changes are off.
 fn header(tx: &Texts<'_>, basis: &Basis<'_>) -> Vec<Block> {
+    header_saying(tx, basis, true)
+}
+
+/// [`header`]; `each` setting left out is told there, or listed after it.
+fn header_saying(tx: &Texts<'_>, basis: &Basis<'_>, each: bool) -> Vec<Block> {
     let mut blocks = Vec::new();
     if let Some(why) = basis.ignored {
         blocks.push(Block::Notice {
@@ -158,6 +178,7 @@ fn header(tx: &Texts<'_>, basis: &Basis<'_>) -> Vec<Block> {
             code: Some("[settings]\nenabled = true".into()),
         });
     }
+    blocks.extend(file::unfit(tx, basis, each));
     blocks
 }
 
@@ -193,7 +214,7 @@ fn changed_here(tx: &Texts<'_>, basis: &Basis<'_>, prefixes: &[&str]) -> Option<
             if may {
                 row.push(button(
                     tx.t("settings.back_to_file"),
-                    call(SETTINGS_RESET, basis.current.version, json!({ "key": key })),
+                    file::back(tx, basis, key),
                 ));
             }
             row
@@ -239,7 +260,7 @@ fn screen(
 /// The settings' first page: one line per part.
 #[must_use]
 pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
-    let mut blocks = header(tx, basis);
+    let mut blocks = header_saying(tx, basis, false);
     let rows = SettingsPart::ALL
         .iter()
         // Reports are read by operators alone.
@@ -253,6 +274,7 @@ pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
             ]
         })
         .collect();
+    blocks.extend(file::left_out(tx, basis));
     blocks.push(Block::Table {
         title: tx.t("settings.title"),
         note: Some(tx.t("settings.about")),
@@ -285,6 +307,38 @@ pub struct ServiceRow {
     pub entry: ServiceEntry,
     /// Its health now; `None` when it is disabled.
     pub health: Option<Health>,
+    /// Where it runs, and what opens it.
+    pub found: Found,
+}
+
+/// The services whose `runs_on` names a machine that they were not found on:
+/// what was found is what the screens say, and this is said here alone.
+fn on_other_machines(tx: &Texts<'_>, rows: &[ServiceRow]) -> Option<Block> {
+    let rows: Vec<Vec<Cell>> = rows
+        .iter()
+        .filter_map(|row| {
+            let declared = row.found.declared.as_deref()?;
+            Some(vec![
+                open(
+                    row.entry.display_name(),
+                    SettingsPart::Services,
+                    Some(&row.entry.id),
+                ),
+                Cell::text(declared),
+                Cell::text(row.found.machines.join(", ")),
+            ])
+        })
+        .collect();
+    (!rows.is_empty()).then(|| Block::Table {
+        title: tx.t("settings.elsewhere"),
+        note: Some(tx.t("settings.elsewhere_note")),
+        columns: vec![
+            Column::text(tx.t("settings.name")),
+            Column::text(tx.t("settings.runs_on")),
+            Column::text(tx.t("services.machine")),
+        ],
+        rows,
+    })
 }
 
 /// The services: each with its state and origin; the adapters to add one
@@ -297,6 +351,11 @@ pub fn services(
     adapters: &[AdapterInfo],
 ) -> Screen {
     let mut blocks = header(tx, basis);
+    blocks.extend(file::named(tx, basis, None, |one| {
+        one.key
+            .trim_start_matches("access.")
+            .starts_with("services.")
+    }));
     let table = rows
         .iter()
         .map(|row| {
@@ -313,7 +372,11 @@ pub fn services(
                     Some(health) => tx.status_cell(health),
                     None => Cell::Status {
                         health: Health::Unknown,
-                        label: tx.t("settings.disabled"),
+                        label: tx.t(if basis.is_left_out(&key) {
+                            "settings.unfit.state"
+                        } else {
+                            "settings.disabled"
+                        }),
                     },
                 },
                 Cell::text(origin_text(tx, basis, &key)),
@@ -336,6 +399,7 @@ pub fn services(
             rows: table,
         });
     }
+    blocks.extend(on_other_machines(tx, rows));
     if may_change(tx, basis) {
         blocks.push(Block::Table {
             title: tx.t("settings.add_service"),
@@ -430,6 +494,7 @@ fn service_fields(
         value(entry.and_then(|e| e.category.as_ref())),
         Some(tx.t("settings.category_hint")),
     ));
+    fields.push(place_field(tx, entry.and_then(|e| e.place)));
     fields.push(text_field(
         "health_path",
         tx.t("settings.health_path"),
@@ -449,6 +514,26 @@ fn service_fields(
     }
     fields.push(test_or_save(tx));
     fields
+}
+
+/// Where a service stands in the launcher (ADR 92): its kind says it, unless
+/// its operator does.
+fn place_field(tx: &Texts<'_>, place: Option<Shelf>) -> Field {
+    let choice = |value: &str, key: &str| Choice::new(value, tx.t(key));
+    let mut options = vec![choice("", "settings.place.kind")];
+    options.extend(Shelf::ALL.map(|one| {
+        let slug = one.slug();
+        choice(slug, &format!("settings.place.{slug}"))
+    }));
+    Field {
+        value: place.map_or_else(String::new, |one| one.to_string()),
+        hint: Some(tx.t("settings.place_hint")),
+        ..Field::new(
+            "place",
+            tx.t("settings.place"),
+            FieldKind::Choice { options },
+        )
+    }
 }
 
 /// The form that adds a service of `adapter`.
@@ -487,6 +572,7 @@ pub fn service(
         Fact {
             value: match row.health {
                 Some(health) => tx.t(health.text_key()),
+                None if basis.is_left_out(&key) => tx.t("settings.unfit.state"),
                 None => tx.t("settings.disabled"),
             },
             label: tx.t("settings.state"),
@@ -506,6 +592,9 @@ pub fn service(
         health: row.health.unwrap_or(Health::Unknown),
         facts,
     });
+    blocks.extend(file::named(tx, basis, None, |one| {
+        one.key.trim_start_matches("access.") == key
+    }));
     let mut details = vec![
         vec![
             Cell::text(tx.t("settings.id")),
@@ -516,6 +605,16 @@ pub fn service(
             Cell::optional(entry.url.as_deref()),
         ],
     ];
+    let machines = &row.found.machines;
+    let machines = (!machines.is_empty()).then(|| machines.join(", "));
+    for (key, value) in [
+        ("settings.opens", row.found.opens.clone()),
+        ("services.machine", machines),
+    ] {
+        if let Some(value) = value {
+            details.push(vec![Cell::text(tx.t(key)), Cell::text(value)]);
+        }
+    }
     for (field, path) in credential_files(entry) {
         details.push(vec![
             Cell::text(field),
@@ -530,6 +629,12 @@ pub fn service(
         if let Some(value) = value {
             details.push(vec![Cell::text(label), Cell::text(value)]);
         }
+    }
+    if let Some(place) = entry.place {
+        details.push(vec![
+            Cell::text(tx.t("settings.place")),
+            Cell::text(tx.t(&format!("settings.place.{place}"))),
+        ]);
     }
     for (option, value) in &entry.options {
         if !option.ends_with("_file") {
@@ -574,7 +679,7 @@ pub fn service(
         if basis.overlay().sets(&key) && in_file {
             acts.push(button(
                 tx.t("settings.back_to_file"),
-                call(SETTINGS_RESET, version, json!({ "key": key })),
+                file::back(tx, basis, &key),
             ));
         }
         if !in_file {
@@ -688,6 +793,45 @@ pub fn network(
                     value: network.names.join("\n"),
                     required: true,
                     ..Field::new("names", tx.t("settings.names"), FieldKind::Lines)
+                },
+                test_or_save(tx),
+            ],
+            submit: tx.t("settings.go"),
+            error: None,
+        });
+    }
+    let on = |is: bool| tx.t(if is { "settings.on" } else { "settings.off" });
+    blocks.push(Block::Table {
+        title: tx.t("settings.measure"),
+        note: Some(tx.t("settings.measure_note")),
+        columns: vec![
+            Column::text(tx.t("settings.name")),
+            Column::text(tx.t("settings.value_now")),
+            Column::text(tx.t("settings.origin")),
+        ],
+        rows: vec![vec![
+            Cell::text(tx.t("settings.measure")),
+            Cell::text(on(network.measure)),
+            Cell::text(origin_text(tx, basis, "network.measure")),
+        ]],
+    });
+    if may {
+        let choice = |is: bool| Choice::new(is.to_string(), on(is));
+        blocks.push(Block::Form {
+            title: tx.t("settings.change_measure"),
+            note: None,
+            command: call(SETTINGS_NETWORK, version, json!({})),
+            fields: vec![
+                Field {
+                    value: network.measure.to_string(),
+                    required: true,
+                    ..Field::new(
+                        "measure",
+                        tx.t("settings.measure"),
+                        FieldKind::Choice {
+                            options: vec![choice(true), choice(false)],
+                        },
+                    )
                 },
                 test_or_save(tx),
             ],
@@ -1155,6 +1299,7 @@ mod tests {
         ServiceRow {
             entry,
             health: Some(Health::Up),
+            found: Found::default(),
         }
     }
 
@@ -1171,6 +1316,40 @@ mod tests {
         json.matches("\"type\":\"command\"").count()
     }
 
+    /// What is written and what is found may differ: that is said in the list,
+    /// once, and only of a service that it is true of.
+    #[test]
+    fn a_service_found_on_another_machine_is_listed_once() {
+        let file = toml::Table::new();
+        let current = Version::empty();
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+            left_out: &[],
+            named: &[],
+        };
+        let differ = |rows: &[ServiceRow]| -> Vec<Vec<Cell>> {
+            let screen = with(Role::Operator, |tx| services(tx, &basis, rows, &[]));
+            let lists = screen.blocks.into_iter().filter_map(|block| match block {
+                Block::Table { title, rows, .. } if title == "Found on another machine" => {
+                    Some(rows)
+                }
+                _ => None,
+            });
+            lists.flatten().collect()
+        };
+        assert!(differ(&[films()]).is_empty());
+        let mut moved = films();
+        moved.found.machines = vec!["rack-2".into()];
+        moved.found.declared = Some("rack-1".into());
+        let told = differ(&[films(), moved]);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0][1..], [Cell::text("rack-1"), Cell::text("rack-2")]);
+    }
+
     #[test]
     fn a_credential_file_is_never_filled_in_and_every_change_carries_the_version() {
         let file = toml::Table::new();
@@ -1184,6 +1363,8 @@ mod tests {
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let screen = with(Role::Operator, |tx| {
             service(tx, &basis, &films(), Some(&plex()), true)
@@ -1235,6 +1416,8 @@ mod tests {
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let sections = [SectionRow {
             id: "media".into(),
@@ -1279,6 +1462,8 @@ mod tests {
             current: &current,
             ignored: Some("services.metrics: no [[services]] entry of the file has this id"),
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let screen = with(Role::Viewer, |tx| index(tx, &basis));
         let Block::Notice { tone, detail, .. } = &screen.blocks[0] else {

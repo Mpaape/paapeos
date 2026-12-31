@@ -1,6 +1,7 @@
 //! Nodes, workloads (`Deployment`, `StatefulSet`, `DaemonSet`), scheduled and
 //! failed jobs, storage claims, load balancers, ingresses, exposed apps and
-//! Longhorn volumes from the Kubernetes API, rolling restarts of workloads,
+//! Longhorn volumes from the Kubernetes API, the memory of each workload on
+//! each node where the cluster has a metrics server, rolling restarts of workloads,
 //! and their diagnosis: pods, why each is not running, recent events and
 //! bounded logs ([`diagnostics`]).
 //!
@@ -20,7 +21,8 @@ use crate::http::{self, base, expect, json, secret, text, HttpSettings};
 use async_trait::async_trait;
 use paapeos_core::model::{
     time, App, AppSource, ClusterNode, FailedJob, Health, IngressRoute, Jobs, LoadBalancer,
-    ScheduledJob, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef, WorkloadVerb,
+    ScheduledJob, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadMemory, WorkloadRef,
+    WorkloadVerb,
 };
 use paapeos_core::ports::{
     ClusterProvider, ProviderError, ProviderResult, VolumeProvider, WorkloadControl,
@@ -30,7 +32,9 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 pub mod diagnostics;
+mod memory;
 mod topology;
+mod whereabouts;
 
 const IN_CLUSTER_URL: &str = "https://kubernetes.default.svc";
 const IN_CLUSTER_TOKEN: &str = "/var/run/secrets/kubernetes.io/serviceaccount/token";
@@ -50,6 +54,9 @@ pub struct KubernetesSettings {
     pub discover_ingresses: bool,
     /// Read Longhorn volumes for the storage module.
     pub longhorn: bool,
+    /// Read where a service without a selector sends, which the shipped role
+    /// does not grant.
+    pub endpoints: bool,
 }
 
 /// The Kubernetes adapter: nodes, workloads, apps from Ingress hosts, scheduled
@@ -64,6 +71,7 @@ pub struct Kubernetes {
     url: String,
     token_file: PathBuf,
     discover_ingresses: bool,
+    endpoints: bool,
 }
 
 impl Kubernetes {
@@ -94,6 +102,7 @@ impl Kubernetes {
                 .clone()
                 .unwrap_or_else(|| PathBuf::from(IN_CLUSTER_TOKEN)),
             discover_ingresses: cluster.discover_ingresses,
+            endpoints: cluster.endpoints,
         })
     }
 
@@ -170,7 +179,15 @@ pub fn continue_token(body: &Value) -> Option<String> {
 #[async_trait]
 impl ClusterProvider for Kubernetes {
     async fn relations(&self) -> ProviderResult<Vec<paapeos_core::topology::Relation>> {
+        Ok(topology::read(self).await?.relations)
+    }
+
+    async fn sight(&self) -> ProviderResult<paapeos_core::whereabouts::Sight> {
         topology::read(self).await
+    }
+
+    fn names_programs(&self) -> bool {
+        true
     }
 
     async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
@@ -188,6 +205,10 @@ impl ClusterProvider for Kubernetes {
         workloads.extend(parse_daemonsets(&daemonsets));
         workloads.sort_by(|a, b| a.scope.cmp(&b.scope).then(a.name.cmp(&b.name)));
         Ok(workloads)
+    }
+
+    async fn memory(&self) -> ProviderResult<Vec<WorkloadMemory>> {
+        memory::read(self).await
     }
 
     async fn jobs(&self) -> ProviderResult<Jobs> {
@@ -650,6 +671,22 @@ fn ingress_addresses(item: &Value) -> Vec<String> {
     addresses
 }
 
+/// Whether `ingress` answers for `host` over TLS. An entry without hosts is of
+/// all of them, and `*.example.org` is of every name with one label more.
+fn has_tls(ingress: &Value, host: &str) -> bool {
+    let is_it = |own: &str| {
+        let under = own
+            .strip_prefix("*.")
+            .zip(host.split_once('.').map(|(_, rest)| rest));
+        own.eq_ignore_ascii_case(host) || under.is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    };
+    let entries = ingress.pointer("/spec/tls").and_then(Value::as_array);
+    entries.into_iter().flatten().any(|entry| {
+        let hosts = strings(entry, "/hosts");
+        hosts.is_empty() || hosts.iter().any(|own| is_it(own))
+    })
+}
+
 /// Every Ingress, with its hosts and whether all of them have TLS.
 pub fn parse_ingress_routes(items: &[Value]) -> Vec<IngressRoute> {
     let mut routes: Vec<IngressRoute> = items
@@ -695,18 +732,6 @@ pub fn parse_ingress_routes(items: &[Value]) -> Vec<IngressRoute> {
 pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
     for item in items {
-        let tls_hosts: Vec<&str> = item
-            .pointer("/spec/tls")
-            .and_then(Value::as_array)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| entry.get("hosts").and_then(Value::as_array))
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect()
-            })
-            .unwrap_or_default();
         let rules = item
             .pointer("/spec/rules")
             .and_then(Value::as_array)
@@ -716,18 +741,16 @@ pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
             .iter()
             .filter_map(|rule| rule.get("host").and_then(Value::as_str))
         {
-            let scheme = if tls_hosts.contains(&host) {
-                "https"
-            } else {
-                "http"
-            };
+            let scheme = if has_tls(item, host) { "https" } else { "http" };
             apps.push(App {
+                place: None,
                 name: host.to_string(),
                 url: format!("{scheme}://{host}"),
                 category: text(item, "/metadata/namespace").unwrap_or_default(),
                 source: AppSource::Discovered,
                 health: Health::Unknown,
                 sign_in: None,
+                found: Default::default(),
             });
         }
     }

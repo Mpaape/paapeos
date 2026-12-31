@@ -31,9 +31,19 @@ use crate::access::Rule;
 use crate::comms::Route;
 use crate::config::{ResolverEntry, ServiceEntry};
 use crate::sections::SectionDeclaration;
+use crate::shell::launcher::Shelf;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+
+mod named;
+mod settle;
+
+pub use named::{
+    file_service, give_named, leave_rights, named_in_file, opens_an_application, unlink,
+    NamedInFile,
+};
+pub use settle::{fitting, settle, LeftOut, Settled};
 
 /// One part of the settings screens.
 #[derive(
@@ -294,6 +304,9 @@ pub struct Overlay {
     /// `network.names`, whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<Vec<String>>,
+    /// `network.measure`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<bool>,
     /// `comms.routes`, whole. Channels, their secrets, users and quiet hours
     /// stay in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -456,9 +469,10 @@ pub fn service_key(id: &str) -> String {
 }
 
 /// The keys the overlay may hold besides services and sections.
-pub const SCALAR_KEYS: [&str; 6] = [
+pub const SCALAR_KEYS: [&str; 7] = [
     "network.resolvers",
     "network.names",
+    "network.measure",
     "server.default_lang",
     "server.shell",
     "interface.theme",
@@ -487,6 +501,20 @@ impl Overlay {
     pub fn forget_grants(&mut self, name: &str) {
         for rule in self.access.values_mut() {
             rule.people.remove(name);
+        }
+    }
+
+    /// Takes the person `name` out of every service set here, the disabled
+    /// ones and those that do not fit the file included. One that named
+    /// nobody else is nobody's, so it is disabled.
+    pub fn forget_links(&mut self, name: &str) {
+        for change in self.services.values_mut() {
+            let Some(entry) = &mut change.entry else {
+                continue;
+            };
+            let before = named::holds_somebody(&entry.options);
+            unlink(&mut entry.options, name);
+            change.disabled |= before && !named::holds_somebody(&entry.options);
         }
     }
 
@@ -529,6 +557,7 @@ impl Overlay {
         match key {
             "network.resolvers" => self.resolvers.is_some(),
             "network.names" => self.names.is_some(),
+            "network.measure" => self.measure.is_some(),
             "server.default_lang" => self.default_lang.is_some(),
             "server.shell" => self.shell.is_some(),
             "interface.theme" => self.theme.is_some(),
@@ -565,6 +594,7 @@ impl Overlay {
             match key {
                 "network.resolvers" => next.resolvers = None,
                 "network.names" => next.names = None,
+                "network.measure" => next.measure = None,
                 "server.default_lang" => next.default_lang = None,
                 "server.shell" => next.shell = None,
                 "interface.theme" => next.theme = None,
@@ -603,6 +633,16 @@ fn table_mut<'a>(table: &'a mut toml::Table, key: &str) -> Result<&'a mut toml::
 
 fn to_value<T: Serialize>(value: &T) -> Result<toml::Value, String> {
     toml::Value::try_from(value).map_err(|error| error.to_string())
+}
+
+/// Why a change of a service that nothing defines cannot be laid over the file.
+fn no_such_service(id: &str) -> String {
+    format!("services.{id}: no [[services]] entry of the file has this id")
+}
+
+/// Why a person cannot be said to read `section`.
+fn no_such_section(name: &str, section: &str) -> String {
+    format!("people.{name}.sees: no section \"{section}\" names its readers; its audience alone decides who sees it")
 }
 
 /// The file's table with `overlay` laid over it. The result is read and
@@ -647,9 +687,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
                 (Some(_), true) => {}
                 (Some(entry), false) => services.push(to_value(entry)?),
                 (None, _) => {
-                    return Err(format!(
-                        "services.{id}: no [[services]] entry of the file has this id"
-                    ))
+                    return Err(no_such_service(id));
                 }
             }
         }
@@ -660,6 +698,9 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
     }
     if let Some(names) = &overlay.names {
         table_mut(&mut merged, "network")?.insert("names".into(), to_value(names)?);
+    }
+    if let Some(measure) = overlay.measure {
+        table_mut(&mut merged, "network")?.insert("measure".into(), toml::Value::Boolean(measure));
     }
     if let Some(routes) = &overlay.routes {
         table_mut(&mut merged, "comms")?.insert("routes".into(), to_value(routes)?);
@@ -696,6 +737,7 @@ pub fn merge(file: &toml::Table, overlay: &Overlay) -> Result<toml::Table, Strin
             access_place(key).ok_or_else(|| format!("{key}: not the key of an access rule"))?;
         table_mut(table_mut(&mut merged, "access")?, kind)?.insert(id.into(), to_value(rule)?);
     }
+    named::close_applications(file, overlay, &mut merged)?;
     Ok(merged)
 }
 
@@ -774,9 +816,7 @@ fn merge_person(
             }
         }
         if let Some(missing) = sees.iter().find(|id| !found.contains(**id)) {
-            return Err(format!(
-                "people.{name}.sees: no section \"{missing}\" names its readers; its audience alone decides who sees it"
-            ));
+            return Err(no_such_section(name, missing));
         }
     }
     if change.removed || change.generation.is_some_and(|generation| generation != 0) {
@@ -804,25 +844,14 @@ fn merge_person(
                 else {
                     return true;
                 };
-                let named = |options: &toml::Table| {
-                    options.contains_key("person")
-                        || options
-                            .get("readers")
-                            .and_then(toml::Value::as_array)
-                            .is_some_and(|readers| !readers.is_empty())
-                };
-                let before = named(options);
-                if options.get("person").and_then(toml::Value::as_str) == Some(name) {
-                    options.remove("person");
-                }
-                if let Some(toml::Value::Array(readers)) = options.get_mut("readers") {
-                    readers.retain(|reader| reader.as_str() != Some(name));
-                }
-                !before || named(options)
+                let before = named::holds_somebody(options);
+                unlink(options, name);
+                !before || named::holds_somebody(options)
             });
         }
         // Nor a grant (ADR 49). The rule stays, so what was private to them
-        // is nobody's, not everyone's.
+        // is nobody's, not everyone's. What keeps the name out stays too:
+        // without it a new person would get what everyone gets there.
         if let Some(access) = merged.get_mut("access").and_then(toml::Value::as_table_mut) {
             let rules = access
                 .iter_mut()
@@ -830,7 +859,9 @@ fn merge_person(
                 .flat_map(|kind| kind.iter_mut().filter_map(|(_, rule)| rule.as_table_mut()));
             for rule in rules {
                 if let Some(people) = rule.get_mut("people").and_then(toml::Value::as_table_mut) {
-                    people.remove(name);
+                    if change.removed || !people.get(name).is_some_and(named::keeps_out) {
+                        people.remove(name);
+                    }
                 }
             }
         }
@@ -994,6 +1025,10 @@ pub struct ServiceRequest {
     /// The group it is shown in among the apps.
     #[serde(default)]
     pub category: Option<String>,
+    /// Where it stands in the launcher: `everyday`, `system`, `tools` or
+    /// `hidden` (ADR 92).
+    #[serde(default)]
+    pub place: Option<String>,
     /// The path asked to learn whether it answers.
     #[serde(default)]
     pub health_path: Option<String>,
@@ -1087,6 +1122,14 @@ impl ServiceRequest {
                 self.category.as_ref(),
                 current.and_then(|c| c.category.as_ref()),
             ),
+            place: match self.place.as_deref().map(str::trim) {
+                Some("") => None,
+                Some(place) => {
+                    let place = place.parse::<Shelf>();
+                    Some(place.map_err(|why| Refusal::new("place", why.to_string()))?)
+                }
+                None => current.and_then(|c| c.place),
+            },
             health_path: given(
                 self.health_path.as_ref(),
                 current.and_then(|c| c.health_path.as_ref()),

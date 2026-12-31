@@ -50,6 +50,9 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     // A user's own password (ADR 89): of nobody else, and never by a token.
     ("GET", "/password"),
     ("POST", "/password"),
+    // And their own second factor (ADR 90), by the same rule.
+    ("GET", "/second-factor"),
+    ("POST", "/second-factor"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
     // Whether this device answers requests (ADR 86): its holder's choice.
@@ -78,6 +81,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("DELETE", "/api/v1/device/offer"),
     ("POST", "/api/v1/device/approve"),
     ("POST", "/api/v1/device/lookup"),
+    // An application that a rule grants them, opened on their own telephone.
+    ("POST", "/api/v1/session/application"),
     ("GET", "/api/v1/sessions"),
     ("DELETE", "/api/v1/sessions/{id}"),
     ("GET", "/api/v1/credentials"),
@@ -174,9 +179,15 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/api/v1/files/ui"),
     ("GET", "/api/v1/files/search"),
     ("PUT", "/api/v1/files/sent"),
+    ("GET", "/api/v1/files/recent"),
     ("GET", "/api/v1/files/{source}"),
     ("GET", "/api/v1/files/{source}/item"),
     ("GET", "/api/v1/files/{source}/content"),
+    ("GET", "/api/v1/files/{source}/thumb"),
+    ("GET", "/api/v1/files/{source}/trash"),
+    ("GET", "/api/v1/files/{source}/uploads"),
+    ("GET", "/api/v1/files/{source}/uploads/{upload}"),
+    ("PUT", "/api/v1/files/{source}/uploads/{upload}"),
     ("GET", "/api/v1/messages"),
     ("GET", "/api/v1/messages/ui"),
     ("GET", "/api/v1/messages/{inbox}/thread"),

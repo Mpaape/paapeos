@@ -55,7 +55,12 @@ pub(crate) fn svg(name: WallpaperName, dark: bool) -> String {
     match name {
         WallpaperName::Tide | WallpaperName::Dune => waves(name == WallpaperName::Tide, dark),
         WallpaperName::Mist => mist(dark),
-        WallpaperName::City => city(dark),
+        // The painted ones are served as their pictures: this is what stands
+        // for them where only a drawing is asked for.
+        WallpaperName::City
+        | WallpaperName::CityDay
+        | WallpaperName::CityBlue
+        | WallpaperName::CityGraphite => city(dark),
         WallpaperName::Horizon
         | WallpaperName::Circuit
         | WallpaperName::Pane

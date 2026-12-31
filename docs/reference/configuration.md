@@ -11,7 +11,8 @@ comments, and a test parses it, so it always matches this page.
 
 - **Unknown keys are errors**, in every section, so a typo fails at start
   instead of being ignored. `paaped --config <file> --check` validates a file
-  and exits; an error names the key or the service.
+  and exits; an error names the key or the service. Where the server runs, it
+  is checked [with the settings saved in it](#checking-a-new-file) too.
 - **Addresses** (`url` keys) start with `http://` or `https://`.
 - **Secrets never go in the file.** Keys ending in `_file` name a file whose
   content is the secret; API tokens are stored as SHA-256 hashes.
@@ -37,7 +38,7 @@ comments, and a test parses it, so it always matches this page.
 | [`[[agents]]`](#agents) | `paapeos-core` | Long-running AI agents |
 | [`[[topology.links]]`](#topologylinks) | `paapeos-core` | Connections between inventory devices |
 | [`[[inventory]]`](#inventory) | `paapeos-core` | Machines and devices, as you describe them |
-| [`[network]`](#network) | `paapeos-core` | DNS servers to compare |
+| [`[network]`](#network) | `paapeos-core` | DNS servers to compare, and whether the network measures itself |
 | [`[context]`](#context) | `paapeos-core` | Notes for the context document for agents |
 | [`[interface]`](#interface) | `paapeos-core` | The default theme, the sections' order and visibility |
 | [`[settings]`](#settings) | `paaped` | What may be changed from paapeOS itself |
@@ -360,7 +361,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 
 A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
-A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)). A section with the id `updates` shows the updates of the lab. When `[updates]` is on and no section `updates` is declared, the server adds one; the same for `projects` when a code host lists repositories. Both are for viewers and operators, go last, and `[interface]` can hide or move them; a declared one always wins. An app cannot be placed in either while the server only adds it by itself, since it would lose its place the day `[updates]` is off or no code host lists repositories: declare the section here first, and it takes apps as any other.
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)). A section with the id `updates` shows the updates of the lab. When `[updates]` is on and no section `updates` is declared, the server adds one; the same for `projects` when a code host lists repositories. Both are for viewers and operators and go last. It adds `files` too, for members as well and after the media, when a source of files is configured ([how to](../how-to/set-up-files.md#show-it)). `[interface]` can hide or move any of the three; a declared one always wins. An app cannot be placed in one of them while the server only adds it by itself, since it would lose its place the day `[updates]` is off, no code host lists repositories or no source of files is left: declare the section here first, and it takes apps as any other.
 
 ## `[events]`
 
@@ -657,8 +658,9 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
-| `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
+| `runs_on` | string | no | Where it runs, in your own words; shown on the service map. The machine is [found by itself](../explanation/visual-shell.md#where-a-service-runs): when this names another one, Settings > Services says so. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
+| `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, any other service among the tools. At the host of an installed app's entry in [`[forward_auth.apps]`](#forward_auth) it says where that app stands. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
 | `options` | table | no | `[services.options]`: settings only that adapter understands. An unknown option is an error. |
 
@@ -674,6 +676,7 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `node-list` | `nodes` | list of strings | none (required) | The machines, from 1 to 64, each `name=address`: `http://` or `https://` for a `node_exporter`, `tcp://host:port` for a port that only has to answer. |
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
+| `kubernetes` | `endpoints` | boolean | `false` | Read where a service without a selector sends (`endpointslices`), to say on which machine it is. The shipped role does not grant it. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
 | `proxmox` | `ca_file` | path | none | The certificate authority of the cluster (PEM), trusted besides the public ones. |
 | `proxmox` | `machines` | boolean | `true` | List the nodes as machines too; `false` when another source already does. |
@@ -749,6 +752,7 @@ Web apps that are not discovered from Ingress hosts.
 | `name` | string | yes | Its name. |
 | `url` | string | yes | Where it answers. |
 | `category` | string | no (`"apps"`) | The group it is shown in. |
+| `place` | string | no (`"tools"`) | Where the link stands in the launcher, as `place` of a [service](#services). An address found by a cluster is moved by declaring it here. At the host of an installed app's entry in [`[forward_auth.apps]`](#forward_auth) it says where that app stands, and the app's icon opens this address. |
 
 ## `[[agents]]`
 
@@ -781,7 +785,9 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 
 ## `[[topology.links]]`
 
-Open **Infrastructure → Lab topology**. The server builds the graph on
+Open **Network → Map**. It draws the machines, how each is joined and what runs
+on it ([what it reads](../explanation/visual-shell.md#the-network)). The whole graph is on the page
+`/infra/topology`, under the map. The server builds it on
 request from configured sources. Inventory and links are optional.
 The five views show physical connections, logical networks, compute,
 applications and storage. Select a device to see its immediate neighbours.
@@ -794,7 +800,7 @@ Each numbered connection has a row with its source and any reported ports.
 | Docker | Engine host, containers, network membership, named volume mounts and Compose services and dependencies when labelled. Requires read access to `/info` and `/containers/json`. |
 | Kubernetes | Nodes, workloads, pod placement, volume claims and ingress backends. Allow listing pods, services, ingresses and ReplicaSets. Without ReplicaSet permission the immediate controller is shown. Service selectors match labels in the same namespace. |
 | Network providers | Unexpired DHCP leases, local DNS address records and results of the configured DNS comparison. The map does not read DNS query history. |
-| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs. |
+| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs: that is [followed apart](../explanation/visual-shell.md#where-a-service-runs), through the clusters and the proxies, for the map and the services. |
 | Prometheus | Interfaces, LLDP neighbours, port VLANs, active system services, virtual machines, containers and datastores when exported. See below. |
 
 The Prometheus adapter reads `node_uname_info`, `node_network_up` and
@@ -863,6 +869,8 @@ notes and service URLs.
 | `check_app_hosts` | boolean | `true` | Resolve the host of every app on every DNS server. |
 | `remote_access` | boolean | `false` | Whether operators may let new devices in through a way in from outside (`headscale`, `wg-easy`; `tailscale` is read only and never lets one in). A new device can reach the lab from outside, so every enrolment is refused until this is `true`. Taking a device out is always allowed. A device's key is shown once and never stored, logged or audited ([ADR 28](../adr/0028-network-services.md)). |
 | `query_log` | boolean | `false` | Whether operators may read what each device asked a DNS filter for (`GET /api/v1/network/filters/{id}/queries`, `paapeos net queries`). It shows what people browse: off by default, and even when on it never reaches `/context.md`, the MCP tools, the server's log or the audit log ([ADR 28](../adr/0028-network-services.md)). |
+| `measure` | boolean | `true` | Whether the network measures itself for the map ([how](../how-to/measure-the-network.md), [ADR 94](../adr/0094-the-network-measures-itself.md)): the machines of the pool on the server's own network, and the server when it stands on it, time small echoes to the devices there, one machine at a time and under 100 packets a second. `false` sends nothing and erases what was measured. |
+| `measure_networks` | list of strings | `[]` | Networks to measure besides the server's own, such as `["198.51.100.0/24"]`: those of machines of the pool elsewhere. |
 | `resolvers` | list of tables | `[]` | The DNS servers, as `[[network.resolvers]]`. Without any, the DNS comparison is not configured. |
 
 ### `[[network.resolvers]]`
@@ -1072,6 +1080,9 @@ A grant is one of these words, each including the ones before it, or
   misspelt `access.apps` id gives no warning, nor does the name of a television. A capability or a word that does not exist is an
   error.
 - Removing a person in Settings takes their name out of every rule.
+- The name of somebody made in Settings gives them nothing here: see
+  [names of users made in Settings](#names-of-users-made-in-settings). Only
+  `none` holds for whoever has the name.
 - The rules can be changed without editing this file, in Settings, with
   `paapeos people access` or with the action `access_set`. A service added in
   Settings is private to whoever added it. A rule about a television is
@@ -1127,10 +1138,51 @@ The server refuses to start, and `--check` fails, when:
 - `server.trusted_proxies` is empty: only the proxies named there are answered;
 - a host is this server's own, or is named twice;
 - a link, a service or the rule of an app does not exist in this file. For the
-  same reason a service named here cannot be removed in Settings.
+  same reason a service named here cannot be disabled in Settings. One that
+  named only users who were removed there, or made there, is nobody's: its
+  application is closed, unless a rule about the service says who gets in.
 
 The key that signs the passes is made once and kept in `[state]`. Without a
 `path` there, a restart ends every pass, as it ends every session.
+
+## `[openid_provider]`
+
+Applications that sign people in with paapeOS by themselves, with OpenID Connect
+([how](../how-to/sign-in-to-apps-with-paapeos.md),
+[ADR 85](../adr/0085-forward-authentication.md#an-openid-connect-provider)).
+Without the section nothing is answered ([every answer](api.md#openid-connect-provider)).
+
+```toml
+[openid_provider.clients.models]
+name = "Models"
+secret_file = "/etc/paapeos/secrets/openid-models"
+redirect_uris = ["https://models.home.example.org/auth/oidc/paapeos/callback"]
+link = "models"
+second_factor = true
+ask_again_hours = 12
+sign_out_uris = []
+```
+
+One table `[openid_provider.clients.<id>]` for each application. The id, 1 to 64
+letters, digits, `-`, `_` and `.`, is the `client_id` it is given:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | the id | Its name on the pages of signing in, 1 to 60 characters. People who have not signed in read it. |
+| `secret_file` | path | required | The file with its secret: at least 32 characters, only letters, digits and `-` `.` `_` `~`. Read at start. |
+| `redirect_uris` | list of strings | required | Where a browser is sent back to, each a whole `https://` address (`http://` only for `localhost`, `127.0.0.1` and `[::1]`), without a wildcard, a user or a fragment. Compared letter by letter. |
+| `sign_out_uris` | list of strings | `[]` | Where a browser may go on to after a sign-out that the application began, as above. |
+| `link`, `service`, `app` | string | exactly one | Whose rule of [`[access]`](#access) decides: the slug of an `[[apps]]` entry, the id of a service, or the id of an installed app. Whoever is granted `open` or more enters. An `app` must have its rule, `[access.apps.<id>]`, written. |
+| `second_factor` | boolean | `true` | Ask for a code of an authenticator app. Who has none is told how to turn it on, and does not enter. |
+| `ask_again_hours` | integer | `12` with `second_factor`, else as long as the session | For how many hours the code, or without `second_factor` the sign-in, counts for the next entry, 0 to 720. `0` asks at every entry; one less than a minute old still counts. After a restart of the server, or a sign-out, the code is asked again. |
+
+The issuer is `server.public_url`, with no `/` at the end. The server refuses to
+start, and `--check` fails, when `auth.mode` is `"open"`, `server.public_url` is
+not an `https://` address, a secret is missing or short, or a link, a service or
+the rule of an app does not exist in this file.
+
+The keys that sign are made at the first use, kept in `[state]` and replaced every
+thirty days. Without a `path` there, a restart makes new ones.
 
 ## Settings changed here
 
@@ -1142,6 +1194,7 @@ the `[state]` store, never in this file, and wins over it:
 |---|---|
 | `services.<id>` | The whole `[[services]]` entry with that id: it replaces the file's, or is added after the file's entries. A service can also be disabled (left out) without being forgotten. |
 | `network.resolvers`, `network.names` | The whole list. |
+| `network.measure` | The value. |
 | `comms.routes` | The whole list. It may name only channels of `[comms.channels]`. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
@@ -1149,10 +1202,10 @@ the `[state]` store, never in this file, and wins over it:
 | `access.services.<id>`, `access.apps.<id>`, `access.links.<slug>` | The whole rule. Shown only to an operator person, as `people.*` is. |
 
 Everything else stays in this file only: `[auth]` (but the people of
-`people.<name>`), `[forward_auth]`, `[state]`, `[http]`,
+`people.<name>`), `[forward_auth]`, `[openid_provider]`, `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies`, `local_networks` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
-`[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
+`[network] remote_access`, `query_log` and `measure_networks`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
 
 - Every value says where it comes from: **default**, **file** or **changed
@@ -1167,16 +1220,75 @@ Everything else stays in this file only: `[auth]` (but the people of
   again. A `kubernetes` service given a `url` here must give its own
   `token_file`. A secret is never written: an option named `password`,
   `token`, `secret`, `key` or `api_key` is refused.
-- `--check` checks this file alone. When the file and the changes made here
-  no longer fit together at start (a service they change left the file),
-  the server starts with the file and roster changes, logs why, and the settings screens
-  say so. `paaped --ignore-settings` applies only roster changes on purpose;
+- A change that no longer fits this file (a service it changes left the file)
+  is left out at start, alone: the server starts with every other one, logs
+  which and why, and Settings and `GET /api/v1/settings` (`left_out`) say so.
+  [What stands in its place](#a-change-that-does-not-fit-the-file) is closed.
+  `paaped --ignore-settings` applies only roster changes on purpose;
   `paaped settings reset`, with the server stopped, forgets every change
   and keeps the history.
 - Installed apps learn of a service added or removed here at the next
   restart; everything else applies at once.
 
 See [change settings from paapeOS](../how-to/change-settings-from-paapeos.md).
+
+### A change that does not fit the file
+
+What decides who reaches something is never dropped: it closes, until the
+change is repaired, taken back to the file's value, or the file is corrected.
+
+| Change left out | What runs instead |
+|---|---|
+| `services.<id>` | The file's service, which nobody reaches, whatever its rule; no service when this file has none. |
+| `access.*` | A rule that grants nobody anything. |
+| `people.<name>`: a section that no longer names its readers | The other sections of that user. |
+| `people.<name>`: an account that this file gives to somebody else | The user without accounts at the identity provider. |
+| `people.<name>`: a user whose role only this file gave, and does not any more | The user is removed. |
+| `network.*`, `comms.routes`, `server.*`, `interface.*` | This file's value. |
+
+Who was removed, and the role of each user, are never left out. When the file
+does not pass its checks even with these alone, the server does not start, and
+says why.
+
+### Names of users made in Settings
+
+`options.person`, `readers`, `writers` and `agents` of a service, the
+`readers` of a section and the rules of `[access]` may name a user who was
+made in Settings. By itself that gives them nothing
+([ADR 44](../adr/0044-people-in-settings.md)): the name may have been another
+person's when the file was written. The server starts, and says each one:
+
+- in its log, at start, and in `paaped --check`;
+- in Settings, on **People**, on the user's page and on the service's, with
+  the button **Give it here**, which writes in the settings what the file
+  says. It is a change like any other: audited, and undone from History. Also
+  `paapeos people from-file <name> [<key>]` and the action `people_from_file`;
+- in `GET /api/v1/settings` (`named_in_file`), to an operator person.
+
+It is said until it is given or the name leaves the file. Once a service was
+changed in Settings, its whole entry comes from there, not from this file. When
+it is another account since then, or somebody else's there, what this file says
+is not given: link the user on their page. Nor is a service that
+[does not fit this file](#a-change-that-does-not-fit-the-file), until it is
+repaired. **Give all of it** gives the rest.
+
+### Checking a new file
+
+`paaped --check` reads the settings saved in the server, writes nothing, and
+says which version it read. It needs to run where the server runs, and as its
+account or as root: it asks the server that runs, or reads its `[state]` when
+it is stopped. Anywhere else it says that it checked the file alone. `-` reads
+the file from the standard input, so a container checks a new file, with its
+own secrets and state, before the file is mounted:
+
+```sh
+sudo paaped --check --config new.toml                                         # a service of the system
+docker exec -i paapeos paaped --check --config - < new.toml                   # a container
+kubectl exec -i -n paapeos deploy/paapeos -- paaped --check --config - < new.toml   # a cluster
+```
+
+The new file must have the `[state] path` and the port of the running one:
+that is how the server is found.
 
 ## `[providers]` (deprecated)
 

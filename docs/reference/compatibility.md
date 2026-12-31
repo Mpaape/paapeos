@@ -70,7 +70,8 @@ minor versions.
   "version": "0.12.0",
   "api": 1,
   "min_client": "0.10.0",
-  "features": ["app_fields", "app_marks", "app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
+  "features": ["app_fields", "app_marks", "app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "second_factor", "sections"],
+  "android": "0.12.0"
 }
 ```
 
@@ -80,6 +81,7 @@ minor versions.
 | `api` | the major version of the contract; `1` while routes live under `/api/v1/` |
 | `min_client` | the oldest `paapeos-client` (and CLI) this server serves in full |
 | `features` | words for what this server can do; a client checks the one it needs |
+| `android` | the version of the Android client that `/get/android` hands out, which an older one tells its user before anybody signs in; absent when the server hands none out |
 
 | Feature | Means |
 |---|---|
@@ -93,6 +95,7 @@ minor versions.
 | `password` | signing in with a name and a password, `/api/v1/session/password`; only while some user has one |
 | `pool` | the machine pool and the agent protocol |
 | `schema` | the JSON Schema at `/api/v1/schema` |
+| `second_factor` | a user may have a second factor: `/api/v1/session/password` may ask for a code, and `/api/v1/session/code` takes it ([ADR 90](../adr/0090-a-second-factor.md)) |
 | `sections` | sections as data, `/api/v1/sections` |
 
 The Rust client checks with `Client::compatibility()`: it returns

@@ -8,6 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::Extension;
+use paapeos_app::network_place::without_the_way_to_the_map;
 use paapeos_app::pool::install::{line, sh_quote, Action, System};
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview, TaskPage};
 use paapeos_core::api::pool::PoolRefusalKind;
@@ -17,6 +18,7 @@ use paapeos_core::pool::TaskId;
 use paapeos_core::presentation::forms;
 use paapeos_core::presentation::i18n::{Lang, TextKey};
 use paapeos_core::presentation::ui::{Screen, Target};
+use paapeos_core::shell::launcher::NetworkTab;
 
 /// Every module page is the same three steps: ask the kernel for the screen,
 /// in the reader's language, and draw its blocks.
@@ -31,7 +33,14 @@ async fn show(state: &Shared, headers: &HeaderMap, caller: &Caller, module: Modu
         tokio::spawn(async move {
             let asker = caller.asker();
             let texts = state.texts_as(lang, &asker);
-            state.service.screen(module, &texts).await
+            let mut screen = state.service.screen(module, &texts).await;
+            if let Some(tab) = NetworkTab::of(module) {
+                // The page has the bar of the network's tabs, the map first,
+                // and is called as its tab is.
+                without_the_way_to_the_map(&mut screen);
+                screen.title = texts.t(&format!("map.tab.{}", tab.slug()));
+            }
+            screen
         })
     };
     match tokio::time::timeout(state.server.deadline(), task).await {
@@ -233,12 +242,28 @@ pub(crate) async fn place_screen(
     if let Target::Trust = target {
         return Some((StatusCode::OK, state.service.trust_screen(tx, None).await));
     }
+    if let Target::Machine { machine, measure } = target {
+        let screen = state
+            .service
+            .machine_screen(tx, machine, measure.as_deref());
+        return Some(match Box::pin(screen).await {
+            Some(screen) => (StatusCode::OK, screen),
+            None => (
+                StatusCode::NOT_FOUND,
+                paapeos_app::screens::machines::not_found(tx, machine),
+            ),
+        });
+    }
     if let Target::Topology = target {
         let map = state.service.topology(&state.config).await;
         return Some((
             StatusCode::OK,
             paapeos_app::screens::topology::screen(tx, &map, false),
         ));
+    }
+    if let Target::Network { tab } = target {
+        let place = state.service.network_place(*tab, &state.config, tx);
+        return Some((StatusCode::OK, Box::pin(place).await));
     }
     if let Target::Programs = target {
         // What the reader reads it on is in the request, not here: `/get`
@@ -1078,6 +1103,28 @@ pub(crate) async fn updates_item(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Infra));
     place_page(&state, &caller, &cx, &Target::UpdatesItem { item }, false).await
+}
+
+/// The measure of a machine that is asked for.
+#[derive(serde::Deserialize)]
+pub(crate) struct MeasureQuery {
+    measure: Option<String>,
+}
+
+/// `GET /infra/machines/{name}?measure=`: one machine and what fills it.
+pub(crate) async fn machine(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(machine): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<MeasureQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Infra));
+    let target = Target::Machine {
+        machine,
+        measure: query.measure,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
 }
 
 /// `GET /network/firewalls/{id}`: one firewall, read only.

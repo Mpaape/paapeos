@@ -1,6 +1,6 @@
-//! `paapeos files`: your folders and the ones shared with you, read only
-//! (ADR 36): list, find by name, download. The server shows each person
-//! only theirs and those shared with them.
+//! `paapeos files`: your folders and the ones shared with you (ADR 36):
+//! list, find by name, download. The server shows each person only theirs
+//! and those shared with them. What changes them is in `files_write.rs`.
 
 use crate::args::FilesCommand as Cli;
 use crate::commands::Ctx;
@@ -13,7 +13,7 @@ use std::io::Write;
 
 /// `source` or `source:path` split in two; the path is checked as the
 /// server will.
-fn place(text: &str) -> Result<(String, String), CliError> {
+pub(crate) fn place(text: &str) -> Result<(String, String), CliError> {
     let (source, path) = text.split_once(':').unwrap_or((text, ""));
     if source.is_empty() {
         return Err(CliError::Usage(
@@ -64,7 +64,11 @@ pub(crate) async fn run(
             place: text,
             output,
             force,
+            offset,
+            length,
         }) => {
+            let bytes =
+                (offset.is_some() || length.is_some()).then(|| (offset.unwrap_or(0), *length));
             let (source, path) = place(text)?;
             let Some(name) = RelPath::parse(&path)
                 .ok()
@@ -74,7 +78,7 @@ pub(crate) async fn run(
             };
             if output.as_deref() == Some(std::path::Path::new("-")) {
                 let mut buffered = std::io::BufWriter::new(std::io::stdout());
-                client.files_download(&source, &path, &mut buffered).await?;
+                download(client, &source, &path, bytes, &mut buffered).await?;
                 return buffered
                     .flush()
                     .map_err(|error| CliError::Usage(error.to_string()));
@@ -107,7 +111,7 @@ pub(crate) async fn run(
                 .open(&part)
                 .map_err(|error| cannot(&error))?;
             let mut writer = std::io::BufWriter::new(file);
-            let downloaded = client.files_download(&source, &path, &mut writer).await;
+            let downloaded = download(client, &source, &path, bytes, &mut writer).await;
             let flushed = std::io::Write::flush(&mut writer);
             drop(writer);
             let written = match (downloaded, flushed) {
@@ -145,6 +149,26 @@ pub(crate) async fn run(
                 ),
                 Role::Good,
             )])
+        }
+        Some(other) => crate::files_write::run(client, other, ctx).await,
+    }
+}
+
+/// Downloads a file, or the `part` of it that starts at a byte and has so
+/// many.
+async fn download(
+    client: &Client,
+    source: &str,
+    path: &str,
+    part: Option<(u64, Option<u64>)>,
+    out: &mut (dyn Write + Send),
+) -> Result<u64, paapeos_client::ClientError> {
+    match part {
+        None => client.files_download(source, path, out).await,
+        Some((offset, length)) => {
+            client
+                .files_download_range(source, path, offset, length, out)
+                .await
         }
     }
 }

@@ -9,6 +9,7 @@ fn url(text: &str) -> Url {
 fn service(id: &str, name: &str, adapter: &str, address: Option<&str>) -> ServiceStatus {
     ServiceStatus {
         service: ServiceInfo {
+            place: None,
             id: id.into(),
             name: name.into(),
             adapter: adapter.into(),
@@ -19,18 +20,33 @@ fn service(id: &str, name: &str, adapter: &str, address: Option<&str>) -> Servic
             health_url: None,
         },
         health: Health::Up,
+        found: Default::default(),
     }
 }
 
 fn app(name: &str, address: &str) -> App {
     App {
+        place: None,
         name: name.into(),
         url: address.into(),
         category: "Media".into(),
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     }
+}
+
+/// A service that only the server reaches opens at the host in front of it,
+/// in its own window as any other.
+#[test]
+fn the_host_in_front_of_a_service_is_the_service() {
+    let mut wiki = service("wiki", "Wiki", "web", Some("http://wiki.media.svc:3000"));
+    wiki.found.opens = Some("https://wiki.homelab.example".into());
+    let server = url("https://paapeos.homelab.example/");
+    let declared = Declared::from_lists(&server, &[wiki], &[]);
+    let found = declared.find(&url("https://wiki.homelab.example/start"));
+    assert_eq!(found.map(|app| app.name.as_str()), Some("Wiki"));
 }
 
 fn lab() -> (Url, Url, Declared) {
@@ -207,6 +223,8 @@ fn other_schemes_are_refused_and_mail_goes_to_the_system() {
         "javascript:alert(1)",
         "data:text/html,x",
         "not a url",
+        "otpauth://hotp/paapeOS:Ana?secret=GEZDGNBV",
+        "otpauth-migration://offline?data=x",
     ] {
         assert_eq!(
             decide(address, &server, &local, &declared),
@@ -222,6 +240,27 @@ fn other_schemes_are_refused_and_mail_goes_to_the_system() {
         decide("https://user:pw@example.org/", &server, &local, &declared),
         Destination::Refused
     );
+}
+
+/// The page of two-step verification hands its key to the authenticator app of
+/// the system; no page of a service does, and no message shows it.
+#[test]
+fn only_the_shell_hands_a_key_to_the_authenticator_app() {
+    let (server, local, declared) = lab();
+    let key = "otpauth://totp/paapeOS:Ana%20Souza?secret=GEZDGNBVGY3TQOJQ&issuer=paapeOS";
+    assert_eq!(
+        decide(key, &server, &local, &declared),
+        Destination::Browser(url(key))
+    );
+    assert_eq!(shown(&url(key)), "a otpauth: address");
+    let grafana = grafana_of(&declared);
+    for ask in [CLICK, POPUP] {
+        let step = in_service(&grafana, key, ask, &server, &local, &declared);
+        assert!(
+            matches!(step, Step::Cancel | Step::Open(Destination::Refused)),
+            "{step:?}"
+        );
+    }
 }
 
 fn grafana_of(declared: &Declared) -> DeclaredApp {
@@ -759,5 +798,174 @@ fn a_service_signs_nobody_out_and_downloads_nothing() {
             matches!(step(&server), Step::Open(Destination::Browser(_))),
             "{path}"
         );
+    }
+}
+
+/// The shell opens the site of an application at `https`, whichever way its
+/// operator wrote the link, and its window is one of paapeOS all the same.
+#[test]
+fn an_application_declared_in_clear_opens_at_its_safe_address() {
+    let server = url("https://paapeos.homelab.example/");
+    let app = |name: &str, address: &str| App {
+        place: None,
+        name: name.into(),
+        url: address.into(),
+        category: "apps".into(),
+        source: AppSource::Declared,
+        health: Health::Up,
+        sign_in: None,
+        found: Default::default(),
+    };
+    let apps = [
+        app("Tasks", "http://tasks.homelab.example/board"),
+        app("Films", "http://films.homelab.example:8096"),
+        app("Itself", "http://paapeos.homelab.example"),
+        app("Notes", "https://notes.homelab.example"),
+    ];
+    let declared = Declared::from_lists(&server, &[], &apps);
+    let found = |address: &str| declared.find(&url(address)).map(|app| app.url.to_string());
+    for (address, wanted) in [
+        (
+            "https://tasks.homelab.example/board/7",
+            Some("https://tasks.homelab.example/board"),
+        ),
+        (
+            "http://tasks.homelab.example/board/7",
+            Some("http://tasks.homelab.example/board"),
+        ),
+        ("https://tasks.homelab.example/other", None),
+        // Another port is another program, and nothing goes back to clear.
+        ("https://films.homelab.example/", None),
+        ("https://films.homelab.example:8096/", None),
+        ("http://notes.homelab.example/", None),
+        ("https://paapeos.homelab.example/", None),
+    ] {
+        assert_eq!(found(address).as_deref(), wanted, "{address}");
+    }
+}
+
+/// A window whose first page was stopped on its way has shown nothing,
+/// whatever address its engine tells of it: its page goes to the browser
+/// instead of staying empty.
+#[test]
+fn a_window_that_was_stopped_on_its_way_has_shown_nothing() {
+    let opening = url("https://tasks.homelab.example/week");
+    let shown = Shown::new(&opening);
+    // Some engines ask about the first address too.
+    shown.goes_to("https://tasks.homelab.example/week");
+    assert!(shown.nothing() && shown.first_ask());
+    // It asks again: that is no longer the opening the person asked for.
+    assert!(!shown.first_ask());
+    // The ticket shows nothing by itself, and may still be refused.
+    shown.goes_to("https://tasks.homelab.example/.paapeos/enter?ticket=x");
+    assert!(shown.nothing());
+    shown.goes_to("https://tasks.homelab.example/week");
+    assert!(!shown.nothing());
+
+    // One that goes on by itself is showing pages, and opens nothing.
+    let open = Shown::new(&opening);
+    open.goes_to("about:blank");
+    assert!(open.nothing());
+    open.goes_to("https://tasks.homelab.example/month");
+    assert!(!open.nothing() && !open.first_ask());
+}
+
+/// A server that this device knows by another address, or a window without
+/// cookies: the program cannot answer, and the browser may still go there.
+#[test]
+fn a_sign_in_the_program_cannot_answer_is_for_the_browser() {
+    let tasks = DeclaredApp {
+        name: "Tasks".into(),
+        url: url("https://tasks.homelab.example"),
+        logo_names: Vec::new(),
+    };
+    let own = "to=https%3A//tasks.homelab.example/week&try=abc";
+    let week = Some("https://tasks.homelab.example/week");
+    for (address, wanted) in [
+        (
+            format!("https://paapeos.example.org/login/continue?{own}"),
+            week,
+        ),
+        (
+            format!("https://example.org/os/login/continue?{own}&problem=cookie"),
+            week,
+        ),
+        (format!("https://paapeos.example.org/login?{own}"), None),
+        (
+            format!("https://user@paapeos.example.org/login/continue?{own}"),
+            None,
+        ),
+        (
+            format!("https://paapeos.example.org/login/continue?{own}&{own}"),
+            None,
+        ),
+        (
+            "https://paapeos.example.org/login/continue?to=https%3A//evil.example/".to_string(),
+            None,
+        ),
+        (
+            "https://paapeos.example.org/login/continue?to=javascript%3Aalert(1)".to_string(),
+            None,
+        ),
+    ] {
+        let page = sign_in_elsewhere(&tasks, &address);
+        assert_eq!(page.as_deref(), wanted, "{address}");
+    }
+}
+
+/// An application that sends its window to sign in is answered for itself
+/// alone, and only from the page of the person's own server.
+#[test]
+fn a_window_asks_to_be_let_in_only_at_its_own_application() {
+    let server = url("https://paapeos.homelab.example/");
+    let below = url("https://homelab.example/os/");
+    let tasks = DeclaredApp {
+        name: "Tasks".into(),
+        url: url("https://tasks.homelab.example"),
+        logo_names: Vec::new(),
+    };
+    let own = "to=https%3A//tasks.homelab.example/week%3Fday%3D2&try=abc";
+    let page = "https://paapeos.homelab.example/login/continue";
+    let asked = sign_in_asked(&tasks, &format!("{page}?{own}"), &server).unwrap();
+    assert_eq!(asked.to, "https://tasks.homelab.example/week?day=2");
+    assert_eq!(asked.attempt, "abc");
+    let under = format!("https://homelab.example/os/login/continue?{own}");
+    assert!(sign_in_asked(&tasks, &under, &below).is_some());
+    for address in [
+        // Another page of the server, or a page like it somewhere else.
+        format!("https://paapeos.homelab.example/login?{own}"),
+        format!("https://paapeos.homelab.example/login/continued?{own}"),
+        format!("https://evil.example/login/continue?{own}"),
+        format!("http://paapeos.homelab.example/login/continue?{own}"),
+        // For another application, or for none.
+        format!("{page}?to=https%3A//notes.homelab.example/&try=abc"),
+        format!("{page}?to=https%3A//tasks.homelab.example%40evil.example/&try=abc"),
+        format!("{page}?to=http%3A//tasks.homelab.example/&try=abc"),
+        format!("{page}?{own}&to=https%3A//notes.homelab.example/"),
+        format!("{page}?try=abc"),
+        // Without the try nothing would be tied to the window, and one that
+        // keeps no cookie would go round for ever.
+        format!("{page}?to=https%3A//tasks.homelab.example/"),
+        format!("{page}?{own}&problem=cookie"),
+        "not a url".to_string(),
+    ] {
+        assert_eq!(sign_in_asked(&tasks, &address, &server), None, "{address}");
+    }
+    // Asked for or not, the window itself shows none of these pages.
+    for ask in [
+        Ask::Navigation(Gesture::Page),
+        Ask::Navigation(Gesture::Person),
+    ] {
+        let local = url("paapeos://localhost/");
+        let nothing = Declared::default();
+        let step = in_service(
+            &tasks,
+            &format!("{page}?{own}"),
+            ask,
+            &server,
+            &local,
+            &nothing,
+        );
+        assert_eq!(step, Step::Cancel);
     }
 }

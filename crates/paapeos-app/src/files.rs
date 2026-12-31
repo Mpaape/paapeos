@@ -1,5 +1,7 @@
-//! Files (ADR 36): each person's folders and the folders shared with them,
-//! read only.
+//! Files (ADR 36): each person's folders and the folders shared with them.
+//! What changes them (ADR 93) is in the modules below: `write` (folders
+//! and names), `trash`, `upload`, `copy`; `recent` keeps what a person last
+//! did, and `thumbs` makes the small pictures.
 //!
 //! A source is shown only to the person it belongs to, or to one of the
 //! people it is shared with, as [`Asker::owner`] with [`Own::Files`] names
@@ -9,50 +11,86 @@
 //! exactly as one that does not exist.
 //!
 //! Every call to a source runs under the time limit. Reading content holds
-//! one of [`READS_MAX`] permits for as long as the file is read. Nothing
-//! here is cached across callers, logged, audited or published.
+//! one of [`READS_MAX`] permits for as long as the file is read. What is
+//! read is not logged, audited nor published; what a person opened is kept
+//! for them alone, among their recent files.
+
+mod copy;
+mod recent;
+mod thumbs;
+mod trash;
+mod upload;
+mod write;
+
+pub use copy::CopyOrder;
+pub use thumbs::Thumb;
+pub use upload::Announced;
 
 use crate::Service;
 use paapeos_core::files::{
     self, sniff, Content, FileRoot, FileSearch, FileSource, FilesRefusal, FilesRefusalKind,
-    FilesView, Folder, Found, Item, RelPath, CHUNK_MAX, PAGE_DEFAULT, PAGE_MAX, READS_MAX,
+    FilesView, Folder, Found, Item, RelPath, View, CHUNK_MAX, PAGE_DEFAULT, PAGE_MAX, READS_MAX,
     READS_PER_PERSON, READ_IDLE_SECONDS, SEARCH_DEPTH, SEARCH_MAX, SEARCH_SECONDS, SEARCH_VISIT,
     SNIFF_LEN,
 };
 use paapeos_core::people::{Asker, Own};
+use paapeos_core::plain::plain;
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::{Screen, Target};
 use paapeos_core::Section;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use write::{rights_of, Who};
 
-/// The places to read content and to search, shared by every request of a
-/// server: [`READS_MAX`] in all, [`READS_PER_PERSON`] for one person.
-#[derive(Debug, Clone)]
-pub struct Reads {
-    all: Arc<Semaphore>,
-    people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+/// What the files of a server share over every request.
+#[derive(Debug)]
+pub(crate) struct FilesPart {
+    /// The places to read content and to search.
+    reads: Places,
+    /// The places to write: the parts of uploads, and copies.
+    writes: Places,
+    /// The small pictures made lately, and the places to make them.
+    thumbs: thumbs::Thumbs,
+    /// The uploads a part is being written of, by id.
+    uploading: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The copies that go on, by operation: whose, and how to stop one.
+    copies: copy::Copies,
+    /// One change of somebody's recent files at a time.
+    recent: tokio::sync::Mutex<()>,
 }
 
-impl Default for Reads {
-    fn default() -> Reads {
-        Reads {
-            all: Arc::new(Semaphore::new(READS_MAX)),
-            people: Arc::default(),
+impl Default for FilesPart {
+    fn default() -> FilesPart {
+        FilesPart {
+            reads: Places::new(READS_MAX, READS_PER_PERSON),
+            writes: Places::new(files::WRITES_MAX, files::WRITES_PER_PERSON),
+            thumbs: thumbs::Thumbs::default(),
+            uploading: std::sync::Mutex::default(),
+            copies: copy::Copies::default(),
+            recent: tokio::sync::Mutex::default(),
         }
     }
 }
 
-/// One place to read, given back when dropped.
+/// The places to do something, shared by every request of a server: so many
+/// in all, and so many for one person.
+#[derive(Debug, Clone)]
+struct Places {
+    all: Arc<Semaphore>,
+    each: usize,
+    people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+}
+
+/// One place, given back when dropped.
 #[derive(Debug)]
-pub struct ReadPlace {
+pub(crate) struct Place {
     _all: OwnedSemaphorePermit,
     people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
     person: String,
 }
 
-impl Drop for ReadPlace {
+impl Drop for Place {
     fn drop(&mut self) {
         if let Ok(mut people) = self.people.lock() {
             if let Some(count) = people.get_mut(&self.person) {
@@ -65,19 +103,27 @@ impl Drop for ReadPlace {
     }
 }
 
-impl Reads {
+impl Places {
+    fn new(all: usize, each: usize) -> Places {
+        Places {
+            all: Arc::new(Semaphore::new(all)),
+            each,
+            people: Arc::default(),
+        }
+    }
+
     /// A place for `person`, or `TooMany` when the server's are taken or
-    /// that person holds [`READS_PER_PERSON`] already.
-    fn take(&self, person: &str) -> Result<ReadPlace, FilesRefusal> {
+    /// that person holds all of theirs already.
+    fn take(&self, person: &str) -> Result<Place, FilesRefusal> {
         let too_many = || {
             FilesRefusal::new(
                 FilesRefusalKind::TooMany,
-                "too many files are being read now; try again in a moment",
+                "too many files are being read or written now; try again in a moment",
             )
         };
         let mut people = self.people.lock().map_err(|_| too_many())?;
         let held = people.get(person).copied().unwrap_or(0);
-        if held >= READS_PER_PERSON {
+        if held >= self.each {
             return Err(too_many());
         }
         let all = self
@@ -86,7 +132,7 @@ impl Reads {
             .try_acquire_owned()
             .map_err(|_| too_many())?;
         people.insert(person.to_string(), held + 1);
-        Ok(ReadPlace {
+        Ok(Place {
             _all: all,
             people: self.people.clone(),
             person: person.to_string(),
@@ -98,13 +144,13 @@ impl Reads {
 /// once the read goes [`READ_IDLE_SECONDS`] without a piece asked for.
 #[derive(Debug)]
 struct Held {
-    place: std::sync::Mutex<Option<ReadPlace>>,
+    place: std::sync::Mutex<Option<Place>>,
     last: std::sync::Mutex<tokio::time::Instant>,
 }
 
 impl Held {
     /// Holds `place`, and starts the watch, which ends with the read.
-    fn new(place: ReadPlace) -> Arc<Held> {
+    fn new(place: Place) -> Arc<Held> {
         let held = Arc::new(Held {
             place: std::sync::Mutex::new(Some(place)),
             last: std::sync::Mutex::new(tokio::time::Instant::now()),
@@ -158,10 +204,15 @@ async fn timed<T>(
     }
 }
 
-/// A path the caller sent, checked.
+/// A path the caller sent, checked. What paapeOS keeps for itself in a
+/// source is not theirs to reach.
 fn path_of(text: &str) -> Result<RelPath, FilesRefusal> {
-    RelPath::parse(text)
-        .map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why.to_string()))
+    let path = RelPath::parse(text)
+        .map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why.to_string()))?;
+    if path.components().any(files::is_own) {
+        return Err(FilesRefusal::not_found());
+    }
+    Ok(path)
 }
 
 /// A file opened for the caller: what it is and how it is served, and the
@@ -174,6 +225,20 @@ pub struct OpenFile {
     source: FileSource,
     limit: Duration,
     held: Arc<Held>,
+}
+
+/// Some of the text of a file.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct FileText {
+    /// The file.
+    pub item: Item,
+    /// The text.
+    pub text: String,
+    /// Whether the file goes on after it.
+    pub cut: bool,
+    /// Where it goes on, in bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
 }
 
 impl std::fmt::Debug for OpenFile {
@@ -226,11 +291,11 @@ impl OpenFile {
 
 impl Service {
     /// A place to read for the caller's person.
-    fn read_place(&self, asker: &Asker) -> Result<ReadPlace, FilesRefusal> {
+    fn read_place(&self, asker: &Asker) -> Result<Place, FilesRefusal> {
         let person = asker
             .owner(Own::Files)
             .ok_or_else(FilesRefusal::not_found)?;
-        self.file_reads.take(person)
+        self.files_part.reads.take(person)
     }
 
     /// The sources the caller reads: theirs first, then the shared ones.
@@ -246,6 +311,13 @@ impl Service {
             .collect();
         sources.sort_by_key(|source| source.holder.is_shared());
         sources
+    }
+
+    /// The ids of the sources the caller reads, without asking any of them.
+    #[must_use]
+    pub fn folders_of(&self, asker: &Asker) -> Vec<&str> {
+        let sources = self.file_sources(asker).into_iter();
+        sources.map(|source| source.service.as_str()).collect()
     }
 
     /// The caller's source `service`, or the same refusal as for one that
@@ -272,6 +344,7 @@ impl Service {
                     service: source.service.clone(),
                     name: source.name.clone(),
                     shared: source.holder.is_shared(),
+                    rights: rights_of(asker, source).into_iter().collect(),
                     top,
                 }
             });
@@ -297,10 +370,28 @@ impl Service {
         offset: usize,
         limit: Option<usize>,
     ) -> Result<Folder, FilesRefusal> {
+        let view = View::page(offset, limit.unwrap_or(PAGE_DEFAULT));
+        self.file_view(asker, service, path, view).await
+    }
+
+    /// What `view` asks for of the folder `path` of the caller's source
+    /// `service`: its order and its filter are over the whole folder.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_folder`].
+    pub async fn file_view(
+        &self,
+        asker: &Asker,
+        service: &str,
+        path: &str,
+        mut view: View,
+    ) -> Result<Folder, FilesRefusal> {
         let source = self.file_source(asker, service)?;
         let path = path_of(path)?;
-        let limit = limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-        let listing = timed(self.limit, source.library.list(&path, offset, limit))
+        view.limit = view.limit.clamp(1, PAGE_MAX);
+        let offset = view.offset;
+        let listing = timed(self.limit, source.library.view(&path, &view))
             .await
             .map_err(|error| failed(&error))?;
         Ok(Folder {
@@ -375,6 +466,11 @@ impl Service {
         let Some(size) = item.entry.size.filter(|_| !item.entry.is_folder()) else {
             return Err(FilesRefusal::not_found());
         };
+        if let Some(who) = Who::person(asker) {
+            self.filing()
+                .remember(&who, &source.service, &path, files::RecentAct::Opened)
+                .await;
+        }
         Ok(OpenFile {
             item,
             size,
@@ -384,9 +480,9 @@ impl Service {
         })
     }
 
-    /// The text of the file `path`, at most `max` bytes, for a reader that
-    /// shows only text (MCP): refused for anything that is not plain text.
-    /// Says whether it was cut.
+    /// The text of the file `path`, at most `max` bytes from `from`, for a
+    /// reader that shows only text (MCP): refused for anything that is not
+    /// plain text. A character cut at either end is left out.
     ///
     /// # Errors
     ///
@@ -396,8 +492,9 @@ impl Service {
         asker: &Asker,
         service: &str,
         path: &str,
+        from: u64,
         max: usize,
-    ) -> Result<(Item, String, bool), FilesRefusal> {
+    ) -> Result<FileText, FilesRefusal> {
         let open = self.file_open(asker, service, path).await?;
         let is_text = open
             .item
@@ -411,10 +508,14 @@ impl Service {
             ));
         }
         let mut bytes = Vec::new();
-        let want = usize::try_from(open.size).unwrap_or(usize::MAX).min(max);
+        let left = open.size.saturating_sub(from);
+        let want = usize::try_from(left).unwrap_or(usize::MAX).min(max);
         while bytes.len() < want {
             let chunk = open
-                .chunk(bytes.len() as u64, (want - bytes.len()).min(CHUNK_MAX))
+                .chunk(
+                    from + bytes.len() as u64,
+                    (want - bytes.len()).min(CHUNK_MAX),
+                )
                 .await?;
             if chunk.is_empty() {
                 break;
@@ -422,7 +523,14 @@ impl Service {
             bytes.extend(chunk);
         }
         bytes.truncate(want);
-        let cut = (bytes.len() as u64) < open.size;
+        // The end of a character whose start is before `from`.
+        let inside = if from == 0 {
+            0
+        } else {
+            let rest = bytes.iter().take(3);
+            rest.take_while(|byte| **byte & 0xC0 == 0x80).count()
+        };
+        bytes.drain(..inside);
         // A cut may fall inside a character.
         let text = match String::from_utf8(bytes) {
             Ok(text) => text,
@@ -433,11 +541,17 @@ impl Service {
                 String::from_utf8(bytes).unwrap_or_default()
             }
         };
-        Ok((open.item, text, cut))
+        let end = from + (inside + text.len()) as u64;
+        Ok(FileText {
+            next: (end < open.size && !text.is_empty()).then_some(end),
+            cut: end < open.size,
+            item: open.item,
+            text,
+        })
     }
 
-    /// What the caller's sources hold whose name contains `query` (case
-    /// ignored), walking each breadth first, at most [`SEARCH_DEPTH`] deep,
+    /// What the caller's sources hold whose name contains `query` (case and
+    /// accents ignored), walking each breadth first, at most [`SEARCH_DEPTH`] deep,
     /// [`SEARCH_VISIT`] entries and [`SEARCH_SECONDS`] seconds in all, and
     /// [`SEARCH_MAX`] results. Says when it stopped early.
     ///
@@ -480,7 +594,7 @@ impl Service {
             Some(_) => Some(self.read_place(asker)?),
             None => None,
         };
-        let needle = query.to_lowercase();
+        let needle = plain(&query);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(SEARCH_SECONDS);
         let mut found = Vec::new();
         let mut failed_sources = Vec::new();
@@ -489,61 +603,51 @@ impl Service {
         'sources: for source in sources {
             let mut queue = std::collections::VecDeque::from([RelPath::root()]);
             while let Some(folder) = queue.pop_front() {
-                let mut offset = 0;
-                loop {
-                    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if left.is_zero() {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if left.is_zero() {
+                    complete = false;
+                    break 'sources;
+                }
+                let read = timed(left.min(self.limit), source.library.whole(&folder)).await;
+                let held = match read {
+                    Ok(held) => held,
+                    Err(_) if folder.is_root() => {
+                        failed_sources.push(source.service.clone());
                         complete = false;
-                        break 'sources;
+                        break;
                     }
-                    let page = match timed(
-                        left.min(self.limit),
-                        source.library.list(&folder, offset, PAGE_MAX),
-                    )
-                    .await
-                    {
-                        Ok(page) => page,
-                        Err(_) if folder.is_root() => {
-                            failed_sources.push(source.service.clone());
-                            complete = false;
-                            break;
-                        }
-                        // A folder that cannot be read is skipped.
-                        Err(_) => {
-                            complete = false;
-                            break;
-                        }
-                    };
-                    if page.truncated {
+                    // Gone since, or a link that is not followed: there is
+                    // nothing of the source in it.
+                    Err(ProviderError::NotFound(_)) => continue,
+                    // A folder that cannot be read is skipped.
+                    Err(_) => {
                         complete = false;
+                        continue;
                     }
-                    for entry in &page.entries {
-                        visited += 1;
-                        if entry.name.to_lowercase().contains(&needle) {
-                            found.push(Found {
-                                service: source.service.clone(),
-                                entry: entry.clone(),
-                            });
-                            if found.len() >= SEARCH_MAX {
-                                complete = false;
-                                break 'sources;
-                            }
+                };
+                complete &= !held.truncated;
+                for entry in held.entries {
+                    visited += 1;
+                    if entry.is_folder() {
+                        if entry.path.depth() < SEARCH_DEPTH {
+                            queue.push_back(entry.path.clone());
+                        } else {
+                            complete = false;
                         }
-                        if entry.is_folder() {
-                            if entry.path.depth() < SEARCH_DEPTH {
-                                queue.push_back(entry.path.clone());
-                            } else {
-                                complete = false;
-                            }
-                        }
-                        if visited >= SEARCH_VISIT {
+                    }
+                    if plain(&entry.name).contains(&needle) {
+                        found.push(Found {
+                            service: source.service.clone(),
+                            entry,
+                        });
+                        if found.len() >= SEARCH_MAX {
                             complete = false;
                             break 'sources;
                         }
                     }
-                    offset += page.entries.len();
-                    if page.entries.is_empty() || offset >= page.total {
-                        break;
+                    if visited >= SEARCH_VISIT {
+                        complete = false;
+                        break 'sources;
                     }
                 }
             }

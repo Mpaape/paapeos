@@ -12,9 +12,9 @@ use crate::gate;
 use crate::installer::Hand;
 use crate::intent::{self, Intent, NotStarted, Target};
 use crate::links::{self, Listing, Reading, Step, View};
-use crate::page::{render, render_remembering, Problem, Screen};
+use crate::page::{render_beside, Beside, Problem, Screen};
 use crate::streaming::{self, Asked, Play};
-use crate::update::{self, Answer, Cancel, Failure};
+use crate::update::{self, Answer, Cancel, Failure, Newer};
 use crate::vault::AndroidVault;
 use crate::video;
 use jni::objects::{JObject, JValue};
@@ -22,22 +22,23 @@ use jni::JNIEnv;
 use paapeos_client::{ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_core::session::{PasswordSignIn, PHONE_CLIENT};
+use paapeos_core::session::{ApplicationSignIn, PasswordSignIn, PHONE_CLIENT};
 use paapeos_desktop::attempt::Owed;
 use paapeos_desktop::download::{self, Saved};
 use paapeos_desktop::failure::Desk;
-use paapeos_desktop::links::{DeclaredApp, Pace};
+use paapeos_desktop::links::{sign_in_asked, sign_in_elsewhere, DeclaredApp, Pace, Shown};
 use paapeos_desktop::page::{read_message, Message};
 use paapeos_desktop::proxy::Texts;
-use paapeos_desktop::signin::{SignedOut, Standing, Wake};
+use paapeos_desktop::signin::{AsksCode, SignedOut, Standing, TypedCode, Wake};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::android::WindowBuilderExtAndroid;
-use tao::window::WindowBuilder;
+use tao::window::{Window, WindowBuilder, WindowId};
 use tokio::sync::oneshot;
 use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder, WebViewExtAndroid};
 
@@ -53,6 +54,8 @@ fn android_setup(
 }
 
 enum ShellEvent {
+    /// The server of an attempt hands out a newer version of this client.
+    Newer(u64, Newer),
     /// A page of an attempt to sign in.
     Show(u64, Screen),
     /// An attempt signed in: open its shell, with the credential and the
@@ -60,6 +63,10 @@ enum ShellEvent {
     Open(u64, Url, Option<String>, Option<Vec<u8>>),
     /// The page at this address is whole on the screen.
     Shown(String),
+    /// Nothing on this device takes the key of a second factor.
+    NoAuthenticator,
+    /// The code that was copied, for the page that asked for it.
+    Pasted(String),
     /// The server refused a request of an attempt's shell.
     Refused(u64),
     /// How the device stands with the server of an attempt, asked after a
@@ -71,6 +78,11 @@ enum ShellEvent {
     Gate(gate::Message),
     /// An address the screen was asked to show and does not show itself.
     Link(String),
+    /// The application of a service's screen sent it to sign in here.
+    SignIn(WindowId, DeclaredApp, ApplicationSignIn),
+    /// Where that screen goes on to; without an answer, the page it was
+    /// opening.
+    Entrance(WindowId, Result<Url, String>),
     /// What an attempt's server declares, read for the links that wait for it.
     Listed(u64, Result<Listing, ClientError>),
     /// The gaming computers of an attempt's server, read to play one.
@@ -102,6 +114,13 @@ struct Session {
 }
 type SessionSlot = Arc<Mutex<Option<Session>>>;
 
+/// Has the page of two-step verification show which kind of app is needed, as
+/// it does by itself where a browser says nothing.
+const NO_AUTHENTICATOR: &str = "(()=>{const a=document.querySelector(\"a[data-opens][href^='otpauth:']\");if(a)location.replace(a.dataset.opens)})()";
+/// Puts the cursor in the field of the code.
+const CODE_FIELD: &str =
+    "(()=>{const f=document.querySelector('[data-digits] input');if(f)f.focus()})()";
+
 fn current(session: &SessionSlot) -> Option<Session> {
     session
         .lock()
@@ -112,7 +131,10 @@ fn current(session: &SessionSlot) -> Option<Session> {
 /// What to do with `address`, asked for on the page that is shown now.
 fn step(own_page: bool, session: Option<&Session>, address: &str, list: Option<&Listing>) -> Step {
     match session {
-        _ if own_page => links::decide(address, View::Own, None),
+        _ if own_page => {
+            let shell = session.map(|open| &open.local);
+            links::decide(address, View::Own { shell }, None)
+        }
         Some(open) => {
             let view = View::Shell {
                 server: &open.server,
@@ -185,11 +207,60 @@ fn forget_behind(env: &mut JNIEnv<'_>, webview: &JObject<'_>) {
     }
 }
 
+/// Loads `url` after the page that `webview` was told to show before it. Wry
+/// has the view load a page of the client's own from its queue, which waits
+/// until the view is on the screen, and an address at once: when the server
+/// answers before that, its shell would be loaded first, and the page that says
+/// it is connecting would then take its place and stay.
+fn load_in_turn(webview: &wry::WebView, url: &Url) {
+    let url = url.to_string();
+    webview.handle().exec(move |env, _, webview| {
+        let told: jni::errors::Result<()> = env.with_local_frame(4, |env| {
+            let url = env.new_string(&url)?;
+            env.call_method(
+                webview,
+                "loadUrlMainThread",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&url)],
+            )?;
+            Ok(())
+        });
+        if told.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
 /// Says `text` over whatever `webview` shows.
 fn say(webview: &wry::WebView, text: String) {
     webview
         .handle()
         .exec(move |env, activity, _| toast(env, activity, &text));
+}
+
+/// Sends the screen of a service on to where it is let in. When it is not, and
+/// it has shown nothing yet, the page the person touched is opened in the
+/// phone's browser, where they may sign in, and the empty screen goes; one that
+/// is showing a page opens nothing by itself. `failed` is said when nothing on
+/// the phone opens it.
+fn enter(screen: &wry::WebView, shown: &Shown, answer: Result<Url, String>, failed: String) {
+    let page = match answer {
+        Ok(url) => {
+            shown.goes_to(url.as_str());
+            let _ = screen.load_url(url.as_str());
+            return;
+        }
+        Err(page) => page,
+    };
+    if !shown.nothing() {
+        return;
+    }
+    if let Ok(url) = Url::parse(&page) {
+        open_in_system(screen, url, failed);
+    }
+    screen.handle().exec(|env, activity, _| {
+        let _ = env.call_method(activity, "finish", "()V", &[]);
+    });
 }
 
 /// Hands `url` to the system, saying `failed` when nothing opens it.
@@ -198,6 +269,35 @@ fn open_in_system(webview: &wry::WebView, url: Url, failed: String) {
     webview.handle().exec(move |env, activity, _| {
         if intent::start(env, activity, &intent).is_err() {
             toast(env, activity, &failed);
+        }
+    });
+}
+
+/// Hands the key at `url` to the authenticator app. When there is none, the
+/// page is told, and shows which kind is needed.
+fn open_authenticator(webview: &wry::WebView, url: Url, proxy: &EventLoopProxy<ShellEvent>) {
+    let intent = Intent::view(url, Target::System);
+    let proxy = Mutex::new(proxy.clone());
+    webview.handle().exec(move |env, activity, _| {
+        if intent::start(env, activity, &intent).is_err() {
+            let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = proxy.send_event(ShellEvent::NoAuthenticator);
+        }
+    });
+}
+
+/// Asks Android whether anything here takes such a key, before its person
+/// presses the button for it.
+fn look_for_an_authenticator(webview: &wry::WebView, proxy: &EventLoopProxy<ShellEvent>) {
+    let Ok(any) = Url::parse("otpauth://totp/paapeOS") else {
+        return;
+    };
+    let intent = Intent::view(any, Target::System);
+    let proxy = Mutex::new(proxy.clone());
+    webview.handle().exec(move |env, activity, _| {
+        if intent::answers(env, activity, &intent) == Some(false) {
+            let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = proxy.send_event(ShellEvent::NoAuthenticator);
         }
     });
 }
@@ -319,6 +419,9 @@ fn connect(
         let show = |screen| {
             let _ = proxy.send_event(ShellEvent::Show(number, screen));
         };
+        let tell = |newer| {
+            let _ = proxy.send_event(ShellEvent::Newer(number, newer));
+        };
         // Read here: the window's loop must not wait for the disk.
         let authorities = crate::authorities::installed();
         let result = tokio::runtime::Builder::new_current_thread()
@@ -334,7 +437,8 @@ fn connect(
                         AndroidVault::from_android_context().map_err(|error| Problem::Vault {
                             reason: error.to_string(),
                         })?;
-                    let came = sign_in(attempt, &vault, vault.directory(), &wake, show).await?;
+                    let directory = vault.directory();
+                    let came = sign_in(attempt, &vault, directory, &wake, show, tell).await?;
                     let Came::In(credential) = &came else {
                         return Ok(came);
                     };
@@ -416,14 +520,14 @@ struct State {
     /// Whether what is shown gives way to the link of a server
     /// ([`Screen::gives_way`]).
     idle: Cell<bool>,
-    /// The shell was loaded from its start, and is not on the screen yet.
-    fresh: Cell<bool>,
     proxy: EventLoopProxy<ShellEvent>,
     runtime: tokio::runtime::Handle,
     /// What the server declares, and when it was read.
     listing: Option<(Instant, Listing)>,
     /// The read of it, for the links that wait.
     reading: Reading,
+    /// A newer version of this client, and the server that hands it out.
+    newer: Option<Newer>,
     /// The server began to ask for a sign-in while its shell was open.
     asks_now: bool,
     /// The attempt that is current ends when this is dropped.
@@ -435,20 +539,27 @@ struct State {
     updating: updates::Updating,
     downloading: downloads::Downloading,
     desk: RefCell<Desk>,
-    /// A page of a failure asks the server again, or a password was sent, and
-    /// there is no answer yet.
+    /// The sign-in whose page asks for a code, and whether for a recovery
+    /// code.
+    code: RefCell<Option<(AsksCode, bool)>>,
+    /// A page of a failure asks the server again, or a password or a code was
+    /// sent, and there is no answer yet.
     trying: bool,
     /// What the attempt came to while the person looks at a report.
     held: Option<ShellEvent>,
+    /// A key went to the authenticator app, whose code is typed on the way
+    /// back.
+    handed: Cell<bool>,
 }
 
 impl State {
     fn page(&self, screen: &Screen) -> String {
-        if matches!(screen, Screen::Address { .. }) && updates::remembered().is_some() {
-            render_remembering(screen, &self.i18n, self.lang)
-        } else {
-            render(screen, &self.i18n, self.lang)
-        }
+        let beside = Beside {
+            remembering: matches!(screen, Screen::Address { .. })
+                && updates::remembered().is_some(),
+            newer: self.newer.as_ref(),
+        };
+        render_beside(screen, beside, &self.i18n, self.lang)
     }
 
     /// Withdraws the shell, its credential and any attempt under way.
@@ -484,6 +595,10 @@ impl State {
         self.own_page.store(true, Ordering::SeqCst);
         self.asking.set(matches!(screen, Screen::Address { .. }));
         self.idle.set(screen.gives_way());
+        *self.code.borrow_mut() = match screen {
+            Screen::Code { asks, recovery, .. } => Some((asks.clone(), *recovery)),
+            _ => None,
+        };
         let _ = webview.load_html(&self.page(screen));
     }
 
@@ -497,7 +612,7 @@ impl State {
         self.leave();
         self.address = entry.server.to_string();
         self.entry = Some(entry.clone());
-        if matches!(way, Way::Password(_)) {
+        if matches!(way, Way::Password(_) | Way::Code { .. }) {
             self.trying = true;
         } else {
             let url = self.address.clone();
@@ -536,6 +651,38 @@ impl State {
             ..typed
         });
         self.connect_by(webview, entry.confirmed(), Given::Asked, way);
+    }
+
+    /// Signs in with the code typed after them.
+    fn code(&mut self, webview: &wry::WebView, typed: TypedCode) {
+        let Some(entry) = self.entry.clone().filter(|_| !self.trying) else {
+            return;
+        };
+        let Some((asks, recovery)) = self.code.take() else {
+            return;
+        };
+        let way = Way::Code {
+            asks,
+            typed,
+            recovery,
+        };
+        self.connect_by(webview, entry.confirmed(), Given::Asked, way);
+    }
+
+    /// The page of a code again, for the other kind of it.
+    fn other_code(&self, webview: &wry::WebView, recovery: bool) {
+        let waits = self.code.borrow_mut().take();
+        if let Some((asks, _)) = waits {
+            self.show(
+                webview,
+                &Screen::Code {
+                    url: self.address.clone(),
+                    asks,
+                    recovery,
+                    refused: None,
+                },
+            );
+        }
     }
 
     /// Gives up what waits at the server of the last attempt, and asks who
@@ -614,6 +761,9 @@ impl State {
                 }
             }
             Message::Password(typed) => self.password(webview, typed),
+            Message::Code(typed) => self.code(webview, typed),
+            Message::WithRecovery => self.other_code(webview, true),
+            Message::WithApp => self.other_code(webview, false),
             Message::KeepTrying => self.keep_trying(),
             Message::Report => {
                 let sheet = self.desk.borrow_mut().ask();
@@ -751,6 +901,35 @@ impl State {
         });
     }
 
+    /// Asks the server to let the screen `id` of `app` in as this device's
+    /// person: the credential goes to the server alone, and the screen is
+    /// given what the server answers for it. `first` says that this is still
+    /// the opening that the person asked for, which was counted.
+    fn sign_in_screen(
+        &mut self,
+        id: WindowId,
+        app: DeclaredApp,
+        asked: ApplicationSignIn,
+        first: bool,
+    ) {
+        let Some(open) = current(&self.session) else {
+            return;
+        };
+        let Some(credential) = open.credential else {
+            let page = Err(asked.to);
+            let _ = self.proxy.send_event(ShellEvent::Entrance(id, page));
+            return;
+        };
+        if !first && !self.pace.allow(Instant::now()) {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        self.runtime.spawn(async move {
+            let answer = crate::auth::enter(open.server.as_str(), &credential, &app, &asked).await;
+            let _ = proxy.send_event(ShellEvent::Entrance(id, answer.ok_or(asked.to)));
+        });
+    }
+
     /// Goes on by how this device stands with the server, after a refusal.
     fn checked(&mut self, webview: &wry::WebView, standing: Standing) {
         match (standing, self.entry.clone()) {
@@ -861,6 +1040,32 @@ impl State {
                     open_in_system(webview, url, self.text("android.link.open"));
                 }
             }
+            Step::Authenticator(url) => {
+                if self.pace.allow(Instant::now()) {
+                    self.handed.set(true);
+                    open_authenticator(webview, url, &self.proxy);
+                }
+            }
+            Step::Share(text) => {
+                if self.pace.allow(Instant::now()) {
+                    let failed = self.text("android.link.open");
+                    webview.handle().exec(move |env, activity, _| {
+                        if !intent::share(env, activity, &text) {
+                            toast(env, activity, &failed);
+                        }
+                    });
+                }
+            }
+            Step::Paste => {
+                let proxy = Mutex::new(self.proxy.clone());
+                webview.handle().exec(move |env, activity, _| {
+                    let code = intent::copied(env, activity);
+                    if let Some(code) = code.as_deref().and_then(links::code_in) {
+                        let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
+                        let _ = proxy.send_event(ShellEvent::Pasted(code));
+                    }
+                });
+            }
             Step::Video(url) => {
                 if self.pace.allow(Instant::now()) {
                     open_video(
@@ -888,27 +1093,44 @@ impl State {
         None
     }
 
-    /// Loads the shell drawn from `local`.
-    fn load_shell(&self, webview: &wry::WebView, local: &Url) {
+    /// Loads the shell drawn from `local`. When its person signed in just now,
+    /// `entered`, the server may have something to offer first (ADR 90).
+    fn load_shell(&self, webview: &wry::WebView, local: &Url, entered: bool) {
         self.desk.borrow_mut().visit("shell");
-        let url = local.join("shell").unwrap_or_else(|_| local.clone());
+        let page = if entered { "shell?entered=1" } else { "shell" };
+        let url = local.join(page).unwrap_or_else(|_| local.clone());
         self.own_page.store(false, Ordering::SeqCst);
         self.asking.set(false);
         self.idle.set(false);
-        self.fresh.set(true);
-        let _ = webview.load_url(url.as_str());
+        load_in_turn(webview, &url);
     }
 
-    /// The page at `address` came to the screen: the pages behind it are
-    /// forgotten when they are over, so that Back leaves the application.
+    /// A page came to the screen. While no shell is open it is one of the
+    /// client's own, and behind it may be the shell of a server that was left:
+    /// it is forgotten, so that Android's Back leaves the application. The
+    /// pages that lead to a shell are forgotten as it arrives (`Window.kt`).
+    ///
+    /// On the page that hands a key to an authenticator app, `address`, it is
+    /// asked first whether there is one.
     fn shown(&self, webview: &wry::WebView, address: &str) {
-        let open = current(&self.session);
-        let local = open.as_ref().map(|open| &open.local);
-        if links::past_is_over(address, local, self.fresh.get()) {
-            self.fresh.set(false);
+        let Some(open) = current(&self.session) else {
             webview
                 .handle()
                 .exec(|env, _, webview| forget_behind(env, webview));
+            return;
+        };
+        let page = Url::parse(address).ok();
+        if page.is_some_and(|page| links::asks_for_an_authenticator(&page, &open.local)) {
+            look_for_an_authenticator(webview, &self.proxy);
+        }
+    }
+
+    /// Whoever comes back from the authenticator app types its code: the page
+    /// puts the cursor there, and Android its keyboard.
+    fn came_back(&self, webview: &wry::WebView) {
+        if self.handed.take() && !self.own_page.load(Ordering::SeqCst) {
+            let _ = webview.evaluate_script(CODE_FIELD);
+            webview.handle().exec(intent::raise_keyboard);
         }
     }
 
@@ -918,6 +1140,7 @@ impl State {
         server: Url,
         credential: Option<String>,
         authorities: Option<Vec<u8>>,
+        entered: bool,
     ) {
         // The bridge calls this from its own tasks.
         let proxy = Mutex::new(self.proxy.clone());
@@ -942,7 +1165,7 @@ impl State {
                 webview
                     .handle()
                     .exec(|env, activity, _| keep_typed(env, activity));
-                self.load_shell(webview, &local);
+                self.load_shell(webview, &local, entered);
                 self.look(false);
             }
             Err(reason) => self.show(
@@ -974,10 +1197,11 @@ impl State {
                 self.show(webview, &screen);
             }
             ShellEvent::Open(_, server, credential, authorities) => {
-                self.trying = false;
+                // A password or a code was sent, or another device asked.
+                let entered = std::mem::take(&mut self.trying);
                 self.asks_now = false;
                 let runtime = self.runtime.clone();
-                runtime.block_on(self.open(webview, server, credential, authorities));
+                runtime.block_on(self.open(webview, server, credential, authorities, entered));
             }
             _ => {}
         }
@@ -1023,11 +1247,11 @@ fn run_shell() {
         own_page: own_page.clone(),
         asking: Cell::new(remembered.is_none()),
         idle: Cell::new(remembered.is_none()),
-        fresh: Cell::new(false),
         proxy: proxy.clone(),
         runtime: runtime.handle().clone(),
         listing: None,
         reading: Reading::default(),
+        newer: None,
         asks_now: false,
         under_way: None,
         wake: Wake::default(),
@@ -1035,8 +1259,10 @@ fn run_shell() {
         updating: updates::Updating::default(),
         downloading: downloads::Downloading::default(),
         desk: RefCell::new(desk),
+        code: RefCell::new(None),
         trying: false,
         held: None,
+        handed: Cell::new(false),
     };
     let offering = offered.is_some();
     // The first run asks for the address; later ones go to the server, once
@@ -1056,6 +1282,7 @@ fn run_shell() {
     }
     let webview = WebViewBuilder::new()
         .with_html(state.page(&first))
+        .with_initialization_script(links::DOES)
         .with_navigation_handler({
             let proxy = proxy.clone();
             let session = session.clone();
@@ -1128,7 +1355,8 @@ fn run_shell() {
         }
     }
     let shell_id = window.id();
-    let mut services = std::collections::HashMap::new();
+    // Each with its window, which is there as long as it is kept.
+    let mut services: HashMap<WindowId, (wry::WebView, Window, Arc<Shown>)> = HashMap::new();
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         let mut service = None;
@@ -1161,6 +1389,17 @@ fn run_shell() {
             Event::UserEvent(ShellEvent::Link(address)) => {
                 service = state.follow(&webview, &address);
             }
+            Event::UserEvent(ShellEvent::SignIn(id, app, asked)) => {
+                let first = services
+                    .get(&id)
+                    .is_some_and(|(.., shown)| shown.first_ask());
+                state.sign_in_screen(id, app, asked, first);
+            }
+            Event::UserEvent(ShellEvent::Entrance(id, answer)) => {
+                if let Some((screen, _, shown)) = services.get(&id) {
+                    enter(screen, shown, answer, state.text("android.link.open"));
+                }
+            }
             Event::UserEvent(ShellEvent::Listed(attempt, listing)) if attempt == state.attempt => {
                 let address = state.reading.ended();
                 match listing {
@@ -1177,10 +1416,26 @@ fn run_shell() {
                 state.play(&webview, &asked, view);
             }
             Event::UserEvent(ShellEvent::Reported(result)) => state.reported(&webview, result),
+            Event::UserEvent(ShellEvent::Newer(attempt, newer)) if attempt == state.attempt => {
+                state.newer = Some(newer);
+            }
             Event::UserEvent(
                 event @ (ShellEvent::Show(attempt, _) | ShellEvent::Open(attempt, ..)),
             ) if attempt == state.attempt => state.reached(&webview, event),
             Event::UserEvent(ShellEvent::Shown(address)) => state.shown(&webview, &address),
+            Event::UserEvent(ShellEvent::NoAuthenticator) => {
+                state.handed.set(false);
+                if !state.own_page.load(Ordering::SeqCst) {
+                    let _ = webview.evaluate_script(NO_AUTHENTICATOR);
+                }
+            }
+            // Six digits, as `links::code_in` read them.
+            Event::UserEvent(ShellEvent::Pasted(code)) => {
+                if !state.own_page.load(Ordering::SeqCst) {
+                    let script = format!("window.paapeosPasted&&paapeosPasted('{code}')");
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
             Event::UserEvent(ShellEvent::Refused(attempt)) if attempt == state.attempt => {
                 if let Some(open) = current(&state.session) {
                     let server = open.server.to_string();
@@ -1199,6 +1454,11 @@ fn run_shell() {
                 event: WindowEvent::Resumed,
                 ..
             } if window_id == shell_id => state.wake.now(),
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Focused(true),
+                ..
+            } if window_id == shell_id => state.came_back(&webview),
             Event::WindowEvent {
                 window_id,
                 event: WindowEvent::CloseRequested | WindowEvent::Destroyed,
@@ -1221,18 +1481,36 @@ fn run_shell() {
                 .build(target)
                 .map_err(|error| error.to_string())
                 .and_then(|window| {
+                    let (id, proxy) = (window.id(), state.proxy.clone());
+                    let shown = Arc::new(Shown::new(&address));
+                    let seen = shown.clone();
                     let screen = WebViewBuilder::new()
                         .with_url(address.as_str())
                         .with_navigation_handler(move |to| {
-                            links::service_shows(&app, &to, &session.server, &session.local)
+                            if let Some(asked) = sign_in_asked(&app, &to, &session.server) {
+                                let _ =
+                                    proxy.send_event(ShellEvent::SignIn(id, app.clone(), asked));
+                                return false;
+                            }
+                            let page = sign_in_elsewhere(&app, &to).filter(|_| seen.nothing());
+                            if let Some(page) = page {
+                                let _ = proxy.send_event(ShellEvent::Entrance(id, Err(page)));
+                                return false;
+                            }
+                            let shows =
+                                links::service_shows(&app, &to, &session.server, &session.local);
+                            if shows {
+                                seen.goes_to(&to);
+                            }
+                            shows
                         })
                         .build(&window)
                         .map_err(|error| error.to_string())?;
-                    Ok((window, screen))
+                    Ok((window, screen, shown))
                 });
             match opened {
-                Ok((window, screen)) => {
-                    services.insert(window.id(), (screen, window));
+                Ok((window, screen, shown)) => {
+                    services.insert(window.id(), (screen, window, shown));
                 }
                 Err(error) => say(&webview, state.failure("android.link.screen", &error)),
             }

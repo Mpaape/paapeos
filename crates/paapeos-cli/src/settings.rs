@@ -61,6 +61,7 @@ pub(crate) async fn run(
             service_token_file,
             runs_on,
             category,
+            place,
             health_path,
             options,
             private_to,
@@ -75,6 +76,7 @@ pub(crate) async fn run(
                 ("token_file", service_token_file),
                 ("runs_on", runs_on),
                 ("category", category),
+                ("place", place),
                 ("health_path", health_path),
                 ("private_to", private_to),
             ] {
@@ -115,10 +117,14 @@ pub(crate) async fn run(
             object(json!({ "id": id })),
             RunOptions { yes: *yes, ..plain },
         ),
-        SettingsCommand::Network { resolvers, names } => {
-            if resolvers.is_empty() && names.is_empty() {
+        SettingsCommand::Network {
+            resolvers,
+            names,
+            measure,
+        } => {
+            if resolvers.is_empty() && names.is_empty() && measure.is_none() {
                 return Err(CliError::Usage(
-                    "give --resolver \"NAME ADDRESS\" or --name NAME".into(),
+                    "give --resolver \"NAME ADDRESS\", --name NAME or --measure on|off".into(),
                 ));
             }
             let mut fields = Map::new();
@@ -127,6 +133,14 @@ pub(crate) async fn run(
             }
             if !names.is_empty() {
                 fields.insert("names".into(), json!(names));
+            }
+            if let Some(measure) = measure {
+                let on = match measure.as_str() {
+                    "on" | "true" => true,
+                    "off" | "false" => false,
+                    _ => return Err(CliError::Usage("--measure takes on or off".into())),
+                };
+                fields.insert("measure".into(), json!(on));
             }
             ("settings_network_set", fields, plain)
         }

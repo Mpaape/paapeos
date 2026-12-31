@@ -297,8 +297,9 @@ pub enum Command {
     },
     /// Save the server address and a credential in the configuration file.
     ///
-    /// With `--user`, it asks for that user's password. Otherwise, in a
-    /// terminal with no token given, this device is approved from another
+    /// With `--user`, it asks for that user's password, and for the code of
+    /// their authenticator app when they use two-step verification. Otherwise,
+    /// in a terminal with no token given, this device is approved from another
     /// one where you are signed in: it shows a code and a link, and waits
     /// (`--device` does so anywhere). A token from `--token`,
     /// `PAAPEOS_TOKEN`, `--token-file` or standard input is used as before,
@@ -307,7 +308,8 @@ pub enum Command {
     /// anything is written.
     Login {
         /// Sign in as this user, with their password: asked for at a hidden
-        /// prompt, or the first line of the standard input.
+        /// prompt, or the first line of the standard input; the next line is
+        /// the code, where one is asked.
         #[arg(long, value_name = "NAME", conflicts_with_all = ["device", "prompt"])]
         user: Option<String>,
         /// Approve this device from another one where you are signed in,
@@ -1287,7 +1289,141 @@ pub enum FilesCommand {
         /// Overwrite the output file when it exists.
         #[arg(long)]
         force: bool,
+        /// Only from this byte on.
+        #[arg(long, value_name = "BYTES")]
+        offset: Option<u64>,
+        /// Only this many bytes.
+        #[arg(long, value_name = "BYTES")]
+        length: Option<u64>,
     },
+    /// Send a file, in parts: it goes on by itself after the connection
+    /// falls, and with --resume after the command was stopped.
+    Put {
+        /// The file on this computer.
+        file: std::path::PathBuf,
+        /// `source:path/to/file`, or `source:folder/` to keep its name.
+        to: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+        /// Go on with the upload of this place that stopped half way.
+        #[arg(long)]
+        resume: bool,
+    },
+    /// Your uploads to a source that did not end.
+    Uploads {
+        /// The source.
+        source: String,
+        /// Drop this one, by its id.
+        #[arg(long, value_name = "ID")]
+        cancel: Option<String>,
+    },
+    /// Make a folder, whose parent is there.
+    Mkdir {
+        /// `source:path/to/new-folder`.
+        place: String,
+    },
+    /// Give a file or a folder another name.
+    Rename {
+        /// `source:path/to/it`.
+        place: String,
+        /// Its new name.
+        name: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Move a file or a folder into another folder, of any source.
+    Mv {
+        /// `source:path/to/it`.
+        place: String,
+        /// The folder it goes into: `source` or `source:folder`.
+        to: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Copy a file, or a folder with all it holds, into another folder, of
+    /// any source.
+    Cp {
+        /// `source:path/to/it`.
+        place: String,
+        /// The folder it goes into: `source` or `source:folder`.
+        to: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Stop a copy that goes on, by the operation it printed.
+    Stop {
+        /// The operation.
+        operation: String,
+    },
+    /// Send a file or a folder to the trash of its source, where it stays
+    /// for 30 days.
+    Rm {
+        /// `source:path/to/it`.
+        place: String,
+        /// Do not ask.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// What the trash of a source holds, the newest first.
+    Trash {
+        /// The source.
+        source: String,
+        /// The first entry of the page.
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Take something back from the trash to where it was.
+    Restore {
+        /// The source.
+        source: String,
+        /// Its id, as `paapeos files trash` lists it.
+        id: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Erase what is in the trash for good: one thing, or all of it.
+    Erase {
+        /// The source.
+        source: String,
+        /// Its id; everything in the trash of the source when absent.
+        id: Option<String>,
+        /// Do not ask.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// What you last did with your files through paapeOS.
+    Recent {
+        /// How many, at most.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Save a small picture of a picture, made by the server.
+    Thumb {
+        /// `source:path/to/picture`.
+        place: String,
+        /// Where to write it; never over a file that is there.
+        #[arg(short, long)]
+        output: std::path::PathBuf,
+        /// About how many pixels its longest side has.
+        #[arg(long, default_value_t = 320)]
+        size: u32,
+    },
+}
+
+/// What a name that is taken does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Taken {
+    /// Nothing is done, and the command says so.
+    Refuse,
+    /// The new one takes the next free name.
+    KeepBoth,
+    /// What is there goes to the trash.
+    Replace,
 }
 
 /// What `paapeos messages` does.
@@ -1739,6 +1875,10 @@ pub enum SettingsCommand {
         /// List it among the apps, in this group.
         #[arg(long)]
         category: Option<String>,
+        /// Where it stands in the launcher: everyday, system, tools or hidden;
+        /// "" leaves it to its kind.
+        #[arg(long)]
+        place: Option<String>,
         /// The path asked to learn whether it answers.
         #[arg(long)]
         health_path: Option<String>,
@@ -1771,7 +1911,8 @@ pub enum SettingsCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// Replace the DNS servers or the names compared.
+    /// Replace the DNS servers or the names compared, or say whether the
+    /// network measures itself.
     Network {
         /// A DNS server, as `NAME ADDRESS`; repeat for each.
         #[arg(long = "resolver", value_name = "NAME ADDRESS")]
@@ -1779,6 +1920,9 @@ pub enum SettingsCommand {
         /// A name to resolve; repeat for each.
         #[arg(long = "name", value_name = "NAME")]
         names: Vec<String>,
+        /// Whether the network measures itself, for the map: on or off.
+        #[arg(long, value_name = "on|off")]
+        measure: Option<String>,
     },
     /// What every interface starts from.
     Interface {
@@ -1922,6 +2066,19 @@ pub enum PeopleCommand {
         /// Do not ask for confirmation.
         #[arg(long, short = 'y')]
         yes: bool,
+    },
+    /// Give a user made in Settings what the configuration file gives their
+    /// name, which by itself gives them nothing (`paapeos people show NAME`
+    /// lists it).
+    FromFile {
+        /// Their name.
+        name: String,
+        /// Only what the file says there, such as `services.photos` or
+        /// `access.services.films`; all of it when not given.
+        key: Option<String>,
+        /// Check everything, change nothing.
+        #[arg(long)]
+        test: bool,
     },
     /// Link a person to an account of a service: theirs alone, or shared.
     Link {

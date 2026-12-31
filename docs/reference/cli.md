@@ -47,6 +47,7 @@ lang = "en"
 color = true
 refresh_seconds = 15   # paapeos tui
 mouse = false          # paapeos tui
+motion = true          # paapeos tui
 ```
 
 `paapeos login` writes this file. On Unix it is created readable only by its owner (mode 600, in a folder of mode 700), and any command warns when a file that holds a token can be read by others.
@@ -92,7 +93,7 @@ paapeos: The server is not answering.
 
 ### `paapeos status`
 
-The overview: overall health, a few numbers and what needs attention. Alias: `overview`. `--json` prints `/api/v1/overview`.
+The overview: overall health, a few numbers and what needs attention. Alias: `overview`. `--json` prints `/api/v1/overview`. On a terminal, when the server's screens have [figures](blocks.md#figure), it draws what is worst, the last 24 hours and one area a module, as [`paapeos tui`](../explanation/tui-design.md#the-overview) does. Into a pipe or a file it is always lines of text.
 
 ### `paapeos apps`
 
@@ -282,6 +283,7 @@ paapeos settings service wiki --adapter web --url https://wiki.example.org
 paapeos settings service films --url http://192.0.2.21:32400 --token-file /srv/paapeos/plex.token
 paapeos settings disable films                     # enable takes it back; remove forgets one added here
 paapeos settings network --resolver "router 192.0.2.1" --resolver "filter 192.0.2.53"
+paapeos settings network --measure off             # the network stops measuring itself
 paapeos settings interface --default-lang pt --theme dark --shell on --hide ml --order media=5
 paapeos settings reset server.default_lang         # back to the file's value
 paapeos settings history
@@ -302,7 +304,7 @@ before `settings`, in the environment or in the configuration.
   `paapeos people access` lets others.
 - `remove` and `restore` ask first; `--yes` skips it.
 
-### `paapeos people [list|show|add|rename|role|sees|accounts|remove|invite|sign-out|link|access|programs]`
+### `paapeos people [list|show|add|rename|role|sees|accounts|remove|invite|sign-out|link|from-file|access|programs]`
 
 The people of the house, their devices and accounts, and the programs
 ([ADR 44](../adr/0044-people-in-settings.md),
@@ -325,6 +327,8 @@ paapeos people invite ana                          # a single-use link and QR co
 paapeos people invite ana BCDF-GHJK                # the code ana's new device shows; --yes skips the question
 paapeos people sees ana games files                # exactly these sections (of those that name their readers)
 paapeos people link ana photos-ana --as owner      # theirs alone; --as reader shares it; --unlink
+paapeos people from-file ana services.photos --test   # what the file gives the name of a user made in Settings
+paapeos people from-file ana                       # all of it
 paapeos people access ana                          # what ana may use, and why
 paapeos people access ana --service films --may read --only media --test
 paapeos people access ana --service films --may none   # takes it away
@@ -404,6 +408,8 @@ Waiting for approval; the code expires in 5 min…
 ```
 
 A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_…`), listed and revoked like any session (`paapeos devices`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
+
+**With a name and a password.** `paapeos login --user NAME` asks for the password of that user, at a prompt that does not echo, or takes it as the first line of the standard input. For a user with two-step verification it then asks for the code of the authenticator app, or a recovery code: at the terminal, or as the next line of the input ([ADR 90](../adr/0090-a-second-factor.md)). A wrong code is asked again at a terminal, up to five times. The credential is this device's own, as with an approval.
 
 **With a token.** A token from `--token`, `PAAPEOS_TOKEN`, `--token-file` (the path is saved, not the token), `--token-cmd` (the command is saved, not the token) or standard input, or typed at the prompt `--prompt` shows (it does not echo), is checked against the server (`/api/v1/whoami`) first; nothing is written for a token the server does not accept.
 
@@ -582,14 +588,28 @@ Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.
 - `paapeos messages read <inbox> <conversation> [--message ID]`: marks it read, up to that message or its newest.
 - `paapeos messages reply <inbox> <conversation> (--text TEXT | --text-file FILE) [--yes]`: sends as you; asks first. Refused in an encrypted conversation.
 
-### `paapeos files [ls|find|get]`
+### `paapeos files [ls|find|get|put|uploads|mkdir|rename|mv|cp|stop|rm|trash|restore|erase|recent|thumb]`
 
-Your folders and the ones shared with you, read only ([ADR 36](../adr/0036-files.md)): the sources whose `options.person` is your name or whose `options.readers` names you. Nobody else's are ever shown, operators included, and someone else's answers exactly as one that does not exist. Needs your own token or `paapeos login`. The terminal interface shows your roots as the **files** tab. `--json` prints the data as the server sent it.
+Your folders and the ones shared with you ([ADR 36](../adr/0036-files.md)): the sources whose `options.person` is your name or whose `options.readers` names you. Nobody else's are ever shown, operators included, and someone else's answers exactly as one that does not exist. Needs your own token or `paapeos login`. The terminal interface shows your roots as the **files** tab. `--json` prints the data as the server sent it.
 
 - `paapeos files` or `paapeos files ls`: your roots, yours first, then the shared ones; a source that did not answer says so.
 - `paapeos files ls <source>[:<path>] [--offset N]`: one page of a folder (100 entries), folders first: a name, an icon and when it changed. Names with a line break or other control characters are shown escaped.
 - `paapeos files find <text>`: files and folders whose name contains the text, case ignored, within the server's limits of depth, entries, results and time; it says when it stopped early.
-- `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole.
+- `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole. `--offset BYTES` and `--length BYTES` download only a part of it.
+
+What changes something ([ADR 93](../adr/0093-writing-files.md)) needs the source's `writers` to let you do it ([who writes](adapters.md#who-writes)); otherwise the command says which option would. Nothing is replaced unless you say so: `--if-exists keep-both` takes the next free name, `--if-exists replace` sends what is there to the trash.
+
+- `paapeos files put <file> <source>:<path> [--if-exists refuse|keep-both|replace] [--resume]`: sends a file in parts; a place that ends in `/` keeps the file's name. After a connection that fell it goes on by itself, and with `--resume` after the command was stopped. The file has its name there only once whole.
+- `paapeos files uploads <source> [--cancel ID]`: your uploads that did not end; drops one.
+- `paapeos files mkdir <source>:<path>`, `paapeos files rename <source>:<path> <name> [--if-exists ...]`: make a folder, give another name.
+- `paapeos files mv <source>:<path> <source>[:<folder>] [--if-exists ...]`, `paapeos files cp ...`: into another folder, of any source, a folder with all it holds. They say how far a copy got and wait for its end; a move to another source leaves the original in its trash.
+- `paapeos files stop <operation>`: stops a copy, by the operation it printed.
+- `paapeos files rm <source>:<path> [--yes]`: to the trash, where it stays 30 days; asks first.
+- `paapeos files trash <source> [--offset N]`: what the trash holds, the newest first: its id, when, by whom and where it was.
+- `paapeos files restore <source> <id> [--if-exists ...]`: back to where it was.
+- `paapeos files erase <source> [<id>] [--yes]`: erases one thing of the trash for good, or all of it; asks first.
+- `paapeos files recent [--limit N]`: what you last did with your files through paapeOS.
+- `paapeos files thumb <source>:<path> -o FILE [--size PIXELS]`: saves a small picture of a picture.
 
 ### `paapeos comms [channels|outbox|send|test|retry|routes]`
 
@@ -674,7 +694,7 @@ Shows the reports of failures that wait on this computer, with everything each o
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 
-The interactive terminal interface: a sidebar of modules (tabs on terminals narrower than 96 columns), the open module's screen, and a footer of keys. The Pool tab (`--module pool`) shows the machines with their CPU and memory meters and the newest tasks; `Enter` on a machine or a task opens it (a task with the end of its output), `Esc` or `Backspace` comes back. It only reads the pool: every change is a `paapeos pool` or `paapeos tasks` command. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click select a module or a line, and the wheel scroll. It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
+The interactive terminal interface: one figure a screen, with the list one key behind it (`Tab`). It opens on the overview, where `0` to `9` open an area, `/` searches and `?` shows every key. The Pool tab (`--module pool`) shows the machines with their CPU and memory meters and the newest tasks; `Enter` on a machine or a task opens it (a task with the end of its output), `Esc` or `Backspace` comes back. It only reads the pool: every change is a `paapeos pool` or `paapeos tasks` command. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click open an area or choose a line, and the wheel scroll. `motion = false` in the configuration stops what moves ([reference](terminal-theme.md#motion)). It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
 
 The theme is the one `paapeos theme` has in use; `t` opens the list of themes, which shows each one as you move, keeps it with `Enter` and goes back with `Esc`.
 
@@ -768,7 +788,7 @@ Writes the manual pages into a directory, one per command
 ## The server's own command
 
 `paaped` is the server's program; [installing](install.md) and
-[the configuration](configuration.md) say how it runs. Two of its commands
+[the configuration](configuration.md) say how it runs. Three of its commands
 are for people.
 
 ### `paaped password --user NAME`
@@ -786,6 +806,22 @@ printf '%s\n' "$NEW_PASSWORD" | paaped password --user ana
 It is recorded as `password.set` by `server`. Exit code `0` when it was saved,
 `1` when it was not: no such user, a password that is too short, too long or too
 common, or no server running here.
+
+### `paaped second-factor --user NAME --off`
+
+Turns off the two-step verification of a user from the server itself, for who
+lost both the telephone and the recovery codes
+([ADR 90](../adr/0090-a-second-factor.md)). The user then signs in with the
+password alone, and is told of it. Run it on the server, as the account the
+server runs as or as root:
+
+```sh
+paaped second-factor --user ana --off
+```
+
+It is recorded as `second_factor.off` by `server`. Exit code `0` when it is off,
+also when it was off before; `1` for no such user, or no server running here. Only
+the user turns it on, at `/second-factor`, in a browser or in the application.
 
 ### `paaped approve [CODE] [--user NAME]`
 

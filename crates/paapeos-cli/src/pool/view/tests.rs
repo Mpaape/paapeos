@@ -147,6 +147,7 @@ pub(crate) fn pool_data() -> PoolData {
     let mut render = task(8, "render", TaskState::Queued);
     render.waiting = Some("no machine fits: 1 insufficient".into());
     PoolData {
+        screen: Vec::new(),
         machines: MachineList {
             enabled: true,
             machines: vec![machine_view(), laptop()],

@@ -1,0 +1,38 @@
+[package]
+name = "paapeos-probe"
+description = "Where a machine stands on its network, whom it has met, and how long echoes take: what the map is measured with."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[dependencies]
+fastrand = "2"
+paapeos-core.workspace = true
+tokio.workspace = true
+
+# The systems a measurement is taken from. Elsewhere the crate says that there
+# is no place to measure from.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# The interface of the default route and its gateway. MIT.
+netdev = { version = "0.48", default-features = false, features = ["gateway"] }
+# What devices announce of themselves, over the DNS of the local network. MIT.
+simple-dns = "0.13"
+socket2 = "0.6"
+# Whether the computer is a virtual one, by what it calls itself.
+sysinfo.workspace = true
+
+# Echoes without a raw socket and without a privilege, with the time the
+# kernel received each answer.
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { workspace = true, features = ["net", "socket", "uio"] }
+
+# The same through the system's own function, which asks for no privilege.
+[target.'cfg(windows)'.dependencies]
+winping = { version = "0.10", default-features = false }

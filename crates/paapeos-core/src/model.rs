@@ -258,7 +258,8 @@ pub struct ClusterNode {
 }
 
 pub use crate::workload::{
-    Workload, WorkloadKind, WorkloadKindError, WorkloadRef, WorkloadRefError, WorkloadVerb,
+    Workload, WorkloadKind, WorkloadKindError, WorkloadMemory, WorkloadRef, WorkloadRefError,
+    WorkloadVerb,
 };
 
 /// A job the cluster runs on a schedule, such as a backup (a Kubernetes
@@ -551,9 +552,17 @@ pub struct App {
     pub source: AppSource,
     /// Whether it answered the last probe.
     pub health: Health,
+    /// Where its operator put it in the launcher (ADR 92); absent when only
+    /// its kind says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::shell::launcher::Shelf>,
     /// How its sign-in stands, when `[forward_auth.apps]` names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInMark>,
+    /// The machines it runs on now, and what a browser opens in place of its
+    /// own address.
+    #[serde(default, skip_serializing_if = "crate::whereabouts::Found::is_empty")]
+    pub found: crate::whereabouts::Found,
 }
 
 /// How the sign-in of one application stands, as far as the server sees it
