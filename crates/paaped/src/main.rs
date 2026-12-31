@@ -582,7 +582,8 @@ async fn serve(
         },
     )
     .with_client(Arc::new(app_client))
-    .with_events(bus.clone());
+    .with_events(bus.clone())
+    .with_state(stores.state.clone());
     if config.app_platform.enabled {
         if !stores.persistent {
             tracing::warn!(

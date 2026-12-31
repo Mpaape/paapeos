@@ -1963,6 +1963,7 @@ fn page_drawn(
         home: &home,
         health: Some(health),
         attention,
+        app_requests: &[],
         overview,
         jobs,
         playing: None,

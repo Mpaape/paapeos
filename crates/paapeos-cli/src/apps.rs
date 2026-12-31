@@ -475,6 +475,7 @@ pub(crate) async fn app(
             let line = ctx.texts.fill(key, &[("id", app.id().as_str())]);
             done(ctx, &json_of(&app), line)
         }
+        AppCommand::Requests => requests(client, ctx).await,
         AppCommand::Screen { id, widget } => {
             let widget = match widget {
                 Some(widget) => widget.clone(),
@@ -602,6 +603,49 @@ pub(crate) async fn app(
             draw(ctx, blocks)
         }
     }
+}
+
+/// Runs `paapeos requests` and `paapeos app requests`: the installed apps'
+/// requests that wait for a person.
+pub(crate) async fn requests(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let list = client.app_requests().await?;
+    if ctx.json {
+        return ctx.json_value(&json_of(&list));
+    }
+    if list.requests.is_empty() {
+        return ctx.lines(&[Line::of(ctx.t("cli.requests.none"), Role::Muted)]);
+    }
+    let rows = list
+        .requests
+        .iter()
+        .map(|one| {
+            let since = format::timestamp(&one.since);
+            let open = match one.url.as_deref() {
+                Some(url) => {
+                    Cell::link(format!("{} · {url}", ctx.t("cli.requests.open")), Some(url))
+                }
+                None => Cell::Empty,
+            };
+            vec![
+                Cell::text(format!("{} ({})", one.name, one.app)),
+                Cell::text(one.text.clone()),
+                Cell::code(since),
+                open,
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.requests.title",
+        &[
+            "cli.requests.app",
+            "cli.requests.ask",
+            "cli.requests.since",
+            "cli.requests.open",
+        ],
+        rows,
+    );
+    draw(ctx, vec![block])
 }
 
 /// Runs `paapeos sections [ID]`.

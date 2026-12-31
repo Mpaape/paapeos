@@ -54,6 +54,9 @@ last copies and a day of the checks are in sight, and the names are whole.
 - **Models, Storage and Updates explain their errors and internal names in the reader's language**, keeping technical words in Details: a lost worker lease or a stalled download is a sentence, volumes and claims in storage have readable states and no `pvc-` names, and an update's image reference is behind Details.
 - **An updated app tells which actions lost their grant or never had one**: the update answer carries their ids, the command prints them with the exact line that grants them, the app's screen lists them with one button that grants them after one question, and operators get one notice.
 - **A form or button of an app dropped for want of a grant says in its place that the action waits for the permission of the administrator.**
+### Added
+
+- **App requests**: an unresolved event declared with `attention = true` waits in a panel on the overview, in the shell and in `paapeos requests` — the app, what it asks, since when, and a button that opens it in the app; nothing is approved from the panel, and a program's credential reads none. Also `GET /api/v1/apps/requests`.
 
 ## [0.29.0] - 2026-12-31
 

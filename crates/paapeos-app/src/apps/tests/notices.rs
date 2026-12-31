@@ -6,11 +6,12 @@ use super::*;
 use crate::comms::Comms;
 use crate::events::Notifier;
 use crate::media_told::tests::{layer, roster, who, PEOPLE};
+use crate::screens::Texts;
 use crate::Service;
 use paapeos_core::api::actions::CallRequest;
 use paapeos_core::events::Topic;
 use paapeos_core::ports::{Providers, StateStore};
-use paapeos_core::presentation::ui::{Command, FieldKind, Target};
+use paapeos_core::presentation::ui::{Block, Command, FieldKind, Target};
 use paapeos_core::roster::Roster;
 use std::sync::RwLock;
 
@@ -288,6 +289,103 @@ async fn the_twenty_first_of_a_day_is_dropped_and_operators_are_told_once() {
     lab.w.clock.advance(86_400);
     assert_eq!(lab.events(&many[..1]).await.told, 1);
     assert_eq!(lab.told("ops").await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_request_waits_for_its_person_and_a_program_reads_none() {
+    // Even without the grant or the person's yes: the panel is not the
+    // notification centre.
+    let mut lab = lab(false).await;
+    let kid = lab.key("kid").await;
+    lab.events(&[due(&kid, "flat")]).await;
+
+    {
+        let asker = Asker::person(who("kid", Role::Member));
+        let tx = Texts {
+            i18n: &lab.w.i18n,
+            lang: Lang::En,
+            site: "",
+            adapters: &[],
+            caller: asker.principal(),
+            asker: &asker,
+        };
+        let list = lab.w.apps.requests(&tx).await.unwrap();
+        assert_eq!(list.requests.len(), 1);
+        let one = &list.requests[0];
+        assert_eq!(one.app.as_str(), GOALS);
+        assert_eq!(one.name, "Personal finance");
+        assert_eq!(one.text, SECRET);
+        assert_eq!(one.since, paapeos_core::model::time::rfc3339(1_000_061));
+        let target = Target::AppScreen {
+            app: GOALS.into(),
+            screen: "bills".into(),
+            item: Some("blue-flat".into()),
+        };
+        assert_eq!(one.target.as_ref(), Some(&target));
+        assert_eq!(
+            one.url.as_deref(),
+            Some("/apps/personal-finance/screens/bills?item=blue-flat")
+        );
+        let blocks = lab.w.apps.request_blocks(&tx).await;
+        assert!(matches!(
+            &blocks[..],
+            [Block::Cards { title, cards, .. }]
+                if title.as_str() == "App requests"
+                    && cards.len() == 1
+                    && cards[0].title.as_str() == SECRET
+        ));
+
+        // Another person does not see it, nor does a program's credential.
+        let sis = Asker::person(who("sis", Role::Member));
+        let theirs = Texts {
+            i18n: &lab.w.i18n,
+            lang: Lang::En,
+            site: "",
+            adapters: &[],
+            caller: sis.principal(),
+            asker: &sis,
+        };
+        assert!(lab
+            .w
+            .apps
+            .requests(&theirs)
+            .await
+            .unwrap()
+            .requests
+            .is_empty());
+        let bot = Asker::program(who("helper", Role::Viewer), ActorKind::Agent, None);
+        let program = Texts {
+            i18n: &lab.w.i18n,
+            lang: Lang::En,
+            site: "",
+            adapters: &[],
+            caller: bot.principal(),
+            asker: &bot,
+        };
+        assert!(lab
+            .w
+            .apps
+            .requests(&program)
+            .await
+            .unwrap()
+            .requests
+            .is_empty());
+    }
+
+    // Resolved, it leaves the panel.
+    let over =
+        json!({"id": "bill_due", "key": "flat", "text": "Paid.", "person": kid, "resolved": true});
+    lab.events(&[over]).await;
+    let asker = Asker::person(who("kid", Role::Member));
+    let tx = Texts {
+        i18n: &lab.w.i18n,
+        lang: Lang::En,
+        site: "",
+        adapters: &[],
+        caller: asker.principal(),
+        asker: &asker,
+    };
+    assert!(lab.w.apps.requests(&tx).await.unwrap().requests.is_empty());
 }
 
 /// One past the limit that is about a notice already told is dropped, and that
