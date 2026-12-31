@@ -28,10 +28,10 @@ pub use upload::Announced;
 
 use crate::Service;
 use paapeos_core::files::{
-    self, sniff, Content, FileRoot, FileSearch, FileSource, FilesRefusal, FilesRefusalKind,
-    FilesView, Folder, Found, Item, RelPath, View, CHUNK_MAX, PAGE_DEFAULT, PAGE_MAX, READS_MAX,
-    READS_PER_PERSON, READ_IDLE_SECONDS, SEARCH_DEPTH, SEARCH_MAX, SEARCH_SECONDS, SEARCH_VISIT,
-    SNIFF_LEN,
+    self, sniff, Content, Entry, FileRoot, FileSearch, FileSource, FilesRefusal, FilesRefusalKind,
+    FilesView, Folder, Found, Item, RelPath, View, ARCHIVE_BYTES_MAX, ARCHIVE_FILES_MAX, CHUNK_MAX,
+    PAGE_DEFAULT, PAGE_MAX, READS_MAX, READS_PER_PERSON, READ_IDLE_SECONDS, SEARCH_DEPTH,
+    SEARCH_MAX, SEARCH_SECONDS, SEARCH_VISIT, SNIFF_LEN,
 };
 use paapeos_core::people::{Asker, Own};
 use paapeos_core::plain::plain;
@@ -241,6 +241,79 @@ pub struct FileText {
     pub next: Option<u64>,
 }
 
+/// One file of a download archive: where it is and what it is called in it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ArchiveFile {
+    /// The source's id.
+    pub service: String,
+    /// Where it is, from its source's root.
+    pub path: RelPath,
+    /// Its name in the archive: its relative path, cleaned.
+    pub name: String,
+    /// Its size, when the source says.
+    pub size: Option<u64>,
+}
+
+/// What one download archive holds, before it is sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArchivePlan {
+    /// The files, in the order chosen or walked.
+    pub files: Vec<ArchiveFile>,
+    /// How many bytes of files they are, as far as the sources said.
+    pub bytes: u64,
+}
+
+/// A name inside an archive: the path's components, without anything that
+/// could escape the folder an archive is unpacked into.
+fn archive_name(path: &RelPath) -> String {
+    path.components()
+        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
+        .map(|part| {
+            part.chars()
+                .map(|c| {
+                    if c == '/' || c == '\\' || c.is_control() {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn add_archive_file(
+    plan: &mut ArchivePlan,
+    seen: &mut std::collections::BTreeSet<(String, String)>,
+    service: &str,
+    entry: &Entry,
+) -> Result<(), FilesRefusal> {
+    if !seen.insert((service.to_string(), entry.path.as_str().to_string())) {
+        return Ok(());
+    }
+    if plan.files.len() >= ARCHIVE_FILES_MAX {
+        return Err(FilesRefusal::new(
+            FilesRefusalKind::Invalid,
+            format!("an archive holds at most {ARCHIVE_FILES_MAX} files"),
+        ));
+    }
+    plan.bytes = plan.bytes.saturating_add(entry.size.unwrap_or(0));
+    if plan.bytes > ARCHIVE_BYTES_MAX {
+        return Err(FilesRefusal::new(
+            FilesRefusalKind::Invalid,
+            format!("an archive holds at most {ARCHIVE_BYTES_MAX} bytes"),
+        ));
+    }
+    plan.files.push(ArchiveFile {
+        service: service.to_string(),
+        path: entry.path.clone(),
+        name: archive_name(&entry.path),
+        size: entry.size,
+    });
+    Ok(())
+}
+
 impl std::fmt::Debug for OpenFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenFile")
@@ -444,6 +517,90 @@ impl Service {
             entry,
             content,
         })
+    }
+
+    /// The files one download archive holds for `places`, each a source's id
+    /// and a path, walking the folders among them a page at a time. The
+    /// limits of an archive are checked here, before any byte is sent.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_item`]; `Invalid` when nothing was chosen, a
+    /// folder is longer than paapeOS reads, or the archive would hold too
+    /// many files or bytes.
+    pub async fn file_archive(
+        &self,
+        asker: &Asker,
+        places: &[(String, String)],
+    ) -> Result<ArchivePlan, FilesRefusal> {
+        if places.is_empty() {
+            return Err(FilesRefusal::new(
+                FilesRefusalKind::Invalid,
+                "choose at least one file or folder",
+            ));
+        }
+        let mut plan = ArchivePlan::default();
+        let mut seen_files = std::collections::BTreeSet::new();
+        let mut seen_folders = std::collections::BTreeSet::new();
+        let mut queue = std::collections::VecDeque::new();
+        for (service, text) in places {
+            let source = self.file_source(asker, service)?;
+            let path = path_of(text)?;
+            let entry = timed(self.limit, source.library.item(&path))
+                .await
+                .map_err(|error| failed(&error))?;
+            if entry.is_folder() {
+                if seen_folders.insert((source.service.clone(), entry.path.as_str().to_string())) {
+                    queue.push_back((source, entry.path));
+                }
+            } else {
+                add_archive_file(&mut plan, &mut seen_files, &source.service, &entry)?;
+            }
+        }
+        while let Some((source, folder)) = queue.pop_front() {
+            let mut offset = 0;
+            loop {
+                let view = View::page(offset, PAGE_MAX);
+                let listing = timed(self.limit, source.library.view(&folder, &view))
+                    .await
+                    .map_err(|error| failed(&error))?;
+                if listing.truncated {
+                    return Err(FilesRefusal::new(
+                        FilesRefusalKind::Invalid,
+                        "a folder of the archive is longer than paapeOS reads",
+                    ));
+                }
+                let got = listing.entries.len();
+                for entry in &listing.entries {
+                    if entry.is_folder() {
+                        if seen_folders
+                            .insert((source.service.clone(), entry.path.as_str().to_string()))
+                        {
+                            queue.push_back((source.clone(), entry.path.clone()));
+                        }
+                    } else {
+                        add_archive_file(&mut plan, &mut seen_files, &source.service, entry)?;
+                    }
+                }
+                offset += got;
+                if got == 0 || offset >= listing.total {
+                    break;
+                }
+            }
+        }
+        // Of several sources, each has a folder of its own: two may hold the
+        // same path, and an archive holds a name once.
+        let first = plan.files.first().map(|file| file.service.clone());
+        if plan
+            .files
+            .iter()
+            .any(|file| Some(&file.service) != first.as_ref())
+        {
+            for file in &mut plan.files {
+                file.name = format!("{}/{}", file.service, file.name);
+            }
+        }
+        Ok(plan)
     }
 
     /// Opens the file `path` of the caller's source to be read a piece at a

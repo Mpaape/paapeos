@@ -486,6 +486,117 @@ async fn a_source_that_falls_mid_download_cuts_the_answer() {
 }
 
 #[tokio::test]
+async fn a_zip_holds_the_chosen_files_and_the_folders_walked() {
+    use std::io::{Cursor, Read as _};
+    async fn post(lab: &Lab, body: String) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/files/archive")
+            .header("authorization", format!("Bearer {ANA}"))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let response = lab.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, headers, bytes.to_vec())
+    }
+    let lab = lab("archive");
+    let field = |name: &str, value: &str| format!("{name}={}", crate::routes::query_value(value));
+    let places = [
+        ("source", "ana-files"),
+        ("path", "docs/notes.txt"),
+        ("source", "ana-files"),
+        ("path", "docs/report.pdf"),
+        ("source", "ana-files"),
+        ("path", "docs/page.html"),
+        ("source", "ana-files"),
+        ("path", "many/f000.txt"),
+        ("source", "ana-files"),
+        ("path", "many/f001.txt"),
+        ("source", "ana-files"),
+        ("path", "photos"),
+    ];
+    let body = places
+        .iter()
+        .map(|&(name, value)| field(name, value))
+        .collect::<Vec<_>>()
+        .join("&");
+    let (status, headers, bytes) = post(&lab, body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/zip");
+    assert!(headers["content-disposition"]
+        .to_str()
+        .unwrap()
+        .contains("files.zip"));
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert_eq!(zip.len(), 6);
+    let mut names: Vec<String> = (0..zip.len())
+        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names.join(","),
+        "docs/notes.txt,docs/page.html,docs/report.pdf,many/f000.txt,many/f001.txt,photos/beach.jpg"
+    );
+    let mut text = String::new();
+    zip.by_name("docs/notes.txt")
+        .unwrap()
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text, files_contract::NOTES);
+
+    // A folder is walked through all its pages, not only the first one.
+    let body = [
+        ("source", "ana-files"),
+        ("path", "many"),
+        ("source", "ana-files"),
+        ("path", "docs/notes.txt"),
+    ]
+    .iter()
+    .map(|&(name, value)| field(name, value))
+    .collect::<Vec<_>>()
+    .join("&");
+    let (status, _, bytes) = post(&lab, body).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    assert_eq!(zip.len(), files_contract::MANY + 1);
+    let mut last = String::new();
+    zip.by_name("many/f249.txt")
+        .unwrap()
+        .read_to_string(&mut last)
+        .unwrap();
+    assert_eq!(last, "249");
+}
+
+#[tokio::test]
+async fn a_zip_of_nothing_or_of_somebody_elses_files_is_refused() {
+    let lab = lab("archive-refused");
+    let empty = Request::builder()
+        .method("POST")
+        .uri("/api/v1/files/archive")
+        .header("authorization", format!("Bearer {ANA}"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from("csrf="))
+        .unwrap();
+    let answer = lab.router.clone().oneshot(empty).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+    let other = Request::builder()
+        .method("POST")
+        .uri("/api/v1/files/archive")
+        .header("authorization", format!("Bearer {BRUNO}"))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from("source=ana-files&path=docs%2Fnotes.txt"))
+        .unwrap();
+    let answer = lab.router.clone().oneshot(other).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn the_section_and_its_places_lead_to_the_files() {
     let lab = lab("section");
     let (status, screen) = json_of(&lab, "/api/v1/files/ui", ANA).await;

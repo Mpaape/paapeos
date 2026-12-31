@@ -4839,7 +4839,6 @@
 "explorer.open" = "Abrir"
 "explorer.preview" = "prévia"
 "explorer.download" = "Baixar"
-"explorer.folders_not_downloaded" = "Pastas ainda não são baixadas: só os arquivos escolhidos foram."
 "explorer.show_in_folder" = "Mostrar na pasta"
 "explorer.copy" = "Copiar"
 "explorer.cut" = "Recortar"

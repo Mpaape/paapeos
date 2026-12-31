@@ -143,7 +143,10 @@ paaped --config config.toml --check
   list, what a file holds, and what you may do with it
   ([the files](../explanation/visual-shell.md#the-files)). Choosing several with the
   boxes (Ctrl and Shift on a computer, a long press on a phone) shows the bar of the
-  selection, whose **Download** saves each chosen file, one at a time. `sort`, `dir` and `only` of
+  selection, whose **Download** saves one file as it is, or a folder or several chosen
+  files as one zip that the server makes while it sends it, up to the limits of files
+  and bytes. On a phone the first screen also shows the section's applications after
+  the folders. `sort`, `dir` and `only` of
   `GET /api/v1/files/{source}` give the same order and filter to any other program.
 - **Classic pages**: the section shows your roots (yours first, then the
   shared ones); a folder lists a name, an icon and a date per entry; a file

@@ -4839,7 +4839,6 @@
 "explorer.open" = "Abrir"
 "explorer.preview" = "vista previa"
 "explorer.download" = "Descargar"
-"explorer.folders_not_downloaded" = "Las carpetas aún no se descargan: solo se descargaron los archivos elegidos."
 "explorer.show_in_folder" = "Mostrar en su carpeta"
 "explorer.copy" = "Copiar"
 "explorer.cut" = "Cortar"

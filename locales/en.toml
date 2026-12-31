@@ -4839,7 +4839,6 @@
 "explorer.open" = "Open"
 "explorer.preview" = "preview"
 "explorer.download" = "Download"
-"explorer.folders_not_downloaded" = "Folders are not downloaded yet: only the chosen files were."
 "explorer.show_in_folder" = "Show in its folder"
 "explorer.copy" = "Copy"
 "explorer.cut" = "Cut"

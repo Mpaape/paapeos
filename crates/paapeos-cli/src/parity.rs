@@ -1062,6 +1062,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/files", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/search", "files find", Tui::Gap(FILES)),
+    entry("POST", "/api/v1/files/archive", "files get", Tui::Gap(FILES)),
     entry("PUT", "/api/v1/files/sent", "actions run", Tui::Gap(APP_BYTES)),
     entry("GET", "/api/v1/files/recent", "files recent", Tui::Gap(FILES_CHANGED)),
     entry("GET", "/api/v1/files/{source}", "files ls", Tui::Gap(FILES)),

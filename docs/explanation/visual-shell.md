@@ -286,8 +286,10 @@ first; a folder is read when it is opened. In the middle is the folder, as a gri
 with small pictures or as a list whose columns sort, with the way to it above and
 the filter of folders, photos, videos and documents. At the right is what is known
 of the one that is chosen. On a phone each has the whole screen: the shared folders
-are the first one, the filter slides, and at the foot are the recent files, the
-folders, the search and the button that adds.
+and the section's applications are the first one, the filter slides, and at the foot
+are the recent files, the folders, the search and the button that adds. One file
+downloads as it is; a folder or several chosen ones are one zip made as it is sent,
+never kept on disk.
 
 What the person may not do in a folder is not drawn: in one they only read there is
 no button to send, and its menu opens, downloads and copies away. What they may do is
