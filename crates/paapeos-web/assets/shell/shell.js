@@ -1644,6 +1644,96 @@
     return el;
   }
   setInterval(() => document.querySelectorAll('time[data-since]').forEach(tellSince), 30000);
+  /* A countdown: the ring empties with the time left, and the figures count by this device's clock from the
+     moment the answer was written, so it is right after the telephone was locked. At the end it says so in
+     words, with a sound or a vibration only when the person has touched the screen. */
+  const cdTime = seconds => {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+  };
+  let cdTouched = false;
+  for (const kind of ['pointerdown', 'touchstart']) {
+    addEventListener(kind, () => { cdTouched = true; }, { capture: true, passive: true });
+  }
+  let cdAudio = null;
+  function cdChime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      cdAudio = cdAudio || new AC();
+      if (cdAudio.state === 'suspended') cdAudio.resume().catch(() => { });
+      const osc = cdAudio.createOscillator(), gain = cdAudio.createGain();
+      osc.type = 'sine'; osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, cdAudio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.2, cdAudio.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, cdAudio.currentTime + 0.45);
+      osc.connect(gain).connect(cdAudio.destination);
+      osc.start(); osc.stop(cdAudio.currentTime + 0.5);
+    } catch (e) { }
+  }
+  function tellCountdown(el) {
+    if (el._cdEnd == null) el._cdEnd = Date.parse(el.dataset.endsAt);
+    const end = el._cdEnd, total = Math.max(1, Number(el.dataset.seconds) || 1);
+    if (!Number.isFinite(end)) return;
+    const leftMs = Math.max(0, end - Date.now());
+    const left = Math.min(total, Math.ceil(leftMs / 1000));
+    const fig = el.querySelector('.cd-fig'), text = cdTime(left);
+    if (fig && fig.textContent !== text) fig.textContent = text;
+    const still = mqStill.matches || os.dataset.motion === 'none' || !!SHELL.still;
+    const arc = el.querySelector('.cd-arc');
+    if (arc && !still && el._cdArc != null) {
+      const frac = Math.min(1, Math.max(0, leftMs / (total * 1000)));
+      arc.setAttribute('stroke-dashoffset', String(el._cdArc * (1 - frac)));
+    }
+    if (leftMs <= 0 && !el._cdDone) {
+      el._cdDone = true;
+      el.classList.add('done');
+      const done = el.querySelector('.cd-done');
+      if (done) done.textContent = T.countdown_done;
+      const act = el.querySelector('.cd-act');
+      if (act) act.hidden = false;
+      if (cdTouched) {
+        if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) { } }
+        cdChime();
+      }
+    }
+  }
+  function countdown(b, ctx) {
+    const total = Math.max(1, Number(b.seconds) || 1), end = Date.parse(b.ends_at);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 120 120'); svg.setAttribute('class', 'cd-ring'); svg.setAttribute('aria-hidden', 'true');
+    const C = 2 * Math.PI * 54;
+    const circle = cls => {
+      const c = document.createElementNS(ns, 'circle');
+      for (const [k, v] of Object.entries({ cx: 60, cy: 60, r: 54, class: cls })) c.setAttribute(k, v);
+      return c;
+    };
+    const arc = circle('cd-arc');
+    arc.setAttribute('stroke-dasharray', String(C)); arc.setAttribute('stroke-dashoffset', '0');
+    svg.append(circle('cd-track'), arc);
+    const face = h('div', { class: 'cd-face' }, svg, h('strong', { class: 'cd-fig' }, cdTime(total)));
+    const note = Number.isFinite(end)
+      ? h('p', { class: 'note' }, T.countdown_ends.replace('{at}', TM.format(new Date(end))))
+      : null;
+    const done = h('p', { class: 'cd-done', role: 'status', 'aria-live': 'polite' });
+    const act = b.action ? actionLink(b.action, ctx, 'btn sm acc') : null;
+    const actBox = act ? h('div', { class: 'cd-act', hidden: true }, act) : null;
+    const root = h('section', { class: 'blk countdown cd', 'data-ends-at': b.ends_at || '', 'data-seconds': String(total) },
+      heading(b.title), face, note, done, actBox);
+    root._cdEnd = end; root._cdArc = C;
+    if (Number.isFinite(end)) {
+      const leftMs = Math.max(0, end - Date.now());
+      const frac = Math.min(1, Math.max(0, leftMs / (total * 1000)));
+      arc.setAttribute('stroke-dashoffset', String(C * (1 - frac)));
+    }
+    tellCountdown(root);
+    return root;
+  }
+  const tellCountdowns = () => $$('.cd').forEach(tellCountdown);
+  setInterval(tellCountdowns, 250);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tellCountdowns(); });
   /* A card's commands: the first is a small button, the others stand in a menu of the shell. */
   function cardCommands(c, ctx, host, marked) {
     const all = [marked ? null : c.command, ...(c.more || [])].filter(one => one && one.command);
@@ -2198,6 +2288,7 @@
         return h('section', { class: drawn ? 'blk cq' : 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (drawn ? 'line' : b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx, drawn))));
       }
       case 'days': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, days(b));
+      case 'countdown': return countdown(b, ctx);
       case 'notice': {
         const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
         if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }

@@ -1992,6 +1992,8 @@
 "days.rest" = "Descanso"
 "days.none" = "Sin registro"
 "days.summary" = "{done} de {days} días hechos, {rest} de descanso, {none} sin registro."
+"countdown.done" = "Se acabó el tiempo"
+"countdown.ends" = "Termina a las {at}"
 "date.day.short.mon" = "lun"
 "date.day.short.tue" = "mar"
 "date.day.short.wed" = "mié"

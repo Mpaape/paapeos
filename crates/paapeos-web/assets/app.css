@@ -370,6 +370,7 @@ table.days { width: auto; }
 .day { display: inline-block; vertical-align: middle; width: 22px; height: 22px; border-radius: 50%; border: 1.5px dashed var(--soft); }
 .day.done { border: 0; background: var(--accent); }
 .day.rest { border: 0; background: linear-gradient(var(--soft), var(--soft)) 50% / 100% 2.5px no-repeat, var(--surface-2); }
+.countdown-figures { font: 800 var(--fs-2xl)/1 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .days-key { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: var(--sp-3) 0; padding: 0; list-style: none; color: var(--soft); font-size: var(--fs-sm); }
 .days-key .day { width: 16px; height: 16px; margin-right: var(--sp-2); }
 

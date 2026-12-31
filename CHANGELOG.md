@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Screens can hold a live countdown** (`countdown` block, also offered by the app kit): an app gives the moment it ends as RFC 3339 and how long it lasts, and the page, the shell, the television and the command count by their own clock; at the end it says so in words and offers the action, with a sound or vibration only after a touch, and with reduced motion only the figures change.
+
 ## [0.30.0] - 2026-12-31
 
 What needs a person is said in the same words everywhere, with what stopped and

@@ -600,6 +600,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("days_done", "days.done"),
         ("days_rest", "days.rest"),
         ("days_none", "days.none"),
+        ("countdown_done", "countdown.done"),
+        ("countdown_ends", "countdown.ends"),
         ("add_device", "shell.add_device"),
         ("add_open", "add.open"),
         ("add_qr_only", "add.qr_only"),

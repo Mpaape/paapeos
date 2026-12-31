@@ -1067,6 +1067,14 @@ fn read_places(manifest: &Manifest, blocks: &[Block]) -> Vec<Dropped> {
                     read(title, &target);
                 }
             }
+            Block::Countdown {
+                action: Some(action),
+                ..
+            } => {
+                if let Some(target) = &action.target {
+                    read(&action.label, target);
+                }
+            }
             _ => {}
         }
     }

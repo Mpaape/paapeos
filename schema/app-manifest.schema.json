@@ -336,7 +336,8 @@
                 "notice",
                 "chart",
                 "form",
-                "days"
+                "days",
+                "countdown"
               ]
             }
           },

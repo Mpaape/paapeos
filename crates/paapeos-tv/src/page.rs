@@ -9,7 +9,7 @@
 //! done on a television, and the rest of paapeOS is on its other clients.
 
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
+use paapeos_core::presentation::ui::{Action, Block, Card, CardStyle, Cell, Screen, Tone};
 
 /// A screen as the television draws it.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +31,17 @@ pub enum Part {
         tone: Tone,
         /// The sentence.
         text: String,
+    },
+    /// A countdown to a moment, counted by the television's own clock.
+    Countdown {
+        /// The heading.
+        title: String,
+        /// When it ends, RFC 3339.
+        ends_at: String,
+        /// How long it lasts, in seconds.
+        seconds: u32,
+        /// What is offered once it ends.
+        action: Option<Action>,
     },
 }
 
@@ -324,6 +335,17 @@ fn part(block: &Block) -> Option<Part> {
             tone: *tone,
             text: text.clone(),
         }),
+        Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        } => Some(Part::Countdown {
+            title: title.clone(),
+            ends_at: ends_at.clone(),
+            seconds: *seconds,
+            action: action.clone(),
+        }),
         _ => None,
     }
 }
@@ -418,6 +440,27 @@ mod tests {
                 tone: Tone::NotConfigured,
                 text: "No library.".into(),
             }
+        );
+    }
+
+    #[test]
+    fn a_countdown_is_drawn_with_its_end_and_action() {
+        let page = Page::from_screen(&screen(json!([
+            {"type": "countdown", "title": "Rest", "ends_at": "2027-01-01T00:01:30Z",
+             "seconds": 90, "action": {"label": "Next set", "url": "https://gym.example.org/next"}}
+        ])));
+        assert_eq!(
+            page.parts,
+            [Part::Countdown {
+                title: "Rest".into(),
+                ends_at: "2027-01-01T00:01:30Z".into(),
+                seconds: 90,
+                action: Some(Action {
+                    label: "Next set".into(),
+                    url: "https://gym.example.org/next".into(),
+                    target: None,
+                }),
+            }]
         );
     }
 

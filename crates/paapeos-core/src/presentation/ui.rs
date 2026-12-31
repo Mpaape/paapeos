@@ -244,6 +244,23 @@ pub enum Block {
         /// The same content in words.
         summary: String,
     },
+    /// A countdown to a moment: the rest between sets. It carries the
+    /// moment it ends as RFC 3339 and how long it lasts; each front end
+    /// counts by its own clock from the time of the answer, so a telephone
+    /// that was locked is right when it opens. At the end it says so in
+    /// words; when there is an `action`, it is offered then. A front end
+    /// that does not know it draws nothing.
+    Countdown {
+        /// The heading.
+        title: String,
+        /// When it ends, RFC 3339; a moment to come for what lasts until then.
+        ends_at: String,
+        /// How long it lasts, in seconds, from 1 to [`COUNTDOWN_SECONDS_MAX`].
+        seconds: u32,
+        /// What can be done once it ends. Left out of the JSON when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<Action>,
+    },
     /// The one picture that answers the screen's question, said as data
     /// (ADR 88): at most one a screen, before the blocks that hold the same
     /// content as a list. Only the kernel builds one, with
@@ -275,6 +292,10 @@ pub const DISK_TEMPERATURE_MARK: f64 = 50.0;
 pub const DISK_TEMPERATURE_ATTENTION: f64 = 55.0;
 /// Above this temperature, a disk is a failure.
 pub const DISK_TEMPERATURE_FAILURE: f64 = 60.0;
+/// The least a [`Block::Countdown`] lasts, in seconds.
+pub const COUNTDOWN_SECONDS_MIN: u32 = 1;
+/// The most a [`Block::Countdown`] lasts, in seconds: one day.
+pub const COUNTDOWN_SECONDS_MAX: u32 = 86_400;
 
 /// How a [`Block::Chart`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1780,6 +1801,16 @@ mod tests {
                     detail: None,
                     code: Some("[[services]]".to_string()),
                 },
+                Block::Countdown {
+                    title: "Rest".to_string(),
+                    ends_at: "2027-01-01T00:01:30Z".to_string(),
+                    seconds: 90,
+                    action: Some(Action {
+                        label: "Next set".to_string(),
+                        url: "https://gym.example.org/next".to_string(),
+                        target: None,
+                    }),
+                },
             ],
         }
     }
@@ -2063,6 +2094,35 @@ mod tests {
         assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");
+        assert_eq!(json["blocks"][4]["type"], "countdown");
+        assert_eq!(json["blocks"][4]["ends_at"], "2027-01-01T00:01:30Z");
+        assert_eq!(json["blocks"][4]["seconds"], 90);
+        assert_eq!(json["blocks"][4]["action"]["label"], "Next set");
+    }
+
+    #[test]
+    fn a_countdown_without_an_action_leaves_it_out_and_a_newer_one_still_reads() {
+        let block = Block::Countdown {
+            title: "Rest".to_string(),
+            ends_at: "2027-01-01T00:01:30Z".to_string(),
+            seconds: 90,
+            action: None,
+        };
+        let json = serde_json::to_value(&block).unwrap();
+        assert!(json.get("action").is_none(), "{json}");
+        let newer = serde_json::json!({
+            "type": "countdown", "title": "Rest", "ends_at": "2027-01-01T00:01:30Z",
+            "seconds": 90, "audio": "bell"
+        });
+        assert_eq!(
+            serde_json::from_value::<Block>(newer).unwrap(),
+            Block::Countdown {
+                title: "Rest".into(),
+                ends_at: "2027-01-01T00:01:30Z".into(),
+                seconds: 90,
+                action: None,
+            }
+        );
     }
 
     #[test]

@@ -1992,6 +1992,8 @@
 "days.rest" = "Folga"
 "days.none" = "Sem registro"
 "days.summary" = "{done} de {days} dias feitos, {rest} de folga, {none} sem registro."
+"countdown.done" = "Tempo esgotado"
+"countdown.ends" = "Termina às {at}"
 "date.day.short.mon" = "seg"
 "date.day.short.tue" = "ter"
 "date.day.short.wed" = "qua"

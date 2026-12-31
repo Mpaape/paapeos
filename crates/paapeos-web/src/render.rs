@@ -15,7 +15,7 @@ use paapeos_core::apps::exact::{Decimal, PLACES_MAX};
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
 use paapeos_core::presentation::days::{day_names, state_key, weeks, SHORT_DAYS};
-use paapeos_core::presentation::format::timestamp;
+use paapeos_core::presentation::format::{timer, timestamp};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
@@ -932,6 +932,30 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                 p class="note" { (summary) }
             }
         },
+        Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        } => {
+            let ends = cx.t("countdown.ends").replace("{at}", &timestamp(ends_at));
+            html! {
+                section class="shelf countdown" data-ends-at=(ends_at) data-seconds=(seconds.to_string()) {
+                    (heading(title))
+                    p class="countdown-figures" { (timer(*seconds)) }
+                    p class="note" { time datetime=(ends_at) { (ends) } }
+                    @if let Some(action) = action {
+                        @let href = action.target.as_ref().and_then(target_path)
+                            .or_else(|| (!action.url.is_empty()).then(|| action.url.clone()));
+                        @if let Some(href) = href {
+                            p { a class="button small" href=(href) rel="noopener noreferrer" { (action.label) } }
+                        } @else {
+                            p { span class="button small" { (action.label) } }
+                        }
+                    }
+                }
+            }
+        }
         // A kind of block this front end does not know yet draws nothing.
         _ => html! {},
     }
@@ -2099,6 +2123,30 @@ mod tests {
         assert!(page.contains("<th scope=\"row\">Walk</th>"));
         assert!(page.contains("<th scope=\"col\">sáb</th><th scope=\"col\">dom</th><th"));
         assert!(!board(vec![one("", &[])]).contains("<table"));
+    }
+
+    #[test]
+    fn a_countdown_is_text_without_script_with_its_figures_end_and_action() {
+        let block = Block::Countdown {
+            title: "Descanso".into(),
+            ends_at: "2027-01-01T00:01:30Z".into(),
+            seconds: 90,
+            action: Some(paapeos_core::presentation::ui::Action {
+                label: "Série seguinte".into(),
+                url: "https://gym.example.org/next".into(),
+                target: None,
+            }),
+        };
+        let page = in_lang(Lang::Pt, |cx| super::block(cx, &block));
+        assert!(page.contains(r#"<section class="shelf countdown" data-ends-at="2027-01-01T00:01:30Z" data-seconds="90">"#), "{page}");
+        assert!(page.contains("<h2>Descanso</h2>"), "{page}");
+        assert!(
+            page.contains(r#"<p class="countdown-figures">1:30</p>"#),
+            "{page}"
+        );
+        assert!(page.contains("Termina às 2027-01-01 00:01 UTC"), "{page}");
+        assert!(page.contains(r#"<a class="button small" href="https://gym.example.org/next" rel="noopener noreferrer">Série seguinte</a>"#), "{page}");
+        assert!(!page.contains("<script"), "{page}");
     }
 
     #[test]

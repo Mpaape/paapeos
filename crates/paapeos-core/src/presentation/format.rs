@@ -163,6 +163,29 @@ pub fn clock(rfc3339: &str) -> String {
     }
 }
 
+/// Seconds as a countdown in large figures: `1:30`, or `1:02:03` with hours.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::timer;
+///
+/// assert_eq!(timer(90), "1:30");
+/// assert_eq!(timer(5), "0:05");
+/// assert_eq!(timer(3_723), "1:02:03");
+/// ```
+#[must_use]
+pub fn timer(seconds: u32) -> String {
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    let secs = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes}:{secs:02}")
+    }
+}
+
 /// Thousandths of a processor as processors, with at most one decimal
 /// (rounded down, so free capacity is never overstated), in `lang`.
 ///
@@ -381,6 +404,15 @@ mod tests {
         assert_eq!(timestamp("garbage"), "garbage");
         assert_eq!(clock("2026-12-13T03:20:59.625Z"), "03:20");
         assert_eq!(clock("garbage"), "garbage");
+    }
+
+    #[test]
+    fn a_countdown_is_written_in_large_figures() {
+        assert_eq!(timer(0), "0:00");
+        assert_eq!(timer(5), "0:05");
+        assert_eq!(timer(90), "1:30");
+        assert_eq!(timer(3_600), "1:00:00");
+        assert_eq!(timer(3_723), "1:02:03");
     }
 
     #[test]

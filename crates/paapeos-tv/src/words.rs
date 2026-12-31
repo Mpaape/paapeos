@@ -395,6 +395,7 @@ table! {
     only_watches_along: "Viewer", "Lector", "Leitor";
     this_tv_is_called: "Name of this TV: {name}", "Nombre de esta TV: {name}", "Nome desta TV: {name}";
     try_again_or_turn_it_on: "Try again, or turn it on by hand.", "Inténtalo de nuevo o enciéndelo a mano.", "Tente de novo ou ligue-o manualmente.";
+    time_is_up: "Time is up", "Se acabó el tiempo", "Tempo esgotado";
 }
 
 /// The sentences of a language.

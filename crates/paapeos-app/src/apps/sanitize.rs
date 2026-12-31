@@ -27,6 +27,7 @@ use super::{asks, forms, Question};
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
 pub use paapeos_core::apps::{BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
+use paapeos_core::model::time;
 use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::days::Days;
 pub use paapeos_core::presentation::format::clean_to;
@@ -34,6 +35,7 @@ use paapeos_core::presentation::icons::{icon_name, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Column, Command, DaySeries,
     Fact, Mark, Meter, Named, Picture, Series, SeriesKind, Status, Target, Tone,
+    COUNTDOWN_SECONDS_MAX, COUNTDOWN_SECONDS_MIN,
 };
 use serde_json::{Map, Value};
 
@@ -129,6 +131,7 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
         Block::Chart { .. } => Some(BlockKind::Chart),
         Block::Form { .. } => Some(BlockKind::Form),
         Block::Days { .. } => Some(BlockKind::Days),
+        Block::Countdown { .. } => Some(BlockKind::Countdown),
         _ => None,
     }
 }
@@ -727,6 +730,44 @@ fn block(
             i18n: reader.tx.i18n,
             lang: reader.tx.lang,
         }),
+        Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        } => {
+            let Some(ends) = time::unix(&ends_at) else {
+                return Some(Block::Notice {
+                    title: clean(&title),
+                    tone: Tone::Failed,
+                    text: reader.tx.t("apps.block_broken").to_string(),
+                    detail: None,
+                    code: None,
+                });
+            };
+            let action = action.and_then(|action| {
+                let label = clean_to(&action.label, 120);
+                if label.is_empty() {
+                    return None;
+                }
+                let url = web(&action.url);
+                let target = action.target.as_ref().and_then(|t| own_place(t, reader));
+                if url.is_none() && target.is_none() {
+                    return None;
+                }
+                Some(Action {
+                    label,
+                    url: url.unwrap_or_default(),
+                    target,
+                })
+            });
+            Block::Countdown {
+                title: clean(&title),
+                ends_at: time::rfc3339(ends),
+                seconds: seconds.clamp(COUNTDOWN_SECONDS_MIN, COUNTDOWN_SECONDS_MAX),
+                action,
+            }
+        }
         _ => return None,
     })
 }
@@ -802,7 +843,7 @@ mod tests {
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
 
-    const ALL: [BlockKind; 7] = [
+    const ALL: [BlockKind; 8] = [
         BlockKind::Hero,
         BlockKind::Table,
         BlockKind::Cards,
@@ -810,6 +851,7 @@ mod tests {
         BlockKind::Chart,
         BlockKind::Form,
         BlockKind::Days,
+        BlockKind::Countdown,
     ];
 
     /// What a reader reads of an app, granted nothing unless `may` says who
@@ -1134,6 +1176,44 @@ mod tests {
         assert_eq!(series[1].kind, SeriesKind::Measured);
         assert_eq!(*range, Some([1.0, 3.0]));
         assert_eq!(named[0].text, "Rent  of the mo…");
+    }
+
+    #[test]
+    fn a_countdown_is_cleaned_checked_and_kept_only_when_declared() {
+        let sent = json!({"blocks": [
+            {"type": "countdown", "title": "Rest\u{0007}", "ends_at": "2027-01-01T00:01:30-03:00",
+             "seconds": 0, "action": {"label": "Next\u{202E}", "url": "https://gym.example.org/next",
+             "target": {"kind": "task_form"}}},
+            {"type": "countdown", "title": "Bad", "ends_at": "tomorrow", "seconds": 90, "action": null},
+            {"type": "countdown", "title": "Long", "ends_at": "2027-01-01T00:01:30Z",
+             "seconds": 999_999, "action": {"label": "x", "url": "javascript:alert(1)"}}
+        ]});
+        let bytes = serde_json::to_vec(&sent).unwrap();
+        assert!(sanitized(&bytes, &[BlockKind::Notice]).unwrap().is_empty());
+        let blocks = read(sent, &[BlockKind::Countdown]);
+        let [Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        }, Block::Notice { tone, .. }, Block::Countdown {
+            seconds: long,
+            action: none,
+            ..
+        }] = &blocks[..]
+        else {
+            panic!("countdowns: {blocks:?}");
+        };
+        assert_eq!(title, "Rest ");
+        assert_eq!(ends_at, "2027-01-01T03:01:30Z");
+        assert_eq!(*seconds, 1);
+        let action = action.as_ref().expect("an action");
+        assert_eq!(action.label, "Next");
+        assert_eq!(action.url, "https://gym.example.org/next");
+        assert!(action.target.is_none());
+        assert_eq!(*tone, Tone::Failed);
+        assert_eq!(*long, COUNTDOWN_SECONDS_MAX);
+        assert!(none.is_none());
     }
 
     #[test]

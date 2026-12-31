@@ -777,6 +777,48 @@
           "type": "object"
         },
         {
+          "description": "A countdown to a moment: the rest between sets. It carries the\nmoment it ends as RFC 3339 and how long it lasts; each front end\ncounts by its own clock from the time of the answer, so a telephone\nthat was locked is right when it opens. At the end it says so in\nwords; when there is an `action`, it is offered then. A front end\nthat does not know it draws nothing.",
+          "properties": {
+            "action": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Action"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "What can be done once it ends. Left out of the JSON when absent."
+            },
+            "ends_at": {
+              "description": "When it ends, RFC 3339; a moment to come for what lasts until then.",
+              "type": "string"
+            },
+            "seconds": {
+              "description": "How long it lasts, in seconds, from 1 to [`COUNTDOWN_SECONDS_MAX`].",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "title": {
+              "description": "The heading.",
+              "type": "string"
+            },
+            "type": {
+              "const": "countdown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "ends_at",
+            "seconds"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The one picture that answers the screen's question, said as data\n(ADR 88): at most one a screen, before the blocks that hold the same\ncontent as a list. Only the kernel builds one, with\n[`Figure::block`]. A front end that does not draw its kind draws the\nother blocks.",
           "properties": {
             "figure": {

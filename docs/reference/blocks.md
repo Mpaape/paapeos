@@ -25,7 +25,8 @@ front end draws it. Why the contract exists is in
 > `drain_machine`. The machine pool's page is built from them. Later, the
 > `secret` block, `Card::image`, the commands `network` and `network_form` and the places
 > `network_filter`, `network_access` and `network_firewall` (ADR 28), and
-> `settings` (ADR 30), and the `chart` block with `ChartStyle` and `Series`.
+> `settings` (ADR 30), the `chart` block with `ChartStyle` and `Series`, and
+> the `countdown` block.
 
 ## Where screens come from
 
@@ -637,6 +638,45 @@ A front end tells the three states apart by shape, and always shows the summary.
 | Web | A `<table class="days">` of seven columns, headed by the short names of the days, each cell with its word for a reader; then what each shape is, and the summary. |
 | Visual shell | A grid of discs, `role="img"` named by the summary and not focusable: full, with a line through it, and an outline; then what each is, and the summary. |
 | Text and TUI | `■` done, `▬` rest, `□` no record, seven to a line; then what each is, and the summary. |
+
+### `countdown`
+
+A countdown to a moment: the rest between sets. It carries the moment it ends
+as RFC 3339 and how long it lasts, never a number the server updates: each
+front end counts by its own clock from the time of the answer, so a telephone
+that was locked is right when it opens. At the end it says so in words, and
+`action`, when present, is offered then. A front end that does not know it
+draws nothing.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. |
+| `ends_at` | `String` | When it ends, RFC 3339; a moment to come for what lasts until then. |
+| `seconds` | `u32` | How long it lasts, in seconds, from 1 to 86 400. |
+| `action` | `Option<Action>` | What can be done once it ends, offered then; left out of the JSON when there is none. |
+
+```json
+{
+  "type": "countdown",
+  "title": "Rest",
+  "ends_at": "2027-01-01T00:01:30Z",
+  "seconds": 90,
+  "action": { "label": "Next set", "url": "https://gym.example.org/next", "target": null }
+}
+```
+
+An app lists `countdown` in a widget's `blocks` for a `section` or a `screen`.
+The core checks that `ends_at` is RFC 3339, writes it in UTC, clamps `seconds`
+to 1 to 86 400, cleans the texts, and keeps `action` only when it is a web
+address or a place of the app; an `ends_at` that is no moment becomes a failed
+`notice` saying the block could not be read.
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf countdown">`, `<h2>` title, the full duration as large figures, the end moment as text (`countdown.ends` in the reader's language, UTC without script), then the action as a link. Works without script. |
+| Visual shell | A ring that empties with the time left, drawn in large figures; it counts by the device's clock every tick, so a telephone that was locked is right when it opens. With reduced motion only the figures change. At the end it says `countdown.done` in words and offers the action; it plays a sound or vibrates only when the person touched the screen before. |
+| Text and TUI | The heading, the duration in figures, the end moment on the reader's clock, `countdown.done` when it has passed, and the action. `--json` prints the block as it is. |
+| Television | A band with the title, the ring and the figures, the end moment and the action at the end; it counts by the television's own clock, and with reduced motion only the figures change. |
 
 ### `secret`
 

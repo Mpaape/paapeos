@@ -15,15 +15,16 @@ use crate::Texts;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use paapeos_core::apps::{is_app_action, FIELD_PREFIX};
-use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
+use paapeos_core::model::{time, Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
 use paapeos_core::presentation::days::{state_key, weeks};
-use paapeos_core::presentation::format::timestamp;
+use paapeos_core::presentation::format::{timer, timestamp};
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
-    Mark, PlaceLink, Screen, Series, Since, Target, Tone,
+    Action, Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field,
+    FieldKind, Mark, PlaceLink, Screen, Series, Since, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -600,6 +601,35 @@ fn day_sign(state: DayState) -> (&'static str, Role) {
         DayState::Rest => ("▬", Role::Plain),
         _ => ("□", Role::Muted),
     }
+}
+
+/// One of paapeOS's words for a countdown in `texts`, or in English when
+/// the screen was not given them (a screen of the core).
+fn countdown_word(texts: Option<&Texts>, key: &str) -> String {
+    match texts {
+        Some(texts) => texts.t(key),
+        None => I18n::load()
+            .map(|i18n| i18n.t(Lang::En, key).to_string())
+            .unwrap_or_default(),
+    }
+}
+
+/// The action offered at the end of a countdown, as text and, when it leads
+/// to a place this terminal opens, with Enter.
+fn countdown_action(action: &Action) -> Line {
+    let label = clean(&action.label);
+    if let Some(target) = action.target.as_ref().filter(|target| opens(target)) {
+        return Line {
+            spans: vec![Span::new(format!("↗ {label}"), Role::Accent)],
+            action: Some(LineAction::Place(target.clone())),
+        };
+    }
+    let said = if action.url.starts_with('/') || action.url.is_empty() {
+        format!("↗ {label}")
+    } else {
+        format!("↗ {label}: {}", clean(&action.url))
+    };
+    Line::of(said, Role::Accent)
 }
 
 /// A board of days: seven to a line, a line for each series when there are
@@ -1360,6 +1390,37 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                 }
                 days(first, series, summary, texts, &mut out);
             }
+            Block::Countdown {
+                title,
+                ends_at,
+                seconds,
+                action,
+            } => {
+                heading(title, &mut out);
+                let done = time::unix(ends_at).is_some_and(|end| end <= time::now_unix());
+                out.push(Line::of(
+                    if done {
+                        "0:00".to_string()
+                    } else {
+                        timer(*seconds)
+                    },
+                    Role::Strong,
+                ));
+                let at = here(ends_at).unwrap_or_else(|| timestamp(ends_at));
+                out.push(Line::of(
+                    countdown_word(texts, "countdown.ends").replace("{at}", &at),
+                    Role::Muted,
+                ));
+                if done {
+                    out.push(Line::of(
+                        countdown_word(texts, "countdown.done"),
+                        Role::Accent,
+                    ));
+                }
+                if let Some(action) = action {
+                    out.push(countdown_action(action));
+                }
+            }
             // A search: the terminal does not fill it in, so it says which
             // command does.
             Block::Form {
@@ -1756,6 +1817,42 @@ pub(crate) mod tests {
             shown(vec![one("Walk", &[Done, Done]), one("Read", &[Rest])]),
             "Walks\n  Walk  ■  ■\n  Read  ▬\n  ■ Done  ▬ Rest  □ No record\nSaid in words.\n"
         );
+    }
+
+    #[test]
+    fn a_countdown_is_its_figures_its_end_and_the_action_at_the_end() {
+        let texts = Texts::new(Lang::En);
+        let block = |ends_at: &str, action: Option<Action>| Block::Countdown {
+            title: "Rest".into(),
+            ends_at: ends_at.into(),
+            seconds: 90,
+            action,
+        };
+        let action = Action {
+            label: "Next set".into(),
+            url: "https://gym.example.org/next".into(),
+            target: None,
+        };
+        let shown = |block: &Block| {
+            Paint { color: false }.lines(&drawn(std::slice::from_ref(block), 80, Some(&texts)))
+        };
+        let future = shown(&block("2999-01-01T00:00:00Z", Some(action.clone())));
+        assert!(future.starts_with("Rest\n1:30\n"), "{future}");
+        assert!(future.contains("Ends at "), "{future}");
+        assert!(
+            future.contains("↗ Next set: https://gym.example.org/next"),
+            "{future}"
+        );
+        assert!(!future.contains("Time is up"), "{future}");
+        let past = shown(&block("2000-01-01T00:00:00Z", None));
+        assert!(
+            past.contains("0:00\n") && past.contains("Time is up"),
+            "{past}"
+        );
+        // A screen of the core without texts still says the end in words.
+        let core =
+            Paint { color: false }.lines(&blocks_in(&[block("2000-01-01T00:00:00Z", None)], 80));
+        assert!(core.contains("Time is up"), "{core}");
     }
 
     #[test]

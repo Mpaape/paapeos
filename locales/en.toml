@@ -1992,6 +1992,8 @@
 "days.rest" = "Rest"
 "days.none" = "No record"
 "days.summary" = "{done} of {days} days done, {rest} of rest, {none} without a record."
+"countdown.done" = "Time is up"
+"countdown.ends" = "Ends at {at}"
 "date.day.short.mon" = "Mon"
 "date.day.short.tue" = "Tue"
 "date.day.short.wed" = "Wed"

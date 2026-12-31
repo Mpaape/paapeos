@@ -10,6 +10,7 @@ use crate::diagnosis::Check;
 use crate::focus::Position;
 use crate::page::{Item, Leads, Part, PictureRef, Row, Shape, Standing};
 use paapeos_core::model::Health;
+use paapeos_core::presentation::format::{timer, timestamp};
 use paapeos_core::presentation::ui::Tone;
 use std::fmt::Write as _;
 
@@ -330,6 +331,51 @@ pub fn html(bands: &[Band]) -> String {
                 );
                 tag(&mut out, "h2", "", title);
                 tag(&mut out, "p", "text", text);
+                out.push_str("</section>");
+            }
+            Band::Part(Part::Countdown {
+                title,
+                ends_at,
+                seconds,
+                action,
+            }) => {
+                let _ = write!(
+                    out,
+                    r#"<section class="band countdown" id="{id}" data-ends-at="{}" data-seconds="{seconds}">"#,
+                    escaped(ends_at)
+                );
+                tag(&mut out, "h2", "", title);
+                out.push_str(r#"<div class="cd-face">"#);
+                out.push_str(r#"<svg class="cd-ring" viewBox="0 0 120 120" aria-hidden="true">"#);
+                out.push_str(r#"<circle class="cd-track" cx="60" cy="60" r="54"/>"#);
+                let _ = write!(
+                    out,
+                    r#"<circle class="cd-arc" id="cd-arc-{row}" cx="60" cy="60" r="54" stroke-dasharray="339.292" stroke-dashoffset="0"/>"#
+                );
+                out.push_str("</svg>");
+                let _ = write!(
+                    out,
+                    r#"<strong class="cd-fig" id="cd-fig-{row}">{}</strong>"#,
+                    escaped(&timer(*seconds))
+                );
+                out.push_str("</div>");
+                let _ = write!(
+                    out,
+                    r#"<p class="note"><time datetime="{}">{}</time></p>"#,
+                    escaped(ends_at),
+                    escaped(&timestamp(ends_at))
+                );
+                let _ = write!(
+                    out,
+                    r#"<p class="cd-done" id="cd-done-{row}" role="status"></p>"#
+                );
+                if let Some(action) = action {
+                    let _ = write!(
+                        out,
+                        r#"<p class="cd-act" id="cd-act-{row}" hidden><span class="action">{}</span></p>"#,
+                        escaped(&action.label)
+                    );
+                }
                 out.push_str("</section>");
             }
             Band::Facts(facts) => facts_html(&mut out, &id, facts),
@@ -830,6 +876,32 @@ mod tests {
         assert!(html
             .contains(r#"<article class="item poster" id="item-2-1"><h3>Series</h3></article>"#));
         assert!(html.contains(r#"<span class="state">WAITING</span>"#));
+    }
+
+    #[test]
+    fn a_countdown_band_has_its_ring_figures_end_and_action() {
+        let bands = vec![Band::Part(Part::Countdown {
+            title: "Rest <now>".into(),
+            ends_at: "2027-01-01T00:01:30Z".into(),
+            seconds: 90,
+            action: Some(paapeos_core::presentation::ui::Action {
+                label: "Next set".into(),
+                url: "https://gym.example.org/next".into(),
+                target: None,
+            }),
+        })];
+        let drawn = html(&bands);
+        assert!(drawn.contains(
+            r#"<section class="band countdown" id="band-0" data-ends-at="2027-01-01T00:01:30Z" data-seconds="90">"#
+        ), "{drawn}");
+        assert!(drawn.contains("<h2>Rest &lt;now&gt;</h2>"), "{drawn}");
+        assert!(drawn.contains(r#"id="cd-fig-0">1:30</strong>"#), "{drawn}");
+        assert!(drawn.contains(r#"id="cd-arc-0""#), "{drawn}");
+        assert!(
+            drawn.contains(r#"<span class="action">Next set</span>"#),
+            "{drawn}"
+        );
+        assert_eq!(lengths(&bands), [0]);
     }
 
     #[test]
