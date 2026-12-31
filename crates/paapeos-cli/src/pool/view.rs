@@ -175,7 +175,7 @@ pub fn ago(texts: &Texts, now: u64, then: u64) -> String {
     texts.fill("cli.pool.ago", &[("time", &span(now.saturating_sub(then)))])
 }
 
-/// A moment, shortened to the minute, in UTC.
+/// A moment, shortened to the minute, in the one form the server sends.
 fn when(unix: u64) -> String {
     format::timestamp(&rfc3339(unix))
 }

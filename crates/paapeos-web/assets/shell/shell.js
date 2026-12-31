@@ -23,16 +23,48 @@
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = () => os.classList.contains('mobile');
 
+  /* the moments the server writes (YYYY-MM-DD HH:MM UTC), in the reader's zone and language */
+  const DT = new Intl.DateTimeFormat(DATA.lang, { day: 'numeric', month: 'short' });
+  const TM = new Intl.DateTimeFormat(DATA.lang, { hour: '2-digit', minute: '2-digit' });
+  const FD = new Intl.DateTimeFormat(DATA.lang, { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const RT = new Intl.RelativeTimeFormat(DATA.lang, { style: 'short' });
+  const RD = new Intl.RelativeTimeFormat(DATA.lang, { style: 'short', numeric: 'auto' });
+  const AT = /(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC\b/g;
+  function showAt(d, now) {
+    const ms = now - d.getTime();
+    if (ms >= 0 && ms < 3600000) return RT.format(-Math.max(1, Math.floor(ms / 60000)), 'minute');
+    if (d.toDateString() === new Date(now).toDateString()) return RD.format(0, 'day') + ' ' + TM.format(d);
+    return DT.format(d) + ' ' + TM.format(d);
+  }
+  function moment(text, el) {
+    const titles = [];
+    const out = String(text).replace(AT, (all, y, m, d, h, mi) => {
+      const at = Date.UTC(+y, +m - 1, +d, +h, +mi), date = new Date(at), now = Date.now();
+      if (date.toISOString().slice(0, 16) !== `${y}-${m}-${d}T${h}:${mi}`) return all;
+      titles.push(FD.format(date));
+      return showAt(date, now);
+    });
+    if (titles.length && el) {
+      const was = el.getAttribute('title');
+      el.setAttribute('title', was ? was + ' \u00b7 ' + titles.join(' \u00b7 ') : titles.join(' \u00b7 '));
+    }
+    return out;
+  }
   /* h('div', {class: 'x'}, 'text', child): an element with text nodes only */
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
       if (v == null || v === false) continue;
       if (k === 'class') el.className = v;
-      else if (k === 'text') el.textContent = v;
+      else if (k === 'text') el.textContent = moment(v, el);
       else el.setAttribute(k, v === true ? '' : String(v));
     }
-    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    for (const kid of kids.flat()) if (kid != null && kid !== false) {
+      if (kid instanceof Node) {
+        el.append(kid);
+        if (kid.nodeType === 3) kid.nodeValue = moment(kid.nodeValue, el);
+      } else el.append(document.createTextNode(moment(String(kid), el)));
+    }
     return el;
   }
   const svgNS = 'http://www.w3.org/2000/svg';

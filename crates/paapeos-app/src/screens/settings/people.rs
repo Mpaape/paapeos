@@ -14,7 +14,7 @@ use crate::sso::Link;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::credentials::{holder, CredentialRecord};
 use paapeos_core::model::{time, Health, Module, Role};
-use paapeos_core::presentation::format::day;
+use paapeos_core::presentation::format::{self, day};
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Tone,
 };
@@ -108,7 +108,7 @@ fn provider_accounts(
             let state = link.map_or_else(
                 || tx.t("people.account_unused"),
                 |link| {
-                    let at = time::rfc3339(link.at);
+                    let at = format::timestamp(&time::rfc3339(link.at));
                     let date = at.get(..10).unwrap_or(&at);
                     tx.t("people.account_linked").replace(
                         "{date}",
@@ -305,11 +305,10 @@ fn programs(tx: &Texts<'_>, credentials: &[CredentialRecord]) -> Block {
                 Cell::text(credential.name.clone()),
                 Cell::text(credential.kind.slug()),
                 Cell::text(role_text(tx, credential.role)),
-                Cell::text(
-                    credential
-                        .last_used_at
-                        .map_or_else(|| tx.t("settings.never"), time::rfc3339),
-                ),
+                Cell::text(credential.last_used_at.map_or_else(
+                    || tx.t("settings.never"),
+                    |at| format::timestamp(&time::rfc3339(at)),
+                )),
                 button(
                     tx.t("settings.revoke"),
                     asking(
@@ -426,7 +425,7 @@ pub fn person(
                 let mut row = vec![
                     Cell::text(device),
                     Cell::text(role_text(tx, session.principal.role)),
-                    Cell::text(time::rfc3339(session.last_used_at)),
+                    Cell::text(format::timestamp(&time::rfc3339(session.last_used_at))),
                 ];
                 row.push(if tx.caller.is_some_and(|c| c.role.may_act()) {
                     button(

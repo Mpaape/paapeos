@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Times are shown in the reader's own hour and language** on Media, Monitoring, Infrastructure, Updates, Projects, tasks, the shell and `paapeos`, with the full date on hover or tap; a recent one says how many minutes ago.
+- A film's release date is shown as a day only.
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always

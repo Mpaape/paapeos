@@ -12,6 +12,7 @@ use paapeos_core::exposure::enforce::ApplyAnswer;
 use paapeos_core::exposure::reach::{Finding, Reach, Status, Unknown};
 use paapeos_core::exposure::{Certificates, Concern, View};
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Field, FieldKind, LogLine, Screen, Stream, Target, Tone,
 };
@@ -61,7 +62,9 @@ fn finding_text(tx: &Texts<'_>, finding: &Finding) -> String {
             base.replace("{url}", url)
         }
         Finding::NoSignInInFront { reach } => base.replace("{reach}", &reach_name(tx, *reach)),
-        Finding::Ended { until } => base.replace("{until}", &time::rfc3339(*until)),
+        Finding::Ended { until } => {
+            base.replace("{until}", &format::timestamp(&time::rfc3339(*until)))
+        }
         _ => base,
     }
 }
@@ -250,7 +253,7 @@ pub(crate) fn service_by(
             Cell::text(format!(
                 "{} · {}",
                 declaration.by,
-                time::rfc3339(declaration.at)
+                format::timestamp(&time::rfc3339(declaration.at))
             )),
         ]);
         if !declaration.reason.is_empty() {
@@ -262,7 +265,7 @@ pub(crate) fn service_by(
         if let Some(until) = declaration.until {
             rows.push(vec![
                 Cell::text(tx.t("security.until")),
-                Cell::text(time::rfc3339(until)),
+                Cell::text(format::timestamp(&time::rfc3339(until))),
             ]);
         }
     }
@@ -544,7 +547,9 @@ fn authority_block(
         ],
         vec![
             Cell::text(tx.t("security.ends")),
-            Cell::optional(authority.not_after.map(time::rfc3339).as_deref()),
+            authority.not_after.map_or(Cell::Empty, |at| {
+                Cell::text(format::timestamp(&time::rfc3339(at)))
+            }),
         ],
     ];
     if let Some(constraint) = constraint {
@@ -717,7 +722,9 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
                         Cell::Tags {
                             tags: i.hosts.clone(),
                         },
-                        Cell::optional(i.not_after.map(time::rfc3339).as_deref()),
+                        i.not_after.map_or(Cell::Empty, |at| {
+                            Cell::text(format::timestamp(&time::rfc3339(at)))
+                        }),
                         Cell::Status {
                             health,
                             label: tx
@@ -802,7 +809,9 @@ fn profile_block(tx: &Texts<'_>, certificates: &Certificates) -> Option<Block> {
             row("security.issuer", Cell::code(by.issuer.clone())),
             row(
                 "security.ends",
-                Cell::optional(by.not_after.map(time::rfc3339).as_deref()),
+                by.not_after.map_or(Cell::Empty, |at| {
+                    Cell::text(format::timestamp(&time::rfc3339(at)))
+                }),
             ),
         ],
     })
@@ -839,7 +848,9 @@ fn renewals_block(tx: &Texts<'_>, renewals: &[RenewalStatus]) -> Block {
                 label: tx.t(state),
             },
             Cell::optional(renewal.error.as_deref()),
-            Cell::optional(next.map(time::rfc3339).as_deref()),
+            next.map_or(Cell::Empty, |at| {
+                Cell::text(format::timestamp(&time::rfc3339(at)))
+            }),
         ];
         if operator {
             row.push(Cell::Command {

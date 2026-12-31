@@ -10,6 +10,7 @@ use crate::actions::catalog::{
 };
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{Lang, TextKey};
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
@@ -958,7 +959,9 @@ fn certificate_rows(tx: &Texts<'_>, rows: &[CertificateRow], now: u64) -> Vec<Ve
             vec![
                 Cell::code(row.what.clone()),
                 Cell::text(row.of.clone()),
-                Cell::optional(row.not_after.map(time::rfc3339).as_deref()),
+                row.not_after.map_or(Cell::Empty, |at| {
+                    Cell::text(format::timestamp(&time::rfc3339(at)))
+                }),
                 state,
             ]
         })
@@ -1230,7 +1233,7 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
                 .map(|version| {
                     let mut row = vec![
                         Cell::text(version.version.to_string()),
-                        Cell::text(time::rfc3339(version.at)),
+                        Cell::text(format::timestamp(&time::rfc3339(version.at))),
                         Cell::text(version.by.clone()),
                         Cell::Tags {
                             tags: version

@@ -468,7 +468,7 @@ A front end always shows the summary, and draws no picture without it.
 
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time in UTC; then the summary. No script. |
+| Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time, which the page's script shows in the reader's zone; then the summary. The chart itself holds no script. |
 | Visual shell | The same drawing as SVG nodes, the full width of the window and 150 pixels high. |
 | Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. `--json` prints the block as it is. |
 

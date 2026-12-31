@@ -12,6 +12,7 @@ use paapeos_core::api::apps::{ActionRequest, InstallRequest, Installed, UpdateRe
 use paapeos_core::apps::{app_action_id, Grants, InstalledApp, LocalId, Manifest, ParamKind};
 use paapeos_core::events::{Event, EventKind, Topic};
 use paapeos_core::model::Health;
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Screen};
 use paapeos_core::service::Capability;
 use serde_json::{json, Map, Value};
@@ -341,7 +342,9 @@ pub(crate) async fn app(
                     vec![
                         Cell::text(revision.revision.to_string()),
                         Cell::text(revision.version.to_string()),
-                        Cell::text(paapeos_core::model::time::rfc3339(revision.at)),
+                        Cell::text(format::timestamp(&paapeos_core::model::time::rfc3339(
+                            revision.at,
+                        ))),
                     ]
                 })
                 .collect();

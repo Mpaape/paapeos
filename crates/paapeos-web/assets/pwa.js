@@ -25,6 +25,7 @@
 //    address and enables the copy button. The token is never sent.
 // 5. On the page shown while the server does not answer, asks it again every
 //    few seconds and then loads the address asked for.
+// 6. Shows the moments of the server in the reader's zone and language.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -393,4 +394,28 @@ if ("serviceWorker" in navigator) {
       });
   }
   window.setTimeout(ask, 3000);
+})();
+
+(function () {
+  var L = document.documentElement.lang || navigator.language || "en", R = /(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC\b/g;
+  var T = new Intl.DateTimeFormat(L, {hour:"2-digit",minute:"2-digit"}), D = new Intl.DateTimeFormat(L, {day:"numeric",month:"short"}), F = new Intl.DateTimeFormat(L, {year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"}), A = new Intl.RelativeTimeFormat(L, {style:"short"}), Y = new Intl.RelativeTimeFormat(L, {style:"short",numeric:"auto"});
+  function say(d, n) { var s = n - d.getTime(); return s >= 0 && s < 36e5 ? A.format(-Math.max(1, Math.floor(s / 6e4)), "minute") : d.toDateString() === new Date(n).toDateString() ? Y.format(0, "day") + " " + T.format(d) : D.format(d) + " " + T.format(d); }
+  function stamp(e) {
+    var p = e.parentElement, v = [];
+    if (!p || p.closest("script,style,textarea,pre,code")) return;
+    var o = e.nodeValue.replace(R, function (a, y, m, d, h, i) {
+      var t = new Date(Date.UTC(+y, +m - 1, +d, +h, +i)), n = Date.now();
+      if (t.toISOString().slice(0, 16) != y + "-" + m + "-" + d + "T" + h + ":" + i) return a;
+      v.push(F.format(t)); return say(t, n);
+    });
+    if (!v.length) return;
+    e.nodeValue = o;
+    var w = p.getAttribute("title"); p.setAttribute("title", w ? w + " \u00b7 " + v.join(" \u00b7 ") : v.join(" \u00b7 "));
+  }
+  function walk(r) { for (var w = document.createTreeWalker(r, 4), n; (n = w.nextNode());) stamp(n); }
+  function start() {
+    var b = document.body || document.documentElement; walk(b);
+    new MutationObserver(function (l) { l.forEach(function (x) { if (x.type === "characterData") stamp(x.target); else x.addedNodes.forEach(function (n) { if (n.nodeType === 3) stamp(n); else if (n.nodeType === 1) walk(n); }); }); }).observe(b, {childList:true,subtree:true,characterData:true});
+  }
+  if (document.readyState !== "loading") start(); else document.addEventListener("DOMContentLoaded", start);
 })();

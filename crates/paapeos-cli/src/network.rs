@@ -12,6 +12,7 @@ use paapeos_client::Client;
 use paapeos_core::model::{time, AuditOutcome};
 use paapeos_core::network::access::{KeyExpiry, KeyKind, PeerRoute};
 use paapeos_core::network::{ActionRequest, ListKind, NetworkAction, Protection};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Cell};
 use paapeos_core::Section;
 
@@ -63,7 +64,12 @@ pub(crate) async fn run(
                 .iter()
                 .map(|query| {
                     vec![
-                        Cell::text(query.at.map(time::rfc3339).unwrap_or_default()),
+                        Cell::text(
+                            query
+                                .at
+                                .map(|at| format::timestamp(&time::rfc3339(at)))
+                                .unwrap_or_default(),
+                        ),
                         Cell::text(clean(&query.client)),
                         Cell::text(clean(&query.name)),
                         Cell::text(if query.blocked { "✕" } else { "" }),
@@ -253,7 +259,7 @@ async fn firewall(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), Cl
             vec![
                 Cell::text(clean(&certificate.name)),
                 Cell::text(clean(&certificate.subject)),
-                Cell::text(time::rfc3339(certificate.expires)),
+                Cell::text(format::timestamp(&time::rfc3339(certificate.expires))),
             ]
         }),
     );
@@ -342,7 +348,11 @@ async fn access(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliE
                     (true, Some(true)) => "●",
                     _ => "○",
                 }),
-                Cell::text(peer.last_seen.map(time::rfc3339).unwrap_or_default()),
+                Cell::text(
+                    peer.last_seen
+                        .map(|at| format::timestamp(&time::rfc3339(at)))
+                        .unwrap_or_default(),
+                ),
             ];
             if expiry {
                 row.push(Cell::text(key_ends(ctx, peer.key_expiry)));
@@ -369,7 +379,11 @@ async fn access(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliE
                     Cell::code(clean(&key.id)),
                     Cell::text(key_kind(ctx, key.kind)),
                     Cell::text(clean(key.description.as_deref().unwrap_or_default())),
-                    Cell::text(key.expires.map(time::rfc3339).unwrap_or_default()),
+                    Cell::text(
+                        key.expires
+                            .map(|at| format::timestamp(&time::rfc3339(at)))
+                            .unwrap_or_default(),
+                    ),
                 ]
             }),
         ));
@@ -386,7 +400,7 @@ async fn access(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliE
 fn key_ends(ctx: &Ctx<'_>, expiry: Option<KeyExpiry>) -> String {
     match expiry {
         Some(KeyExpiry::Never) => ctx.t("cli.net.key_never"),
-        Some(KeyExpiry::At { at }) => time::rfc3339(at),
+        Some(KeyExpiry::At { at }) => format::timestamp(&time::rfc3339(at)),
         _ => String::new(),
     }
 }
@@ -494,7 +508,11 @@ async fn filter(client: &Client, id: &str, ctx: &mut Ctx<'_>) -> Result<(), CliE
                 vec![
                     Cell::code(clean(&item.address)),
                     Cell::text(clean(item.host.as_deref().unwrap_or_default())),
-                    Cell::text(item.expires.map(time::rfc3339).unwrap_or_default()),
+                    Cell::text(
+                        item.expires
+                            .map(|at| format::timestamp(&time::rfc3339(at)))
+                            .unwrap_or_default(),
+                    ),
                 ]
             }),
         ),

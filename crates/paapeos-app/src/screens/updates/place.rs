@@ -4,8 +4,8 @@
 
 use super::super::states::{rows, Answer};
 use super::{
-    call, confirm_text, coverage_text, current, day_and_time, index_blocks, may_act, schedule_form,
-    sources_block, when_text, why_text, worst, Texts, TURN_ON,
+    call, confirm_text, coverage_text, current, index_blocks, may_act, schedule_form,
+    sources_block, when, when_text, why_text, worst, Texts, TURN_ON,
 };
 use paapeos_core::model::Health;
 use paapeos_core::presentation::figure::{Figure, Job};
@@ -80,21 +80,9 @@ fn together(a: &ItemStatus, b: &ItemStatus) -> bool {
         && of(a) == of(b)
 }
 
-/// When `status` goes in, short: the day and the hour, UTC.
-fn when_short(tx: &Texts<'_>, status: &ItemStatus) -> String {
-    match (status.decision.when, status.next) {
-        (When::Tonight | When::Window, Some(next)) => day(tx, next, "updates.day_at"),
-        _ => when_text(tx, status),
-    }
-}
-
-/// `unix` in the words of `key`, which has the month, the day and the time.
+/// `unix` in the words of `key`, which has the moment in `{when}`.
 fn day(tx: &Texts<'_>, unix: u64, key: &str) -> String {
-    let (day, at) = day_and_time(unix);
-    tx.t(key)
-        .replace("{month}", &day[5..7])
-        .replace("{day}", &day[8..10])
-        .replace("{time}", &at)
+    tx.t(key).replace("{when}", &when(unix))
 }
 
 /// The rows of what waits: the urgent first, then what goes in by itself.
@@ -149,7 +137,7 @@ fn waiting(
                 subtitle: Some(says.join(" · ")),
                 value: Some(match running.filter(|_| runs) {
                     Some(run) => tx.t(&format!("updates.run.{}", run.state.as_str())),
-                    None => when_short(tx, one),
+                    None => when_text(tx, one),
                 }),
                 mark: runs.then_some(Mark::Active),
                 status: (one.decision.urgent && !runs).then_some(urgent),
