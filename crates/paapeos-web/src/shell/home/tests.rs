@@ -23,6 +23,8 @@ fn service(id: &str, adapter: &str, module: Module, url: Option<&str>) -> Servic
         },
         health: Health::Up,
         found: Default::default(),
+        checked_at: None,
+        on_purpose: false,
     }
 }
 
@@ -393,6 +395,7 @@ fn link(name: &str, url: &str, source: AppSource) -> App {
         health: Health::Up,
         sign_in: None,
         found: Default::default(),
+        checked_at: None,
     }
 }
 
@@ -712,6 +715,7 @@ fn services_stand_behind_the_group_of_their_module_with_their_logo() {
         health: Health::Up,
         sign_in: None,
         found: Default::default(),
+        checked_at: None,
     }];
     let built = home(&services, &apps, &Arrangement::default());
     let media = group(&built, "media").unwrap();
@@ -754,6 +758,7 @@ fn a_member_has_a_tile_for_each_service_they_are_served() {
         health: Health::Up,
         sign_in: None,
         found: Default::default(),
+        checked_at: None,
     };
     // The last two are known by name alone; one of them is a service.
     let apps = [
@@ -827,6 +832,7 @@ fn a_service_of_no_module_goes_where_its_category_says() {
         health: Health::Up,
         sign_in: None,
         found: Default::default(),
+        checked_at: None,
     };
     for (category, group) in [
         ("mídia", Some("media")),

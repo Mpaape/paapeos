@@ -459,9 +459,12 @@
     if (more) more.addEventListener('click', () => { const rest = $$('.hl[hidden]', box); rest.forEach(row => { row.hidden = false; }); more.remove(); rest[0].focus(); });
     (box.querySelector('a') || box).focus({ preventScroll: true });
     const rows = $$('.hl[data-title]', box);
+    $$('.hl time[datetime]', box).forEach(t => { t.textContent = hour(Date.parse(t.dateTime)); });
     if (DATA.centre && rows.length) api('GET', '/api/v1/notifications?limit=50').then(r => {
       const last = matters((r.ok && r.body && r.body.notifications) || []).filter(m => m.to == null);
       for (const row of rows) {
+        /* its source said when it began: that is when, whenever it was told */
+        if (row.querySelector('time').dateTime) continue;
         const one = last.find(m => m.n.event.title === row.dataset.title && m.n.event.module === row.dataset.module);
         if (one) { const time = row.querySelector('time'); time.textContent = hour(one.from); time.dateTime = new Date(one.from).toISOString(); }
       }
@@ -1099,6 +1102,22 @@
     }
     return [longest ? grid : null, longest ? h('ul', { class: 'dk' }, ['done', 'rest', 'none'].map(state => h('li', {}, day(state), T['days_' + state]))) : null, h('p', { class: 'note' }, b.summary)];
   }
+  /* since when it is so: the moment in the reader's time zone, and how long that is by now, counted again while it is
+     on the screen */
+  function tellSince(el) {
+    const at = Date.parse(el.dateTime), min = Math.max(1, Math.floor(Math.abs(Date.now() - at) / 6e4)), days = Math.round(min / 1440);
+    const [text, count] = min < 90 ? [T.lasts_minutes, min] : min < 2880 ? [T.lasts_hours, Math.round(min / 60)] : [days === 1 ? T.lasts_day : T.lasts_days, days];
+    const day = new Date(at).toDateString() === new Date().toDateString() ? {} : { day: 'numeric', month: 'short' };
+    const when = new Date(at).toLocaleString(S.DATA.lang, { ...day, hour: '2-digit', minute: '2-digit' });
+    el.textContent = el.dataset.since.replace('{time}', text.replace('{count}', count)).replace('{at}', when);
+  }
+  function sinceOf(c) {
+    if (!c.since || !c.since.pattern || isNaN(Date.parse(c.since.at))) return null;
+    const el = h('time', { class: 'cl', datetime: c.since.at, 'data-since': c.since.pattern });
+    tellSince(el);
+    return el;
+  }
+  setInterval(() => document.querySelectorAll('time[data-since]').forEach(tellSince), 30000);
   function card(c, ctx, drawn) {
     const kids = drawn ? row(c) : [
       cardPicture(c),
@@ -1107,6 +1126,7 @@
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
+      sinceOf(c),
       ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
@@ -1116,7 +1136,8 @@
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
     el = covered(c, el);
-    if (c.command && c.command.command) el = h('div', { class: 'cw' }, el, command(c.command.command, c.command.label, ctx, c.title));
+    const acts = [c.command, ...(c.more || [])].filter(one => one && one.command).map(one => command(one.command, one.label, ctx, c.title));
+    if (acts.length) el = h('div', { class: 'cw' }, el, acts.length > 1 ? h('div', { class: 'cacts' }, acts) : acts[0]);
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
   }
@@ -1167,10 +1188,11 @@
       return drawnRow({
         name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under: c.subtitle, tight: true, target: c.target, open: alone && goes,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
-        rest: [covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
+        rest: [c.since && (() => h('p', { class: 'nt' }, sinceOf(c))), covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
           link && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
           !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
-          act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win)))].filter(Boolean),
+          act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
+          ...(c.more || []).filter(one => one.command).map(one => () => h('div', { class: 'ract' }, command(one.command, one.label, win)))].filter(Boolean),
       }, win);
     });
   }

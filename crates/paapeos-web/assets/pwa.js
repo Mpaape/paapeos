@@ -1,6 +1,6 @@
 // paapeOS: the only script a page loads; every page works the same without
 // it, but for the page of a device invitation, which needs it to read the
-// link. It does four small things:
+// link. It does five small things:
 //
 // 1. Installs the service worker, so the interface can be installed as an
 //    app and shows a page of its own when the server cannot be reached
@@ -23,6 +23,8 @@
 // 4. On the page a phone's enrolment code opens (/pool/phone), puts the
 //    token of the link's fragment into the line to copy, takes it off the
 //    address and enables the copy button. The token is never sent.
+// 5. Writes the moments a page tells in the time zone of its reader; without
+//    it they say that they are in UTC.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -31,6 +33,17 @@ if ("serviceWorker" in navigator) {
     });
   });
 }
+
+(function () {
+  var how = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+  Array.prototype.forEach.call(document.querySelectorAll("time[data-utc]"), function (told) {
+    var at = new Date(told.dateTime);
+    if (!isNaN(at)) {
+      var here = at.toLocaleString(document.documentElement.lang || undefined, how);
+      told.textContent = told.textContent.replace(told.getAttribute("data-utc"), here);
+    }
+  });
+})();
 
 (function () {
   // The asynchronous clipboard needs a secure context (HTTPS or localhost);

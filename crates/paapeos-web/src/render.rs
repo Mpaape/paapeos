@@ -478,6 +478,7 @@ fn panel_with(
             @if let Some(eyebrow) = &card.eyebrow { p class="card-kind" { (eyebrow) } }
             @if let Some(subtitle) = &card.subtitle { p { (subtitle) } }
             @for line in &card.lines { p { (line) } }
+            (since(card, "card-since"))
             @if !card.meters.is_empty() {
                 div class="meters" {
                     @for item in &card.meters { (bar(item)) }
@@ -487,14 +488,42 @@ fn panel_with(
             @if let Some(action) = &card.action {
                 p { a class="button" href=(action.url) rel="noopener noreferrer" { (action.label) } }
             }
-            @if let Some(asked) = &card.command {
-                div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
-            }
+            (asked_of(cx, card))
         }
     }
 }
 
-fn alert(card: &Card) -> Html {
+/// Since when it is so: the page's script writes the moment in the reader's
+/// time zone.
+fn since(card: &Card, class: &str) -> Html {
+    html! {
+        @if let Some(since) = &card.since {
+            time class=(class) datetime=(since.at) data-utc=(timestamp(&since.at)) { (since.text) }
+        }
+    }
+}
+
+/// The buttons of a card, the first one first.
+fn asked_of(cx: &Ctx, card: &Card) -> Html {
+    html! {
+        @for asked in card.command.iter().chain(&card.more) {
+            div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
+        }
+    }
+}
+
+/// Something that needs a person: it leads where it is looked at, and under
+/// it stand its buttons, which are no part of the link.
+fn alert(cx: &Ctx, card: &Card) -> Html {
+    if card.command.is_none() {
+        return alert_card(card);
+    }
+    html! {
+        div class="with-acts" { (alert_card(card)) div class="acts" { (asked_of(cx, card)) } }
+    }
+}
+
+fn alert_card(card: &Card) -> Html {
     let class = match &card.status {
         Some(status) => format!("card attention {}", status.health.slug()),
         None => "card attention".to_string(),
@@ -506,6 +535,7 @@ fn alert(card: &Card) -> Html {
             strong { (card.title) }
             @if let Some(subtitle) = &card.subtitle { span class="attention-detail" { (subtitle) } }
             @for line in &card.lines { span class="attention-detail" { (line) } }
+            (since(card, "attention-detail"))
         }
     };
     html! {
@@ -640,7 +670,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                         @match style {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) (covered(cx, item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
-                            CardStyle::Alert => { (alert(item)) },
+                            CardStyle::Alert => { (alert(cx, item)) },
                             CardStyle::Row => { (row(cx, item)) },
                             CardStyle::Feature | CardStyle::Still | CardStyle::News => {
                                 (watched(cx, item))

@@ -552,6 +552,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 /* The way out comes first, the answer that asks after it. */
 .scr:has(input[name=q]) .tw .confirm .acts{flex-direction:row-reverse;justify-content:flex-end}
 .cw{display:flex;flex-direction:column;gap:4px}
+.cacts{display:flex;flex-wrap:wrap;gap:6px}
 .notice p{max-width:40em}
 .notice.t-failed>p:first-of-type{font-weight:650}
 .code{display:flex;align-items:flex-start;gap:6px;margin-top:8px}
