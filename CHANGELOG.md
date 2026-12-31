@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Scheduled jobs show their schedule in words ("Todo dia às 04:23", "Toda segunda às 03:00") in the web interface, the shell and the command line, in English, Spanish and Portuguese; a schedule that cannot be said exactly stays in cron syntax.
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always
