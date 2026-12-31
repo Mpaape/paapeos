@@ -169,9 +169,8 @@ pub(super) fn wrap_words(words: &str, room: usize) -> Vec<String> {
     let target = total.div_ceil(2);
     let allowed = (total / 6).max(1);
     let mut best: Option<(usize, usize)> = None;
-    for at in 0..total.saturating_sub(1) {
-        let c = chars[at];
-        let split = if c == ' ' {
+    for (at, c) in chars.iter().take(total.saturating_sub(1)).enumerate() {
+        let split = if *c == ' ' {
             at
         } else if matches!(c, '-' | '_' | '/' | '.' | '·' | ':' | ',') {
             at + 1

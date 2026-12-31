@@ -141,7 +141,7 @@ pub(crate) async fn show(
     let next = (shown + 1 < pages).then(|| page_href(shown + 2));
     let title = cx.t("topology.title");
     let body = html! {
-        (views::page_head(&title, Some(Module::Infra)))
+        (views::page_head(title, Some(Module::Infra)))
         p class="note" { (cx.t("topology.subtitle")) }
         nav class="map-tabs" aria-label=(cx.t("topology.layer")) {
             a class="chip" href="/infra/topology?view=all" aria-current=[(selected == View::All).then_some("page")] { (cx.t("topology.everything")) }
@@ -201,5 +201,5 @@ pub(crate) async fn show(
             }
         }
     };
-    page(views::layout(&cx, &title, body))
+    page(views::layout(&cx, title, body))
 }

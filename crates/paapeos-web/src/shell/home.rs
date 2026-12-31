@@ -59,8 +59,6 @@ pub(crate) enum Open {
     Services,
     /// Settings.
     Settings,
-    /// A page of this site outside the shell, in this same tab.
-    Page(&'static str),
     /// The person's devices, in a window of the shell.
     Devices,
     /// Approving a device, in a window of the shell.
