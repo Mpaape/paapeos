@@ -682,10 +682,18 @@ pub fn item(
         }
     };
     let name = status.installed.item.to_string();
-    let candidate = status.candidate.as_ref();
+    let candidate = status
+        .candidate
+        .as_ref()
+        .filter(|_| !status.candidate_is_same());
     let headline = match candidate {
         Some(c) => format!("{} → {}", current(status), c.version),
         None => tx.t("updates.headline.item_up_to_date"),
+    };
+    let advisories = if status.coverage.checked() || !status.advisories.is_empty() {
+        status.advisories.len().to_string()
+    } else {
+        tx.t("updates.coverage.not_checked").to_string()
     };
     let mut blocks = vec![Block::Hero {
         eyebrow: name.clone(),
@@ -703,7 +711,7 @@ pub fn item(
                 label: why_text(tx, status),
             },
             Fact {
-                value: status.advisories.len().to_string(),
+                value: advisories,
                 label: tx.t("updates.fact.advisories"),
             },
             Fact {
@@ -1118,6 +1126,19 @@ mod tests {
             asker: &paapeos_core::people::NOBODY,
         };
         serde_json::to_string(&super::item(&tx, &Ok(status), &[], true, false)).unwrap()
+    }
+
+    #[test]
+    fn an_item_not_checked_does_not_say_zero_vulnerabilities() {
+        let mut status = app("notes", Fit::Fits);
+        status.candidate = None;
+        status.coverage = Coverage::NotChecked;
+        let page = page(status);
+        assert!(page.contains("\"value\":\"Not checked\""), "{page}");
+        assert!(
+            !page.contains("\"value\":\"0\",\"label\":\"vulnerabilities\""),
+            "{page}"
+        );
     }
 
     #[test]
