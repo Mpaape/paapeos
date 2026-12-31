@@ -13,8 +13,9 @@ use paapeos_core::model::{AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{ProviderResult, Providers};
 use paapeos_core::service::Capability;
 use paapeos_core::updates::index::{BY_HAND, PROJECT};
+use paapeos_core::updates::products::products;
 use paapeos_core::updates::run::Run;
-use paapeos_core::updates::view::{Overview, Refusal, RefusalKind, Scan};
+use paapeos_core::updates::view::{ItemStatus, Overview, Refusal, RefusalKind, Scan};
 use paapeos_core::updates::{Installed, InstalledItem, Inventory, ItemKind, ItemRef};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -100,6 +101,7 @@ impl Inventory for ServerInventory {
             },
             traits: paapeos_core::updates::Traits::default(),
             health: None,
+            product: None,
         }])
     }
 }
@@ -472,9 +474,31 @@ impl crate::Service {
             .updates_runs(tx.caller, Some(&item), 20)
             .await
             .unwrap_or_default();
-        Some(crate::screens::updates::item(
+        let product: Vec<ItemStatus> = updates
+            .last_scan()
+            .await
+            .ok()
+            .flatten()
+            .map(|scan| {
+                let visible: Vec<&ItemStatus> = scan
+                    .items
+                    .iter()
+                    .filter(|one| {
+                        self.grants_item(&one.installed.item, Level::Read)
+                            && audiences.admit(&one.installed.item)
+                    })
+                    .collect();
+                products(visible)
+                    .into_iter()
+                    .find(|product| product.items.iter().any(|one| one.installed.item == item))
+                    .map(|product| product.items.into_iter().cloned().collect())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        Some(crate::screens::updates::item_with_product(
             tx,
             &status,
+            &product,
             &runs,
             updates.settings().apply,
             tx.caller
@@ -515,6 +539,7 @@ impl Inventory for PoolPackages {
                 // Nothing is snapshotted before: packages are never put back.
                 traits: paapeos_core::updates::Traits::default(),
                 health: None,
+                product: None,
             });
         }
         Ok(items)
@@ -559,6 +584,7 @@ pub(super) fn item_of(app: &InstalledApp) -> InstalledItem {
         },
         traits: paapeos_core::updates::Traits::default(),
         health: None,
+        product: None,
     }
 }
 

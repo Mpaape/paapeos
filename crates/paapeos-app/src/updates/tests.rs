@@ -126,6 +126,7 @@ impl Inventory for Lab {
             },
             traits: *self.traits.lock().unwrap(),
             health: Some(healthy()),
+            product: None,
         }])
     }
 }

@@ -18,11 +18,14 @@
 //! - [`packages`] reads the package databases a system or an image keeps.
 //! - [`index`] is the file that says which apps and programs exist, and at
 //!   which version (ADR 59).
+//! - [`products`] groups the items one installation updates together, so a
+//!   product is one row and one decision.
 
 pub mod index;
 pub mod packages;
 pub mod policy;
 pub mod ports;
+pub mod products;
 pub mod run;
 pub mod settings;
 pub mod slots;
@@ -699,6 +702,10 @@ pub struct InstalledItem {
     /// How it is doing, when the source says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<ItemHealth>,
+    /// What the source knows of the product it belongs to, when it can tell:
+    /// a Helm release or chart, or a label shared by its workloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product: Option<products::ProductHint>,
 }
 
 /// How bad an advisory is.

@@ -10,6 +10,7 @@ use crate::updates::{told_address, By, IndexInstall};
 use crate::Service;
 use paapeos_core::api::actions::{ErrorBody, ErrorKind};
 use paapeos_core::model::Principal;
+use paapeos_core::updates::products::products;
 use paapeos_core::updates::settings::{Nights, Weekday, Window};
 use paapeos_core::updates::view::{Refusal, RefusalKind};
 use paapeos_core::updates::ItemRef;
@@ -165,7 +166,8 @@ impl Service {
                 // action would carry the room for it on the stack.
                 let scan = Box::pin(updates.scan_now(actor)).await;
                 let scan = self.cut_scan(scan.map_err(updates_error)?);
-                serde_json::json!({"at": scan.at, "items": scan.items.len(), "sources": scan.sources})
+                let count = products(scan.items.iter()).len();
+                serde_json::json!({"at": scan.at, "items": count, "sources": scan.sources})
             }
             UPDATES_APPLY | UPDATES_RESTORE => {
                 let which: ItemArgument = read(&arguments)?;

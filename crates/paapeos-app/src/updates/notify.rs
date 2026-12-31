@@ -8,6 +8,7 @@ use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
 use paapeos_core::model::time;
 use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::{When, Why};
+use paapeos_core::updates::products::products;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::slots;
 use paapeos_core::updates::view::{ItemStatus, Scan};
@@ -320,20 +321,17 @@ impl Updates {
             .ok()
             .flatten()
             .map(|scan| {
-                scan.items
-                    .iter()
-                    .filter(|s| {
-                        s.candidate.is_some()
-                            && !s.candidate_is_same()
-                            && s.decision.when == When::Manual
-                    })
-                    .map(|s| {
-                        format!(
-                            "- {}: {} ({})",
-                            s.installed.item,
-                            s.candidate.as_ref().map_or("", |c| c.version.as_str()),
-                            self.why(s)
-                        )
+                products(scan.items.iter())
+                    .into_iter()
+                    .filter_map(|product| {
+                        let one = product.items.iter().copied().find(|s| {
+                            s.candidate.is_some()
+                                && !s.candidate_is_same()
+                                && s.decision.when == When::Manual
+                        })?;
+                        let name = product.title_or(|s| s.installed.item.name.clone());
+                        let version = one.candidate.as_ref().map_or("", |c| c.version.as_str());
+                        Some(format!("- {name}: {version} ({})", self.why(one)))
                     })
                     .collect()
             })

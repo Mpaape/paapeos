@@ -226,6 +226,7 @@ pub fn urgency(fixes: &[Advisory], exposed: Option<bool>) -> Option<Why> {
 ///     installed: Installed::Image { image: "nginx:1.25.3".parse().unwrap(), running: None },
 ///     traits: Traits::default(),
 ///     health: None,
+///     product: None,
 /// };
 /// let candidate = Candidate {
 ///     class: ChangeClass::Patch, version: "1.25.4".into(), target: "nginx:1.25.4".into(), beyond: None, server: None,
@@ -331,6 +332,7 @@ mod tests {
             },
             traits,
             health: None,
+            product: None,
         }
     }
 
