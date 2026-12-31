@@ -80,6 +80,9 @@ ulimit -c unlimited
 emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu "${PHONE_GPU:-swiftshader_indirect}" \
   -camera-back none -camera-front none > "$LIVE_DIR/log/emulator" 2>&1 &
 said "the telephone starts"
+emulator -help-gpu > "$out/help-gpu.txt" 2>&1 || true
+emulator -version > "$out/emulator-version.txt" 2>&1 || true
+emulator -accel-check >> "$out/emulator-version.txt" 2>&1 || true
 
 # ----------------------------------------------- the packages and the server
 

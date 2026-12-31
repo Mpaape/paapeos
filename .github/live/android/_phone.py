@@ -1097,6 +1097,27 @@ def walk():
         print(f"   {time.monotonic() - began:.0f} s", flush=True)
 
 
+def starts():
+    """Scratch: the client started again and again, which is when the emulator ended."""
+    w = Walk()
+    print(adb("install", str(w.packages / "this.apk"), timeout=180))
+    w.open_from_the_launcher()
+    until("the question of the server", w.address)
+    ends = time.monotonic() + 20 * 60
+    n = 0
+    try:
+        while time.monotonic() < ends:
+            n += 1
+            shell(f"am force-stop {PACKAGE}")
+            shell(f"am start -W -n {PACKAGE}/.WryActivity")
+            time.sleep(2)
+            if n % 10 == 0:
+                print(f"started {n} times, {time.monotonic() - ends + 1200:.0f} s", flush=True)
+    except Gone as error:
+        sys.exit(f"::error::the emulator ended at start {n}: {error}")
+    print(f"started {n} times and the emulator is there", flush=True)
+
+
 def between(port, server, directory):
     class Between(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -1138,4 +1159,4 @@ def log(path):
 
 
 if __name__ == "__main__":
-    {"walk": walk, "log": log, "between": between}[sys.argv[1]](*sys.argv[2:])
+    {"walk": walk, "starts": starts, "log": log, "between": between}[sys.argv[1]](*sys.argv[2:])
