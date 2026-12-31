@@ -134,7 +134,7 @@
 .wd-v small{margin-left:.35em;font-size:.6em;font-weight:680;font-stretch:104%}
 /* a title may take two lines */
 .wd-v.long{font-size:clamp(17px,2.3vh,24px);line-height:1.12;font-stretch:100%;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
-.wd-n{margin-top:3px;font-size:13.5px;line-height:17px;color:var(--ink2s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-n{flex:none;margin-top:2px;font-size:13.5px;line-height:16px;color:var(--ink2s);overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .wd-f{position:absolute;right:14px;top:13px}.wd-f>svg{width:44px;height:44px}.wd-f .ic{--s:40px}
 /* the places of every day: on a computer they are in the dock */
 #os.desktop #everyday{display:none}
