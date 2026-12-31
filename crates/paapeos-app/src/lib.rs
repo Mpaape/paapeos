@@ -205,7 +205,7 @@ impl<T: Clone> Cached<T> {
     /// than its time: for whoever is not told how old it is.
     async fn get_fresh<F, Fut>(&self, load: F) -> T
     where
-        F: FnOnce() -> Fut,
+        F: Fn() -> Fut,
         Fut: Future<Output = T>,
     {
         if let Some((_, fresh)) = self.peek_at(Some(self.ttl)) {
@@ -215,7 +215,16 @@ impl<T: Clone> Cached<T> {
         if let Some((_, fresh)) = self.peek_at(Some(self.ttl)) {
             return fresh;
         }
-        self.load(load).await.1
+        // What was forgotten while it was loaded says how things were before:
+        // it is loaded again, and nobody is given it here.
+        let cleared = || self.cleared.load(std::sync::atomic::Ordering::SeqCst);
+        loop {
+            let before = cleared();
+            let (_, value) = self.load(&load).await;
+            if cleared() == before {
+                return value;
+            }
+        }
     }
 
     /// Loads it and keeps it. Whoever calls it holds `loading`.
@@ -2642,6 +2651,27 @@ mod tests {
         let (before, after) = tokio::join!(cache.get(load), change);
         assert_eq!((before, after), (1, 2));
         assert_eq!(cache.get(load).await, 2);
+    }
+
+    #[tokio::test]
+    async fn whoever_is_told_no_age_is_not_given_what_was_forgotten_meanwhile() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache: Cached<usize> = Cached::new(Duration::from_secs(60));
+        let now = AtomicUsize::new(1);
+        let load = || async {
+            let seen = now.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            seen
+        };
+        let change = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            now.store(2, Ordering::SeqCst);
+            cache.clear();
+        };
+        // The load under way began before the change: it is made again.
+        let (given, ()) = tokio::join!(cache.get_fresh(load), change);
+        assert_eq!(given, 2);
+        assert_eq!(cache.get_fresh(load).await, 2);
     }
 
     #[tokio::test]
