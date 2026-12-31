@@ -828,8 +828,7 @@ fn bars_around_zero(
 fn chart(
     title: &str,
     note: Option<&str>,
-    unit: &str,
-    style: ChartStyle,
+    (unit, style): (&str, ChartStyle),
     series: &[Series],
     summary: &str,
     (axis, columns): (Option<&Axis>, usize),
@@ -1257,8 +1256,7 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
             } => chart(
                 title,
                 note.as_deref(),
-                unit,
-                *style,
+                (unit, *style),
                 series,
                 summary,
                 (axis.as_ref(), columns),

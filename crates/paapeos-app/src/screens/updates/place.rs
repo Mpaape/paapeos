@@ -145,7 +145,7 @@ fn waiting(
     let order = |group: &&Standing<'_>| {
         let one = group.pending_one();
         let by_itself = matches!(one.decision.when, When::Tonight | When::Window);
-        (!runs(*group), !one.decision.urgent, !by_itself)
+        (!runs(group), !one.decision.urgent, !by_itself)
     };
     groups.sort_by_key(order);
     groups
@@ -170,7 +170,7 @@ fn waiting(
                 health: Health::Degraded,
                 label: tx.t("figure.attention"),
             };
-            let runs = runs(*group);
+            let runs = runs(group);
             Card {
                 title: product_title(tx, &group.product),
                 subtitle: Some(says.join(" · ")),
@@ -207,7 +207,7 @@ fn settled(tx: &Texts<'_>, group: &Standing<'_>, focus: &ItemStatus) -> Card {
     let product = &group.product;
     let item = &focus.installed.item;
     let version = current(focus);
-    let severity = product.items.iter().filter_map(|one| worst(*one)).max();
+    let severity = product.items.iter().filter_map(|one| worst(one)).max();
     let known = severity.map(|severity| Status {
         health: if severity >= Severity::High {
             Health::Down
@@ -305,7 +305,7 @@ fn answer(
     let first = pending
         .iter()
         .flat_map(|group| group.pending.iter().copied())
-        .filter(|one| by_itself(*one))
+        .filter(|one| by_itself(one))
         .filter_map(|one| one.next)
         .min();
     if let Some(first) = first {
@@ -315,12 +315,12 @@ fn answer(
                 group
                     .pending
                     .iter()
-                    .any(|one| by_itself(*one) && one.next == Some(first))
+                    .any(|one| by_itself(one) && one.next == Some(first))
             })
             .count() as u64;
         let scheduled = pending
             .iter()
-            .filter(|group| group.pending.iter().any(|one| by_itself(*one)))
+            .filter(|group| group.pending.iter().any(|one| by_itself(one)))
             .count() as u64;
         let later = scheduled - planned;
         let text = tx.count("updates.detail_planned", planned);
@@ -479,7 +479,7 @@ pub(crate) fn updates_blocks_by(
 
     let mut rest = current;
     rest.sort_by_key(|one| {
-        std::cmp::Reverse(one.product.items.iter().filter_map(|one| worst(*one)).max())
+        std::cmp::Reverse(one.product.items.iter().filter_map(|one| worst(one)).max())
     });
     let title = tx.count("updates.count_current", rest.len() as u64);
     let unread = all

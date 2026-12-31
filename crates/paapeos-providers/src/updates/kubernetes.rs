@@ -435,6 +435,17 @@ impl Myself {
     }
 }
 
+/// The first text under `key` in `objects` that is not empty.
+fn first_text<'a>(objects: [Option<&'a Value>; 2], key: &str) -> Option<&'a str> {
+    objects
+        .into_iter()
+        .flatten()
+        .filter_map(|object| object.get(key))
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+}
+
 /// What the workload's labels and annotations say of the product it belongs
 /// to: a Helm release or chart, else a label shared by its workloads.
 fn product_hint(workload: &Value) -> Option<ProductHint> {
@@ -442,17 +453,8 @@ fn product_hint(workload: &Value) -> Option<ProductHint> {
     let template = workload.pointer("/spec/template/metadata/labels");
     let annotations = workload.pointer("/metadata/annotations");
     let template_annotations = workload.pointer("/spec/template/metadata/annotations");
-    let text = |objects: [Option<&Value>; 2], key: &str| {
-        objects
-            .into_iter()
-            .flatten()
-            .filter_map(|object| object.get(key))
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .find(|value| !value.is_empty())
-    };
-    let label = |key: &str| text([labels, template], key);
-    let annotation = |key: &str| text([annotations, template_annotations], key);
+    let label = |key: &str| first_text([labels, template], key);
+    let annotation = |key: &str| first_text([annotations, template_annotations], key);
     let chart = label("helm.sh/chart").map(|text| chart_name(text).to_string());
     let helm = chart.is_some()
         || label("app.kubernetes.io/managed-by")
