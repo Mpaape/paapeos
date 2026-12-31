@@ -304,20 +304,24 @@ fn a_second_factor_is_offered_once_turned_on_asked_for_and_turned_off() {
     browser.nothing_went_wrong("the offer");
     browser.click("Later", ".acts button[value=later]");
     browser.wait_for("the home", "location.pathname === '/shell'");
-    // Whoever has a password finds the page in the search, in the menu and in
-    // Settings, where the offer said it is.
+    // Whoever has a password finds the page in the search, in the control
+    // centre and in Settings, where the offer said it is. The menu is short
+    // and leaves it to them.
     browser.wait_for(
         "the home",
-        "document.querySelector('#shell-data') && document.querySelector('#menu') \
+        "document.querySelector('#shell-data') && document.querySelector('#control') \
          && document.querySelector('#settings')",
     );
     let leads = browser.eval(
         "[JSON.parse(document.querySelector('#shell-data').textContent).actions \
            .filter(a => a.id === 'second-factor').map(a => a.name).join(), \
-          ...['#menu', '#settings'].map(id => document.querySelector(id).content \
-           .querySelector('a[href=\"/second-factor\"]')?.textContent || '')].join(' / ')",
+          ...[['#control', '[data-act=\"second-factor\"]'], ['#settings', 'a[href=\"/second-factor\"]'], ['#menu', '[href=\"/second-factor\"]']] \
+           .map(([id, way]) => document.querySelector(id).content.querySelector(way)?.textContent || 'none')].join(' / ')",
     );
-    assert_eq!(leads, format!("{TITLE} / {TITLE} / {TITLE}"));
+    assert_eq!(
+        leads,
+        format!("{TITLE} / Ativar duas etapas / {TITLE} / none")
+    );
     for size in [SHORT_PHONE, PHONE, COMPUTER] {
         size.emulate(&mut browser);
         walk(&mut browser, base, size);

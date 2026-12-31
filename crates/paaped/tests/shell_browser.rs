@@ -1211,11 +1211,17 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             assert_eq!(
                 browser.eval(
                     "(() => { const mark = document.querySelector('#wins .on .tb').firstElementChild.getBoundingClientRect(); \
-                     const first = document.querySelector('#wins .cfg .side .sdh').getBoundingClientRect(); \
-                     return first.top >= mark.bottom || first.left >= mark.right; })()"
+                     const side = document.querySelector('#wins .cfg .side'), room = side.getBoundingClientRect(); \
+                     const first = side.querySelector('.sdh').getBoundingClientRect(), on = side.querySelector('[aria-current=true]').getBoundingClientRect(); \
+                     const inside = getComputedStyle(side).overflowY === 'auto'; \
+                     const top = inside ? Math.max(room.top, first.top) : first.top; \
+                     return [top >= mark.bottom || first.left >= mark.right, on.top >= room.top - 1 && on.bottom <= room.bottom + 1, \
+                       room.bottom <= document.querySelector('#wins .on').getBoundingClientRect().bottom, \
+                       document.querySelector('#wins .on .wb').scrollTop]; })()"
                 ),
-                true,
-                "{size}: the mark of the window covers no menu in {part}"
+                serde_json::json!([true, true, true, 0]),
+                "{size}: the menu of Settings beside {part}: under the mark of the window, \
+                 with the chosen part in sight, inside the window, and the part from its title"
             );
         }
         shot(browser, &format!("6-settings-{part}"));
@@ -6638,8 +6644,8 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
         browser.wait_for("a list", "document.querySelector('#wins .svg.as-list')");
         browser.shot(&format!("{size}-places-list"));
         let said = browser.eval(
-            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:copies', 'web:charts'] \
-               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent]))",
+            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:scanner', 'svc:copies', 'web:charts'] \
+               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent ?? null]))",
         );
         assert_eq!(
             said,
@@ -6647,12 +6653,24 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
                 "svc:wiki": "node-1, node-2 \u{b7} wiki.homelab.example",
                 "svc:board": "node-3 \u{b7} board.homelab.example",
                 "svc:queue": "node-2",
-                "svc:copies": "backup-1 \u{b7} 192.0.2.30:8080",
+                "svc:scanner": "backup-1 \u{b7} 192.0.2.30:8081",
+                // The program of the copies is no tool: Storage has it.
+                "svc:copies": null,
                 "web:charts": "node-2 \u{b7} charts.homelab.example",
             }),
             "{size}"
         );
         assert_eq!(sticking_out(browser), "", "{size}");
+        let stored = ask(
+            browser,
+            "POST",
+            "/api/v1/ui/open",
+            r#"{ kind: 'module', module: 'storage' }"#,
+        );
+        assert!(
+            stored.to_string().contains("http://192.0.2.30:8080"),
+            "{size}: Storage leads to the program of the copies: {stored}"
+        );
         for (id, opens) in [
             ("wiki", Some("https://wiki.homelab.example")),
             ("queue", None),
