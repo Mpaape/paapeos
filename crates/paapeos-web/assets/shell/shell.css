@@ -284,6 +284,8 @@ template{display:none}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
+/* a name and its value: a long value, such as a fingerprint, is read whole */
+.tw td:nth-child(2):last-child code{overflow-wrap:anywhere}
 /* A row of choices, such as the four grades of a card: one row of buttons, never wider than the window. */
 .tw.btns{overflow:visible}.btns table{table-layout:fixed}.btns :is(th,td){padding:4px 3px;border:0}.btns .btn{width:100%;min-height:48px;padding:4px 3px;font-size:12px;line-height:1.2;white-space:normal;text-align:center;overflow-wrap:anywhere}
 /* On a phone a table with a state column puts the name and the state together on the first line and the rest below; any other wide table scrolls sideways, fading at the edge that hides columns. */

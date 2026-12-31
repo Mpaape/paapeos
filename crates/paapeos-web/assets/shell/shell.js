@@ -655,7 +655,7 @@
     const rows = $$('.hl[data-title]', box);
     const fill = t => {
       const at = Date.parse(t.dateTime);
-      t.textContent = isNaN(at) ? T.when_unknown : T.since_when.replace('{when}', dayHour(at));
+      t.textContent = (isNaN(at) ? T.when_unknown : T.since_when.replace('{when}', dayHour(at))).replace(/^[\s·]+/, '');
     };
     const times = () => $$('.hl time', box).forEach(fill);
     times();
@@ -2285,7 +2285,8 @@
      until it is here; `done` is called when nothing of it moves any more. */
   function figure(b, ctx, target, module, old, done = () => { }, section = null) {
     /* one of its machines stands beside a load; a load alone stands beside its list */
-    const alone = b.figure.kind === 'load' && !(b.figure.others || []).length;
+    /* so does the day of the checks, whose list is what is read */
+    const alone = (b.figure.kind === 'load' && !(b.figure.others || []).length) || (b.figure.kind === 'day' && module === 'monitoring');
     const wide = ctx && !S.phone() && !ctx.box && ctx.el.clientWidth >= ROOMY && S.DATA.wide.includes(b.figure.kind) && !alone;
     const box = h('figure', { class: 'fig k-' + b.figure.kind + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
     /* the place of an app with nothing in it: which figure it will have nobody knows */
@@ -3113,7 +3114,7 @@
     if (!win) return;
     // A secret is left behind for good: nothing is drawn over it and kept.
     const top = win.views[win.views.length - 1], took = steps(win);
-    if (top) top.scroll = (top.over && win.box ? win.box.body : host(win)).scrollTop;
+    if (top) top.scroll = (top.over && win.box ? win.box.body : win.body).scrollTop;
     if (top && (replace || top.node.dataset.secret)) win.views.pop();
     win.views.push({ title, node, over: !!win.box, target: win.going });
     win.going = null;
@@ -3164,7 +3165,7 @@
     if (base && !base.node.isConnected) win.body.prepend(base.node);
     if (v.over || host(win).firstChild !== v.node || host(win).childNodes.length > 1) put(win, v.node);
     tabsUp(win, (base || v).node);
-    if (v.restore) { (v.over && win.box ? win.box.body : host(win)).scrollTop = v.scroll || 0; v.restore = false; }
+    if (v.restore) { (v.over && win.box ? win.box.body : win.body).scrollTop = v.scroll || 0; v.restore = false; }
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
     // A tab further on in a bar that slides is brought in sight.
@@ -3825,7 +3826,13 @@
     win.stage = pane;
     win.cfg = root;
     win.park = () => { for (const p of panes.values()) if (p.parentNode === pane) rest.append(p); };
-    const current = button => root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b === button)));
+    const current = button => {
+      root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b === button)));
+      // The list beside the part scrolls by itself: the chosen one is in sight.
+      if (!S.phone()) button.scrollIntoView({ block: 'nearest' });
+    };
+    // A part begins at its title, however far down the last one was read.
+    const top = () => { win.body.scrollTop = 0; };
     const showPane = name => {
       const view = panes.get(name);
       if (!view) return;
@@ -3833,6 +3840,7 @@
       if (button) current(button);
       if (!S.phone()) win.views.length = 0;
       S.window.show(win, T.settings, view, !S.phone());
+      top();
       if (name === 'appearance') sync(root);
     };
     root.querySelectorAll('.sb[data-cat]').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
@@ -3841,8 +3849,8 @@
     root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => {
       current(b);
       const target = { kind: 'settings', part: b.dataset.place };
-      if (S.phone()) S.window.openPlace(target, win);
-      else { win.views.length = 0; S.window.openPlace(target, win, true); }
+      if (!S.phone()) win.views.length = 0;
+      S.window.openPlace(target, win, !S.phone()).then(top);
     }));
     const app = panes.get('appearance');
     app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
