@@ -99,14 +99,20 @@ async fn the_settings_screen_lists_them_and_its_button_solves_one() {
     let open = ask(&lab, "POST", "/api/v1/ui/open", OPERATOR, &target).await;
     assert_eq!(open.status, StatusCode::OK, "{}", open.body);
     let screen = open.json();
-    let table = &screen["blocks"][0];
-    assert_eq!(table["type"], "table", "{screen}");
-    let cells: &Vec<Value> = table["rows"][0].as_array().unwrap();
-    assert_eq!(cells[0]["text"], "W-SVC-502");
-    let link = &cells[cells.len() - 2];
-    assert_eq!(link["type"], "link");
-    assert!(link["url"].as_str().unwrap().contains("/issues/new?title="));
-    let button = cells.last().unwrap();
+    let blocks: &Vec<Value> = screen["blocks"].as_array().unwrap();
+    let rows: Vec<&Value> = blocks.iter().filter(|one| one["type"] == "cards").collect();
+    assert_eq!(rows.len(), 1, "{screen}");
+    assert_eq!(rows[0]["style"], "row", "{screen}");
+    assert_eq!(rows[0]["cards"].as_array().unwrap().len(), 1, "{screen}");
+    // The code, where it happened, how many and when last.
+    let row = &rows[0]["cards"][0];
+    assert_eq!(row["title"], "W-SVC-502");
+    assert_eq!(row["subtitle"], "media \u{b7} Web");
+    assert_eq!(row["value"], "1 report");
+    assert!(row["since"]["at"].is_string(), "{row}");
+    let link = row["action"]["url"].as_str().unwrap();
+    assert!(link.contains("/issues/new?title="), "{link}");
+    let button = &row["command"];
     assert_eq!(button["command"]["id"], "reports_solve");
 
     let command = json!({ "command": button["command"] }).to_string();

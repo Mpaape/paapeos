@@ -356,7 +356,7 @@ fn the_network_is_one_place_and_its_parts_are_found() {
     // Each of the four from before is a tab: in the search, beside its place.
     for (key, name, word) in [
         ("sys:topology", "Mapa", "topologia"),
-        ("m:infra", "Máquinas", "Infraestrutura"),
+        ("m:infra", "Máquinas", "infraestrutura"),
         ("m:network", "Endereços", "dns"),
         ("m:networking", "Conexão", "Conectividade"),
         ("m:monitoring", "Alertas", "Monitoramento"),

@@ -274,10 +274,12 @@ async fn the_menu_is_served_as_each_person_arranged_it() {
 async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
     let lab = shell_lab(true, false);
     let auth = bearer(OPERATOR);
-    let page = |auth: String| {
+    // A browser, whose session is what signing out ends.
+    let (_, cookie) = signs_in(&lab, OPERATOR).await;
+    let page = |cookie: String| {
         let lab = lab.clone();
         async move {
-            let headers = [("authorization", auth.as_str()), ("accept-language", "pt")];
+            let headers = [("cookie", cookie.as_str()), ("accept-language", "pt")];
             call(&lab, "GET", "/overview", &headers, "").await
         }
     };
@@ -303,7 +305,7 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
             })
             .collect()
     };
-    let first = page(auth.clone()).await;
+    let first = page(cookie.clone()).await;
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
     assert_eq!(
         groups(&first.body),
@@ -323,7 +325,7 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
     )
     .await;
     assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
-    let second = page(auth).await;
+    let second = page(cookie).await;
     assert_eq!(second.status, StatusCode::OK, "{}", second.body);
     assert_eq!(
         groups(&second.body),
