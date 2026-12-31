@@ -36,7 +36,7 @@ const FS_FILTER: &str = r#"{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nsfs|
 const BANDWIDTH_RECEIVE: &str = r#"rate(node_network_receive_bytes_total{device!="lo"}[5m])"#;
 const BANDWIDTH_TRANSMIT: &str = r#"rate(node_network_transmit_bytes_total{device!="lo"}[5m])"#;
 const BANDWIDTH_UP: &str = r#"node_network_up{device!="lo"}"#;
-/// When each Kubernetes CronJob last finished a run well, in seconds since
+/// When each Kubernetes `CronJob` last finished a run well, in seconds since
 /// 1970, from `kube-state-metrics`.
 const CRONJOB_SUCCESS: &str = "kube_cronjob_status_last_successful_time";
 
@@ -465,7 +465,7 @@ pub fn parse_vector(body: &Value) -> ProviderResult<Vec<Sample>> {
     Ok(samples)
 }
 
-/// The scheduled jobs from the last successful time each CronJob reports.
+/// The scheduled jobs from the last successful time each `CronJob` reports.
 pub fn build_jobs(samples: &[Sample]) -> Jobs {
     let mut scheduled: Vec<ScheduledJob> = samples
         .iter()

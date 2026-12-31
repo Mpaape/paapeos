@@ -313,7 +313,7 @@ pub fn choices(tx: &Texts, notices: &Notices, then: Target) -> [Block; 2] {
 
 /// The notices in groups ([`EventKind::group`]), the group told of last
 /// first, each with its newest notices under how many it has.
-fn groups<'a>(listed: &'a [Notification]) -> Vec<(&'static str, Vec<&'a Notification>)> {
+fn groups(listed: &[Notification]) -> Vec<(&'static str, Vec<&Notification>)> {
     let mut all: Vec<(&'static str, Vec<&Notification>)> = Vec::new();
     for one in listed {
         let group = one.event.kind.group();
