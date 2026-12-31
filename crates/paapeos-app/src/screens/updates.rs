@@ -728,7 +728,11 @@ pub fn item_with_product(
         .as_ref()
         .filter(|_| !status.candidate_is_same());
     let headline = match candidate {
-        Some(c) => format!("{} → {}", current(status), c.version),
+        Some(c) => format!(
+            "{} → {}",
+            place::plain(&current(status)),
+            place::plain(&c.version)
+        ),
         None => tx.t("updates.headline.item_up_to_date"),
     };
     let advisories = if status.coverage.checked() || !status.advisories.is_empty() {
@@ -737,7 +741,7 @@ pub fn item_with_product(
         tx.t("updates.coverage.not_checked").to_string()
     };
     let mut blocks = vec![Block::Hero {
-        eyebrow: name.clone(),
+        eyebrow: item_title,
         headline,
         health: if status.decision.urgent {
             Health::Down
@@ -779,16 +783,16 @@ pub fn item_with_product(
                     .candidate
                     .as_ref()
                     .filter(|_| !one.candidate_is_same())
-                    .map(|candidate| candidate.version.clone())
+                    .map(|candidate| place::plain(&candidate.version).to_string())
                     .unwrap_or_default();
                 vec![
                     Cell::Open {
-                        text: item.to_string(),
+                        text: place::called(tx, item),
                         target: Target::UpdatesItem {
                             item: item.to_string(),
                         },
                     },
-                    Cell::code(current(one)),
+                    Cell::code(place::plain(&current(one))),
                     if next.is_empty() {
                         Cell::Empty
                     } else {
@@ -851,13 +855,19 @@ pub fn item_with_product(
         ],
         rows: changes,
     });
-    let mut details = vec![vec![
-        Cell::text(tx.t("updates.col.now")),
-        Cell::code(match &status.installed.installed {
-            Installed::Image { image, .. } => image.to_string(),
-            _ => current(status),
-        }),
-    ]];
+    let mut details = vec![
+        vec![
+            Cell::text(tx.t("updates.col.item")),
+            Cell::code(name.clone()),
+        ],
+        vec![
+            Cell::text(tx.t("updates.col.now")),
+            Cell::code(match &status.installed.installed {
+                Installed::Image { image, .. } => image.to_string(),
+                _ => current(status),
+            }),
+        ],
+    ];
     if let Some(c) = candidate {
         if !c.target.is_empty() {
             details.push(vec![
@@ -1023,8 +1033,10 @@ pub fn item_with_product(
         {
             actions.push((
                 tx.t("updates.action.restore"),
-                call("updates_restore", target)
-                    .confirmed(tx.t("updates.confirm.restore").replace("{item}", &name)),
+                call("updates_restore", target).confirmed(
+                    tx.t("updates.confirm.restore")
+                        .replace("{item}", &screen_title),
+                ),
             ));
         }
         blocks.push(Block::Table {
@@ -1057,7 +1069,7 @@ pub fn item_with_product(
                 .map(|run| {
                     vec![
                         Cell::text(format::timestamp(&time::rfc3339(run.started))),
-                        Cell::code(run.version.clone()),
+                        Cell::code(place::plain(&run.version)),
                         run_state(tx, run.state),
                         match (&run.proposal, &run.detail) {
                             (Some(url), _) => Cell::Link {
@@ -1653,7 +1665,12 @@ mod tests {
         let details = format!("{:?}", table("Detalhes").unwrap());
         assert!(details.contains("image:"), "{details}");
         assert!(details.contains("9f4f96a3"), "{details}");
-        assert!(!format!("{changes:?}").contains("9f4f96a3"));
+        // Nothing but the details has a digest.
+        for block in &screen.blocks {
+            let said = format!("{block:?}");
+            let details = matches!(block, Block::Table { title, .. } if title == "Detalhes");
+            assert!(details || !said.contains("9f4f96a3"), "{said}");
+        }
     }
 
     fn image_status(name: &str, from: &str, to: &str) -> ItemStatus {
