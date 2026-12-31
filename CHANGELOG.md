@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
+
+### Fixed
+
+- **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so from 0.24.0 to 0.26.0.
+- **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always
@@ -51,7 +60,6 @@ once from its last reading, and a stopped service says so before a tab opens.
 
 ### Changed
 
-- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
 - **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
 - The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
 - The bookmarks example says under its board of days and its chart by days that the days are counted in UTC: where the evening is still going on, the last one may have begun already.
@@ -59,8 +67,6 @@ once from its last reading, and a stopped service says so before a tab opens.
 
 ### Fixed
 
-- **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so in 0.24.0 and 0.25.0.
-- **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
 - The button of an invitation, pressed before the page had heard whom the invitation is for, signed you in and left the used invitation in the tab: it is forgotten there now, as it is otherwise.
 - An address of `[forward_auth] asked_at` with a space, a backslash or a control character in it is refused at start, and by `--check`. It could be read in two ways, and the lines for the proxies carry it as it is written.
 - **Breaking (Rust API):** `host` of `paapeos_app::sign_in::SignIn` is an `Option`: there is none for whoever may not open the application.
