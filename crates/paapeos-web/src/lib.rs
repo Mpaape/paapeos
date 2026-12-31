@@ -342,6 +342,9 @@ async fn announce_deprecation(
     response
 }
 
+/// The header of every answer of this server, which `sw.js` and `pwa.js` read.
+const OWN_ANSWER: &str = "x-paapeos";
+
 /// Headers every answer carries, whatever made it: pages, JSON, Markdown,
 /// errors. An answer that sets its own cache rule (the stylesheet, icons)
 /// keeps it; everything else is never stored.
@@ -355,6 +358,9 @@ async fn secure_headers(request: Request, next: Next) -> Response {
     };
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+    // Tells the service worker an answer of this server from one a proxy
+    // made while it restarts.
+    headers.insert(OWN_ANSWER, HeaderValue::from_static("1"));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -1760,7 +1766,10 @@ mod tests {
         );
         let (status, _, body) = get_full(app(), "/offline", &[]).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("No connection"));
+        assert!(body.contains("paapeOS is restarting"));
+        assert!(body.contains("data-restarting"));
+        // What tells the worker an answer of the server from a proxy's.
+        assert!(headers.contains_key("x-paapeos"));
         let (_, _, body) = get_full(app(), "/", &[]).await;
         assert!(body.contains("rel=\"manifest\""));
         assert!(body.contains("name=\"theme-color\""));

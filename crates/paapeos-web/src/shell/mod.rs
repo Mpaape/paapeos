@@ -1014,6 +1014,20 @@ pub(crate) async fn shell_page(
         glasses::playing(&state, &caller),
     );
     (built.dials, built.numbers) = (seen.dials, seen.numbers);
+    // A click on what is stopped says since when, before anything is opened.
+    for status in &services {
+        if status.health != paapeos_core::model::Health::Down {
+            continue;
+        }
+        let id = &status.service.id;
+        let item = built.items.iter().find(|item| home::is_service(item, id));
+        let Some(key) = item.map(|item| item.key.clone()) else {
+            continue;
+        };
+        if let Some(since) = state.service.stopped_since(id).await {
+            built.stopped.insert(key, since);
+        }
+    }
     let i18n = &state.i18n;
     let server = server_theme(&state);
     let theme = prefs.effective(server, false);

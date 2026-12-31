@@ -7,7 +7,7 @@
 
 use super::glasses::{island, Playing};
 use super::icons::{self, line};
-use super::page::{PageInput, Tx};
+use super::page::{client_links, PageInput, Tx, CLIENT_SIGN_OUT};
 use maud::{html, Html};
 use paapeos_core::shell::theme::{self, LIGHTS};
 
@@ -72,6 +72,30 @@ fn act(id: &str, icon: &str, name: &str) -> Html {
     html! { button class="cc-t" type="button" data-act=(id) { (line(icon)) span { (name) } } }
 }
 
+/// Signing out, in the control centre: it is the person's, and no app. A
+/// client with a credential of its own answers its link; nothing where nobody
+/// holds a session.
+fn way_out(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
+    let remembered = input
+        .devices
+        .as_ref()
+        .is_some_and(|devices| devices.remembered);
+    html! {
+        @if input.csrf.is_some() {
+            form class="cc-out" method="post" action="/logout" {
+                input type="hidden" name="csrf" value=[input.csrf];
+                button class="cc-s" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }
+                @if remembered {
+                    button class="cc-s" type="submit" name="forget" value="on" { span { (tx.t("out.sign_out_forget")) } (line("out")) }
+                }
+            }
+        }
+        @for (path, key, icon) in client_links(input).into_iter().filter(|one| one.1 == CLIENT_SIGN_OUT) {
+            a class="cc-s" href=(path) { span { (tx.t(key)) } (line(icon)) }
+        }
+    }
+}
+
 /// The control centre and the menu of a window, kept until they are opened.
 pub(super) fn sheets(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let lights = LIGHTS
@@ -105,6 +129,7 @@ pub(super) fn sheets(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                 }
                 (switch("still", &tx.t("shell.less_motion")))
                 (switch("solid", &tx.t("shell.no_blur")))
+                (way_out(tx, input))
             }
         }
         template id="window-menu" {

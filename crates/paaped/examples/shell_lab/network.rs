@@ -177,7 +177,8 @@ async fn machine(
 /// The server, with no inventory and no cable, and its machines.
 pub async fn open(dir: &Path, upstream: &str, until_stdin_closes: bool) -> anyhow::Result<()> {
     let token = kept_token(dir, "token")?;
-    let port = lab_port(dir)?;
+    let own = lab_port(dir)?;
+    let port = own.number();
     let url = format!("http://127.0.0.1:{port}");
     let mut text = format!(
         "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"{url}\"\ntitle = \"paapeOS lab\"\nshell = true\n\n\

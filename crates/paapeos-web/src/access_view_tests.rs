@@ -400,6 +400,59 @@ async fn without_a_rule_the_same_state_is_served_and_equal_grants_share_a_view()
     assert!(Arc::ptr_eq(&views.state_for(&open), &ana));
 }
 
+/// Notes the addresses it is asked for.
+#[derive(Default)]
+struct Asked(std::sync::Mutex<Vec<String>>);
+
+#[async_trait]
+impl paapeos_core::exposure::reach::PageProber for Asked {
+    async fn probe(&self, url: &str) -> paapeos_core::exposure::reach::PageProbe {
+        self.0.lock().unwrap().push(url.to_owned());
+        paapeos_core::exposure::reach::PageProbe::default()
+    }
+}
+
+/// The reading of Security takes seconds, and the one of the whole server is
+/// not a person's: theirs is made behind their first page, of what they see.
+#[tokio::test]
+async fn a_view_reads_security_by_itself_for_who_may_open_it() {
+    let store = Arc::new(MemoryStore::default());
+    let asked = Arc::new(Asked::default());
+    let mut whole = state(&store, &rules());
+    let nothing = Service::new(Providers::default(), Vec::new(), Duration::ZERO);
+    let service = std::mem::replace(&mut whole.service, Arc::new(nothing));
+    let mut part =
+        paapeos_app::security::SecurityPart::new(paapeos_core::exposure::Settings::default());
+    part.prober = Some(asked.clone());
+    let service = Arc::into_inner(service).expect("nobody else has it");
+    whole.service = Arc::new(service.with_security(part));
+    let whole = Arc::new(whole);
+
+    let app = {
+        let mut app = Request::builder().uri("/").body(Body::empty()).unwrap();
+        app.extensions_mut().insert(Caller::nobody(AuthMode::Token));
+        app.extensions_mut()
+            .insert(crate::controllers::apps::AppSecret("x".into()));
+        app
+    };
+    let _ = Views::new(whole.clone()).state_for(&app);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(asked.0.lock().unwrap().is_empty(), "an app opens no place");
+
+    let views = Views::new(whole);
+    let bo = from("bo", Role::Operator, ActorKind::Person, None);
+    let view = views.state_for(&bo);
+    let started = std::time::Instant::now();
+    while asked.0.lock().unwrap().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(20), "never read");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Who opens the place is given that reading, and nothing asks again.
+    view.service.security().await;
+    let _ = views.state_for(&bo);
+    assert_eq!(*asked.0.lock().unwrap(), ["http://127.0.0.1:1/wiki"]);
+}
+
 #[tokio::test]
 async fn an_operator_administers_in_settings_what_they_may_not_see() {
     let server = server_with_rules(&rules().replace("phone", "somebody"));

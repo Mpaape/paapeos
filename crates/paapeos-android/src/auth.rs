@@ -516,16 +516,15 @@ mod tests {
         (server, task)
     }
 
-    /// An address nothing listens on.
-    async fn nobody() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        format!("http://{}/", listener.local_addr().unwrap())
+    /// Where nothing listens: a port just freed may be another test's next.
+    fn nobody() -> String {
+        "http://127.0.0.1:1/".to_string()
     }
 
     #[tokio::test]
     async fn the_start_decision_for_each_state_of_the_remembered_server() {
         let (server, task) = token_server().await;
-        let away = nobody().await;
+        let away = nobody();
         let vault = MemoryVault::default();
 
         // None remembered: the form.
@@ -725,7 +724,7 @@ mod tests {
         task.abort();
 
         // A server that cannot be told: forgotten here, and said so.
-        let away = nobody().await;
+        let away = nobody();
         vault.store(&away, "good").unwrap();
         let told = sign_out(&away, Some("good"), &vault).await.unwrap();
         assert!(matches!(told, SignedOut::Untold(_)), "{told:?}");
@@ -759,7 +758,7 @@ mod tests {
         assert!(!shell_is_off(&at("on"), Some("good"), None).await);
         assert!(!shell_is_off(&at("on"), None, None).await);
         assert!(!shell_is_off(&at("broken"), Some("good"), None).await);
-        let away = Url::parse(&nobody().await).unwrap();
+        let away = Url::parse(&nobody()).unwrap();
         assert!(!shell_is_off(&away, Some("good"), None).await);
         task.abort();
     }
@@ -767,7 +766,7 @@ mod tests {
     #[tokio::test]
     async fn only_a_confirmed_refusal_forgets_the_credential() {
         let (server, task) = token_server().await;
-        let away = nobody().await;
+        let away = nobody();
         let vault = MemoryVault::default();
         vault.store(&server, "good").unwrap();
         vault.store(&away, "good").unwrap();
@@ -836,7 +835,7 @@ mod tests {
             // It refuses actions too, and that says nothing.
             (&open, Standing::Same),
             (&asks, Standing::AsksNow),
-            (&nobody().await, Standing::Same),
+            (&nobody(), Standing::Same),
         ] {
             assert_eq!(confirm_revoked(server, None, &vault).await, standing);
         }
@@ -872,7 +871,7 @@ mod tests {
         assert_eq!(listing.services.len(), 1);
         assert_eq!(listing.services[0].service.id, "demo");
         assert!(listing.apps.is_empty());
-        assert!(declared(&nobody().await, None).await.is_err());
+        assert!(declared(&nobody(), None).await.is_err());
         task.abort();
     }
 

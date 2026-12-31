@@ -27,14 +27,27 @@
 
 #[path = "support/example_app.rs"]
 mod example_app;
+#[path = "shell_browser/passages.rs"]
+mod passages;
+#[path = "shell_browser/pictures.rs"]
+mod pictures;
+#[path = "support/port.rs"]
+mod port;
 #[path = "support/provider.rs"]
 mod provider;
+#[path = "shell_browser/readings.rs"]
+mod readings;
+#[path = "shell_browser/restart.rs"]
+mod restart;
+#[path = "shell_browser/stopped.rs"]
+mod stopped;
 #[path = "support/test_dir.rs"]
 mod test_dir;
 #[path = "shell_browser/two_steps.rs"]
 mod two_steps;
 
 use base64::Engine as _;
+use port::Port;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -43,6 +56,13 @@ use std::time::{Duration, Instant};
 
 /// How long a step may take before the test gives up.
 const PATIENCE: Duration = Duration::from_secs(60);
+
+/// How many actions the server takes from one person in a minute, which begins
+/// at the first of them.
+const ACTIONS: usize = 10;
+const MINUTE: Duration = Duration::from_secs(60);
+/// The most actions a walk asks for from one look at the home to the next.
+const WALK: usize = 3;
 
 /// An HTTPS address the lab is shown at: what the browser asks of it is
 /// answered with the lab's pages, headers included.
@@ -91,6 +111,12 @@ impl Lab {
     /// The lab with the machines of the day the figures are drawn with.
     fn on_a_day(day: &str) -> Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
+    }
+
+    /// The lab in which a film plays and what was asked for is on its way,
+    /// whose request manager serves pictures or `refused` to.
+    fn with_pictures(how: &str) -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_MEDIA", how)), None)
     }
 
     /// A server that was told of no cable, on a network that measures itself.
@@ -190,6 +216,9 @@ struct Browser {
     problems: Vec<String>,
     /// Every request the page made, as `DevTools` describes it.
     requests: Vec<String>,
+    /// The minute the server counts actions in, as far as the page asked for
+    /// them: when it began, and how many there were since.
+    acted: Option<(Instant, usize)>,
     /// The port of the server that answers in the place of [`PUBLIC`].
     behind: u16,
     /// What every other request that is held is answered with.
@@ -246,6 +275,7 @@ impl Browser {
             sent: 0,
             problems: Vec::new(),
             requests: Vec::new(),
+            acted: None,
             behind: 0,
             held: (502, ""),
         };
@@ -358,6 +388,13 @@ impl Browser {
                 if url.ends_with("/device/enrol/name") {
                     request["postData"].take();
                     request["postDataEntries"].take();
+                }
+                let path = url_path(request["url"].as_str().unwrap_or_default());
+                let acts = path == "/api/v1/commands" || path.starts_with("/api/v1/apps/");
+                if acts && request["method"] != "GET" {
+                    let going = self.acted.filter(|(first, _)| first.elapsed() < MINUTE);
+                    let (first, count) = going.unwrap_or((Instant::now(), 0));
+                    self.acted = Some((first, count + 1));
                 }
                 self.requests.push(request.to_string());
             }
@@ -527,11 +564,35 @@ impl Browser {
         }
     }
 
+    /// Returns once the server takes `more` actions of whoever is signed in:
+    /// now, or when the minute it counts them in is over. The walks of one
+    /// person after another ask for more than it takes when the computer is
+    /// fast enough.
+    fn room_for(&mut self, more: usize) {
+        // What was asked for since the last answer is read first.
+        self.eval_unless_it_left("1");
+        if let Some((first, count)) = self.acted {
+            if count + more > ACTIONS {
+                // The server heard of the first a little later than this did.
+                let over = MINUTE + Duration::from_secs(1);
+                std::thread::sleep(over.saturating_sub(first.elapsed()));
+                self.acted = None;
+            }
+        }
+    }
+
     /// Leaves for a page of no server: one whose server goes first would ask
     /// it in vain.
     fn leave(&mut self) {
         self.open("about:blank");
         self.wait_for("a blank page", "location.href === 'about:blank'");
+    }
+
+    /// Ends every session of this browser, once the page that has one is left:
+    /// a page asks its server every few seconds, and would be refused.
+    fn forget(&mut self) {
+        self.leave();
+        self.call("Network.clearBrowserCookies", serde_json::json!({}));
     }
 
     /// Clicks the element `selector` finds, as a person would.
@@ -766,9 +827,18 @@ fn asked_of(port: u16, path: &str, form: Option<&str>) -> Option<(Headers, Vec<u
     Some((headers, body))
 }
 
+/// The path of an address, without what comes after it.
+fn url_path(url: &str) -> &str {
+    let after = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = after.find('/').map_or("", |at| &after[at..]);
+    path.split(['?', '#']).next().unwrap_or(path)
+}
+
 /// Waits for the home screen and its script: the page is drawn by the
-/// server, and the script that makes it work fills in the clock.
+/// server, and the script that makes it work fills in the clock. A walk begins
+/// here, with room for the actions it asks for.
 fn home(browser: &mut Browser) {
+    browser.room_for(WALK);
     browser.wait_for(
         "the home screen and its script",
         "document.readyState === 'complete' && document.querySelector('#dock .di') && document.querySelector('#clock').textContent !== ''",
@@ -1551,10 +1621,7 @@ fn walk_double_tap(browser: &mut Browser, base: &str) {
         let ran = |browser: &mut Browser| browser.eval("window.ran.join()");
         browser.wait_for("what leads to the list", door);
         // What opens finishes moving first: the taps go to a point.
-        browser.wait_for(
-            "the window at rest",
-            "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
-        );
+        browser.wait_for("the window at rest", AT_REST);
         // The first tap leads to a view, and brings its button there.
         let (x, y) = point(browser, door);
         browser.tap(x, y);
@@ -1661,7 +1728,7 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
 /// Signs in with `token` as a person does, whoever was signed in before, and
 /// goes to the shell: the overview at `/` is not for members.
 fn sign_in(browser: &mut Browser, base: &str, token: &str) {
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.open(&format!("{base}/login?with=token&next=/shell"));
     browser.wait_for("the sign-in form", "document.querySelector('#token')");
     let token = serde_json::to_string(token).expect("a string");
@@ -2390,7 +2457,7 @@ fn walk_app_form(browser: &mut Browser) {
 /// The page opened as the desktop application's proxy does: a bearer
 /// credential and no cookie.
 fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.call(
         "Network.setBypassServiceWorker",
         serde_json::json!({"bypass": true}),
@@ -2458,6 +2525,8 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
         "document.querySelector('#toast').textContent !== ''",
     );
     assert_eq!(browser.eval(sent), before, "a command was sent");
+    // Without the credential its page would be refused too.
+    browser.leave();
     browser.call(
         "Network.setExtraHTTPHeaders",
         serde_json::json!({"headers": {}}),
@@ -2474,6 +2543,9 @@ struct Bookmarks {
     _app: example_app::Running,
     dir: test_dir::TestDir,
     authority: String,
+    /// The day, in UTC and counted since 1970, the last one was added on.
+    last: u64,
+    _port: Port,
 }
 
 fn bookmarks() -> Bookmarks {
@@ -2497,13 +2569,16 @@ fn bookmarks() -> Bookmarks {
         .collect();
     let file = dir.path().join("bookmarks.json");
     std::fs::write(&file, serde_json::Value::from(items).to_string()).expect("written");
-    let authority = format!("127.0.0.1:{}", example_app::free_port());
+    let port = Port::free();
+    let authority = port.authority();
     let app = example_app::run_bookmarks(&binary, &authority, &dir.path().join("secret"), &file);
     eventually("the app", || TcpStream::connect(&authority).ok());
     Bookmarks {
         _app: app,
         dir,
         authority,
+        last: today / 86_400,
+        _port: port,
     }
 }
 
@@ -2735,10 +2810,19 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, "module:apps");
+        // Three on the fullest day, in any language, and today what was added
+        // today: one, until the day turns with the window open. The day is the
+        // one in UTC, which is written under the chart.
         browser.wait_for(
-            "the chart of the bookmarks and its words",
-            // One added today and three on the fullest day, in any language.
-            "document.querySelector('.scr .chart svg.plot.bars path.ser0')?.getAttribute('d') && /\\D 1, .+ 3\\.$/.test(document.querySelector('.scr .chart + p.note')?.textContent)",
+            "the chart of the bookmarks and its words, as they are today",
+            &format!(
+                "(chart => {{ const now = Date.now(), last = Math.floor(now / 864e5) === {} ? '1' : '0'; \
+                   return chart?.querySelector('svg.plot.bars path.ser0')?.getAttribute('d') \
+                     && /\\D (\\d+), .+ 3\\.$/.exec(chart.parentElement.querySelector('.chart + p.note')?.textContent)?.[1] === last \
+                     && chart.querySelector('.chart-times span:last-child').textContent === new Date(now).toISOString().slice(0, 10) + ' 00:00 UTC'; }})\
+                 (document.querySelector('.scr .chart'))",
+                app.last
+            ),
         );
         browser.eval("document.querySelector('.scr .chart').scrollIntoView({block: 'center'})");
         assert_eq!(
@@ -2980,9 +3064,11 @@ fn walk_form_answers(browser: &mut Browser, base: &str) {
     };
     fill(browser, "Receitas", "recipes.example.org");
     let url = format!("{form}.querySelector('[name=\"p.url\"]')");
+    // The browser gives the field the cursor when it first draws the page,
+    // which may be after its words are there.
     browser.wait_for(
-        "what the app said, under the field of the page",
-        &format!("{form} && {url}.closest('.field').querySelector('.field-error')?.textContent.trim() === '{refused}'"),
+        "what the app said, under the field of the page, and the cursor in it",
+        &format!("{form} && {url}.closest('.field').querySelector('.field-error')?.textContent.trim() === '{refused}' && document.activeElement === {url}"),
     );
     browser.shot("360-page-refused");
     for (what, holds) in [
@@ -3043,10 +3129,7 @@ fn walk_kept_height(browser: &mut Browser, base: &str) {
         open_window(browser, "section:home");
         let row = "[...document.querySelectorAll('#wins .wb tbody tr')].find(r => r.cells[0].textContent === 'Row 12')";
         browser.wait_for("the rows", row);
-        browser.wait_for(
-            "the window at rest",
-            "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
-        );
+        browser.wait_for("the window at rest", AT_REST);
         browser.eval(&format!("{row}.scrollIntoView({{ block: 'center' }})"));
         std::thread::sleep(Duration::from_millis(1100));
         let top = format!("{row}.getBoundingClientRect().top");
@@ -3100,10 +3183,7 @@ fn walk_gone_and_yes_or_no(browser: &mut Browser, base: &str) {
     open_window(browser, "section:home");
     let pay = "[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent === 'Pay 20')";
     browser.wait_for("the rows", pay);
-    browser.wait_for(
-        "the window at rest",
-        "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
-    );
+    browser.wait_for("the window at rest", AT_REST);
     browser.eval(&format!("{pay}.scrollIntoView({{ block: 'center' }})"));
     std::thread::sleep(Duration::from_millis(1100));
     let scroll = "document.querySelector('#wins .wb').scrollTop";
@@ -3229,12 +3309,11 @@ fn walk_places(browser: &mut Browser, base: &str) {
             "[...document.querySelectorAll('.appw .wb .c-row button.card')].find(b => b.textContent.includes('Page {n}'))"
         )
     };
-    let at_rest = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
     let sheet = "document.querySelector('.appw .psheet')";
 
     browser.emulate(360, 640, true, false);
     open_bookmarks(browser, base);
-    browser.wait_for("the window at rest", at_rest);
+    browser.wait_for("the window at rest", AT_REST);
     browser.shot("360-app-place");
     let sits = browser.eval(
         "(() => { const m = document.querySelector('.appw .mainb').getBoundingClientRect(), b = document.querySelector('.appw .pbar').getBoundingClientRect(); \
@@ -3262,7 +3341,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
         "the second place",
         "document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Por site' && document.querySelector('.appw .c-row .cmt')",
     );
-    browser.wait_for("the window at rest", at_rest);
+    browser.wait_for("the window at rest", AT_REST);
     browser.shot("360-app-second-place");
     std::thread::sleep(Duration::from_millis(1100));
     tap_on(
@@ -3287,7 +3366,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
             )),
             serde_json::json!(["dialog", "true", "Favorito", true, true])
         );
-        browser.wait_for("the sheet at rest", at_rest);
+        browser.wait_for("the sheet at rest", AT_REST);
         if by_back {
             browser.eval("history.back()");
         } else {
@@ -3337,7 +3416,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
         "the first detail beside the list",
         &format!("{panel}?.querySelector('.tw') && document.querySelector('.appw .c-row [aria-current=true]')"),
     );
-    browser.wait_for("the window at rest", at_rest);
+    browser.wait_for("the window at rest", AT_REST);
     browser.shot("1280-app-place");
     assert_eq!(
         browser.eval(&format!(
@@ -3737,8 +3816,10 @@ fn walk_home(browser: &mut Browser, base: &str) {
     browser.nothing_went_wrong("the home on a telephone");
 }
 
-/// Nothing on the page moves.
-const AT_REST: &str = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
+/// Nothing on the page moves, nor is it about to: from the moment one screen
+/// begins to pass into another until it did, a press on it is nobody's.
+const AT_REST: &str = "!document.documentElement.matches(':active-view-transition') \
+     && document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
 
 /// A place of an app that is not begun, and the repositories of the code: what
 /// the shell makes of the blocks of each (ADR 88), on a computer and a phone.
@@ -4135,6 +4216,11 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'static str {
     browser.open(&format!("{base}/shell"));
     home(browser);
+    moving_figure(browser, phone)
+}
+
+/// The same from the home that is shown.
+fn moving_figure(browser: &mut Browser, phone: bool) -> &'static str {
     browser.eval(include_str!("support/moving_figure.js"));
     let (tile, app) = if phone {
         browser.eval("document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]').click()");
@@ -5680,7 +5766,7 @@ fn walk_letting_in(
     let (width, _) = size;
     let name = format!("Bo {width}");
     browser.speak("pt");
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.open(&format!("{base}/login"));
     if width == 360 {
         // Nobody signed in to this server yet: it asks by itself.
@@ -5700,7 +5786,7 @@ fn walk_letting_in(
         browser.shot("360-setup");
     }
     sign_in(browser, base, token);
-    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.forget();
     browser.open(&format!("{base}/login"));
     browser.wait_for(
         "the sign-in page",
@@ -5817,7 +5903,7 @@ fn no_page_is_wider_than_a_phone() {
     };
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, false);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         for (path, shown) in [
             ("/login?with=token", "#token"),
             ("/device", ".panel"),
@@ -5968,12 +6054,12 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
     let ready = "document.readyState === 'complete'";
     for (size, width, height, phone) in SIZES {
         browser.emulate(width, height, phone, false);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         for (path, shown) in [
             ("/login", "input[name=name]"),
             ("/login?with=token", "#token"),
             ("/trust", ".line code"),
-            ("/offline", "a[href='/'].button"),
+            ("/offline", "a[href=''].button"),
             ("/nowhere", "a[href='/login']"),
         ] {
             browser.open(&format!("{base}{path}"));
@@ -6145,7 +6231,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     sign_in(&mut browser, base, &lab.token);
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, true);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         let look = |browser: &mut Browser, name: &str| {
             assert_eq!(sticking_out(browser), "", "{name} at {width}");
             browser.shot(&format!("{width}-forward-{name}"));
@@ -6675,8 +6761,16 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     }
 
     // Nothing was spent: the usual button still signs this browser in, and
-    // the tab then holds the invitation no more.
+    // the tab then holds the invitation no more, though the button is pressed
+    // before the page heard whom it is for.
     assert_eq!(browser.eval(&format!("{HELD}.ticket")), ticket.as_str());
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": "(real => { window.fetch = (path, options) => { \
+             const answer = real(path, options); \
+             if (!String(path).endsWith('/device/enrol/name')) return answer; \
+             return new Promise(go => addEventListener('submit', () => answer.then(go))); }; })(window.fetch)"}),
+    );
     // This house keeps no application: the page that says so keeps it too.
     browser.eval("document.querySelector('form[action=\"/device/enrol/app\"]').requestSubmit()");
     browser.wait_for(
@@ -6707,6 +6801,7 @@ struct WithAccounts {
     /// Removed once the process has ended.
     dir: test_dir::TestDir,
     url: String,
+    _port: Port,
 }
 
 impl Drop for WithAccounts {
@@ -6731,9 +6826,8 @@ impl WithAccounts {
     /// A server with the configuration that `text` gives for a port and for
     /// the file of its state.
     fn run(dir: test_dir::TestDir, text: impl FnOnce(u16, toml::Value) -> String) -> WithAccounts {
-        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let port = free.local_addr().expect("its address").port();
-        drop(free);
+        let own = Port::free();
+        let port = own.number();
         let state = toml::Value::String(dir.path().join("state.redb").display().to_string());
         let config = dir.path().join("config.toml");
         let text = text(port, state);
@@ -6750,6 +6844,7 @@ impl WithAccounts {
             process,
             dir,
             url: format!("http://127.0.0.1:{port}"),
+            _port: own,
         };
         eventually("the server", || get(port, "/healthz"));
         server
@@ -6781,7 +6876,7 @@ fn signing_in_with_an_account_fits_a_phone() {
     let ready = "document.readyState === 'complete'";
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, true);
-        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        browser.forget();
         let look = |browser: &mut Browser, what: &str| {
             assert_eq!(sticking_out(browser), "", "{what} at {width}");
             browser.shot(&format!("{width}-account-{what}"));
@@ -6946,7 +7041,7 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
         walk_a_request(&mut home, &mut other, &lab.url, (width, height), phone);
         walk_another_device(&mut home, &mut other, (width, height));
         walk_an_invitation(&mut home, &mut other, (width, height));
-        walk_out_and_back(&mut home, (width, height));
+        walk_out_and_back(&mut home, width);
     }
 }
 
@@ -7068,7 +7163,7 @@ fn walk_a_request(
     size: (u32, u32),
     phone: bool,
 ) {
-    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.forget();
     // As the installed home does, which opens on the shell itself.
     other.open(&format!("{base}/login?with=device&next=/shell"));
     other.wait_for(
@@ -7193,7 +7288,7 @@ fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)
     assert_eq!(title, "Adicionar dispositivo");
     panel_in_sight(home, "add", size);
     let address = given(home);
-    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.forget();
     other.open(&address);
     // Nothing is typed there: it asks at once.
     let code = code_shown(other);
@@ -7244,8 +7339,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     panel_in_sight(home, "invited", size);
     // It stays there until somebody uses it.
     let link = given(home);
-    other.call("Network.clearBrowserCookies", serde_json::json!({}));
-    other.leave();
+    other.forget();
     other.open(&link);
     other.wait_for(
         "their own name",
@@ -7279,25 +7373,15 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     );
 }
 
-fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
-    if size.0 < 721 {
-        // A phone's bar has no menu: it is in "All apps", under the system's.
-        home.click("All apps", "#dock [data-sys='launcher']");
-        home.wait_for(
-            "the system's own",
-            "document.querySelector(\".lpw form[action='/logout'] button\")",
-        );
-        // It stands in the grid as the tiles beside it do.
-        let even = home.eval(
-            "(() => { const wide = q => document.querySelector(q).getBoundingClientRect().width; \
-               return Math.abs(wide(\".lpw form[action='/logout'] button\") - wide('.lpw a.gi')) < 1; })()",
-        );
-        assert_eq!(even, true, "Sign out is as wide as a tile");
-        home.click("Sign out", ".lpw form[action='/logout'] button");
-    } else {
-        home.click("the menu", "#b-brand");
-        home.click("Sign out", ".menu form[action='/logout'] button");
-    }
+fn walk_out_and_back(home: &mut Browser, width: u32) {
+    // Signing out is in the control centre, at every size.
+    home.click("the control centre", "#b-control");
+    home.wait_for(
+        "the way out",
+        "document.querySelector(\".cs form[action='/logout'] button\")",
+    );
+    home.shot(&format!("{width}-signing-out"));
+    home.click("Sign out", ".cs form[action='/logout'] button");
     home.wait_for(
         "who signed out here",
         "document.readyState === 'complete' && document.querySelector('h1') \
@@ -7314,7 +7398,7 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
         assert!(shown.contains(said), "{said}: {shown}");
     }
     assert_eq!(sticking_out(home), "");
-    home.shot(&format!("{}-signed-out", size.0));
+    home.shot(&format!("{width}-signed-out"));
     home.click("Sign in", ".acts .button.primary");
     home.wait_for(
         "the home again",

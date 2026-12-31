@@ -34,3 +34,12 @@ operator and the manifest is one file for everybody.
 - Two scripts to review, about a hundred lines together, with no dependency. A test checks that the service worker names the files it keeps.
 - A compromised server could serve a harmful worker; it could serve harmful pages anyway, so this adds no new trust. The worker's scope is the site and it caches no data, so it cannot leak data between users of one browser.
 - Any further script needs a new decision record.
+
+## Amendment, 2026-12-31: the server restarting
+
+The worker also shows its page when a proxy answers a navigation with 502, 503
+or 504 in the server's place: every answer of the server carries `x-paapeos`,
+and only one without it is replaced. The page says that paapeOS is restarting,
+and `pwa.js` asks `/healthz` every few seconds and then loads the address that
+was asked for. A browser that never loaded a page of this server has no worker
+and sees what the proxy says.

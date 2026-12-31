@@ -198,7 +198,7 @@ fn large(value: f64) -> String {
 
 impl Texts<'_> {
     /// `seconds` in the largest unit that says enough.
-    pub(super) fn lasting(&self, seconds: u64) -> String {
+    pub(crate) fn lasting(&self, seconds: u64) -> String {
         let minutes = seconds / 60;
         match minutes {
             0..=89 => self.with("figure.minutes", &[("count", &minutes.max(1).to_string())]),

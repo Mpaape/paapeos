@@ -60,7 +60,10 @@
 //! `stopped` or `alike`: the machines and the services of the day the figures are drawn
 //! with (`shell_lab/day.rs`), whose scope may be restarted.
 //! `PAAPEOS_LAB_PLACES` adds services and links that only the cluster reaches
-//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_NETWORK` set to `measured` the
+//! (`shell_lab/places.rs`). With `PAAPEOS_LAB_MEDIA` a film of the library
+//! plays and what was asked for is on its way, each with its picture; when it
+//! is `refused` the request manager serves none, as Seerr does until "Enable
+//! Image Caching" is on. With `PAAPEOS_LAB_NETWORK` set to `measured` the
 //! server is told of no machine and no cable, and invented machines measure the
 //! network they are on (`shell_lab/network.rs`).
 
@@ -72,6 +75,8 @@ mod network;
 mod packages;
 #[path = "shell_lab/places.rs"]
 mod places;
+#[path = "../tests/support/port.rs"]
+mod port;
 #[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
 #[allow(dead_code)]
 mod stand_in;
@@ -86,6 +91,7 @@ use paapeos_core::api::apps::InstallRequest;
 use paapeos_core::api::pool::CreateEnrolment;
 use paapeos_core::apps::{Grants, Manifest};
 use paapeos_core::pool::{ProcessSpec, TaskRequest, TaskSpec};
+use port::Port;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -723,9 +729,25 @@ fn seerr_series() -> Value {
     series
 }
 
+/// What `PAAPEOS_LAB_MEDIA` says.
+fn pictured() -> Option<String> {
+    std::env::var("PAAPEOS_LAB_MEDIA").ok()
+}
+
 fn seerr(asked: &Asked) -> Option<Reply> {
     match asked.path {
         "/api/v1/request/count" => Some(Reply::raw(fixtures::SEERR_COUNT)),
+        "/api/v1/request" if pictured().is_some() => {
+            let mut list: Value =
+                serde_json::from_str(fixtures::SEERR_REQUESTS).expect("the fixture is JSON");
+            let requests = list["results"].as_array_mut().expect("results");
+            // Approved, and not there yet.
+            for request in requests {
+                request["status"] = 2.into();
+                request["media"]["status"] = 3.into();
+            }
+            Some(Reply::json(&list))
+        }
         "/api/v1/request" => Some(Reply::raw(fixtures::SEERR_REQUESTS)),
         "/api/v1/movie/603" => Some(Reply::raw(fixtures::SEERR_MOVIE)),
         "/api/v1/tv/1399" => Some(Reply::raw(seerr_series().to_string())),
@@ -739,7 +761,10 @@ fn seerr(asked: &Asked) -> Option<Reply> {
             }
             Some(Reply::raw(found.to_string()))
         }
-        // Its image proxy, with the caching of pictures turned on.
+        // Its image proxy, with the caching of pictures turned on, or off.
+        path if path.starts_with("/imageproxy/") && pictured().as_deref() == Some("refused") => {
+            Some(Reply::status(StatusCode::NOT_FOUND))
+        }
         path if path.starts_with("/imageproxy/") => Some(Reply {
             content_type: "image/webp",
             body: plex_picture(15, false).to_vec(),
@@ -908,6 +933,9 @@ fn plex(asked: &Asked) -> Option<Reply> {
         "/library/sections/2/all" => json!({ "MediaContainer": {
             "totalSize": 57, "Metadata": titles("2") } }),
         "/library/sections/3/all" => json!({ "MediaContainer": { "size": 0, "totalSize": 1290 } }),
+        "/status/sessions" if pictured().is_some() => json!({ "MediaContainer": { "size": 1,
+            "Metadata": [{ "title": FILMS[1].1, "User": { "title": "ana" },
+              "Player": { "title": "Living room TV", "state": "playing" } }] }}),
         "/status/sessions" => json!({ "MediaContainer": { "size": 2, "Metadata": [
             { "title": "Pilot", "grandparentTitle": "Some Series",
               "User": { "title": "ana" }, "Player": { "title": "Living room TV", "state": "playing" } },
@@ -1460,13 +1488,6 @@ fn toml_string(text: &str) -> String {
 
 fn toml_path(path: &Path) -> String {
     toml_string(&path.display().to_string())
-}
-
-/// A free port on the loopback interface.
-fn free_port() -> std::io::Result<u16> {
-    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
-        .local_addr()?
-        .port())
 }
 
 /// Somebody's token: the one kept in `<dir>/<name>`, or a new one.
@@ -2357,7 +2378,8 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
         _ => {}
     }
     let token = kept_token(dir, "token")?;
-    let port = lab_port(dir)?;
+    let own = lab_port(dir)?;
+    let port = own.number();
     let mut text = format!(
         "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\nshell = true\n\
          trusted_proxies = [\"127.0.0.1/32\"]\n\n[state]\npath = {}\n\n\
@@ -2524,7 +2546,8 @@ async fn main() -> anyhow::Result<()> {
         filter: dns_server(true).await?,
     };
     let token = kept_token(&dir, "token")?;
-    let port = lab_port(&dir)?;
+    let own = lab_port(&dir)?;
+    let port = own.number();
     let program = paaped()?;
     let config = dir.join("config.toml");
     let device = stand_in::StandIn::start().await;
@@ -2588,18 +2611,15 @@ async fn main() -> anyhow::Result<()> {
 
 /// The port of the lab's server: the one it had before in this directory
 /// when it is free (the agent's state names the server's address), or a
-/// new one.
-fn lab_port(dir: &Path) -> anyhow::Result<u16> {
+/// new one. It is the lab's for as long as it is held.
+fn lab_port(dir: &Path) -> anyhow::Result<Port> {
     let file = dir.join("port");
     let before = std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| text.trim().parse::<u16>().ok())
-        .filter(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok());
-    let port = match before {
-        Some(port) => port,
-        None => free_port()?,
-    };
-    std::fs::write(&file, port.to_string())?;
+        .and_then(Port::claim);
+    let port = before.unwrap_or_else(Port::free);
+    std::fs::write(&file, port.number().to_string())?;
     Ok(port)
 }
 

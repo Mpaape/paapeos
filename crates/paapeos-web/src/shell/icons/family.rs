@@ -13,6 +13,9 @@ pub(super) fn figure(canonical: &str) -> Option<&'static str> {
         "agents" => {
             r#"<path class="f" d="M29 13.5c1.7 10 6 14.3 16 16-10 1.7-14.3 6-16 16-1.7-10-6-14.3-16-16 10-1.7 14.3-6 16-16z"/><path class="b" d="M45.5 36.5c.9 4.5 2.5 6.1 7 7-4.5.9-6.1 2.5-7 7-.9-4.5-2.5-6.1-7-7 4.5-.9 6.1-2.5 7-7z"/>"#
         }
+        "board" => {
+            r#"<rect class="b" x="12.5" y="15" width="18" height="9.6" rx="3.2"/><rect class="f" x="12.5" y="27.2" width="18" height="9.6" rx="3.2"/><rect class="b" x="12.5" y="39.4" width="18" height="9.6" rx="3.2"/><rect class="b" x="33.5" y="15" width="18" height="14" rx="3.8"/><rect class="f" x="33.5" y="33.5" width="18" height="14" rx="3.8" transform="rotate(9 42.5 40.5)"/><path class="t" d="m38 40.6 3 3 5.6-6" transform="rotate(9 42.5 40.5)"/>"#
+        }
         "code" => {
             r#"<rect class="f" x="12.5" y="16.5" width="39" height="31" rx="7.5"/><path class="t" d="m20.5 26.5 6.5 5.5-6.5 5.5M31.5 38.5h11"/>"#
         }

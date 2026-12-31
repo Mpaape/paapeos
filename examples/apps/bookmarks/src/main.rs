@@ -422,4 +422,31 @@ mod tests {
         let manifest = Manifest::from_toml(MANIFEST).unwrap();
         assert_eq!(manifest.app.id.as_str(), "bookmarks");
     }
+
+    #[test]
+    fn a_new_day_begins_at_midnight_with_nothing_and_keeps_the_one_before() {
+        // 2027-01-18, 00:00 UTC.
+        let midnight = 1_800_230_400;
+        let items = [Bookmark {
+            added: Some(midnight - 1),
+            ..Bookmark::default()
+        }];
+        for (now, first, last) in [
+            (midnight - 1, midnight - 30 * DAY, [Some(0.0), Some(1.0)]),
+            (midnight, midnight - 29 * DAY, [Some(1.0), Some(0.0)]),
+            (
+                midnight + DAY - 1,
+                midnight - 29 * DAY,
+                [Some(1.0), Some(0.0)],
+            ),
+        ] {
+            let block = added_per_day(&items, now, &Caller::default());
+            let Some(Block::Chart { start, series, .. }) = block else {
+                panic!("a chart")
+            };
+            assert_eq!(start, first, "at {now}");
+            assert_eq!(series[0].points.len(), 30);
+            assert_eq!(series[0].points[28..], last, "at {now}");
+        }
+    }
 }
