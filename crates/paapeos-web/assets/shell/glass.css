@@ -246,6 +246,9 @@
 .mapp{background:linear-gradient(180deg,transparent 40px,rgb(var(--edge-l)/.09) 48px,transparent 240px),linear-gradient(rgb(var(--surf)/.62),rgb(var(--surf)/.8)),var(--wall-soft,none) 60% 0/cover no-repeat,var(--bg)}
 .mapp::before{content:"";position:absolute;inset:48px 0 auto;height:60px;border-radius:26px 26px 0 0;box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34);pointer-events:none}
 .mapp .pf{background:linear-gradient(180deg,transparent,rgb(var(--surf)/.9) 30%)}
+/* what scrolls under the button is seen through glass, never as words behind words, and with no box around it */
+:is(.panel-in,.appw:not(.mapp) .place)>.pf::before,.panel-in .pf::before{content:"";position:absolute;inset:-26px -20px 0;z-index:-1;pointer-events:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);-webkit-mask-image:linear-gradient(transparent,#000 26px);mask-image:linear-gradient(transparent,#000 26px)}
+.panel-in .pf{isolation:isolate}
 #os[data-glass="solid"] .mapp{background:var(--bg)}
 /* what scrolls under the way back fades there */
 .mapp:not(.fw,.appw)>.wb{-webkit-mask-image:linear-gradient(#000 calc(100% - 20px),transparent);mask-image:linear-gradient(#000 calc(100% - 20px),transparent)}
