@@ -649,12 +649,10 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
 /// The policy of an SVG served as a file: its own styles, and nothing else.
 const SVG_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
 
-/// `GET /shell/logos/{file}`: a logo of the dashboard-icons collection.
-/// An SVG drawn as an image runs no script; its own styles are allowed.
-pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) -> Response {
-    if !enabled(&state) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
+/// `GET /shell/logos/{file}`: a logo of the dashboard-icons collection, for
+/// the shell and for the pages that draw the same icons. An SVG drawn as an
+/// image runs no script; its own styles are allowed.
+pub(crate) async fn logo(Path(file): Path<String>) -> Response {
     match file.strip_suffix(".svg").and_then(icons::logo_file) {
         Some(svg) => (
             [

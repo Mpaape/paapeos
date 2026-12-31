@@ -147,6 +147,9 @@ async fn the_shell_is_off_by_default() {
         let answer = call(&lab, method, path, &[("authorization", &auth)], "").await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
     }
+    // The logos the classic pages share with the shell are served too.
+    let logo = call(&lab, "GET", "/shell/logos/plex.svg", &[], "").await;
+    assert_eq!(logo.status, StatusCode::OK);
     let answer = call(
         &lab,
         "PUT",
@@ -262,6 +265,83 @@ async fn the_menu_is_served_as_each_person_arranged_it() {
         "{}",
         refused.body
     );
+}
+
+/// The menu of the classic pages is the shell's menu: the same groups, the
+/// person's order and off places, the shell's icons, and the account apart
+/// from the folded groups and always in reach.
+#[tokio::test]
+async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    let page = |auth: String| {
+        let lab = lab.clone();
+        async move {
+            let headers = [("authorization", auth.as_str()), ("accept-language", "pt")];
+            call(&lab, "GET", "/overview", &headers, "").await
+        }
+    };
+    let groups = |body: &str| -> Vec<String> {
+        let start = body.find("<nav class=\"rail\"").expect("the rail");
+        let rail = &body[start..];
+        let rail = &rail[..rail.find("</nav>").expect("the end of the rail")];
+        assert!(rail.contains("class=\"rail-foot\""));
+        assert!(rail.contains("action=\"/logout\""));
+        assert!(rail.contains("class=\"ic sys g-"));
+        assert!(!rail.contains("class=\"icon\""));
+        rail.split("<details class=\"nav-group\"")
+            .skip(1)
+            .map(|chunk| {
+                let name = chunk
+                    .split("<summary>")
+                    .nth(1)
+                    .expect("a summary")
+                    .split("</summary>")
+                    .next()
+                    .expect("its name");
+                name.to_string()
+            })
+            .collect()
+    };
+    let first = page(auth.clone()).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(
+        groups(&first.body),
+        ["Mídia", "Trabalho", "Rede e segurança", "Sistema"],
+        "{}",
+        first.body
+    );
+    let sent = json!({ "arrangement": { "menu": {
+        "groups": ["system", "work"], "off": ["m:ml"],
+    } } });
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("authorization", &auth)],
+        &sent.to_string(),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    let second = page(auth).await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.body);
+    assert_eq!(
+        groups(&second.body),
+        ["Sistema", "Trabalho", "Mídia", "Rede e segurança"],
+        "{}",
+        second.body
+    );
+    let at = second.body.find(">Trabalho</summary>").unwrap();
+    let start = second.body[..at]
+        .rfind("<details class=\"nav-group\"")
+        .unwrap();
+    let work = &second.body[start..];
+    let work = &work[..work.find("</details>").unwrap()];
+    assert!(
+        work.contains("Código") && work.contains("Agentes"),
+        "{work}"
+    );
+    assert!(!work.contains("Modelos"), "{work}");
 }
 
 #[tokio::test]

@@ -216,11 +216,74 @@
   /* keep Tab inside the open layer */
   function trap(e) {
     if (!LY || LY.still || e.key !== 'Tab') return;
-    const f = $$('a[href],button:not([disabled]),input,select,textarea,[tabindex="0"]', LY.box).filter(x => x.offsetParent !== null);
+    const f = $$('a[href],button:not([disabled]),input,select,textarea,[tabindex="0"]', LY.box).filter(x => x.offsetParent !== null && x.tabIndex >= 0);
+    if (LY.box.tabIndex >= 0 && LY.box.offsetParent !== null) f.unshift(LY.box);
     if (!f.length) return;
     const first = f[0], last = f[f.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+
+  /* ---------- a grid of icons: arrows in four directions, Home and End, a letter, Enter, and one Tab stop ---------- */
+  function grid(el, itemsOf, opts = {}) {
+    const every = () => itemsOf();
+    const all = () => every().filter(one => one.offsetParent !== null && !one.disabled);
+    const nameOf = one => one.dataset.name || (one.querySelector('.nm') || one).textContent || one.getAttribute('aria-label') || '';
+    let current = null;
+    function rove(one) {
+      every().forEach(x => x.setAttribute('tabindex', x === one ? '0' : '-1'));
+      if (opts.also) opts.also().forEach(x => x.setAttribute('tabindex', '-1'));
+      current = one;
+    }
+    function reach(one) {
+      if (!one) return;
+      rove(one);
+      one.focus({ preventScroll: true });
+      one.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    function sync() {
+      const list = all();
+      const kept = current && list.includes(current) ? current
+        : list.find(one => one.getAttribute('tabindex') === '0') || list[0];
+      if (kept) rove(kept);
+      else every().forEach(x => x.setAttribute('tabindex', '-1'));
+    }
+    el.addEventListener('focusin', e => {
+      const one = all().find(x => x === e.target);
+      if (one) rove(one);
+    });
+    el.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      const list = all();
+      const here = document.activeElement;
+      const at = list.indexOf(here);
+      if (at < 0) return;
+      if (e.key === 'Home') { e.preventDefault(); reach(list[0]); return; }
+      if (e.key === 'End') { e.preventDefault(); reach(list[list.length - 1]); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); reach(list[Math.min(list.length - 1, at + 1)]); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); reach(list[Math.max(0, at - 1)]); return; }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const down = e.key === 'ArrowDown';
+        const box = here.getBoundingClientRect(), middle = box.left + box.width / 2;
+        const next = list.map(one => [one, one.getBoundingClientRect()])
+          .filter(([one, r]) => one !== here && (down ? r.top >= box.bottom - 8 : r.bottom <= box.top + 8));
+        if (!next.length) { if (!down && opts.onUp) opts.onUp(); return; }
+        const line = (down ? Math.min : Math.max)(...next.map(([, r]) => r.top));
+        const far = r => Math.abs(r.left + r.width / 2 - middle);
+        const row = next.filter(([, r]) => Math.abs(r.top - line) < 12).sort((a, b) => far(a[1]) - far(b[1]));
+        if (row[0]) reach(row[0][0]);
+        return;
+      }
+      if (e.key === 'Enter') { e.preventDefault(); here.click(); return; }
+      if (e.key.length === 1 && e.key !== ' ') {
+        const key = SHELL.norm(e.key);
+        const one = list.find(item => SHELL.norm(nameOf(item)).startsWith(key));
+        if (one) { e.preventDefault(); reach(one); }
+      }
+    });
+    sync();
+    return { sync, rove, reach };
   }
 
   /* a layer with a title and a way out: from the foot of a telephone, or from its top; a panel on a computer */
@@ -242,6 +305,8 @@
     if (apps.length === 1 && !(SHELL.editing && SHELL.editing())) { activate(apps[0], from); return; }
     const name = (content.querySelector('h2') || {}).textContent || '';
     const pop = layer('pop', content, from, { label: name, carried, gone: () => { os.classList.remove('opened'); pages.style.minHeight = ''; } });
+    const nav = grid(pop, () => $$('.gi', pop));
+    pop.setAttribute('tabindex', '0');
     LY.group = id;
     os.classList.add('opened');
     /* the home makes room for a group that needs more than the place of the groups has */
@@ -257,9 +322,9 @@
     };
     LY.seat();
     const all = pop.querySelector('.all');
-    if (all) all.addEventListener('click', () => { pop.classList.add('all'); LY.seat(); const m = pop.querySelector('.gi.more'); if (m) m.focus(); });
+    if (all) all.addEventListener('click', () => { pop.classList.add('all'); LY.seat(); nav.sync(); const m = pop.querySelector('.gi.more'); if (m) m.focus(); });
     const first = pop.querySelector('.gi');
-    if (first) first.focus(); else { pop.setAttribute('tabindex', '-1'); pop.focus(); }
+    if (first) { nav.rove(first); first.focus(); } else pop.focus();
   }
   addEventListener('resize', () => { if (LY && LY.seat) LY.seat(); });
 
@@ -1034,7 +1099,10 @@
   const left = (history.state && history.state.load !== load && history.state.shell) || 0;
   if (left) { moving = true; history.go(-left); }
 
-  Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures, grid });
+  /* the home's groups are one grid: a card, or an arrow straight into its section. */
+  const homeGrid = grid($('#pages'), () => $$('#pages .group-entry > .hi'), { also: () => $$('#pages .open-section') });
+  SHELL.syncGrids = () => homeGrid.sync();
   fit();
   syncMotion();
 })();
@@ -3810,6 +3878,7 @@
     if (S.dockMark) S.dockMark();
     if (S.dressed) S.dressed();
     if (S.drawDots) S.drawDots();
+    if (S.syncGrids) S.syncGrids();
     mark();
     if (again && !held.isConnected) { const one = $(again); if (one) one.focus({ preventScroll: true }); }
     for (const [win, from] of opened) if (!win.from.isConnected) win.from = $(from) || win.from;

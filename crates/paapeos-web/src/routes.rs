@@ -3182,7 +3182,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/logos/{file}",
             System,
-            "A logo of the dashboard-icons collection (Apache-2.0), for the shell",
+            "A logo of the dashboard-icons collection (Apache-2.0), for the shell and the pages",
             || get(shell::logo),
         ),
         // Answered outside the layers of the other routes (`crate::router`).

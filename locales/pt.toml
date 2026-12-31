@@ -83,7 +83,7 @@
 "shell.tools_close" = "Fechar a pasta"
 "shell.keys.choose" = "escolher"
 "shell.keys.open" = "abrir"
-"shell.keys.type" = "digite para buscar"
+"shell.keys.type" = "letra para pular"
 "shell.keys.close" = "fechar"
 "shell.no_data_since" = "Sem dados desde {time}"
 "shell.is_stopped" = "Está parado."

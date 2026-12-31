@@ -3,10 +3,10 @@
 //! adapter or module needs no change here.
 
 use crate::figure_view::figured;
-use crate::icons::{icon, module as module_icon};
+use crate::icons::icon;
 use crate::routes::target_path;
 use crate::views::{
-    asked, hue_class, layout, meter, monogram, page_head_icon, sparkline, still, usage_bar, Ctx,
+    asked, hue_class, layout, meter, page_head_icon, sparkline, still, usage_bar, Ctx,
 };
 use axum::extract::Query;
 use axum::http::Uri;
@@ -489,8 +489,13 @@ fn covered(cx: &Ctx, card: &Card) -> Html {
 }
 
 fn poster(card: &Card) -> Html {
+    // An app keeps its logo, the same one the shell draws, instead of letters.
+    let icon = card.own_image().is_none().then(|| {
+        let icon = crate::shell::icons::for_name(&card.title);
+        crate::shell::icons::tile_of(&icon, &card.title)
+    });
     let inner = html! {
-        span class="poster-mono" aria-hidden="true" { (monogram(&card.title)) }
+        @if let Some(icon) = icon { (icon) }
         (art(card, "poster-art"))
         @if let Some(eyebrow) = &card.eyebrow { span class="poster-kind" { (eyebrow) } }
         span class="poster-name" { (card.title) }
@@ -1729,13 +1734,36 @@ fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Html {
     }
 }
 
+/// The icon of a screen: its section's, the same the shell draws, else the
+/// module's; a bell for the notifications.
+fn screen_icon(cx: &Ctx, screen: &Screen) -> Html {
+    if screen.module == Module::Overview && screen.title == cx.t("shell.notifications") {
+        return icon("bell");
+    }
+    let lang = cx.lang.code();
+    let section = cx
+        .sections
+        .all()
+        .iter()
+        .find(|section| {
+            section.module == Some(screen.module) && section.names.get(lang) == screen.title
+        })
+        .or_else(|| {
+            cx.active
+                .and_then(|module| cx.sections.all().iter().find(|s| s.module == Some(module)))
+        });
+    let (glyph, name) = match section {
+        Some(section) => (
+            section.icon.as_str().to_string(),
+            section.names.get(lang).to_string(),
+        ),
+        None => (screen.module.slug().to_string(), screen.title.clone()),
+    };
+    crate::shell::icons::tile_of(&crate::shell::icons::Icon::Glyph(glyph), &name)
+}
+
 fn body(cx: &Ctx, screen: &Screen) -> Html {
-    let head_icon =
-        if screen.module == Module::Overview && screen.title == cx.t("shell.notifications") {
-            icon("bell")
-        } else {
-            module_icon(screen.module)
-        };
+    let head_icon = screen_icon(cx, screen);
     if let Some((head, rest)) = figured(&cx.words(), &screen.blocks) {
         return html! {
             (page_head_icon(&screen.title, Some(head_icon)))
@@ -2506,18 +2534,26 @@ mod tests {
             (poster(&item).into_string(), panel)
         };
         let hue = hue_class("Tetris");
+        let icon = crate::shell::icons::tile_of(&crate::shell::icons::for_name("Tetris"), "Tetris")
+            .into_string();
         let bare = (
             format!(
-                "<div class=\"poster {hue}\"><span class=\"poster-mono\" aria-hidden=\"true\">{}</span>\
-                 <span class=\"poster-name\">Tetris</span></div>",
-                monogram("Tetris")
+                "<div class=\"poster {hue}\">{icon}<span class=\"poster-name\">Tetris</span></div>"
             ),
             "<article class=\"card\"><header class=\"card-head\"><h3>Tetris</h3></header></article>"
                 .to_string(),
         );
+        assert!(!bare.0.contains("poster-mono"));
         assert_eq!(draw(None), bare);
         assert_eq!(draw(Some("https://example.org/a.png")), bare);
         assert_eq!(draw(Some("//example.org/a.png")), bare);
+        let known = Card {
+            title: "Plex".to_string(),
+            ..Card::default()
+        };
+        let html = poster(&known).into_string();
+        assert!(html.contains("/shell/logos/plex.svg"), "{html}");
+        assert!(!html.contains(">P<"), "{html}");
         let (poster, panel) = draw(Some("/api/v1/games/games/7/cover"));
         let image = |class: &str| {
             format!(
