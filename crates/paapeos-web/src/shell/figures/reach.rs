@@ -1,7 +1,8 @@
 //! Things by how far they can be reached from (ADR 88): a dot each, in the
 //! zone it answers in, the closest in the middle. What answers from further
 //! than was declared has a beam from the zone declared outwards, its mark and
-//! its name.
+//! its name. What needs somebody for another reason has its mark where it
+//! stands, among the others: its name is in the list.
 
 use super::mark::{hatch, mark, State};
 use super::svg::{
@@ -17,6 +18,8 @@ const BEAM: f64 = 9.0;
 const NAMED: usize = 4;
 /// The angles of a circle a dot may stand at, every so many degrees.
 const EVERY: usize = 5;
+/// How far from a mark of the middle the edge of a dot stays.
+const APART: f64 = 9.0;
 
 /// The zones of a drawing, from the inside: the server itself only when
 /// something answers no further.
@@ -89,6 +92,9 @@ pub(super) fn paint(things: &[Reached], frame: Frame, words: &Words) -> String {
         (String::new(), String::new(), String::new(), String::new());
     // Between which angles, and from which zone on, nothing else stands.
     let mut taken: Vec<(f64, usize)> = Vec::new();
+    // Where a mark stands in the middle, which has no angles to keep free.
+    let mut marks: Vec<(f64, f64)> = Vec::new();
+    let mut named = 0;
     for (nth, thing) in things.iter().filter(|thing| wrong(thing)).enumerate() {
         let at = zone(thing.reach).unwrap_or(last);
         let angle = towards(nth, count);
@@ -102,6 +108,9 @@ pub(super) fn paint(things: &[Reached], frame: Frame, words: &Words) -> String {
             beams += &hatch(&sector(cx, cy, start, end, angle - BEAM, angle + BEAM));
             sign = polar(cx, cy, zones[at].1 + more + 15.0, angle);
         }
+        if at == 0 {
+            marks.extend([(x, y), sign]);
+        }
         let edge = format!(r#"stroke="{NIGHT}" stroke-width="2""#);
         top += &area(&circle(x, y, 6.5), WARN, &edge);
         top += &mark(
@@ -110,8 +119,10 @@ pub(super) fn paint(things: &[Reached], frame: Frame, words: &Words) -> String {
             State::Attention,
             if from.is_some() { 10.0 } else { 6.5 },
         );
-        if nth < NAMED {
+        // A name has room at the end of a beam, and none among the dots.
+        if from.is_some() && named < NAMED {
             names += &name(thing, sign, frame);
+            named += 1;
         }
         controls += &control(thing, (x, y), nth == 0, words);
     }
@@ -120,11 +131,12 @@ pub(super) fn paint(things: &[Reached], frame: Frame, words: &Words) -> String {
             .iter()
             .filter(|thing| !wrong(thing) && zone(thing.reach).unwrap_or(last) == at)
             .collect();
-        out += &dots(&here, (cx, cy), (inner(at), *r), &|angle| {
+        let free = |angle: f64| {
             !taken
                 .iter()
                 .any(|(beam, from)| *from <= at && (angle - beam).abs() < BEAM + 6.0)
-        });
+        };
+        out += &dots(&here, (cx, cy), (inner(at), *r), &free, &marks);
         let how = Type {
             size: 12.0,
             colour: SOFT,
@@ -159,12 +171,14 @@ fn name(thing: &Reached, (x, y): (f64, f64), frame: Frame) -> String {
 }
 
 /// The things of one zone that are in order, and those nobody could measure,
-/// one path a look; `free` says which angles nothing else has.
+/// one path a look; `free` says which angles nothing else has, and `marks`
+/// where the marks of the middle stand.
 fn dots(
     things: &[&Reached],
     (cx, cy): (f64, f64),
     (from, to): (f64, f64),
     free: &dyn Fn(f64) -> bool,
+    marks: &[(f64, f64)],
 ) -> String {
     let count = things.len();
     if count == 0 {
@@ -178,15 +192,23 @@ fn dots(
             polar(cx, cy, far.min(to - size - 4.0), at as f64 * 137.508)
         };
         let under = |(x, y): &(f64, f64)| (x - cx).abs() > 24.0 || *y > cy - to + 24.0 + size;
-        let grown = |all: usize| -> Vec<(f64, f64)> {
-            let places = (0..all).map(|at| grown(at, all));
-            places.filter(under).collect()
+        // No dot under a mark, while the zone has room for that.
+        let clear = |(x, y): &(f64, f64)| {
+            let near = |(mx, my): &(f64, f64)| (x - mx).hypot(y - my) < size + APART;
+            !marks.iter().any(near)
         };
-        // As many more as the name of the zone hides.
-        let mut tries = (count..count + 60).map(grown);
-        let places = tries.find(|places| places.len() >= count);
-        let places = places.unwrap_or_default();
-        (size, places)
+        let grown = |all: usize, apart: bool| -> Vec<(f64, f64)> {
+            let places = (0..all).map(|at| grown(at, all));
+            let places = places.filter(under);
+            places.filter(|place| !apart || clear(place)).collect()
+        };
+        // As many more as the name of the zone and the marks hide.
+        let found = |apart: bool| {
+            let mut tries = (count..count + 60).map(|all| grown(all, apart));
+            tries.find(|places| places.len() >= count)
+        };
+        let places = found(true).or_else(|| found(false));
+        (size, places.unwrap_or_default())
     } else {
         let angles: Vec<f64> = (0..360 / EVERY)
             .map(|at| (at * EVERY) as f64)
@@ -306,6 +328,78 @@ mod tests {
         let calm: Vec<_> = day().into_iter().filter(|one| !wrong(one)).collect();
         let calm = drawn(&calm);
         assert!(!calm.contains("url(#hach)") && !calm.contains("role="));
+    }
+
+    /// The middles of the circles of a path.
+    fn middles(drawn: &str) -> Vec<(f64, f64)> {
+        let number = |text: &str| text.parse::<f64>().unwrap();
+        let middle = |piece: &str| {
+            let (start, rest) = piece.split_once('a')?;
+            let (x, y) = start.split_once(' ')?;
+            let r = rest.split(' ').next()?;
+            Some((number(x) + number(r), number(y)))
+        };
+        drawn.split('M').skip(1).filter_map(middle).collect()
+    }
+
+    #[test]
+    fn what_needs_somebody_without_a_beam_has_its_mark_and_its_name_in_the_list() {
+        let names = ["legendas", "livraria", "indexadores"];
+        let astray = |name: &str| Reached {
+            declared: false,
+            ..thing(name, Extent::Network)
+        };
+        let mut all: Vec<_> = (0..30)
+            .map(|at| thing(&format!("casa-{at}"), Extent::Network))
+            .collect();
+        all.extend(names.map(astray));
+        for frame in [Frame::Phone, Frame::Wide] {
+            let svg = paint(&all, frame, &words());
+            let drawing = drawing(&svg);
+            assert!(!drawing.contains("url(#hach)"), "{frame:?}");
+            for name in names {
+                // Three names do not fit among thirty dots: none is written.
+                assert!(!drawing.contains(&format!(">{name}<")), "{frame:?} {name}");
+                // Each leads to its correction all the same.
+                let leads = format!(r#"aria-label="{name}: "#);
+                assert!(svg.contains(&leads), "{frame:?} {name}");
+            }
+        }
+        // One that goes beyond its declaration is named, however many stand
+        // before it.
+        all.extend(["estante", "cofre"].map(astray));
+        all.push(beyond("painel", Extent::Network, Extent::Outside));
+        let drawing = drawing(&drawn(&all));
+        assert!(drawing.contains(">painel<") && !drawing.contains(">legendas<"));
+    }
+
+    #[test]
+    fn no_dot_of_the_middle_stands_under_a_mark() {
+        let fine: Vec<Reached> = (0..30)
+            .map(|at| thing(&format!("casa-{at}"), Extent::Network))
+            .collect();
+        let fine: Vec<&Reached> = fine.iter().collect();
+        let marks = [(20.0, -25.0), (29.0, -34.0), (-30.0, 10.0)];
+        let free = |_: f64| true;
+        let near = |drawn: &str| {
+            let under = |(x, y): &(f64, f64)| {
+                let close = |(mx, my): &(f64, f64)| (x - mx).hypot(y - my) < 12.0;
+                marks.iter().any(close)
+            };
+            middles(drawn).iter().filter(|dot| under(dot)).count()
+        };
+        let bare = dots(&fine, (0.0, 0.0), (0.0, 72.0), &free, &[]);
+        let apart = dots(&fine, (0.0, 0.0), (0.0, 72.0), &free, &marks);
+        assert!(near(&bare) > 0, "{bare}");
+        assert_eq!(near(&apart), 0, "{apart}");
+        assert_eq!(middles(&apart).len(), 30);
+        // With no room left for that, every one is drawn all the same.
+        let everywhere: Vec<(f64, f64)> = (0..400)
+            .map(|at| (f64::from(at % 20), f64::from(at / 20)))
+            .map(|(column, row)| (column * 8.0 - 76.0, row * 8.0 - 76.0))
+            .collect();
+        let crowded = dots(&fine, (0.0, 0.0), (0.0, 72.0), &free, &everywhere);
+        assert_eq!(middles(&crowded).len(), 30);
     }
 
     #[test]
