@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One failure is one alert**: a service that does not answer, its failing check and the alert about it are one item, with the names each source gave it, and one notice for each person.
 - An alert is called by what stopped, with the name of its rule under it. The checks that have not run for two of their periods, and the alerts of a source that does not answer, are "not known", neither failing nor fine.
 - `GET /api/v1/monitoring` is of the same reading as the overview: what is over leaves both at once.
+- **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 - **Breaking (Rust API):** `Alert`, `Check`, `Disk`, `Attention`, `App`, `Agent`, `ServiceStatus`, `Overview`, `Monitoring` and the other modules of `paapeos_core::api`, `Card` and `EventKind::AttentionChanged` have new fields. The JSON only gains some.
 
 ### Fixed
@@ -27,9 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
-### Changed
-
-- **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 
 ## [0.26.0] - 2026-12-30
 
