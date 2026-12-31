@@ -852,6 +852,10 @@
   });
   // Kept whole by the browser while another page was open: no move is under way.
   addEventListener('pageshow', e => { if (e.persisted) { moving = false; at = stepOf(history.state); } });
+  // Come back to from another page, this load stands on a step of an earlier one, and nothing of that one is open: it
+  // goes to the first, or each step under it would be a way back that does nothing.
+  const left = (history.state && history.state.load !== load && history.state.shell) || 0;
+  if (left) { moving = true; history.go(-left); }
 
   Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();

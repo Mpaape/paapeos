@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so in 0.24.0 and 0.25.0.
+- **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
 
 ## [0.25.0] - 2026-12-30
 
