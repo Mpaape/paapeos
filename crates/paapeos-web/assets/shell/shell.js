@@ -1242,14 +1242,29 @@
     return el;
   }
   const isRow = c => !!(c.icon || c.mark || c.value);
-  function row(c) {
+  /* A row whose round mark is the button of its command: only to do and done marks carry it. */
+  const isMarkAction = c => (c.mark === 'todo' || c.mark === 'done')
+    && !!c.command && !!c.command.command && c.command.command.action !== 'unknown';
+  function markCommandButton(mark, asked, ctx, subject) {
+    const b = h('button', { class: 'sg mkbtn', type: 'button', 'aria-label': asked.label },
+      svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]));
+    return bindCommand(b, asked.command, asked.label, ctx, subject);
+  }
+  function row(c, ctx, open) {
     const mark = Object.hasOwn(MARKS, c.mark || '') ? c.mark : null;
+    const asButton = !!mark && isMarkAction(c);
+    const sign = asButton ? markCommandButton(mark, c.command, ctx, c.title)
+      : mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark])
+      : c.icon ? rowIcon(c.icon) : null;
+    const title = open ? h('button', { class: 'ct row-open', type: 'button' }, c.title)
+      : h('strong', { class: 'ct' }, c.title);
+    if (open) title.addEventListener('click', open);
     const [first, ...more] = c.meters || [];
     const far = first && typeof first.percent === 'number' && isFinite(first.percent) ? Math.round(first.percent) + '%' : '–';
     return [
-      mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]) : c.icon ? rowIcon(c.icon) : null,
-      mark ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
-      h('strong', { class: 'ct' }, c.title),
+      sign,
+      mark && !asButton ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
+      title,
       c.value ? h('span', { class: 'cv' }, c.value) : null,
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
@@ -1294,7 +1309,12 @@
   }
   setInterval(() => document.querySelectorAll('time[data-since]').forEach(tellSince), 30000);
   function card(c, ctx, drawn) {
-    const kids = drawn ? row(c) : [
+    const markAction = drawn && isMarkAction(c);
+    const href = safeHref(c.url);
+    const open = markAction && (c.target ? () => openPlace(c.target, ctx)
+      : c.module ? el => S.open('module:' + c.module, el, el)
+      : href ? () => window.open(href, '_blank', 'noopener,noreferrer') : null);
+    const kids = drawn ? row(c, ctx, open) : [
       cardPicture(c),
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       h('strong', { class: 'ct' }, c.title),
@@ -1306,12 +1326,13 @@
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
-    if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
+    if (markAction) el = h('div', { class: 'card' }, kids);
+    else if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
-    else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
+    else if (href) el = h('a', { class: 'card', href, target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
     el = covered(c, el);
-    const acts = [c.command, ...(c.more || [])].filter(one => one && one.command).map(one => command(one.command, one.label, ctx, c.title));
+    const acts = [markAction ? null : c.command, ...(c.more || [])].filter(one => one && one.command).map(one => command(one.command, one.label, ctx, c.title));
     if (acts.length) el = h('div', { class: 'cw' }, el, acts.length > 1 ? h('div', { class: 'cacts' }, acts) : acts[0]);
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
@@ -1324,13 +1345,15 @@
   const plainRow = c => c && !['empty', 'unknown'].includes(c.type);
   function drawnRow(r, win) {
     const bad = r.status && r.status.health !== 'up' && r.status;
-    const sign = bad ? svgOf('hg', '0 0 24 24') : r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]);
+    const byMark = !bad && r.markAction && r.done ? markCommandButton(r.done, r.markAction, win, r.name) : null;
+    const sign = bad ? svgOf('hg', '0 0 24 24') : byMark || (r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]));
     if (bad) sign.append(...S.signOf(wordOf(bad.health)));
     /* one that says more under its name has its mark before it */
-    const kids = [h('span', { class: 'rl' }, r.under || r.tight ? [sign, h('b', {}, r.name)] : [h('b', {}, r.name), sign], (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), r.under && h('span', { class: 'ru' }, r.under), ...r.drawn()];
-    const el = h(r.open || r.rest.length ? 'button' : 'div', { class: 'rw' + (r.under || r.tight ? ' ud' : '') + (r.under && bad ? ' w-' + wordOf(bad.health) : ''), 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
-    if (r.rest.length) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
-    if (r.open || r.rest.length) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
+    const kids = [h('span', { class: 'rl' }, r.under || r.tight ? [sign, h('b', {}, r.name)] : [h('b', {}, r.name), sign], !byMark && (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), r.under && h('span', { class: 'ru' }, r.under), ...r.drawn()];
+    const opens = !byMark && (r.open || r.rest.length);
+    const el = h(opens ? 'button' : 'div', { class: 'rw' + (r.under || r.tight ? ' ud' : '') + (r.under && bad ? ' w-' + wordOf(bad.health) : ''), 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
+    if (r.rest.length && !byMark) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
+    if (opens) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
     return el;
   }
   function tableRows(b, win) {
@@ -1357,19 +1380,20 @@
   }
   function cardRows(b, win) {
     return b.cards.map(c => {
-      const act = c.command && c.command.command, href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
+      const act = c.command && c.command.command, markAction = isMarkAction(c) ? c.command : null;
+      const href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
       const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
       const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act;
       /* a row that opens its thing at a touch keeps its second way beside it; any other holds it inside */
       const beside = link && alone;
       const under = [c.subtitle, c.footer].filter(Boolean).join(' · ') || null;
       const row = drawnRow({
-        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes,
+        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes, markAction,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
         rest: [c.since && (() => h('p', { class: 'nt' }, sinceOf(c))), covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
           !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
           link && !beside && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
-          act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
+          act && !markAction && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
           ...(c.more || []).filter(one => one.command).map(one => () => h('div', { class: 'ract' }, command(one.command, one.label, win)))].filter(Boolean),
       }, win);
       return beside ? h('div', { class: 'cw' }, row, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label)) : row;
@@ -2316,18 +2340,21 @@
     const row = was && named(was) && nth('tbody tr', tr => named(tr) === named(was), was);
     return row ? { row, button: row.querySelectorAll('button')[[...was.querySelectorAll('button')].indexOf(b)] } : null;
   }
-  function command(cmd, label, ctx, subject) {
-    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
-    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+  function bindCommand(b, cmd, label, ctx, subject) {
     const what = b.what = JSON.stringify(cmd);
     b.addEventListener('click', e => {
       if (strayed(ctx, b, what, e)) return;
       if (ctx) ctx.held = b;
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      question(ask(cmd, label, subject), b.closest('td,th,.cw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
+      question(ask(cmd, label, subject), b.closest('td,th,.cw,.card,.rw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
     });
     return b;
+  }
+  function command(cmd, label, ctx, subject) {
+    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
+    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+    return bindCommand(b, cmd, label, ctx, subject);
   }
   /* the question `a` at the end of `host`, in the window `win`; its answer
      yes does `go`, and either gives the focus back to `from` */

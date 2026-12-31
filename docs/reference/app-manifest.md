@@ -534,7 +534,8 @@ An event may be for one person
 ### Buttons
 
 A cell of a table may be a button for one of the app's own actions: a
-[`command` cell](blocks.md#cell) with a `call`
+[`command` cell](blocks.md#cell) with a `call`. A card may carry the same
+button in its `command` and `more`, drawn as every other `CardCommand`
 ([ADR 65](../adr/0065-what-an-apps-screen-may-hold.md)).
 
 ```json
@@ -543,7 +544,14 @@ A cell of a table may be a button for one of the app's own actions: a
   "arguments": {"title": "Docs"}}}
 ```
 
-It is kept when all of this holds, and is an empty cell otherwise:
+```json
+{"title": "Docs", "lines": [], "meters": [], "mark": "todo",
+ "command": {"label": "Remove", "command": {
+   "action": "call", "id": "app.bookmarks.remove", "arguments": {"title": "Docs"}}}}
+```
+
+It is kept when all of this holds; what is refused becomes an empty cell, or
+is dropped from the card and the card stays:
 
 - `id` is `app.<this app's id>.<an action of its manifest>`;
 - the person the screen is built for
@@ -551,17 +559,23 @@ It is kept when all of this holds, and is an empty cell otherwise:
   When nobody is signed in there is no button;
 - every argument is a declared parameter, of its type and within its bounds,
   without characters that cannot be seen, and no required one is missing;
-- it is one of the first 64 kept on the screen.
+- it is one of the first 64 kept on the screen, counting table cells and
+  cards' `command` and `more` together.
 
 What a person reads is the core's, whatever the app sent as `label` or `confirm`:
 
 - the label is the action's declared `label`. What the button is about belongs
-  in the row's other cells;
+  in the row's other cells, or in the card's title;
 - the question starts with the app's name: "Bookmarks: Remove Docs?". It is
   the declared `confirm`, with its placeholders filled, or one made from the
   label. An action that [runs at one tap](#actions-of-the-household) has none;
-- the title of its table starts with the app's name, "Bookmarks: Addresses",
-  except on [a screen of the app's own](#places), which says whose it is.
+- the title of its table or card list starts with the app's name, "Bookmarks:
+  Addresses", except on [a screen of the app's own](#places), which says whose
+  it is.
+
+On a card of style `row` whose `mark` is `todo` or `done`, its `command` is
+the round mark itself, with the command's label as its accessible name and at
+least 44 pixels to touch. A command that asks first still asks.
 
 After a press the person reads the `message` of the answer (500 characters)
 and the screen is asked for again, or the screen of the app that `then` names is

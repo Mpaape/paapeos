@@ -639,6 +639,58 @@ fn a_call_runs_at_once_or_after_a_yes_when_it_asks() {
     assert!(matches!(effects.as_slice(), [Effect::Call(call)] if call.label == "Unlock"));
 }
 
+#[test]
+fn enter_on_a_todo_row_runs_its_command_and_asks_first_when_it_asks() {
+    let row = |title: &str, mark: paapeos_core::presentation::ui::Mark, command: Command| {
+        paapeos_core::presentation::ui::Card {
+            title: title.into(),
+            mark: Some(mark),
+            command: Some(paapeos_core::presentation::ui::CardCommand {
+                label: "Done".into(),
+                command,
+            }),
+            ..paapeos_core::presentation::ui::Card::default()
+        }
+    };
+    let screen = Screen {
+        module: Module::Infra,
+        title: "Today".into(),
+        blocks: vec![Block::Cards {
+            title: String::new(),
+            style: paapeos_core::presentation::ui::CardStyle::Row,
+            cards: vec![
+                row(
+                    "Walk",
+                    paapeos_core::presentation::ui::Mark::Todo,
+                    Command::call("app.goals.tick", serde_json::json!({ "goal": "walk" })),
+                ),
+                row(
+                    "Read",
+                    paapeos_core::presentation::ui::Mark::Todo,
+                    Command::call("app.goals.tick", serde_json::json!({ "goal": "read" }))
+                        .confirmed("Mark the reading as done?"),
+                ),
+            ],
+        }],
+    };
+    let mut app = app();
+    app.update(Msg::Screen(Module::Infra, Ok(screen)));
+    app.focus = Focus::Panel;
+    highlight(&mut app, "Walk");
+    let effects = app.update(key(KeyCode::Enter));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Call(call)] if call.label == "Done"),
+        "{effects:?}"
+    );
+    assert!(app.asking.is_none());
+    highlight(&mut app, "Read");
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
+    assert_eq!(
+        app.asking.as_ref().and_then(|call| call.confirm.as_deref()),
+        Some("Mark the reading as done?")
+    );
+}
+
 const DECK: Target = Target::StudyDeck { deck: 3 };
 
 fn chat(conversation: &str) -> Target {

@@ -243,6 +243,33 @@ async fn anything_that_is_not_the_apps_own_declared_action_is_dropped() {
     assert_eq!(buttons.len(), BUTTONS_MAX);
 }
 
+#[tokio::test]
+async fn a_cards_command_keeps_only_what_may_run_and_the_card_stays() {
+    let w = installed("finance", &["water"]).await;
+    let kid = Asker::person(member());
+    let call = |action: &str| json!({ "action": "call", "id": format!("app.{GOALS}.{action}"), "arguments": {} });
+    let screen = json!({"blocks": [{"type": "cards", "title": "Today", "style": "row", "cards": [
+        {"title": "Walk", "lines": [], "meters": [], "mark": "todo",
+         "command": {"label": "Go", "command": call("water")},
+         "more": [{"label": "Go", "command": call("dry")}]},
+        {"title": "Read", "lines": [], "meters": [], "mark": "done",
+         "command": {"label": "Go", "command": call("dry")}}
+    ]}]});
+    lock(&w.apps.screens).clear();
+    w.app.json(BILLS, screen);
+    let blocks = bills(&w.apps, &w.tx_for(&kid)).await;
+    let Block::Cards { cards, .. } = &blocks[0] else {
+        panic!("cards: {blocks:?}")
+    };
+    assert_eq!(cards.len(), 2, "the cards stay");
+    assert_eq!(
+        cards[0].command.as_ref().map(|asked| asked.label.as_str()),
+        Some("Water the plants")
+    );
+    assert!(cards[0].more.is_empty(), "the ungranted action is dropped");
+    assert!(cards[1].command.is_none(), "the refused action is dropped");
+}
+
 /// Whoever is shown a button may press it: the check is the same one.
 #[tokio::test]
 async fn a_button_is_shown_to_whom_may_run_it_and_to_nobody_else() {

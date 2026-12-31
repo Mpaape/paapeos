@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
 - **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
 - Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
+- **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
 
 ### Fixed
 

@@ -363,6 +363,25 @@ fn levels(points: &[Option<f64>]) -> String {
         .collect()
 }
 
+/// What a command does in the terminal interface: a call, at once or after
+/// a yes, or a workload restart.
+fn command_action(label: &str, command: &Command) -> Option<LineAction> {
+    match command {
+        Command::Call { confirm, .. } => {
+            serde_json::to_value(command)
+                .ok()
+                .map(|json| LineAction::Call {
+                    label: clean(label),
+                    command: json,
+                    confirm: confirm.as_deref().map(clean),
+                })
+        }
+        _ => command
+            .restart_target()
+            .map(|(kind, workload)| LineAction::Restart { kind, workload }),
+    }
+}
+
 /// One table cell as spans, and the action it carries.
 fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
     let one = |text: String, role| (vec![Span::new(text, role)], None);
@@ -390,20 +409,7 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
         Cell::Warning { text } => one(format!("▲ {}", clean(text)), Role::Warn),
         Cell::Trend { points, .. } => one(spark(points), Role::Muted),
         Cell::Command { label, command } => {
-            let action = match command {
-                Command::Call { confirm, .. } => {
-                    serde_json::to_value(command)
-                        .ok()
-                        .map(|json| LineAction::Call {
-                            label: clean(label),
-                            command: json,
-                            confirm: confirm.as_deref().map(clean),
-                        })
-                }
-                _ => command
-                    .restart_target()
-                    .map(|(kind, workload)| LineAction::Restart { kind, workload }),
-            };
+            let action = command_action(label, command);
             let mark = if matches!(action, Some(LineAction::Call { .. })) {
                 "▶"
             } else {
@@ -561,10 +567,20 @@ fn rows(cards: &[Card], columns: usize, texts: Option<&Texts>, out: &mut Vec<Lin
                 .spans
                 .push(Span::new(format!("{}{said}", " ".repeat(gap)), Role::Plain));
         }
-        title.action = card_action(card);
+        title.action = row_command(card).or_else(|| card_action(card));
         out.push(title);
         card_details(card, out);
     }
+}
+
+/// A row whose round mark is its button: a to-do or done mark with a command
+/// answers Enter with that command, asking first when it asks.
+fn row_command(card: &Card) -> Option<LineAction> {
+    if !matches!(card.mark, Some(Mark::Todo | Mark::Done)) {
+        return None;
+    }
+    let asked = card.command.as_ref()?;
+    command_action(&asked.label, &asked.command)
 }
 
 /// The shape of a day of a board.
@@ -1575,6 +1591,61 @@ pub(crate) mod tests {
              ◉ Ativo  Dormir\n\
              ◌ Aguardando  Consulta  sexta\n"
         );
+    }
+
+    #[test]
+    fn a_todo_or_done_row_runs_its_command_and_asks_when_it_asks() {
+        let card = |title: &str, mark: Mark, command: Command| Card {
+            title: title.into(),
+            mark: Some(mark),
+            command: Some(paapeos_core::presentation::ui::CardCommand {
+                label: "Done".into(),
+                command,
+            }),
+            ..Card::default()
+        };
+        let list = Block::Cards {
+            title: String::new(),
+            style: CardStyle::Row,
+            cards: vec![
+                card(
+                    "Walk",
+                    Mark::Todo,
+                    Command::call("app.goals.tick", serde_json::json!({})),
+                ),
+                card(
+                    "Read",
+                    Mark::Done,
+                    Command::call("app.goals.undo", serde_json::json!({}))
+                        .confirmed("Undo the reading?"),
+                ),
+                card(
+                    "Sleep",
+                    Mark::Active,
+                    Command::call("app.goals.finish", serde_json::json!({})),
+                ),
+            ],
+        };
+        let lines = drawn(std::slice::from_ref(&list), 80, None);
+        let action = |text: &str| {
+            lines
+                .iter()
+                .find(|line| line.plain().contains(text))
+                .and_then(|line| line.action.clone())
+        };
+        let Some(LineAction::Call { label, confirm, .. }) = action("Walk") else {
+            panic!("a call on the todo row: {lines:?}")
+        };
+        assert_eq!((label.as_str(), confirm), ("Done", None));
+        let Some(LineAction::Call { label, confirm, .. }) = action("Read") else {
+            panic!("a call on the done row: {lines:?}")
+        };
+        assert_eq!(
+            (label.as_str(), confirm.as_deref()),
+            ("Done", Some("Undo the reading?"))
+        );
+        // An active mark carries no command as its circle.
+        assert!(action("Sleep").is_none(), "{lines:?}");
     }
 
     #[test]
