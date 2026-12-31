@@ -885,6 +885,7 @@ struct Read {
     prefs: Prefs,
     kept: bool,
     services: Vec<paapeos_core::service::ServiceStatus>,
+    certificates: std::sync::Arc<paapeos_core::exposure::Certificates>,
     overview: Option<paapeos_core::api::Overview>,
     home: home::Home,
 }
@@ -916,13 +917,14 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
         let state = state.clone();
         async move { state.service.whereabouts().await }
     });
-    let ((prefs, kept), services, clues, apps, overview, installed) = tokio::join!(
+    let ((prefs, kept), services, clues, apps, overview, installed, certificates) = tokio::join!(
         prefs_of(state, caller),
         in_time(state.service.listed_services()),
         tokio::time::timeout(deadline, clues),
         tokio::time::timeout(deadline, state.service.listed_apps()),
         tokio::time::timeout(deadline, state.service.overview()),
         tokio::time::timeout(deadline, installed),
+        in_time(state.service.certificate_issuers()),
     );
     // The registry is known without asking anyone; only health takes time.
     let services = services.unwrap_or_else(|_| {
@@ -950,6 +952,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     let services = state.service.located(services, &clues);
     let apps = state.service.located_apps(apps, &clues);
     let installed = installed.unwrap_or_default();
+    let certificates = certificates.unwrap_or_default();
     let i18n = &state.i18n;
     let overview = overview.ok();
     let marks = overview.as_ref().map_or(&[][..], |all| &all.on_purpose);
@@ -991,6 +994,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
         prefs,
         kept,
         services,
+        certificates,
         overview,
         home,
     }
@@ -1030,6 +1034,7 @@ pub(crate) async fn shell_page(
         prefs,
         kept,
         services,
+        certificates,
         overview,
         home: mut built,
     } = read_home(&state, &caller, lang).await;
@@ -1112,6 +1117,7 @@ pub(crate) async fn shell_page(
         server_follows_device: Prefs::default().follows_device(server),
         prefs: told(&prefs, server),
         services,
+        certificates: &certificates,
         sections: &state.sections,
         own_themes: prefs
             .themes

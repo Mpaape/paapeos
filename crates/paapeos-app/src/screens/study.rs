@@ -149,6 +149,9 @@ fn with_decks(tx: &Texts, decks: &[DeckSummary], now: u64) -> Vec<Block> {
             action: Some(Action {
                 label: tx.t("study.manage_deck"),
                 url: format!("/study/decks/{}", deck.deck.id.0),
+                target: Some(Target::StudyDeckManage {
+                    deck: deck.deck.id.0,
+                }),
             }),
             ..ui::Card::default()
         }
@@ -628,6 +631,7 @@ mod tests {
             Some(Action {
                 label: "Manage deck".into(),
                 url: "/study/decks/1".into(),
+                target: Some(Target::StudyDeckManage { deck: 1 }),
             })
         );
         assert!(matches!(&blocks[5], Block::Form { title, .. } if title == "New deck"));

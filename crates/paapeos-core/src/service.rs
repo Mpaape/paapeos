@@ -347,6 +347,15 @@ pub struct ServiceInfo {
     pub health_url: Option<String>,
 }
 
+impl ServiceInfo {
+    /// Whether it only reports the house's certificates: its place is
+    /// Settings, Certificates.
+    #[must_use]
+    pub fn is_certificate_only(&self) -> bool {
+        matches!(self.capabilities.as_slice(), [Capability::Certificates])
+    }
+}
+
 /// Whether a service read from an older server has a page at its address.
 fn url_is_page_default() -> bool {
     true

@@ -370,11 +370,11 @@
     DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
     const set = document.getElementById('settings');
     if (set) {
-      const root = set.content, add = e => out.push(Object.assign({ kind: 'setting', icon: 'sliders', words: T.settings }, e));
+      const root = set.content, add = (e, more) => out.push(Object.assign({ kind: 'setting', icon: 'sliders', words: [T.settings, more].filter(Boolean).join(' ') }, e));
       root.querySelectorAll('.sb[data-cat],.sb[data-place]').forEach(b => {
         const name = (b.lastElementChild || b).textContent.trim();
         if (b.dataset.cat) add({ key: 'set:cat:' + b.dataset.cat, name, cat: b.dataset.cat });
-        else add({ key: 'set:place:' + b.dataset.place, name, place: b.dataset.place });
+        else add({ key: 'set:place:' + b.dataset.place, name, place: b.dataset.place }, b.dataset.words);
       });
       const pane = root.querySelector('[data-pane="appearance"]');
       if (pane) pane.querySelectorAll(':scope>.fld').forEach((fld, at) => {
@@ -1186,7 +1186,7 @@
     const has = root => [...root.querySelectorAll('[data-open]')].some(el => el.dataset.open === open);
     return has(document) || $$('template').some(t => has(t.content));
   }
-  const TARGETS = new Set(['task', 'task_form', 'enrolment_form', 'studio', 'network_filter', 'network_access', 'network_firewall', 'updates_item', 'conversation', 'study_deck', 'study_deck_manage', 'study_card', 'study_review', 'folder', 'file', 'game_library', 'converter', 'game_send', 'game_play', 'file_search', 'updates', 'outbox', 'notifications', 'settings', 'programs', 'security_service', 'project', 'media_home', 'media_library', 'media_title', 'trust', 'topology', 'media_requests', 'media_ask', 'media_wanted', 'machine']);
+  const TARGETS = new Set(['task', 'task_form', 'enrolment_form', 'studio', 'network_filter', 'network_access', 'network_firewall', 'updates_item', 'conversation', 'study_deck', 'study_deck_manage', 'study_card', 'study_review', 'folder', 'file', 'game_library', 'converter', 'game_send', 'game_play', 'file_search', 'updates', 'outbox', 'notifications', 'settings', 'programs', 'security_service', 'project', 'media_home', 'media_library', 'media_title', 'trust', 'topology', 'media_requests', 'media_ask', 'media_wanted', 'machine', 'workload']);
   const appHere = app => {
     const own = el => el.dataset.key === 'app:' + app || (el.dataset.open || '').startsWith('app:' + app + '/');
     return [...document.querySelectorAll('[data-key],[data-open]')].some(own) || $$('template').some(t => [...t.content.querySelectorAll('[data-key],[data-open]')].some(own));
@@ -1269,6 +1269,19 @@
   }
 
   const safeHref = url => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))) ? url : null;
+  const outside = href => { try { return new URL(href, location.href).origin !== location.origin; } catch (e) { return true; } };
+  const linkAttrs = href => outside(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {};
+  const openHref = href => () => { if (outside(href)) window.open(href, '_blank', 'noopener,noreferrer'); else location.assign(href); };
+  const actionLink = (act, ctx, cls = 'lnk') => {
+    if (!act) return null;
+    if (act.target) {
+      const b = h('button', { class: cls, type: 'button', 'data-kind': act.target.kind }, act.label);
+      b.addEventListener('click', e => { e.stopPropagation(); openPlace(act.target, ctx); });
+      return b;
+    }
+    const href = safeHref(act.url);
+    return href ? h('a', { class: cls, href, ...linkAttrs(href) }, act.label) : null;
+  };
   const wordOf = health => ({ up: 'up', degraded: 'degraded', down: 'down' }[health] || 'unknown');
 
   /* ---------- blocks ---------- */
@@ -1383,7 +1396,7 @@
     switch (c && c.type) {
       case 'text': return document.createTextNode(c.text);
       case 'code': return h('code', {}, c.text);
-      case 'link': { const href = safeHref(c.url); return href ? h('a', { class: 'lnk', href, target: '_blank', rel: 'noopener noreferrer' }, c.text) : document.createTextNode(c.text); }
+      case 'link': { const href = safeHref(c.url); return href ? h('a', { class: 'lnk', href, ...linkAttrs(href) }, c.text) : document.createTextNode(c.text); }
       case 'status': return pill(c.health, c.label);
       case 'meter': return h('span', { class: 'mt' }, meter(c.percent, c.label, c.limit, c.usual), h('span', { class: 'vh' }, c.label));
       case 'tags': return h('span', { class: 'tags' }, (c.tags || []).map(t => h('span', { class: 'tag' }, t)));
@@ -1618,7 +1631,7 @@
     const href = safeHref(c.url);
     const open = markAction && (c.target ? () => openPlace(c.target, ctx)
       : c.module ? el => S.open('module:' + c.module, el, el)
-      : href ? () => window.open(href, '_blank', 'noopener,noreferrer') : null);
+      : href ? openHref(href) : null);
     const kids = drawn ? row(c, ctx, open) : [
       cardPicture(c),
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
@@ -1634,14 +1647,15 @@
     if (markAction) el = h('div', { class: 'card' }, kids);
     else if (c.target) { el = h('button', { class: 'card', 'data-kind': c.target.kind }, kids); el.addEventListener('click', () => openPlace(c.target, ctx)); }
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
-    else if (href) el = h('a', { class: 'card', href, target: '_blank', rel: 'noopener noreferrer' }, kids);
+    else if (href) el = h('a', { class: 'card', href, ...linkAttrs(href) }, kids);
     else el = h('div', { class: 'card' }, kids);
     if (c.eyebrow === T.cause) el.classList.add('cause');
     el = covered(c, el);
     const wrap = h('div', { class: 'cw' }, el);
     const acts = cardCommands(c, ctx, wrap, markAction);
     if (acts) { wrap.append(acts); el = wrap; }
-    if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
+    const action = actionLink(c.action, ctx);
+    if (action) el = h('div', { class: 'cw' }, el, action);
     return el;
   }
   /* ---------- the fields of a form (ADR 87) ---------- */
@@ -1688,22 +1702,23 @@
   function cardRows(b, win) {
     return b.cards.map(c => {
       const act = c.command && c.command.command, markAction = isMarkAction(c) ? c.command : null;
-      const href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
-      const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
+      const href = safeHref(c.url), covers = c.picture || c.image;
+      const action = c.action && (c.action.target || safeHref(c.action.url)) ? c.action : null;
+      const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href ? openHref(href) : null;
       const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act;
       /* a row that opens its thing at a touch keeps its second way beside it; any other holds it inside */
-      const beside = link && alone;
+      const beside = action && alone;
       const under = [c.subtitle, c.footer].filter(Boolean).join(' · ') || null;
       const row = drawnRow({
         name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes, markAction,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
         rest: [c.since && (() => h('p', { class: 'nt' }, sinceOf(c))), covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
           !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
-          link && !beside && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
+          action && !beside && (() => h('p', {}, actionLink(action, win))),
           act && !markAction && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
           ...(c.more || []).filter(one => one.command).map(one => () => h('div', { class: 'ract' }, command(one.command, one.label, win)))].filter(Boolean),
       }, win);
-      return beside ? h('div', { class: 'cw' }, row, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label)) : row;
+      return beside ? h('div', { class: 'cw' }, row, actionLink(action, win)) : row;
     });
   }
   /* a block of the list: its things as drawn rows; what has none, as anywhere */
@@ -2830,6 +2845,10 @@
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
     if (target.kind === 'network' || target.kind === 'code') { tabPlace(target, ctx); return; }
+    if (target.kind === 'settings' && !(ctx && ctx.key === 'sys:settings')) {
+      const part = typeof target.part === 'string' ? target.part : '';
+      if (S.open('settings' + (part ? ':' + part : ''), null, null)) return;
+    }
     if (!ctx) return;
     /* these have a figure of their own, which is asked for by the place */
     if (target.kind === 'machine' || target.kind === 'packages') {
@@ -2980,6 +2999,7 @@
     if (!win) return;
     // A secret is left behind for good: nothing is drawn over it and kept.
     const top = win.views[win.views.length - 1], took = steps(win);
+    if (top) top.scroll = (top.over && win.box ? win.box.body : host(win)).scrollTop;
     if (top && (replace || top.node.dataset.secret)) win.views.pop();
     win.views.push({ title, node, over: !!win.box, target: win.going });
     win.going = null;
@@ -3029,6 +3049,7 @@
     if (base && !base.node.isConnected) win.body.prepend(base.node);
     if (v.over || host(win).firstChild !== v.node || host(win).childNodes.length > 1) put(win, v.node);
     tabsUp(win, (base || v).node);
+    if (v.restore) { (v.over && win.box ? win.box.body : host(win)).scrollTop = v.scroll || 0; v.restore = false; }
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
     // A tab further on in a bar that slides is brought in sight.
@@ -3302,6 +3323,7 @@
     if (!win || win.views.length < 2) return false;
     if (!mayLeave(win, () => backIn(win))) return true;
     const left = win.views.pop();
+    if (topView(win)) topView(win).restore = true;
     paint(win); row(); came(win);
     const part = partTo(topView(win), left.here);
     if (part) { stop(partsOf(topView(win).node), part); part.focus({ preventScroll: true }); }
@@ -3501,6 +3523,15 @@
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
     if (open === 'section:files' || open.startsWith('folder:')) { S.openFiles(open.startsWith('folder:') ? { kind: 'folder', source: open.slice(7), path: '' } : null, from || el); return true; }
+    if (open.startsWith('settings:')) {
+      const part = open.slice(9);
+      if (!S.settings || !part) return false;
+      if (!S.open('settings', el, from)) return false;
+      const win = W.get('sys:settings'), root = win && win.el.querySelector('.cfg');
+      const button = root && root.querySelector(`.sb[data-place="${CSS.escape(part)}"]`);
+      if (button) button.click();
+      return !!button;
+    }
     if (open === 'settings' && !S.settings) return false;
     const tab = tabOf(open);
     if (tab) { S.go(tab, from || el); return true; }
@@ -3526,6 +3557,7 @@
     if (target.kind === 'devices') { if (S.openDevices) S.openDevices(from); else location.assign('/sessions'); return; }
     if (FILED.test(target.kind)) { S.openFiles(target, from); return; }
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
+    if (target.kind === 'settings') { const part = typeof target.part === 'string' ? target.part : ''; S.open('settings' + (part ? ':' + part : ''), null, from); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
     const net = target.kind === 'network', code = target.kind === 'code', own = net || code || target.kind === 'app_screen', key = net ? NET : code ? CODE : own ? 'app:' + target.app : 'place:' + target.kind;
     from = clear(key, from);
