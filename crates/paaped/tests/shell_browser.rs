@@ -2623,10 +2623,14 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     walk_as_a_program(browser, base, token);
 }
 
-/// From the bell's foot to the place of one's notifications, on a phone too:
-/// each subject with both its answers in sight, and what is pressed is kept.
+/// From the bell's foot to the switches of what to be told of, in Settings, on
+/// a phone too: each subject has its switch, and what is pressed is kept at
+/// once. The place of the notices has the news first and the same switches.
 fn walk_choices(browser: &mut Browser, base: &str) {
-    for (phone, topic) in [(false, "attention"), (true, "media")] {
+    for (phone, topic, name) in [
+        (false, "attention", "Maintenance"),
+        (true, "media", "Films and series"),
+    ] {
         let (width, height) = if phone { (390, 844) } else { (1440, 900) };
         browser.emulate(width, height, phone, true);
         clear_windows(browser);
@@ -2638,41 +2642,42 @@ fn walk_choices(browser: &mut Browser, base: &str) {
             "document.querySelector('#layers .nl .n') && document.querySelector('#layers .nts>div>.lnk')",
         );
         browser.click("choosing what to be told", "#layers .nts>div>.lnk");
-        browser.wait_for(
-            "the news and the choices",
-            "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
+        // The switch of the subject, by the name that stands beside it.
+        let switch = format!(
+            "[...document.querySelectorAll('#wins .wb .tgb')].find(b => document.getElementById(b.getAttribute('aria-labelledby'))?.textContent === '{name}')"
         );
+        browser.wait_for(
+            "the choices in Settings",
+            &format!("document.querySelector('#wins .cfg .tgs') && {switch}"),
+        );
+        browser.wait_for("the window at rest", AT_REST);
         browser.shot(if phone {
             "blocks-choices-phone"
         } else {
             "blocks-choices"
         });
         assert_eq!(
-            browser.eval("[...document.querySelectorAll('#wins .frm .seg')].every(s => s.querySelectorAll('input[type=radio]').length === 2 && s.querySelectorAll(':checked').length === 1)"),
+            browser.eval("[...document.querySelectorAll('#wins .tgb')].every(b => b.getAttribute('role') === 'switch' && ['true', 'false'].includes(b.getAttribute('aria-checked')) \
+                 && document.getElementById(b.getAttribute('aria-labelledby')).textContent.trim() !== '' && b.getBoundingClientRect().height >= 43.5)"),
             true,
-            "a subject without its two answers"
+            "a subject without its switch, its name or room for a finger"
         );
-        // What is shown is read already, so nothing asks to mark it.
+        // What is pressed is sent as it is: there is nothing to save.
         assert_eq!(
             browser.eval(
-                "[...document.querySelectorAll('#wins .btn')].filter(b => b.offsetParent).length"
+                "document.querySelectorAll('#wins .blk:has(.tgs) button[type=submit]').length"
             ),
-            1,
-            "a button beside the one that saves"
+            0,
+            "a button that saves beside the switches"
         );
-        browser.click(
-            "the answer yes",
-            &format!("#wins .frm .seg input[name='{topic}'][value='yes']"),
+        assert_eq!(
+            browser.eval(&format!("{switch}.getAttribute('aria-checked')")),
+            "false",
+            "{topic}"
         );
-        browser.shot(if phone {
-            "blocks-chosen-phone"
-        } else {
-            "blocks-chosen"
-        });
-        browser.click(
-            "saving the choices",
-            "#wins .frm:has(.seg) button[type='submit']",
-        );
+        browser.eval(&format!(
+            "(b => {{ b.scrollIntoView({{ block: 'center' }}); b.click(); }})({switch})"
+        ));
         eventually("the choice kept", || {
             let kept = ask(
                 browser,
@@ -2682,6 +2687,38 @@ fn walk_choices(browser: &mut Browser, base: &str) {
             );
             let kept = kept["topics"].as_array()?.clone();
             (kept.contains(&topic.into()) && kept.contains(&"tasks".into())).then_some(())
+        });
+        browser.shot(if phone {
+            "blocks-chosen-phone"
+        } else {
+            "blocks-chosen"
+        });
+        // The place of the notices: the news, then the same choices as kept.
+        clear_windows(browser);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "place:notifications");
+        browser.wait_for(
+            "the news and the choices",
+            &format!(
+                "document.querySelector('#wins .c-news .card .ct') && {switch}?.getAttribute('aria-checked') === 'true'"
+            ),
+        );
+        assert_eq!(
+            browser.eval("!!(document.querySelector('#wins .c-news').compareDocumentPosition(document.querySelector('#wins .tgs')) & Node.DOCUMENT_POSITION_FOLLOWING)"),
+            true,
+            "the choices before the news"
+        );
+        // What is shown is read already, so nothing asks to mark it.
+        assert_eq!(
+            browser.eval("[...document.querySelectorAll('#wins .btn')].filter(b => b.textContent.trim() === 'Mark all as read').length"),
+            0,
+            "a button to mark what was read"
+        );
+        browser.shot(if phone {
+            "blocks-news-phone"
+        } else {
+            "blocks-news"
         });
         browser.nothing_went_wrong("choosing what to be told");
     }
