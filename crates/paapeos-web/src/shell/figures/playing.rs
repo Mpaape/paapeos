@@ -2,6 +2,8 @@
 //! [`Figure::Playing`](paapeos_core::presentation::figure::Figure::Playing).
 //! The stage is the title's own picture, or a dark one with its name; a title
 //! that arrives is its cover, and one without a cover is a line with its bar.
+//! Under a cover lies the sign of a film, for when its picture does not come:
+//! its name stands beside it or under it already.
 
 use super::pieces::{button, fitted, length, picture, plane, slab, within, Leads};
 use super::svg::{area, circle, line, sized, text, Anchor, Ids, Type, INK, NIGHT, NOW, RIM, SOFT};
@@ -25,8 +27,6 @@ const BESIDE: f64 = 94.0;
 const NAME: f64 = 12.5;
 /// The corner of a cover.
 const ROUND: f64 = 12.0;
-/// How many lines of a name a cover without its picture holds.
-const LINES: usize = 5;
 
 pub(super) fn paint(figure: &Figure, frame: Frame, words: &Words) -> String {
     let Figure::Playing {
@@ -178,7 +178,7 @@ fn stage(ids: &mut Ids, figure: &Figure, place: Slab, words: &Words) -> String {
     let (x, y, w, h) = place;
     let large = w > 400.0;
     let round = if large { 26.0 } else { 20.0 };
-    let under = named(title, place, round, if large { 34.0 } else { 21.0 }, 1);
+    let under = named(title, place, round, if large { 34.0 } else { 21.0 });
     let mut out = match still {
         Some(path) => picture(ids, path, place, round, &under),
         None => under,
@@ -260,30 +260,22 @@ fn time(minutes: f64) -> String {
     }
 }
 
-/// The place of a picture without it: a plane with the name of its title in
-/// the middle, on at most `lines` lines.
-fn named(title: &str, place: Slab, round: f64, size: f64, lines: usize) -> String {
+/// The place of the stage without its picture: a plane with the name of the
+/// title in the middle, cut to what a line holds.
+fn named(title: &str, place: Slab, round: f64, size: f64) -> String {
     let (x, y, w, h) = place;
     let room = w - if w > 300.0 { 60.0 } else { 16.0 };
-    let lines = wrapped(title, room, size, lines);
-    let step = size * 1.25;
-    #[expect(clippy::cast_precision_loss, reason = "a few lines")]
-    let mut foot = y + h / 2.0 + size * 0.3 - step * (lines.len() - 1) as f64 / 2.0;
-    let mut out = plane(place, round, DARK, "");
-    for line in &lines {
-        let how = Type {
-            size,
-            name: true,
-            ..Type::default()
-        };
-        out += &text(x + w / 2.0, foot, line, how);
-        foot += step;
-    }
-    out
+    let how = Type {
+        size,
+        name: true,
+        ..Type::default()
+    };
+    let line = fitted(title, room, size);
+    plane(place, round, DARK, "") + &text(x + w / 2.0, y + h / 2.0 + size * 0.3, &line, how)
 }
 
-/// The same for a cover too small for a name, which stands beside it: the
-/// sign of a film.
+/// The same for a cover, whose name stands beside it or under it: the sign of
+/// a film, and the name once.
 fn signed(place: Slab, round: f64) -> String {
     let (x, y, w, h) = place;
     let (left, top) = (x + w / 2.0 - 11.0, y + h / 2.0 - 8.0);
@@ -321,21 +313,6 @@ fn two_lines(words: &str, room: f64, size: f64) -> (String, Option<String>) {
     }
 }
 
-/// `words` on as many lines as they need, `most` at most: the last is cut.
-fn wrapped(words: &str, room: f64, size: f64, most: usize) -> Vec<String> {
-    let (mut lines, mut left) = (Vec::new(), words);
-    while lines.len() + 1 < most {
-        let (first, rest) = first_line(left, room, size);
-        if rest.is_empty() {
-            break;
-        }
-        lines.push(first.to_string());
-        left = rest;
-    }
-    lines.push(fitted(left, room, size));
-    lines
-}
-
 /// One that arrives as its cover, with its bar on it and its name under it.
 fn cover(ids: &mut Ids, one: &Arriving, (x, y, w, _): Slab) -> String {
     let small = w <= 150.0;
@@ -344,8 +321,7 @@ fn cover(ids: &mut Ids, one: &Arriving, (x, y, w, _): Slab) -> String {
     let mut out = String::new();
     if let Some(path) = &one.picture {
         let place = (x, y, w, tall);
-        let under = named(&one.title, place, ROUND, size, LINES);
-        out += &picture(ids, path, place, ROUND, &under);
+        out += &picture(ids, path, place, ROUND, &signed(place, ROUND));
     }
     if one.share > 0.0 {
         let foot = plane(
@@ -470,13 +446,30 @@ mod tests {
             let covers = drawn.matches("<g class=\"cover\"><rect").count();
             assert_eq!(covers, 3, "{frame:?}: {drawn}");
         }
-        // A name takes the lines it needs, and stands in its cover.
+    }
+
+    #[test]
+    fn a_cover_without_its_picture_says_no_name_twice() {
+        let one = |title: &str| json!({ "title": title, "share": 0.4, "picture": "/api/v1/media/picture/2" });
+        let arriving = figure(json!({ "kind": "playing", "title": "Mar\u{e9} Baixa",
+            "picture": "/api/v1/media/picture/1", "arriving": [one("Linha 9"), one("O Vale")] }));
+        for frame in [Frame::Phone, Frame::Wide] {
+            let drawn = paint(&arriving, frame, &words());
+            // The name of each stands under its cover or beside it, and the
+            // stage has the name of what plays under its picture.
+            for name in ["Linha 9</text>", "O Vale</text>", "Mar\u{e9} Baixa</text>"] {
+                assert_eq!(drawn.matches(name).count(), 1, "{frame:?} {name}: {drawn}");
+            }
+            // Under the picture of each that arrives lies the sign of a film.
+            let covers = drawn.matches("<g class=\"cover\"><rect").count();
+            assert_eq!(covers, 3, "{frame:?}: {drawn}");
+            assert_eq!(drawn.matches("l6 3.5l-6 3.5z").count(), 2, "{frame:?}");
+        }
+        // A name the stage does not hold is cut, on one line.
         let long = "Viagem ao centro da Terra e de volta pelo mesmo caminho";
-        let lines = wrapped(long, 84.0, NAME, LINES);
-        assert_eq!(lines.len(), LINES, "{lines:?}");
-        assert!(lines.iter().all(|line| length(line, NAME) <= 84.0));
-        assert!(lines.last().is_some_and(|line| line.ends_with('\u{2026}')));
-        assert_eq!(wrapped("Sal", 84.0, NAME, LINES), ["Sal"]);
+        let stage = named(long, (22.0, 4.0, 346.0, 206.0), 20.0, 21.0);
+        assert_eq!(stage.matches("</text>").count(), 1, "{stage}");
+        assert!(stage.contains("\u{2026}</text>"), "{stage}");
     }
 
     #[test]
