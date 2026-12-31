@@ -75,6 +75,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/updates` | `paapeos updates` | TUI | tab **updates** |
 | `GET` | `/updates/items/{*item}` | `paapeos updates show` | Gap | the tab lists the items; paapeos updates show opens one |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
+| `GET` | `/monitoring/checks` | `paapeos open` | TUI | Enter on a group of module **monitoring** |
 | `GET` | `/ml` | `paapeos ml` | TUI | module **ml** |
 | `GET` | `/vault` | `paapeos vault` | TUI | module **vault** |
 | `GET` | `/services` | `paapeos tools` | TUI | module **services** |
