@@ -292,6 +292,14 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
         Target::Network { tab } => network_path(*tab).map(str::to_string),
+        Target::Checks { group } => {
+            let asked: Vec<String> = group
+                .iter()
+                .filter(|group| !group.is_empty())
+                .map(|group| format!("group={}", query_value(group)))
+                .collect();
+            Some(with_query("/monitoring/checks", &asked))
+        }
         Target::Code { tab, q } => {
             let path = code_path(*tab)?;
             let pairs = q
@@ -958,6 +966,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Firing alerts and health checks",
             || get(pages::monitoring),
+        ),
+        route(
+            "GET",
+            "/monitoring/checks",
+            Page,
+            "The health checks of one group",
+            || get(pages::monitoring_checks),
         ),
         route("GET", "/ml", Page, "Models served and published", || {
             get(pages::machine_learning)

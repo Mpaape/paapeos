@@ -31,7 +31,7 @@ use paapeos_core::api::Attention;
 use paapeos_core::apps::{AppState, InstalledApp};
 use paapeos_core::model::{App, AppSource, Audience, Health, Module, Principal};
 use paapeos_core::sections::SectionCatalog;
-use paapeos_core::service::{Capability, ServiceStatus};
+use paapeos_core::service::{is_backup_page, says_backup, Capability, ServiceStatus};
 use paapeos_core::shell::launcher::{is_folder, of_section, Does, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
 use paapeos_core::whereabouts::{short, Found};
@@ -665,7 +665,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                 .filter(|place| *place == Shelf::Hidden || !of_app)
         };
         let place = info.place.or_else(|| same.iter().find_map(of_link));
-        if place == Some(Shelf::Hidden) {
+        if place == Some(Shelf::Hidden) || is_backup_page(info) {
             continue;
         }
         // A service that only reports certificates lives in Settings,
@@ -758,6 +758,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         if service
             || installed
             || twice
+            || says_backup(&app.name)
+            || says_backup(&app.category)
             || at
                 .as_ref()
                 .is_some_and(|at| sites.iter().any(|one| one.is(at)))

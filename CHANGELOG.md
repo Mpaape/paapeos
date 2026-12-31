@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Downloads are drawn as a queue**: one row per series or film with its cover, progress bar, speed and time left, stuck downloads first with the reason in words, and a button to open it in the program that owns it.
 - **The shell search finds backup jobs and notices**: scheduled jobs show their last run and state in the result itself, the notices screen is searchable, and "delivery notice" leads to Communications.
 - **Updates and About show the same server version**, an update item says what changes in one sentence and keeps the image reference in Details, and `paapeos` warns how to update when the command is older than the server.
+- **A machine's page names its three largest consumers of memory and of processor by app**, with their share, and the network's Machines window is called **Máquinas**, not Rede.
+- **Storage has a Backups block** with each machine's last copy, a warning when it is older than twice its period, and the link to the backup program; its icon leaves the tools.
+- **Monitoring opens on the last 24 hours with each failure cut out**, lists failed checks with their start, end and duration in the reader's hour, and counts the checks in order by group, each count opening its list.
 
 ### Fixed
 

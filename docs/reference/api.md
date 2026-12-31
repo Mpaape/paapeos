@@ -435,7 +435,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
 | `GET` | `/infra/machines/{name}` | page | read | One machine against its limits, and what fills its memory (?measure=processor, memory or disk) |
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
-| `GET` | `/storage` | page | read | Filesystems and replicated volumes |
+| `GET` | `/storage` | page | read | Filesystems, disks, replicated volumes and backups with their last copy |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
 | `GET` | `/networking` | page | read | Ports, bandwidth, speed tests and network health checks |
 | `GET` | `/security` | page | read | Who may reach each service, what publishes it, and the server's certificates (ADR 33) |
@@ -459,7 +459,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/updates/items/{*item}` | page | read | One item of updates: what changes, the vulnerabilities it fixes, its history and the actions |
 | `GET` | `/network/firewalls/{id}` | page | read | One firewall, read only: what is open to the outside in plain words, its certificates, zones, rules, forwards and leases |
 | `GET` | `/network/access/{id}` | page | read | One way into the lab from outside: whether it can work, its devices, and letting one in (operators) |
-| `GET` | `/monitoring` | page | read | What needs attention and how many health checks are in order |
+| `GET` | `/monitoring` | page | read | The last 24 hours with its failures, what needs attention, and how many health checks are in order |
+| `GET` | `/monitoring/checks` | page | read | The health checks of one group (`?group=`), opened from its count |
 | `GET` | `/ml` | page | read | Models served and published |
 | `GET` | `/vault` | page | read | Whether the password vault answers |
 | `GET` | `/services` | page | read | The service map: every registered service, what it feeds and whether it answers |
@@ -608,7 +609,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/infra/topology` | api | read | Resources, layers, observed health, connections and sources |
 | `GET` | `/api/v1/ui/infra/topology` | api | read | Topology as translated tables |
 | `GET` | `/api/v1/infra` | api | read | Machines, cluster nodes, workloads |
-| `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
+| `GET` | `/api/v1/storage` | api | read | Filesystems, pools, disks, volumes and backups with their last copy |
 | `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |
 | `GET` | `/api/v1/networking` | api | read | Probed ports and health checks, interface throughput and speed test results |
 | `GET` | `/api/v1/security` | api | read | Every service's declared and seen reach, the server's certificates, what to look at |

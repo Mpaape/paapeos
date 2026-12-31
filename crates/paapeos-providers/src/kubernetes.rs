@@ -527,6 +527,18 @@ pub fn build_jobs(cronjobs: &[Value], jobs: &[Value]) -> Jobs {
                 .filter(|job| job.namespace == namespace && job.owner.as_ref() == Some(&name))
                 .filter_map(|job| job.failed_at.clone())
                 .max();
+            let labels = item
+                .pointer("/metadata/labels")
+                .and_then(Value::as_object)
+                .map(|labels| {
+                    labels
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            value.as_str().map(|value| (key.clone(), value.to_string()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             Some(ScheduledJob {
                 schedule: text(item, "/spec/schedule").unwrap_or_default(),
                 suspended: item
@@ -542,6 +554,7 @@ pub fn build_jobs(cronjobs: &[Value], jobs: &[Value]) -> Jobs {
                 last_failure,
                 namespace,
                 name,
+                labels,
             })
         })
         .collect();

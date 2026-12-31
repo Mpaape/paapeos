@@ -59,6 +59,7 @@ impl Explain for Storage {
         section("", &mut self.disks, f);
         section("", &mut self.claims, f);
         section("", &mut self.volumes, f);
+        section("", &mut self.backups, f);
         sources(&mut self.sources, f);
     }
 }
