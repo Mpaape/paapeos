@@ -305,6 +305,10 @@ impl<'a> List<'a> {
             let why = section.error().unwrap_or(error).to_string();
             self.failing.entry(source.clone()).or_insert(why);
         }
+        let source = match failed.as_slice() {
+            [(only, _)] => Some(only.clone()),
+            _ => None,
+        };
         self.items.push(Attention {
             kind: AttentionKind::Provider,
             severity: Health::Degraded,
@@ -312,10 +316,12 @@ impl<'a> List<'a> {
             detail: error.to_string(),
             module,
             suggestion: None,
-            source: match failed.as_slice() {
-                [(only, _)] => Some(only.clone()),
-                _ => None,
-            },
+            // Of one source alone, it is that service that stopped.
+            id: source
+                .as_ref()
+                .map(|source| format!("service:{source}"))
+                .unwrap_or_default(),
+            source,
             ..Attention::default()
         });
     }
@@ -335,6 +341,10 @@ impl<'a> List<'a> {
                 .entry((*source).to_string())
                 .or_insert_with(|| error.to_string());
         }
+        let source = match sources.as_slice() {
+            [only] => Some((*only).to_string()),
+            _ => None,
+        };
         self.items.push(Attention {
             kind: AttentionKind::Provider,
             severity: Health::Degraded,
@@ -342,10 +352,11 @@ impl<'a> List<'a> {
             detail: error.to_string(),
             module: Module::Apps,
             suggestion: None,
-            source: match sources.as_slice() {
-                [only] => Some((*only).to_string()),
-                _ => None,
-            },
+            id: source
+                .as_ref()
+                .map(|source| format!("service:{source}"))
+                .unwrap_or_default(),
+            source,
             ..Attention::default()
         });
     }
