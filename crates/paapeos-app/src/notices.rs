@@ -235,9 +235,12 @@ impl Service {
         waiting: &[String],
     ) -> Option<Screen> {
         let (notifier, owner) = self.own_centre(tx.asker).ok()?;
-        let mut listed = notifier.list_for(subject, &owner, false, SHOWN).await;
+        let now = time::now_unix();
+        let mut listed = notifier
+            .list_for(subject, &owner, false, SHOWN, waiting, now)
+            .await;
         if let Ok((listed, _)) = &mut listed {
-            crate::device_notices::tell(listed, waiting, time::now_unix(), tx.i18n, tx.lang);
+            crate::device_notices::tell(listed, waiting, now, tx.i18n, tx.lang);
         }
         let mut choices = Vec::new();
         let mut apps = Vec::new();
@@ -271,7 +274,7 @@ impl Service {
                 choices,
                 apps,
                 its_own: has_its_own_notices(tx.asker),
-                now: time::now_unix(),
+                now,
             },
         ))
     }

@@ -411,6 +411,7 @@ pub fn target_path(target: &Target) -> Option<String> {
             card: Some(card),
         } => Some(format!("/study/decks/{deck}/review?card={card}")),
         Target::Notifications => Some("/notifications".to_string()),
+        Target::Devices => Some("/sessions".to_string()),
         Target::Outbox { state: None } => Some("/outbox".to_string()),
         Target::Outbox { state: Some(state) } => {
             Some(format!("/outbox?state={}", query_value(state)))

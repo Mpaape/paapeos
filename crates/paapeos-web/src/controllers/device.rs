@@ -2177,7 +2177,7 @@ async fn take_out(state: &Shared, by: &Principal, name: &str, role: Role) {
 /// device is out, and so is every person that one of these approvals created,
 /// unless something else here is theirs. Returns what it was, with the name
 /// people read.
-async fn undo(
+pub(crate) async fn undo(
     state: &Shared,
     by: &Principal,
     id: &str,

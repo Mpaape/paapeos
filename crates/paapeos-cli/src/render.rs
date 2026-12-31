@@ -175,6 +175,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::MediaLibrary { .. }
             | Target::MediaTitle { .. }
             | Target::Notifications
+            | Target::Devices
             | Target::MediaRequests
             | Target::MediaAsk { .. }
             | Target::MediaWanted { .. }

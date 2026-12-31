@@ -584,6 +584,12 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("approved", "undo.approved"),
         ("undo", "undo.button"),
         ("removed", "undo.removed"),
+        ("expired", "notices.expired"),
+        ("ended", "notices.ended"),
+        ("not_me", "notices.not_me"),
+        ("from", "notices.from"),
+        ("admitted_detail", "device.admitted_detail"),
+        ("admitted_detail_no_from", "device.admitted_detail_no_from"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }

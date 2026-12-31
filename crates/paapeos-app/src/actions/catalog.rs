@@ -122,6 +122,10 @@ pub const NOTIFICATIONS_READ: &str = "notifications_read";
 pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
 /// What the caller chooses to be told of one installed app.
 pub const NOTIFICATIONS_CHOOSE_APP: &str = "notifications_choose_app";
+/// Refuse a device asking to sign in.
+pub const DEVICE_REQUEST_DENY: &str = "device_request_deny";
+/// End the access an approval let in, from its notice.
+pub const DEVICE_ACCESS_UNDO: &str = "device_access_undo";
 /// Say that something was stopped on purpose (ADR 63).
 pub const ATTENTION_STOP: &str = "attention_stop";
 /// Let something stopped on purpose alarm again.
@@ -1377,6 +1381,24 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_CHOOSE_APP,
                 "Choose what an app may tell you",
                 "Turn on or off what the caller is told of one installed app: its news, and its notices for the caller alone, which nobody else can read. One left out stays as it is. Refused for what the app does not offer the caller. Use it only when the person asked.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("id", 64, "The request's id, as its notice gives it")],
+            ..Native::own(
+                DEVICE_REQUEST_DENY,
+                "Refuse a device request",
+                "Refuse a device asking to sign in, by its request id. Only a browser session answers.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("id", 64, "The approval's id, as its notice gives it")],
+            ..Native::own(
+                DEVICE_ACCESS_UNDO,
+                "Not me: end a device access",
+                "End the access a device approval let in, and what came from it. Only a browser session may undo it.",
             )
         }
         .spec(),

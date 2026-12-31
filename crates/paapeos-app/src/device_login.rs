@@ -1209,14 +1209,12 @@ impl DeviceLogins {
             ))
         };
         let notice = notice.ok_or_else(|| unsaved("there is no notification centre"))?;
-        let device: String = redeemed_by(by)
-            .trim_start_matches(", redeemed by a ")
-            .to_string();
+        let device = by.device.clone();
         let text = notice
             .text
             .replace("{by}", &invitation.by)
             .replace("{device}", &device)
-            .replace("{from}", &invited.from)
+            .replace("{from}", &by.from)
             .replace("{when}", &time::rfc3339(now));
         notice
             .notifier
@@ -1228,8 +1226,8 @@ impl DeviceLogins {
                     text,
                     by: invitation.by.clone(),
                     device,
-                    from: invited.from.clone(),
-                    approval: None,
+                    from: by.from.clone(),
+                    approval: Some(invitation.grant.approval.id.clone()),
                     person: None,
                 },
                 now,
@@ -1660,15 +1658,17 @@ impl DeviceLogins {
                     .to_string(),
             ));
         }
-        let device = pending.describe();
+        let described = pending.describe();
+        let device = pending.device.clone();
+        let from = pending.from.clone();
         let (target, state, name) = match person {
             Some((person, generation)) => (
-                format!("{device} for {} as {}", person.name, person.role.slug()),
+                format!("{described} for {} as {}", person.name, person.role.slug()),
                 State::Approved(Box::new(local_grant(pending, person, generation))),
                 person.name.clone(),
             ),
             None => (
-                format!("{device} as the first administrator"),
+                format!("{described} as the first administrator"),
                 State::Founding,
                 String::new(),
             ),
@@ -1693,7 +1693,7 @@ impl DeviceLogins {
             person: name,
             by: SERVER.to_string(),
             device,
-            from: SERVER.to_string(),
+            from,
             approval: pending.id.clone(),
         })
     }
@@ -1995,7 +1995,7 @@ impl DeviceLogins {
             State::Approved(grant) => Some(Admitted {
                 person: grant.principal.name.clone(),
                 by: by.principal.name.clone(),
-                device: pending.describe(),
+                device: pending.device.clone(),
                 from: by.device.clone(),
                 approval: pending.id.clone(),
             }),
@@ -2066,9 +2066,11 @@ impl DeviceLogins {
         let pending = &mut requests[index];
         proved_enough(by, pending.kind, person.role)?;
         let remember = remember && pending.kind == SessionKind::Browser;
-        let device = pending.describe();
+        let described = pending.describe();
+        let device = pending.device.clone();
+        let from = pending.from.clone();
         let target = format!(
-            "{device} for {} as {}{}, from {}",
+            "{described} for {} as {}{}, from {}",
             person.name,
             person.role.slug(),
             if remember { ", remembered" } else { "" },
@@ -2098,7 +2100,7 @@ impl DeviceLogins {
         let admitted = Admitted {
             person: person.name.clone(),
             by: by.principal.name.clone(),
-            device,
+            device: device.clone(),
             from: by.device.clone(),
             approval: pending.id.clone(),
         };
@@ -2106,7 +2108,7 @@ impl DeviceLogins {
             .text
             .replace("{by}", &admitted.by)
             .replace("{device}", &admitted.device)
-            .replace("{from}", &admitted.from)
+            .replace("{from}", &from)
             .replace("{when}", &time::rfc3339(now));
         notice
             .notifier
@@ -2118,8 +2120,8 @@ impl DeviceLogins {
                     text,
                     by: admitted.by.clone(),
                     device: admitted.device.clone(),
-                    from: admitted.from.clone(),
-                    approval: None,
+                    from,
+                    approval: Some(admitted.approval.clone()),
                     person: None,
                 },
                 now,

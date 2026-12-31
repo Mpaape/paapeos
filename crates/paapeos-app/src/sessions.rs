@@ -1337,6 +1337,36 @@ impl Sessions {
         Ok(visible)
     }
 
+    /// Ends every session `by` may see at `now` except `keep`, the one that
+    /// asks. Each is revoked and audited as [`Sessions::revoke`] does; returns
+    /// how many were ended.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::revoke`], and [`SessionError::Store`] when the list
+    /// cannot be read.
+    pub async fn revoke_idle(
+        &self,
+        by: &Principal,
+        keep: Option<&str>,
+        now: u64,
+    ) -> Result<usize, SessionError> {
+        let ids: Vec<String> = self
+            .list(by, now)
+            .await?
+            .into_iter()
+            .filter(|record| keep != Some(record.id.as_str()))
+            .map(|record| record.id)
+            .collect();
+        let mut ended = 0;
+        for id in ids {
+            if self.revoke(by, &id, now).await?.is_some() {
+                ended += 1;
+            }
+        }
+        Ok(ended)
+    }
+
     /// The live sessions of televisions at `now`, most recently used first,
     /// whoever signed in there: who may send something to one is for the use
     /// case that asks.

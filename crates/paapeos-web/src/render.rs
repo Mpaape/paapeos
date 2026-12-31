@@ -3,16 +3,16 @@
 //! adapter or module needs no change here.
 
 use crate::figure_view::figured;
-use crate::icons::icon;
+use crate::icons::{icon, module as module_icon};
 use crate::routes::target_path;
 use crate::views::{
-    asked, hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
+    asked, hue_class, layout, meter, monogram, page_head_icon, sparkline, still, usage_bar, Ctx,
 };
 use axum::extract::Query;
 use axum::http::Uri;
 use maud::{html, Html};
 use paapeos_core::apps::exact::{Decimal, PLACES_MAX};
-use paapeos_core::model::{time, Health};
+use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
 use paapeos_core::presentation::days::{day_names, state_key, weeks, SHORT_DAYS};
 use paapeos_core::presentation::format::timestamp;
@@ -1678,16 +1678,22 @@ fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Html {
 }
 
 fn body(cx: &Ctx, screen: &Screen) -> Html {
+    let head_icon =
+        if screen.module == Module::Overview && screen.title == cx.t("shell.notifications") {
+            icon("bell")
+        } else {
+            module_icon(screen.module)
+        };
     if let Some((head, rest)) = figured(&cx.words(), &screen.blocks) {
         return html! {
-            (page_head(&screen.title, Some(screen.module)))
+            (page_head_icon(&screen.title, Some(head_icon)))
             (head)
             @for item in rest { (block(cx, item)) }
         };
     }
     let has_hero = matches!(screen.blocks.first(), Some(Block::Hero { .. }));
     html! {
-        @if !has_hero { (page_head(&screen.title, Some(screen.module))) }
+        @if !has_hero { (page_head_icon(&screen.title, Some(head_icon))) }
         @for item in &screen.blocks { (block(cx, item)) }
     }
 }

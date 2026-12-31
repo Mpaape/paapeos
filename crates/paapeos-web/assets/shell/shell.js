@@ -667,7 +667,7 @@
     if (e.place && e.place.kind !== 'unknown') return from => place(e.place, from);
     const section = app => { const el = app && tile('section:' + app); return el ? from => SHELL.open('section:' + app, el, from) : null; };
     if (e.kind === 'device_asking' && e.over) return null;
-    if (e.kind === 'device_asking') return () => (SHELL.answer ? SHELL.answer() : location.assign('/device'));
+    if (e.kind === 'device_asking') return () => (SHELL.answer ? SHELL.answer(e.request) : location.assign('/device' + (e.request ? '?code=' + encodeURIComponent(e.request) : '')));
     if (e.kind === 'request_changed') return from => place({ kind: 'media_requests' }, from);
     if (e.kind === 'device_moved') return from => place({ kind: 'network', tab: 'map' }, from);
     if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
@@ -681,14 +681,54 @@
   }
   /* what needs somebody is marked with more than a dot */
   const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state)) || (e.kind === 'device_asking' && !e.over);
+  const clientOf = from => { const text = String(from || ''); return text.startsWith('unknown, through ') ? '' : text.split(' (via ')[0]; };
+  function eventDetail(e) {
+    if (e.kind === 'device_asking' || e.kind === 'password_changed' || e.kind === 'second_factor_changed') {
+      const from = clientOf(e.from);
+      return from ? T.from.replace('{from}', from) : '';
+    }
+    if (e.kind === 'device_admitted' && e.person == null && e.by) {
+      const from = clientOf(e.from);
+      return (from ? T.admitted_detail.replace('{by}', e.by).replace('{from}', from) : T.admitted_detail_no_from.replace('{by}', e.by));
+    }
+    return '';
+  }
   function notice(m, opener) {
     const n = m.n, e = n.event || {}, go = leads(e), at = m.to == null ? m.from : m.to;
     const said = { down: T.stopped, degraded: T.needs, up: leaves(e) ? T.solved : null }[m.state];
-    const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null },
+    const detail = eventDetail(e);
+    const extra = [detail, e.kind === 'device_asking' && e.over ? (T.expired || '') : ''].filter(Boolean).join(' \u00b7 ');
+    const acts = [];
+    if (e.kind === 'device_asking' && !e.over && e.request) {
+      const yes = h('button', { class: 'dv-in', type: 'button' }, T.approve);
+      yes.addEventListener('click', ev => { ev.stopPropagation(); closeLayer(false); if (SHELL.answer) SHELL.answer(e.request); else location.assign('/device?code=' + encodeURIComponent(e.request)); });
+      const no = h('button', { class: 'dv-in', type: 'button' }, T.refuse);
+      no.addEventListener('click', async ev => {
+        ev.stopPropagation(); no.disabled = true;
+        const r = await api('POST', '/api/v1/device/requests/' + encodeURIComponent(e.request), { refuse: true }, 20000).catch(() => null);
+        if (r && r.ok) { no.closest('.n').remove(); S.toast(T.removed); }
+        else { no.disabled = false; S.toast(S.wrong(r)); }
+      });
+      acts.push(yes, no);
+    }
+    if (e.kind === 'device_admitted' && e.person == null && e.approval) {
+      const notMe = h('button', { class: 'dv-in', type: 'button' }, T.not_me);
+      notMe.addEventListener('click', async ev => {
+        ev.stopPropagation(); notMe.disabled = true;
+        const r = await api('POST', '/api/v1/device/approvals/' + encodeURIComponent(e.approval) + '/undo', {}, 20000).catch(() => null);
+        if (r && r.ok) location.assign('/sessions');
+        else { notMe.disabled = false; S.toast(S.wrong(r)); }
+      });
+      acts.push(notMe);
+    } else if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) {
+      acts.push(takeBack(T.undo, () => SHELL.undo(e.approval)));
+    }
+    const clickable = !!go && !acts.length;
+    const row = h(clickable ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: clickable ? 'button' : null },
       h('span', { class: 'mk' }, m.state ? markIcon(m.state) : null, said ? h('span', { class: 'vh' }, said) : null),
-      h('span', { class: 'tx' }, eventText(n)), h('time', { datetime: e.at }, isNaN(at) ? '' : hour(at)), dayLine(m));
-    if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) row.append(takeBack(T.undo, () => SHELL.undo(e.approval)));
-    if (go) row.addEventListener('click', () => {
+      h('span', { class: 'tx' }, eventText(n), extra ? h('small', {}, extra) : null), h('time', { datetime: e.at }, isNaN(at) ? '' : showAt(at, Date.now())), dayLine(m));
+    for (const b of acts) row.append(b);
+    if (clickable) row.addEventListener('click', () => {
       /* what opens takes the panel's place in history: one back closes it */
       SHELL.carry = !!LY && LY.step && phone();
       closeLayer(false, SHELL.carry);
@@ -2482,6 +2522,7 @@
       if (v && v.ask === ask) v.here = JSON.stringify(target);
     }
     if (target.kind === 'notifications') S.seen();
+    if (target.kind === 'devices') { location.assign('/sessions'); return; }
   }
 
   /* A screen of an app opens in the window of that app. A place of its bar
@@ -3159,6 +3200,7 @@
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
+    if (target.kind === 'devices') { location.assign('/sessions'); return; }
     if (FILED.test(target.kind)) { S.openFiles(target, from); return; }
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
@@ -4119,7 +4161,7 @@
     addDevice: from => adding(from),
     inviteUser: from => inviting(from),
     /* a request left for later, or one a notification tells of */
-    answer() { later.clear(); if (now && now.requests.length) askAbout(now.requests[0], {}, { focus: true }); else S.toast(T.no_asks); },
+    answer(id) { later.clear(); const one = now && now.requests.find(r => !id || r.id === id); if (one) askAbout(one, {}, { focus: true }); else S.toast(T.no_asks); },
     /* what of `approvals` and `invitations` the bell offers to take back */
     waiting: () => (now ? { approvals: now.approvals, invitations: now.invitations } : { approvals: [], invitations: [] }),
   });

@@ -1271,13 +1271,17 @@ async fn notifications(
     };
     let owner = paapeos_core::roster::state_key(&principal.name, caller.generation);
     let reader = caller.subject().unwrap_or_else(Subject::nobody);
-    let listed = notifier.list_for(&reader, &owner, unread.unread, 50).await;
+    let now = paapeos_core::model::time::now_unix();
+    let waiting = state.auth.waiting_for(Some(principal)).await;
+    let listed = notifier
+        .list_for(&reader, &owner, unread.unread, 50, &waiting, now)
+        .await;
     Ok(match listed {
         Ok((mut notifications, unread)) => {
             paapeos_app::device_notices::tell(
                 &mut notifications,
-                &state.auth.waiting_for(Some(principal)).await,
-                paapeos_core::model::time::now_unix(),
+                &waiting,
+                now,
                 &state.i18n,
                 state.server.default_lang,
             );
