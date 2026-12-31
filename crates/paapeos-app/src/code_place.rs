@@ -9,6 +9,7 @@ use crate::Service;
 use paapeos_core::apps::{Entry, InstalledApp};
 use paapeos_core::model::{time, Module};
 use paapeos_core::presentation::figure::Figure;
+use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Block, PlaceLink, Screen, Target};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::shell::launcher::CodeTab;

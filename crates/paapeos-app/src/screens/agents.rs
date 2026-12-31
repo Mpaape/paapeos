@@ -162,7 +162,7 @@ fn answer(tx: &Texts, agents: &[Agent]) -> Block {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::model::WorkloadKind;
+    use paapeos_core::model::{Workload, WorkloadKind};
     use paapeos_core::presentation::i18n::{I18n, Lang};
 
     fn screen(health: Health, ready: u64, desired: u64) -> Screen {
