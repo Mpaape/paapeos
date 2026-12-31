@@ -296,7 +296,7 @@
 .win.fw .tb{position:absolute;inset:0 0 auto}.win.fw .tb :is(.tt,.bk){visibility:hidden}
 #os .fw>.wb{padding:0}
 /* a figure takes the whole window; the parts of Settings beside it begin under the window's own mark */
-.win .cfg>.side{max-height:calc(100cqh - 88px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--fill2) transparent}
+.win .cfg>.side{max-height:calc(100cqh - 116px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--fill2) transparent}
 .win.fw .cfg>.side{top:56px;width:244px;max-height:calc(100cqh - 64px);margin-top:56px;padding:0 8px 16px 24px}
 .win .cab{position:relative;z-index:4;height:56px;padding:0 200px 0 52px;pointer-events:none}.win .cab>*{pointer-events:auto}
 .win .cab .bk{width:44px;height:44px;margin:0 -2px 0 -10px;color:var(--ink)}.win .cab .bk svg{width:18px;height:18px}
