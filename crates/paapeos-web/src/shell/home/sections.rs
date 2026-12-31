@@ -25,8 +25,14 @@ fn shows_its_own(src: &Sources<'_>, section: &str) -> bool {
         (Some(only), None) => widget(only) && only.manifest.app.places.is_empty(),
         (first, second) => first.into_iter().chain(second).chain(apps).any(widget),
     };
+    // Personal data counts when a service gives it: without one its page
+    // would only say how to add it, above the app that is there already.
+    let given = |capability| {
+        let mut services = src.services.iter();
+        services.any(|status| status.service.capabilities.contains(&capability))
+    };
     declared.module.is_some()
-        || declared.shows.is_some()
+        || declared.shows.is_some_and(given)
         || paapeos_app::domains::LEADS.contains(&section)
         || section == paapeos_core::studio::SECTION
         || apps
