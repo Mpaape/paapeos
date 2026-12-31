@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Packages and images in one place** ([ADR 91](docs/adr/0091-packages-and-images.md), [adapters](docs/reference/adapters.md#repositories-of-packages)): the container images and the packages for Linux and Windows that you keep, on your network or in a cloud, with how much room they take and what takes it. A layer that several images share is counted once, and a repository can have a limit. It opens each repository, each thing with its versions and what runs it, and the exact lines to use it on a device with Docker, Podman, APT, DNF, Zypper, Chocolatey or .NET. It is read only: copying and deleting are not in this version.
+- **Three sources for it**: the packages of an owner on a Forgejo or Gitea server (`options.packages` of the `forgejo` service), any container registry (`oci`) and any NuGet feed (`nuget`). They are read in the background every six hours, or with the action `packages_read`; one that does not answer keeps what was last read, and says so. Also `GET /api/v1/packages`, `paapeos packages` and the MCP tool `packages`.
+- **Rust API**: `paapeos_core::packages` has the port `PackageRepository`, with the rules of copying and deleting that a later version will use.
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always
@@ -42,9 +48,6 @@ once from its last reading, and a stopped service says so before a tab opens.
 
 ### Added
 
-- **Packages and images in one place** ([ADR 91](docs/adr/0091-packages-and-images.md), [adapters](docs/reference/adapters.md#repositories-of-packages)): the container images and the packages for Linux and Windows that you keep, on your network or in a cloud, with how much room they take and what takes it. A layer that several images share is counted once, and a repository can have a limit. It opens each repository, each thing with its versions and what runs it, and the exact lines to use it on a device with Docker, Podman, APT, DNF, Zypper, Chocolatey or .NET. It is read only: copying and deleting are not in this version.
-- **Three sources for it**: the packages of an owner on a Forgejo or Gitea server (`options.packages` of the `forgejo` service), any container registry (`oci`) and any NuGet feed (`nuget`). They are read in the background every six hours, or with the action `packages_read`; one that does not answer keeps what was last read, and says so. Also `GET /api/v1/packages`, `paapeos packages` and the MCP tool `packages`.
-- **Rust API**: `paapeos_core::packages` has the port `PackageRepository`, with the rules of copying and deleting that a later version will use.
 - **The map shows where each device is joined, with nothing declared** ([how](docs/how-to/measure-the-network.md), [ADR 94](docs/adr/0094-the-network-measures-itself.md)): the machines of the pool time small echoes to the devices of the server's network, one machine at a time, and the server works out which are joined at the same point. It draws the switches it detects, the router, the machines, the printer, the television and the consoles, each by a measured line, or by a dashed one when its place is not known. Two enrolled machines on a cable are enough, and nothing is said before three rounds agree.
 - **The map says how sure it is**: a list of every device found, what it is, whether it likely has a cable, where it is joined and why when that is not known, with what no measurement can see always beside it. A cable you declared stays; when the measurement contradicts it, the map says since when.
 - **One device does not spoil the map**: a device that answers each machine in a way of its own is the only one left without a place and hides no switch that was found, addresses that nobody answers at take no turn from the devices, and no more than 256 devices of a network are kept.
