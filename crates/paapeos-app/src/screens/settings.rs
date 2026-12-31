@@ -120,11 +120,11 @@ fn test_or_save(tx: &Texts<'_>) -> Field {
         required: true,
         ..Field::new(
             "dry_run",
-            tx.t("settings.then"),
+            tx.t("action.title"),
             FieldKind::Choice {
                 options: vec![
                     Choice::new("true", tx.t("settings.then_test")),
-                    Choice::new("false", tx.t("settings.then_save")),
+                    Choice::new("false", tx.t("shell.save")),
                 ],
             },
         )
@@ -549,7 +549,7 @@ pub fn new_service(tx: &Texts<'_>, basis: &Basis<'_>, adapter: &AdapterInfo) -> 
             json!({ "adapter": adapter.name }),
         ),
         fields: service_fields(tx, adapter, None),
-        submit: tx.t("settings.go"),
+        submit: tx.t("shell.save"),
         error: None,
     });
     screen(tx, Module::Services, Some(SettingsPart::Services), blocks)
@@ -705,7 +705,7 @@ pub fn service(
                 note: Some(tx.t("settings.edit_note")),
                 command: call(SETTINGS_SERVICE, version, json!({ "id": entry.id })),
                 fields: service_fields(tx, adapter, Some(entry)),
-                submit: tx.t("settings.go"),
+                submit: tx.t("shell.save"),
                 error: None,
             });
         }
@@ -781,7 +781,7 @@ pub fn network(
                 },
                 test_or_save(tx),
             ],
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.confirm"),
             error: None,
         });
         blocks.push(Block::Form {
@@ -796,7 +796,7 @@ pub fn network(
                 },
                 test_or_save(tx),
             ],
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.confirm"),
             error: None,
         });
     }
@@ -835,7 +835,7 @@ pub fn network(
                 },
                 test_or_save(tx),
             ],
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.confirm"),
             error: None,
         });
     }
@@ -1099,7 +1099,7 @@ pub fn interface(
                 ),
                 test_or_save(tx),
             ],
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.confirm"),
             error: None,
         });
     }
