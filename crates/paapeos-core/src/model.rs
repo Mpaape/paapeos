@@ -576,6 +576,9 @@ pub struct ScheduledJob {
     pub last_success: Option<String>,
     /// When a run last failed, if one of its failed runs is still kept.
     pub last_failure: Option<String>,
+    /// Its labels, as the cluster wrote them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
 }
 
 impl ScheduledJob {
@@ -596,6 +599,7 @@ impl ScheduledJob {
     ///     last_schedule: Some("2026-01-02T03:00:00Z".into()),
     ///     last_success: Some("2026-01-01T03:01:10Z".into()),
     ///     last_failure: Some("2026-01-02T03:00:40Z".into()),
+    ///     labels: Default::default(),
     /// };
     /// assert_eq!(backup.health(), Health::Down);
     /// backup.last_success = Some("2026-01-03T03:01:00Z".into());
@@ -611,6 +615,94 @@ impl ScheduledJob {
             (None, Some(_)) => Health::Down,
             (Some(_), _) => Health::Up,
             (None, None) => Health::Unknown,
+        }
+    }
+
+    /// Whether its name or one of its labels says it copies data.
+    #[must_use]
+    pub fn is_backup(&self) -> bool {
+        crate::service::says_backup(&self.name)
+            || self.labels.iter().any(|(key, value)| {
+                crate::service::says_backup(key) || crate::service::says_backup(value)
+            })
+    }
+
+    /// How many seconds pass between two runs, when its schedule says.
+    #[must_use]
+    pub fn every_seconds(&self) -> Option<u64> {
+        crate::cron::parse(&self.schedule).period_seconds()
+    }
+
+    /// The machine it copies, when a label names one or its name names one
+    /// of `machines`.
+    #[must_use]
+    pub fn machine(&self, machines: &[String]) -> Option<String> {
+        for key in [
+            "machine",
+            "node",
+            "host",
+            "hostname",
+            "target",
+            "backup-of",
+            "kubernetes.io/hostname",
+        ] {
+            if let Some(value) = self
+                .labels
+                .get(key)
+                .filter(|value| !value.trim().is_empty())
+            {
+                return Some(value.trim().to_string());
+            }
+        }
+        let labels: Vec<&str> = self.labels.values().map(String::as_str).collect();
+        let names_one = |text: &str, machine: &str| {
+            let text = text.to_lowercase();
+            let needle = machine.to_lowercase();
+            !needle.is_empty()
+                && text.match_indices(&needle).any(|(at, _)| {
+                    let before = text[..at].chars().next_back();
+                    let after = text[at + needle.len()..].chars().next();
+                    before.is_none_or(|c| !c.is_ascii_alphanumeric())
+                        && after.is_none_or(|c| !c.is_ascii_alphanumeric())
+                })
+        };
+        machines.iter().find_map(|machine| {
+            (names_one(&self.name, machine) || labels.iter().any(|label| names_one(label, machine)))
+                .then(|| machine.clone())
+        })
+    }
+}
+
+/// A backup and when it last completed, as the Storage screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backup {
+    /// The machine it copies, or its job's name when no machine is named.
+    pub name: String,
+    /// The cluster namespace, when it is a cluster job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// When it last finished well, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_success: Option<String>,
+    /// How often it runs, in seconds, when its schedule says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_seconds: Option<u64>,
+    /// Whether its schedule is suspended.
+    #[serde(default)]
+    pub suspended: bool,
+}
+
+impl Backup {
+    /// Whether its last copy is older than twice its period, or it never
+    /// finished one while it has a period.
+    #[must_use]
+    pub fn late(&self, now: u64) -> bool {
+        let Some(every) = self.every_seconds.filter(|every| *every > 0) else {
+            return false;
+        };
+        match self.last_success.as_deref().and_then(time::unix) {
+            Some(at) => now.saturating_sub(at) > every.saturating_mul(2),
+            None => true,
         }
     }
 }
@@ -2322,6 +2414,7 @@ mod tests {
             last_schedule: None,
             last_success: success.map(str::to_string),
             last_failure: failure.map(str::to_string),
+            labels: BTreeMap::new(),
         };
         let early = Some("2026-01-01T00:00:00Z");
         let late = Some("2026-01-02T00:00:00Z");
@@ -2330,6 +2423,47 @@ mod tests {
         assert_eq!(job(None, late, false).health(), Health::Down);
         assert_eq!(job(None, None, false).health(), Health::Unknown);
         assert_eq!(job(early, late, true).health(), Health::Unknown);
+    }
+
+    #[test]
+    fn a_backup_job_and_its_lateness_follow_its_name_label_and_period() {
+        let job = |name: &str, labels: &[(&str, &str)], schedule: &str| ScheduledJob {
+            namespace: "nas".into(),
+            name: name.into(),
+            schedule: schedule.into(),
+            suspended: false,
+            active: 0,
+            last_schedule: None,
+            last_success: Some("2027-01-01T03:00:00Z".into()),
+            last_failure: None,
+            labels: labels
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        };
+        assert!(job("db-backup", &[], "0 3 * * *").is_backup());
+        assert!(job("nightly", &[("app", "backup")], "0 3 * * *").is_backup());
+        assert!(!job("vacuum", &[("app", "database")], "0 3 * * *").is_backup());
+        assert_eq!(job("x", &[], "0 3 * * *").every_seconds(), Some(86_400));
+        assert_eq!(job("x", &[], "*/5 * * * *").every_seconds(), Some(300));
+        let backup = Backup {
+            name: "nas".into(),
+            namespace: Some("nas".into()),
+            last_success: Some("2027-01-01T03:00:00Z".into()),
+            every_seconds: Some(86_400),
+            suspended: false,
+        };
+        let at = time::unix("2027-01-01T03:00:00Z").unwrap();
+        assert!(!backup.late(at + 86_400));
+        assert!(backup.late(at + 2 * 86_400 + 1));
+        assert!(Backup {
+            last_success: None,
+            ..backup
+        }
+        .late(at));
+        assert!(job("backup-nas", &[], "0 3 * * *")
+            .machine(&["nas".into()])
+            .is_some());
     }
 
     #[test]
@@ -2477,9 +2611,10 @@ mod tests {
         let stale = service_state(facts(Some(Health::Up), Some(&old), None));
         assert_eq!((stale.health, stale.checked), (Health::Unknown, true));
         assert!(stale.since.is_some());
-        let reading = service_state(facts(Some(Health::Up), None, Some(&workload(0))));
+        let stopped = workload(0);
+        let reading = service_state(facts(Some(Health::Up), None, Some(&stopped)));
         assert_eq!((reading.health, reading.checked), (Health::Up, true));
-        let down = service_state(facts(None, None, Some(&workload(0))));
+        let down = service_state(facts(None, None, Some(&stopped)));
         assert_eq!((down.health, down.checked), (Health::Down, true));
         let none = service_state(facts(None, None, None));
         assert_eq!((none.health, none.checked), (Health::Unknown, false));

@@ -667,8 +667,8 @@ fn change_sentence(tx: &Texts<'_>, status: &ItemStatus) -> String {
             .replace("{to}", &candidate.version);
     }
     let key = format!("updates.change.{}", candidate.class.as_str());
-    let from = plain(&current(status)).to_string();
-    let to = plain(&candidate.version).to_string();
+    let from = place::plain(&current(status)).to_string();
+    let to = place::plain(&candidate.version).to_string();
     tx.t(&key).replace("{from}", &from).replace("{to}", &to)
 }
 

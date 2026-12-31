@@ -184,6 +184,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::Machine { .. }
             | Target::Workload { .. }
             | Target::Topology
+            | Target::Checks { .. }
     )
 }
 

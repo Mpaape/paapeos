@@ -1260,6 +1260,12 @@ pub enum Target {
         #[serde(default)]
         tab: crate::shell::launcher::NetworkTab,
     },
+    /// The health checks of one group, or every one when absent.
+    Checks {
+        /// The group, when only one is listed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
     /// The code in one place: the owner's active projects and every
     /// repository, each a tab of it.
     Code {

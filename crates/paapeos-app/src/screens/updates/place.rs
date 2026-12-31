@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 
 /// `22-bookworm` of `22-bookworm@7c400d78`: nobody reads a digest. The page
 /// of the item has it.
-fn plain(version: &str) -> &str {
+pub(super) fn plain(version: &str) -> &str {
     let short = version.split_once('@').map_or(version, |(tag, _)| tag);
     if short.starts_with("sha256:") {
         ""

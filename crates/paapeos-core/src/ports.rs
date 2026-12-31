@@ -193,6 +193,18 @@ pub trait MachineProvider: Send + Sync {
             "disks are not supported".to_string(),
         ))
     }
+
+    /// The scheduled jobs and their last success, when the metrics say.
+    ///
+    /// # Errors
+    ///
+    /// As [`MachineProvider::machines`]; [`ProviderError::Unsupported`] by
+    /// default, which the use cases show as "not configured".
+    async fn jobs(&self) -> ProviderResult<Jobs> {
+        Err(ProviderError::Unsupported(
+            "scheduled jobs are not supported".to_string(),
+        ))
+    }
 }
 
 /// Alerts that are firing.

@@ -8,8 +8,8 @@ use paapeos_core::config::{
 };
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{
-    service_state, time, Agent, App, AppSource, AuditEvent, AuditOutcome, Check, DnsAnswer,
-    DnsName, DnsOutcome, DnsResolver, Health, HealthSample, Machine, Module, NetHealthStatus,
+    service_state, time, Agent, App, AppSource, AuditEvent, AuditOutcome, Backup, Check, DnsAnswer,
+    DnsName, DnsOutcome, DnsResolver, Health, HealthSample, Jobs, Machine, Module, NetHealthStatus,
     PortStatus, Principal, ProbeOutcome, ServiceFacts, Workload, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::ports::{
@@ -103,9 +103,9 @@ pub use paapeos_core::ports::Providers;
 /// The aggregates each use case returns. They are defined in
 /// [`paapeos_core::api`], so a client reads them without this crate.
 pub use paapeos_core::api::{
-    Attention, AttentionKind, BuiltinSpeedTest, CheckSummary, Code, CodeHost, Dns, Infra,
-    MachineLearning, Media, MediaServer, MediaSource, ModelSource, Monitoring, NetSource, Network,
-    Networking, Overview, Snapshot, Storage, Vault,
+    Attention, AttentionKind, BuiltinSpeedTest, CheckHistory, CheckSummary, Code, CodeHost, Dns,
+    Infra, MachineLearning, Media, MediaServer, MediaSource, ModelSource, Monitoring, NetSource,
+    Network, Networking, Overview, Snapshot, Storage, Vault,
 };
 
 /// How long the result of probing the apps and agents is reused. Probing sends
@@ -701,6 +701,38 @@ async fn all_workloads(
         },
     )
     .await
+}
+
+/// The scheduled jobs that copy data, as the Storage screen shows them. A job
+/// with its name or a label saying backup, and the machine it names when a
+/// label or its name says one.
+fn backups_of(jobs: &Jobs, machines: &[String]) -> Vec<Backup> {
+    let mut backups: Vec<Backup> = Vec::new();
+    for job in jobs.scheduled.iter().filter(|job| job.is_backup()) {
+        let name = job.machine(machines).unwrap_or_else(|| job.name.clone());
+        let next = Backup {
+            name,
+            namespace: (!job.namespace.is_empty()).then(|| job.namespace.clone()),
+            last_success: job.last_success.clone(),
+            every_seconds: job.every_seconds(),
+            suspended: job.suspended,
+        };
+        let same = backups.iter_mut().find(|one| {
+            one.name.eq_ignore_ascii_case(&next.name) && one.namespace == next.namespace
+        });
+        match same {
+            Some(one) => {
+                if next.last_success.as_deref() > one.last_success.as_deref() {
+                    one.last_success = next.last_success;
+                }
+                one.every_seconds = one.every_seconds.or(next.every_seconds);
+                one.suspended = one.suspended && next.suspended;
+            }
+            None => backups.push(next),
+        }
+    }
+    backups.sort_by(|a, b| a.name.cmp(&b.name).then(a.namespace.cmp(&b.namespace)));
+    backups
 }
 
 /// A name as people write it: letters and digits, lowercase.
@@ -1564,7 +1596,32 @@ impl Service {
         let Some((history, retention)) = history else {
             return Ok(0);
         };
-        history.record(unix, &samples).await?;
+        let checks: Vec<Check> = match looked.as_ref().map(|looked| &looked.monitoring.checks) {
+            Some(Section::Ready(checks)) => checks.clone(),
+            Some(_) => Vec::new(),
+            None => {
+                let (checks, _) = joined(&self.providers.checks, "checks", self.limit, |source| {
+                    source.checks()
+                })
+                .await;
+                checks.ready().cloned().unwrap_or_default()
+            }
+        };
+        let mut recorded = samples.clone();
+        for check in &checks {
+            let health = if check.old(unix).is_some() {
+                Health::Unknown
+            } else if check.healthy {
+                Health::Up
+            } else {
+                Health::Down
+            };
+            recorded.push((
+                screens::history::check_history_id(&check.group, &check.name),
+                health,
+            ));
+        }
+        history.record(unix, &recorded).await?;
         history
             .prune(unix.saturating_sub(retention.as_secs()))
             .await?;
@@ -1893,6 +1950,7 @@ impl Service {
             attention: attention.clone(),
             alerts: joined_alerts,
             checks: joined_checks.clone(),
+            check_history: Vec::new(),
             sources: watched,
             not_known: lost
                 .into_iter()
@@ -2361,20 +2419,28 @@ impl Service {
     async fn load_storage(&self) -> Storage {
         let p = &self.providers;
         let limit = self.limit;
+        let now = time::now_unix();
         let (
             (mut filesystems, mut sources),
             (mut pools, from_pools),
             (mut disks, from_disks),
             (claims, from_claims),
             (volumes, from_volumes),
+            (cluster_jobs, _),
+            (machine_jobs, _),
         ) = tokio::join!(
             joined(&p.machines, "filesystems", limit, |m| m.filesystems()),
             joined(&p.machines, "pools", limit, |m| m.pools()),
             joined(&p.machines, "disks", limit, |m| m.disks()),
             joined(&p.cluster, "claims", limit, |c| c.claims()),
             joined(&p.volumes, "volumes", limit, |v| v.volumes()),
+            asked(&p.cluster, limit, |c| c.jobs()),
+            asked(&p.machines, limit, |m| m.jobs()),
         );
-        for more in [from_pools, from_disks, from_claims, from_volumes] {
+        let mut job_asks = cluster_jobs;
+        job_asks.extend(machine_jobs);
+        let (jobs, from_jobs) = join("jobs", job_asks);
+        for more in [from_pools, from_disks, from_claims, from_volumes, from_jobs] {
             sources.extend(more);
         }
         told_once::filesystems(&mut filesystems);
@@ -2382,14 +2448,50 @@ impl Service {
         told_once::disks(&mut disks);
         if let Section::Ready(disks) = &mut disks {
             let store = self.state_store.as_deref();
-            self.sectors.mark(disks, store, time::now_unix()).await;
+            self.sectors.mark(disks, store, now).await;
         }
+        let backups = match jobs {
+            Section::Ready(jobs) => {
+                let mut machines: Vec<String> = Vec::new();
+                for machine in filesystems
+                    .ready()
+                    .into_iter()
+                    .flatten()
+                    .map(|fs| fs.machine.as_str())
+                    .chain(
+                        pools
+                            .ready()
+                            .into_iter()
+                            .flatten()
+                            .map(|pool| pool.machine.as_str()),
+                    )
+                    .chain(
+                        disks
+                            .ready()
+                            .into_iter()
+                            .flatten()
+                            .map(|disk| disk.machine.as_str()),
+                    )
+                {
+                    if !machines
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(machine))
+                    {
+                        machines.push(machine.to_string());
+                    }
+                }
+                Section::Ready(backups_of(&jobs, &machines))
+            }
+            Section::Failed(error) => Section::Failed(error),
+            Section::NotConfigured => Section::NotConfigured,
+        };
         Storage {
             filesystems,
             pools,
             disks,
             claims,
             volumes,
+            backups,
             sources,
             read: None,
         }
@@ -2404,8 +2506,55 @@ impl Service {
             read: None,
             ..looked.monitoring
         };
-        let monitoring = self.explained(monitoring).await;
+        let mut monitoring = self.explained(monitoring).await;
+        self.with_check_history(&mut monitoring).await;
         Monitoring { read, ..monitoring }
+    }
+
+    /// Reads the health kept over the last day of each check, oldest first.
+    async fn with_check_history(&self, monitoring: &mut Monitoring) {
+        let Some(history) = self
+            .health_history
+            .as_ref()
+            .filter(|_| self.retention.is_some())
+        else {
+            return;
+        };
+        let Section::Ready(checks) = &monitoring.checks else {
+            return;
+        };
+        let limit = self.limit;
+        let reads = checks.iter().map(|check| {
+            let history = history.clone();
+            let group = check.group.clone();
+            let name = check.name.clone();
+            async move {
+                let id = screens::history::check_history_id(&group, &name);
+                let mut samples =
+                    match tokio::time::timeout(limit, history.history(&id, DAY_SAMPLES)).await {
+                        Ok(Ok(samples)) => samples,
+                        Ok(Err(error)) => {
+                            tracing::warn!(%error, "the health of a check cannot be read");
+                            Vec::new()
+                        }
+                        Err(_) => Vec::new(),
+                    };
+                if samples.is_empty() {
+                    return None;
+                }
+                samples.reverse();
+                Some(CheckHistory {
+                    group,
+                    name,
+                    samples,
+                })
+            }
+        });
+        monitoring.check_history = bounded(reads, PARALLEL)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
     }
 
     /// The disks of each source with since when their pending sectors are
@@ -2566,7 +2715,30 @@ impl Service {
                 let kept = self.kept_of(&infra.machines).await;
                 screens::infra_with(tx, &infra, &kept, &restartable, &agents)
             }
-            Module::Storage => screens::storage(tx, &self.storage().await),
+            Module::Storage => {
+                let mut programs = self.registry().to_vec();
+                for app in &self.declared_apps {
+                    let known = programs.iter().any(|service| {
+                        service.name.eq_ignore_ascii_case(&app.name)
+                            || service.url.as_deref() == Some(app.url.as_str())
+                    });
+                    if !known {
+                        programs.push(ServiceInfo {
+                            id: app.name.to_lowercase().replace(' ', "-"),
+                            name: app.name.clone(),
+                            adapter: "web".into(),
+                            capabilities: Vec::new(),
+                            modules: Vec::new(),
+                            url: Some(app.url.clone()),
+                            url_is_page: true,
+                            runs_on: None,
+                            place: app.place,
+                            health_url: None,
+                        });
+                    }
+                }
+                screens::storage_with(tx, &self.storage().await, &programs)
+            }
             Module::Network => {
                 let data = self.network().await;
                 let mut screen = screens::network(tx, &data);
@@ -2660,6 +2832,12 @@ impl Service {
     #[must_use]
     pub fn registry(&self) -> &[ServiceInfo] {
         &self.services
+    }
+
+    /// The health checks of `group` (every one when absent), for the list a
+    /// count opens.
+    pub async fn check_list_screen(&self, tx: &screens::Texts<'_>, group: Option<&str>) -> Screen {
+        screens::checks_screen(tx, &self.monitoring().await, group)
     }
 
     /// The service map: every registered service, whether it answers, the
@@ -4584,6 +4762,7 @@ mod tests {
                     last_schedule: None,
                     last_success: Some(success.to_string()),
                     last_failure: failure.map(str::to_string),
+                    labels: std::collections::BTreeMap::new(),
                 }
             };
             Ok(Jobs {

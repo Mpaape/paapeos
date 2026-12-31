@@ -77,6 +77,7 @@ fn day() -> Storage {
         ]),
         claims: Section::NotConfigured,
         volumes: Section::NotConfigured,
+        backups: Section::NotConfigured,
         sources: Vec::new(),
         read: None,
     }
@@ -89,6 +90,7 @@ fn nothing(filesystems: Section<Vec<Filesystem>>) -> Storage {
         disks: Section::Ready(Vec::new()),
         claims: Section::NotConfigured,
         volumes: Section::NotConfigured,
+        backups: Section::NotConfigured,
         sources: Vec::new(),
         read: None,
     }
@@ -435,4 +437,70 @@ fn pending_sectors_that_stand_still_are_said_on_the_disk_and_not_in_the_headline
             assert!(!said.contains(bad), "{said}");
         });
     }
+}
+
+#[test]
+fn backups_show_the_last_copy_and_warn_when_late_and_link_the_program() {
+    use paapeos_core::service::ServiceInfo;
+    let now = time::now_unix();
+    let old = time::rfc3339(now.saturating_sub(3 * 86_400));
+    let fresh = time::rfc3339(now.saturating_sub(3600));
+    let backup = |name: &str, at: Option<&str>| Backup {
+        name: name.into(),
+        namespace: Some("nas".into()),
+        last_success: at.map(str::to_string),
+        every_seconds: Some(86_400),
+        suspended: false,
+    };
+    let mut data = nothing(Section::Ready(vec![fs("nas", "/", "ext4", TB, TB / 2)]));
+    data.backups = Section::Ready(vec![
+        backup("nas", Some(&old)),
+        backup("sala", Some(&fresh)),
+    ]);
+    let service = ServiceInfo {
+        id: "urbackup".into(),
+        name: "UrBackup".into(),
+        adapter: "web".into(),
+        capabilities: Vec::new(),
+        modules: Vec::new(),
+        url: Some("https://backup.example.org".into()),
+        url_is_page: true,
+        runs_on: None,
+        place: None,
+        health_url: None,
+    };
+    with(Lang::Pt, Role::Viewer, |tx| {
+        let screen = storage_with(tx, &data, std::slice::from_ref(&service));
+        let (title, cards) = lists(&screen)
+            .into_iter()
+            .find(|(title, _)| *title == "Cópias de segurança")
+            .expect("the backups block");
+        assert_eq!(title, "Cópias de segurança");
+        assert_eq!(cards[0].title, "nas");
+        assert!(cards[0]
+            .status
+            .as_ref()
+            .is_some_and(|status| status.label == "Cópia atrasada"));
+        assert!(cards[1].title == "sala" && cards[1].status.is_none());
+        let link = cards.last().expect("the link to the program");
+        assert_eq!(link.title, "UrBackup");
+        assert_eq!(
+            link.action.as_ref().map(|action| action.label.as_str()),
+            Some("Abrir o UrBackup")
+        );
+        assert_eq!(
+            link.action.as_ref().map(|action| action.url.as_str()),
+            Some("https://backup.example.org")
+        );
+        let said = serde_json::to_string(&screen).unwrap();
+        assert!(said.contains("Última cópia:"), "{said}");
+        assert!(said.contains("Cópia atrasada"), "{said}");
+    });
+    // No backup source and no program: no block at all.
+    with(Lang::Pt, Role::Viewer, |tx| {
+        let screen = storage(tx, &nothing(Section::Ready(vec![])));
+        assert!(!lists(&screen)
+            .iter()
+            .any(|(title, _)| *title == "Cópias de segurança"));
+    });
 }

@@ -7,7 +7,7 @@
 //! `totalRecords`; the queue that follows requests is read whole, up to
 //! five pages of it.
 
-use crate::http::{base, capped_body, expect, json, picture_type, secret, send, text};
+use crate::http::{base, capped_body, expect, json, secret, send, text};
 use async_trait::async_trait;
 use paapeos_core::media_catalog::{picture_path, Picture, PictureKind, PICTURE_MAX};
 use paapeos_core::media_requests::{Fetching, Kind};
@@ -111,7 +111,7 @@ impl Arr {
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|header| header.to_str().ok())
-            .and_then(picture_type)
+            .and_then(paapeos_core::media_catalog::picture_type)
             .ok_or_else(|| ProviderError::Invalid("sonarr: not a picture".into()))?;
         let bytes = capped_body(response, self.flavour.label(), PICTURE_MAX).await?;
         Ok(Picture {

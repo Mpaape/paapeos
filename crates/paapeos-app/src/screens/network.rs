@@ -14,7 +14,6 @@ use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
-use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::Section;
 
 /// How long the pause button stops filtering.

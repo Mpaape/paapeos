@@ -7,12 +7,15 @@ use super::machines::DISK_LIMIT;
 use super::states::{rows, said, Answer};
 use super::{read_ago, robustness_health, source_failures, Texts};
 use paapeos_core::api::Storage;
-use paapeos_core::model::{time, Disk, Filesystem, Health, Module, Pool, Volume, VolumeClaim};
+use paapeos_core::model::{
+    time, Backup, Disk, Filesystem, Health, Module, Pool, Volume, VolumeClaim,
+};
 use paapeos_core::presentation::figure::{self, Device, DeviceGroup, Figure, Stored, POOLS_MAX};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::i18n::TextKey;
-use paapeos_core::presentation::ui::{Card, Meter, Screen, Target};
-use paapeos_core::service::Capability;
+use paapeos_core::presentation::ui::{
+    Action, Block, Card, CardStyle, Meter, Screen, Status, Target,
+};
+use paapeos_core::service::{is_backup_page, Capability, ServiceInfo};
 use paapeos_core::Section;
 
 /// Something that holds files: a pool, or a file system outside one.
@@ -616,9 +619,75 @@ fn ready<T>(data: &Section<Vec<T>>) -> &[T] {
     data.ready().map_or(&[], Vec::as_slice)
 }
 
+/// One backup: when it last finished well, and a warning when that is late.
+fn backup_card(tx: &Texts, backup: &Backup, now: u64) -> Card {
+    let at = backup
+        .last_success
+        .as_deref()
+        .map(|at| match time::unix(at) {
+            Some(unix) => format::timestamp(&time::rfc3339(unix)),
+            None => format::timestamp(at),
+        });
+    let last = at.as_deref().map_or_else(
+        || tx.t("storage.backup_none"),
+        |at| tx.with("storage.backup_last", &[("at", at)]),
+    );
+    let since = backup
+        .last_success
+        .as_deref()
+        .and_then(time::unix)
+        .map(|at| tx.lasting(now.saturating_sub(at)));
+    let late = backup.late(now);
+    Card {
+        title: backup.name.clone(),
+        subtitle: backup.namespace.clone(),
+        lines: vec![last],
+        value: since,
+        status: late.then(|| Status {
+            health: Health::Degraded,
+            label: tx.t("storage.backup_late"),
+        }),
+        ..Card::default()
+    }
+}
+
+/// The backups block: every backup job that copies data, and the way to the
+/// backup program when one is registered.
+fn backup_block(tx: &Texts, data: &Storage, services: &[ServiceInfo], now: u64) -> Option<Block> {
+    let mut cards: Vec<Card> = ready(&data.backups)
+        .iter()
+        .map(|backup| backup_card(tx, backup, now))
+        .collect();
+    for service in services.iter().filter(|service| is_backup_page(service)) {
+        let Some(url) = service.url.as_deref() else {
+            continue;
+        };
+        let label = tx.with("storage.open_backup", &[("name", &service.name)]);
+        cards.push(Card {
+            title: service.name.clone(),
+            action: Some(Action {
+                label,
+                url: url.to_string(),
+                target: None,
+            }),
+            ..Card::default()
+        });
+    }
+    (!cards.is_empty()).then(|| Block::Cards {
+        title: tx.t("storage.backups"),
+        style: CardStyle::Panel,
+        cards,
+    })
+}
+
 /// The storage screen: the figure with its answer, then every volume, every
 /// disk and what the cluster keeps.
 pub fn storage(tx: &Texts, data: &Storage) -> Screen {
+    storage_with(tx, data, &[])
+}
+
+/// [`storage`], with the registered services that the backups block links to.
+pub fn storage_with(tx: &Texts, data: &Storage, services: &[ServiceInfo]) -> Screen {
     let (filesystems, disks) = (ready(&data.filesystems), ready(&data.disks));
     let rooms = all_rooms(ready(&data.pools), filesystems);
     let now = time::now_unix();
@@ -654,6 +723,9 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
     blocks.extend(rows(volumes, cards));
     let count = tx.count("figure.disks", disks.len() as u64);
     blocks.extend(rows(count, disk_rows(tx, &rooms, disks, now)));
+    if let Some(backups) = backup_block(tx, data, services, now) {
+        blocks.push(backups);
+    }
     let cards = cluster_rows(tx, ready(&data.claims), ready(&data.volumes));
     blocks.extend(rows(tx.t("storage.cluster"), cards));
 
@@ -667,6 +739,7 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
         ("storage.disks", data.disks.failure()),
         ("storage.claims", data.claims.failure()),
         ("storage.volumes", data.volumes.failure()),
+        ("storage.backups", data.backups.failure()),
     ] {
         let said = failure.filter(|error| Some(*error) != data.filesystems.failure());
         blocks.extend(said.map(|error| tx.failed(tx.t(title), error)));

@@ -464,6 +464,30 @@ pub struct AdapterInfo {
     pub accounts: Accounts,
 }
 
+/// Whether a name, label or address says it is about backups, in the
+/// languages the owner may write it in.
+#[must_use]
+pub fn says_backup(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "backup", "copia", "cópia", "copias", "cópias", "copy", "copie",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+/// Whether `service` is a program whose icon opens a backup page and not a
+/// panel of its own: a web address whose id, name or adapter says backup.
+#[must_use]
+pub fn is_backup_page(service: &ServiceInfo) -> bool {
+    service
+        .url
+        .as_deref()
+        .is_some_and(crate::config::is_http_url)
+        && service.url_is_page
+        && (says_backup(&service.id) || says_backup(&service.name) || says_backup(&service.adapter))
+}
+
 /// The modules fed by a set of capabilities, each once, in a stable order.
 ///
 /// # Examples

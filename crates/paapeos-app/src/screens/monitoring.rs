@@ -2,8 +2,10 @@
 //! source gives: the monitoring screen, and the cards of the overview.
 
 use super::Texts;
-use crate::{Attention, Monitoring};
-use paapeos_core::model::{time, Health, Module, OnPurpose};
+use crate::{Attention, CheckHistory, Monitoring};
+use paapeos_core::api::AttentionKind;
+use paapeos_core::model::{time, Check, Health, Module, OnPurpose};
+use paapeos_core::presentation::figure::{Figure, Span};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
@@ -11,6 +13,9 @@ use paapeos_core::presentation::ui::{
 };
 use paapeos_core::service::{Capability, ServiceInfo};
 use paapeos_core::Section;
+use std::collections::BTreeMap;
+
+const DAY: u64 = 86_400;
 
 /// The hours a thing may be said to be stopped for, besides until it is back.
 const FOR_HOURS: [(u64, &str); 2] = [(1, "attention.stop.hour"), (24, "attention.stop.day")];
@@ -232,6 +237,237 @@ fn program_links(
     })
 }
 
+/// One check that failed during the last day.
+struct Failure {
+    name: String,
+    from: u64,
+    to: Option<u64>,
+}
+
+/// The failures of the last day, each with when it began and when it ended
+/// (absent while it lasts), oldest first.
+fn failures_of(now: u64, histories: &[CheckHistory]) -> Vec<Failure> {
+    let day_start = now.saturating_sub(DAY);
+    let mut failures = Vec::new();
+    for history in histories {
+        let mut samples: BTreeMap<u64, bool> = BTreeMap::new();
+        for sample in &history.samples {
+            let Some(at) = time::unix(&sample.at) else {
+                continue;
+            };
+            let answered = match sample.health {
+                Health::Down => false,
+                Health::Up | Health::Degraded => true,
+                Health::Unknown => continue,
+            };
+            samples.insert(at, answered);
+        }
+        let mut open: Option<u64> = None;
+        for (at, answered) in samples {
+            if answered {
+                if let Some(from) = open.take() {
+                    failures.push(Failure {
+                        name: history.name.clone(),
+                        from,
+                        to: Some(at),
+                    });
+                }
+            } else if open.is_none() {
+                open = Some(at);
+            }
+        }
+        if let Some(from) = open {
+            failures.push(Failure {
+                name: history.name.clone(),
+                from,
+                to: None,
+            });
+        }
+    }
+    failures.retain(|failure| failure.to.is_none_or(|to| to > day_start));
+    for failure in &mut failures {
+        failure.from = failure.from.max(day_start);
+    }
+    failures.sort_by_key(|failure| failure.from);
+    failures
+}
+
+/// The day of the last 24 hours, with each failure cut out of it.
+fn day_block(tx: &Texts, data: &Monitoring, failures: &[Failure], now: u64) -> Option<Block> {
+    if !matches!(data.checks, Section::Ready(_)) {
+        return None;
+    }
+    let earliest = data
+        .check_history
+        .iter()
+        .flat_map(|history| history.samples.iter())
+        .filter_map(|sample| time::unix(&sample.at))
+        .min();
+    let since = match earliest {
+        Some(first) if first > now.saturating_sub(DAY) => Some(first),
+        Some(_) => None,
+        None => Some(now),
+    };
+    let spans: Vec<Span> = failures
+        .iter()
+        .map(|failure| Span {
+            name: failure.name.clone(),
+            from: failure.from,
+            to: failure.to,
+            solved: failure.to.is_some(),
+            target: None,
+        })
+        .collect();
+    let figure = Figure::Day {
+        now,
+        since,
+        program: None,
+        slots: Vec::new(),
+        spans,
+    };
+    let summary = if failures.is_empty() {
+        tx.t("monitoring.day_calm")
+    } else {
+        tx.count("monitoring.day_failures", failures.len() as u64)
+    };
+    Some(figure.block(&summary))
+}
+
+/// What failed in the last day, with its start, its end and how long it took.
+fn failures_block(tx: &Texts, failures: &[Failure], now: u64) -> Option<Block> {
+    if failures.is_empty() {
+        return None;
+    }
+    let rows = failures
+        .iter()
+        .map(|failure| {
+            let end = failure.to.map_or_else(
+                || Cell::text(tx.t("monitoring.ongoing")),
+                |to| Cell::text(format::timestamp(&time::rfc3339(to))),
+            );
+            let lasted = failure.to.unwrap_or(now).saturating_sub(failure.from);
+            vec![
+                Cell::text(failure.name.as_str()),
+                Cell::text(format::timestamp(&time::rfc3339(failure.from))),
+                end,
+                Cell::text(tx.lasting(lasted)),
+            ]
+        })
+        .collect();
+    Some(Block::Table {
+        title: tx.t("monitoring.failures"),
+        note: None,
+        columns: vec![
+            Column::text(tx.t("monitoring.service")),
+            Column::text(tx.t("monitoring.start")),
+            Column::text(tx.t("monitoring.end")),
+            Column::text(tx.t("monitoring.duration")),
+        ],
+        rows,
+    })
+}
+
+/// The counts of the checks in order, by group; each opens the list of its
+/// group.
+fn checks_by_group(tx: &Texts, checks: &[Check], now: u64) -> Option<Block> {
+    let mut groups: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for check in checks {
+        let entry = groups.entry(check.group.as_str()).or_default();
+        entry.1 += 1;
+        if check.healthy && check.old(now).is_none() {
+            entry.0 += 1;
+        }
+    }
+    let rows: Vec<Vec<Cell>> = groups
+        .into_iter()
+        .filter(|(_, (ok, _))| *ok > 0)
+        .map(|(group, (ok, all))| {
+            vec![
+                Cell::Open {
+                    text: group.to_string(),
+                    target: Target::Checks {
+                        group: Some(group.to_string()),
+                    },
+                },
+                Cell::text(tx.with(
+                    "monitoring.group_in_order",
+                    &[("ok", &ok.to_string()), ("all", &all.to_string())],
+                )),
+            ]
+        })
+        .collect();
+    (!rows.is_empty()).then(|| Block::Table {
+        title: tx.t("monitoring.checks_in_order"),
+        note: None,
+        columns: vec![
+            Column::text(tx.t("monitoring.group")),
+            Column::text(tx.t("monitoring.in_order")),
+        ],
+        rows,
+    })
+}
+
+/// One check as a row of the list a group count opens.
+fn check_row(tx: &Texts, check: &Check, now: u64) -> Vec<Cell> {
+    let stale = check.old(now);
+    let health = match stale {
+        Some(_) => Health::Unknown,
+        None if check.healthy => Health::Up,
+        None => Health::Down,
+    };
+    let label = if stale.is_some() {
+        tx.t("health.unknown")
+    } else {
+        tx.t(health.text_key())
+    };
+    vec![
+        Cell::text(check.name.as_str()),
+        match check.response_ms {
+            Some(ms) => Cell::text(format!("{ms} ms")),
+            None => Cell::Empty,
+        },
+        Cell::Status { health, label },
+    ]
+}
+
+/// The health checks of `group` (all of them when absent), as a list.
+pub fn checks_screen(tx: &Texts, data: &Monitoring, group: Option<&str>) -> Screen {
+    let now = time::now_unix();
+    let title = group.map_or_else(|| tx.t("monitoring.checks"), |group| group.to_string());
+    let blocks = match &data.checks {
+        Section::NotConfigured => {
+            vec![tx.not_configured(title.clone(), tx.hint_for(Capability::Checks))]
+        }
+        Section::Failed(error) => vec![tx.failed(title.clone(), error)],
+        Section::Ready(checks) => {
+            let rows: Vec<Vec<Cell>> = checks
+                .iter()
+                .filter(|check| group.is_none_or(|group| check.group == group))
+                .map(|check| check_row(tx, check, now))
+                .collect();
+            if rows.is_empty() {
+                vec![tx.empty(title.clone())]
+            } else {
+                vec![Block::Table {
+                    title: title.clone(),
+                    note: None,
+                    columns: vec![
+                        Column::text(tx.t("infra.name")),
+                        Column::text(tx.t("monitoring.response")),
+                        Column::text(tx.t("infra.state")),
+                    ],
+                    rows,
+                }]
+            }
+        }
+    };
+    Screen {
+        module: Module::Monitoring,
+        title,
+        blocks,
+    }
+}
+
 /// The monitoring screen: firing alerts, those nobody knows of any more, what
 /// was stopped on purpose, and health checks.
 pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
@@ -241,8 +477,36 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
 /// The same, with the programs of the registry that give what each block
 /// shows, as links beside it.
 pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) -> Screen {
+    let now = time::now_unix();
+    let mut failures = failures_of(now, &data.check_history);
+    if let Section::Ready(checks) = &data.checks {
+        for check in checks
+            .iter()
+            .filter(|check| !check.healthy && check.old(now).is_none())
+        {
+            if failures
+                .iter()
+                .any(|failure| failure.name == check.name && failure.to.is_none())
+            {
+                continue;
+            }
+            let from = check
+                .checked_at
+                .as_deref()
+                .and_then(time::unix)
+                .unwrap_or(now)
+                .min(now);
+            failures.push(Failure {
+                name: check.name.clone(),
+                from,
+                to: None,
+            });
+        }
+    }
+    failures.sort_by_key(|failure| failure.from);
+    let mut blocks: Vec<Block> = day_block(tx, data, &failures, now).into_iter().collect();
     let title = tx.t("monitoring.alerts");
-    let mut blocks = vec![if data.attention.is_empty() {
+    blocks.push(if data.attention.is_empty() {
         match &data.alerts {
             Section::NotConfigured => tx.not_configured(title, tx.hint_for(Capability::Alerts)),
             Section::Failed(error) => tx.failed(title, error),
@@ -258,7 +522,7 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
                 .map(|item| attention_card(tx, item))
                 .collect(),
         }
-    }];
+    });
     if let Some(link) = program_links(
         tx,
         String::new(),
@@ -269,6 +533,9 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
         blocks.push(link);
     }
     blocks.extend(on_purpose(tx, &data.on_purpose));
+    if let Some(block) = failures_block(tx, &failures, now) {
+        blocks.push(block);
+    }
     let title = tx.t("monitoring.checks");
     match &data.checks {
         Section::NotConfigured => {
@@ -277,7 +544,6 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
         Section::Failed(error) => blocks.push(tx.failed(title, error)),
         Section::Ready(checks) if checks.is_empty() => blocks.push(tx.empty(title)),
         Section::Ready(checks) => {
-            let now = time::now_unix();
             let ok = checks
                 .iter()
                 .filter(|check| check.healthy && check.old(now).is_none())
@@ -297,6 +563,9 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
                 detail: None,
                 code: None,
             });
+            if let Some(block) = checks_by_group(tx, checks, now) {
+                blocks.push(block);
+            }
         }
     }
     if let Some(link) = program_links(
@@ -358,7 +627,6 @@ pub(crate) fn say_age(tx: &Texts, screen: &mut Screen, age: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::api::AttentionKind;
     use paapeos_core::model::{Check, Principal, Role};
     use paapeos_core::presentation::ui::Cell;
 
@@ -447,6 +715,7 @@ mod tests {
             attention: vec![job],
             alerts: Section::Ready(Vec::new()),
             checks: Section::Ready(vec![check("one"), check("two"), check("three")]),
+            check_history: Vec::new(),
             sources: Vec::new(),
             not_known: Vec::new(),
             on_purpose: Vec::new(),
@@ -468,6 +737,99 @@ mod tests {
             let said = serde_json::to_string(&screen.blocks).unwrap();
             assert!(!said.contains("No ar"), "{said}");
             assert!(said.contains("3 of 3 health checks in order."), "{said}");
+        });
+    }
+
+    #[test]
+    fn a_closed_failure_is_drawn_and_listed_with_its_end_and_the_groups_open_their_list() {
+        use paapeos_core::model::HealthSample;
+        let now = time::now_unix();
+        let check = Check {
+            group: "apps".into(),
+            name: "wiki".into(),
+            healthy: true,
+            response_ms: Some(12),
+            checked_at: Some(time::rfc3339(now)),
+            every_seconds: Some(60),
+        };
+        let data = Monitoring {
+            attention: Vec::new(),
+            alerts: Section::Ready(Vec::new()),
+            checks: Section::Ready(vec![check]),
+            check_history: vec![CheckHistory {
+                group: "apps".into(),
+                name: "wiki".into(),
+                samples: vec![
+                    HealthSample {
+                        at: time::rfc3339(now - 7200),
+                        health: Health::Up,
+                    },
+                    HealthSample {
+                        at: time::rfc3339(now - 6000),
+                        health: Health::Down,
+                    },
+                    HealthSample {
+                        at: time::rfc3339(now - 5400),
+                        health: Health::Up,
+                    },
+                ],
+            }],
+            sources: Vec::new(),
+            not_known: Vec::new(),
+            on_purpose: Vec::new(),
+            read: None,
+        };
+        with_caller(|tx| {
+            let screen = monitoring_with(tx, &data, &[]);
+            let Block::Figure {
+                figure: Figure::Day { spans, .. },
+                ..
+            } = &screen.blocks[0]
+            else {
+                panic!("the day first: {:?}", screen.blocks);
+            };
+            assert_eq!(spans.len(), 1, "{spans:?}");
+            assert_eq!(spans[0].name, "wiki");
+            assert_eq!(spans[0].from, now - 6000);
+            assert_eq!(spans[0].to, Some(now - 5400));
+            assert!(spans[0].solved);
+            let failures = screen
+                .blocks
+                .iter()
+                .find_map(|block| match block {
+                    Block::Table { title, rows, .. }
+                        if title == "Failures in the last 24 hours" =>
+                    {
+                        Some(rows)
+                    }
+                    _ => None,
+                })
+                .expect("the failures table");
+            assert_eq!(failures.len(), 1);
+            let said = serde_json::to_string(failures).unwrap();
+            assert!(said.contains("wiki") && said.contains("10 min"), "{said}");
+            assert!(said.contains(" UTC"), "{said}");
+            let groups = screen
+                .blocks
+                .iter()
+                .find_map(|block| match block {
+                    Block::Table { title, rows, .. } if title == "In order by group" => Some(rows),
+                    _ => None,
+                })
+                .expect("the group counts");
+            assert_eq!(
+                groups[0][0],
+                Cell::Open {
+                    text: "apps".into(),
+                    target: Target::Checks {
+                        group: Some("apps".into())
+                    }
+                }
+            );
+            let list = checks_screen(tx, &data, Some("apps"));
+            assert_eq!(list.title, "apps");
+            let said = serde_json::to_string(&list).unwrap();
+            assert!(said.contains("wiki") && said.contains("12 ms"), "{said}");
         });
     }
 
@@ -518,6 +880,7 @@ mod tests {
             attention: Vec::new(),
             alerts: Section::Ready(Vec::new()),
             checks: Section::NotConfigured,
+            check_history: Vec::new(),
             sources: Vec::new(),
             not_known: Vec::new(),
             on_purpose: Vec::new(),

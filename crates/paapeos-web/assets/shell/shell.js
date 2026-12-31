@@ -1236,7 +1236,7 @@
     const has = root => [...root.querySelectorAll('[data-open]')].some(el => el.dataset.open === open);
     return has(document) || $$('template').some(t => has(t.content));
   }
-  const TARGETS = new Set(['task', 'task_form', 'enrolment_form', 'studio', 'network_filter', 'network_access', 'network_firewall', 'updates_item', 'conversation', 'study_deck', 'study_deck_manage', 'study_card', 'study_review', 'folder', 'file', 'game_library', 'converter', 'game_send', 'game_play', 'file_search', 'updates', 'outbox', 'notifications', 'settings', 'programs', 'security_service', 'project', 'media_home', 'media_library', 'media_title', 'trust', 'topology', 'media_requests', 'media_ask', 'media_wanted', 'machine', 'workload']);
+  const TARGETS = new Set(['task', 'task_form', 'enrolment_form', 'studio', 'network_filter', 'network_access', 'network_firewall', 'updates_item', 'conversation', 'study_deck', 'study_deck_manage', 'study_card', 'study_review', 'folder', 'file', 'game_library', 'converter', 'game_send', 'game_play', 'file_search', 'updates', 'outbox', 'notifications', 'settings', 'programs', 'security_service', 'project', 'media_home', 'media_library', 'media_title', 'trust', 'topology', 'media_requests', 'media_ask', 'media_wanted', 'machine', 'workload', 'checks']);
   const appHere = app => {
     const own = el => el.dataset.key === 'app:' + app || (el.dataset.open || '').startsWith('app:' + app + '/');
     return [...document.querySelectorAll('[data-key],[data-open]')].some(own) || $$('template').some(t => [...t.content.querySelectorAll('[data-key],[data-open]')].some(own));
@@ -2716,7 +2716,7 @@
     const section = /^s:(.+)/.exec(win.key) || (win.key === 'place:updates' && [0, 'updates']);
     const tabbed = win.key === NET || win.key === CODE;
     const node = h('div', { class: 'scr fr' + (open.length ? ' spread s-' + kind : '') + (nothingIn(drawn.figure) ? ' bare0' : '') },
-      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && !tabbed ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && tabbed ? frame.name : sc.title), bar),
+      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && !tabbed ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, says, section && section[1]),
       /* on a computer the buttons stand over the list that is in sight, and are reached before it */
       said || resp, phone ? open : foot, phone ? foot : open, trays);
@@ -3131,7 +3131,8 @@
   /* the window's name over a view, and its heading: the one thing to focus */
   function dress(win, v) {
     // A window of a place is called by what it shows, not by its key.
-    if (win.key.startsWith('place:') && v.title) win.name = v.title;
+    const tab = v.target && (v.target.kind === 'network' || v.target.kind === 'code');
+    if ((win.key.startsWith('place:') || ((win.key === NET || win.key === CODE) && tab)) && v.title) win.name = v.title;
     // So is the window of an app, by its own name; Settings keeps its name.
     win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET || win.key === CODE ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');

@@ -245,12 +245,14 @@ fn memory(of: &[(&str, f64)]) -> Section<Vec<WorkloadMemory>> {
         machine: "gama".into(),
         workload: WorkloadRef::new("cluster", "apps", *name),
         bytes: bytes(*size),
+        cpu_millis: None,
     });
     let mut held: Vec<_> = held.collect();
     held.push(WorkloadMemory {
         machine: "alfa".into(),
         workload: WorkloadRef::new("cluster", "apps", "elsewhere"),
         bytes: GB,
+        cpu_millis: None,
     });
     Section::Ready(held)
 }
@@ -348,10 +350,11 @@ fn a_machine_is_told_by_what_fills_its_memory() {
             ("disk", Some(63.0))
         ]
     );
-    // The rows are the parts, in their order, and one of them may be restarted.
+    // The three largest are rows, in their order, and one may be restarted.
     let Block::Cards { cards, .. } = &screen.blocks[2] else {
         panic!("{:?}", screen.blocks);
     };
+    assert_eq!(cards.len(), 3);
     for (card, part) in cards.iter().zip(parts) {
         assert_eq!((&card.title, &card.value), (&part.name, &part.value));
     }
@@ -372,6 +375,39 @@ fn a_machine_is_told_by_what_fills_its_memory() {
         panic!();
     };
     assert_eq!(parts[0].state, None);
+}
+
+#[test]
+fn the_largest_consumers_of_memory_and_processor_are_named() {
+    let cpu = |of: &[(&str, u64)]| {
+        let held: Vec<WorkloadMemory> = of
+            .iter()
+            .map(|(name, millis)| WorkloadMemory {
+                machine: "gama".into(),
+                workload: WorkloadRef::new("cluster", "apps", *name),
+                bytes: GB,
+                cpu_millis: Some(*millis),
+            })
+            .collect();
+        let gama = &machines()[2];
+        let screen = screen_of(gama, &Section::Ready(held), (&day(3), &[]), None);
+        let blocks: Vec<_> = screen
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Cards { title, cards, .. } => Some((title.as_str(), cards)),
+                _ => None,
+            })
+            .collect();
+        let processor = blocks
+            .iter()
+            .find(|(title, _)| *title == "Processador")
+            .expect("the processor list");
+        let names: Vec<_> = processor.1.iter().map(|card| card.title.as_str()).collect();
+        assert_eq!(names, ["pico", "meio", "pouco"]);
+        assert_eq!(processor.1[0].value.as_deref(), Some("1,5 CPU"));
+    };
+    cpu(&[("pouco", 250), ("meio", 800), ("pico", 1500), ("outro", 50)]);
 }
 
 #[test]
