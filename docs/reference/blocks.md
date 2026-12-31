@@ -190,7 +190,7 @@ no such table.
 
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">`, `<h2>` title, `<p class="note">`, then `<table class="stack">`. The first cell of a row is a `<th scope="row">`. Other cells carry `data-label` with their column, so a phone stacks each row as a card. Numeric cells get class `num`, meters `wide`, commands `act`. |
+| Web | `<section class="shelf">`, `<h2>` title, `<p class="note">`, then `<table class="stack">`. The first cell of a row is a `<th scope="row">`. Other cells carry `data-label` with their column, so a phone stacks each row as a card; a table with a state column adds class `state` and marks that cell `st`, so the name and state share the first line and the rest come below. Numeric cells get class `num`, meters `wide`, commands `act`. |
 | Text and TUI | Heading, note (muted), a muted header row, then aligned rows separated by two spaces. Each column is at most 48 columns wide (`MAX_COLUMN`) and cut with `…`; the last column is never cut. Numeric columns are padded on the left. |
 
 A row that holds a `command` cell carries that action in the terminal: the
