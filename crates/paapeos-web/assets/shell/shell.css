@@ -1323,8 +1323,8 @@ button.ngt:focus-visible,.ngc:focus-visible{outline:3px solid var(--focus);outli
 /* a person's row: the first letters of their name, round */
 .c-line .card>.av{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--acc-hi) 28%,var(--fill));color:var(--ink);font-size:13.5px;font-weight:700;letter-spacing:.02em}
 /* a drawn row with a picture of its state keeps it small, at its end */
-.c-line .card>.ci{grid-column:3/-1;grid-row:1/span 3;justify-self:end;width:40px;height:60px;margin:0;object-fit:contain;border-radius:calc(8px*var(--r,1))}
-.c-line .card:has(>.ci)>:not(.sg,.ci,.ct,.vh){grid-column:2}
+.c-line .card>.ci.st{grid-column:3/-1;grid-row:1/span 3;justify-self:end;width:40px;height:60px;margin:0;object-fit:contain;border-radius:calc(8px*var(--r,1))}
+.c-line .card:has(>.ci.st)>:not(.sg,.ci,.ct,.vh){grid-column:2}
 /* the notices of a person are marked read by being opened: their button for it is not drawn */
 .scr:has(.c-news) .blk[data-call=notifications_read]{display:none}
 .blk[data-call=notifications_clear]{margin-top:-6px}

@@ -1592,6 +1592,9 @@
       : h('strong', { class: 'ct' }, c.title);
     if (open) title.addEventListener('click', open);
     const [first, ...more] = c.meters || [];
+    /* a drawing of the server that says how the thing stands is small, at the row's end; a picture an app shows is not */
+    const pic = cardPicture(c);
+    if (pic && !c.picture) pic.classList.add('st');
     const far = first && typeof first.percent === 'number' && isFinite(first.percent) ? Math.round(first.percent) + '%' : '–';
     return [
       sign,
@@ -1605,7 +1608,7 @@
       sinceOf(c),
       first ? meter(first.percent, `${first.label}: ${far}`, first.limit, first.usual) : null,
       ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
-      cardPicture(c),
+      pic,
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
   }
