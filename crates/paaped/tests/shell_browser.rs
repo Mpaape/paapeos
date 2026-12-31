@@ -4730,6 +4730,23 @@ fn walk_aged_storage(browser: &mut Browser, size: &str) {
     browser.shot(&format!("{size}-aged-storage-list"));
 }
 
+/// The drawing of Security, where no name covers another.
+fn walk_names_of_security(browser: &mut Browser, size: &str) {
+    open_window(browser, "module:security");
+    browser.wait_for(
+        "the drawing of Security",
+        "document.querySelectorAll('#wins .fr .desenho text').length >= 3",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.shot(&format!("{size}-aged-security"));
+    let covered = browser.eval(
+        "(() => { const names = [...document.querySelectorAll('#wins .fr .desenho text')].map(t => [t.textContent, t.getBoundingClientRect()]); \
+         return names.flatMap(([a, p], at) => names.slice(at + 1).filter(([, q]) => \
+             p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => a + ' / ' + b)) })()",
+    );
+    assert_eq!(covered, serde_json::json!([]), "{size}");
+}
+
 /// The two things that were told as of now and were not: an alert of six
 /// hours whose text still says three minutes, and a disk of a healthy pool.
 #[test]
@@ -4785,6 +4802,9 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
         browser.open(&format!("{}/shell", lab.url));
         home(&mut browser);
         walk_aged_storage(&mut browser, size);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        walk_names_of_security(&mut browser, size);
     }
 
     // Said on the alert itself, and taken back.

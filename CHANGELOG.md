@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After hours without a visit, two pages opened together could both show what was read hours before.
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
+- The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
 
 ## [0.26.0] - 2026-12-30
 
