@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(middles(&apart).len(), 30);
         // The places it takes are closer to each other, and the dots smaller:
         // none stands on another.
-        let dots = middles(&apart);
+        let stand = middles(&apart);
         let radius = |drawn: &str| {
             let first = drawn.split_once('M').unwrap().1;
             let arc = first.split_once('a').unwrap().1;
@@ -408,8 +408,8 @@ mod tests {
         };
         let size = radius(&apart);
         assert!(size <= radius(&bare), "{size}");
-        for (at, (x, y)) in dots.iter().enumerate() {
-            for (ox, oy) in &dots[..at] {
+        for (at, (x, y)) in stand.iter().enumerate() {
+            for (ox, oy) in &stand[..at] {
                 assert!((x - ox).hypot(y - oy) > 2.0 * size, "{apart}");
             }
         }
