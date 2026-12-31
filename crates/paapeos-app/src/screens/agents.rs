@@ -9,16 +9,21 @@ use paapeos_core::presentation::figure::{Figure, Worker, WORKERS_MAX};
 use paapeos_core::presentation::ui::{Block, Card, Fact, Screen};
 use paapeos_core::Section;
 
-/// How the workload of `agent` is, in words: `1 of 1 up`.
+/// How the workload of `agent` is, in words: `1 of 1 up`. A count that says
+/// every replica is up is left out when the agent itself is not, so the two
+/// do not contradict each other.
 fn workload(tx: &Texts, agent: &Agent) -> Option<String> {
     match (&agent.workload, &agent.workload_ref) {
-        (Some(workload), _) => Some(tx.with(
-            "agents.up_of",
-            &[
-                ("ready", &workload.ready.to_string()),
-                ("desired", &workload.desired.to_string()),
-            ],
-        )),
+        (Some(workload), _) if agent.health == Health::Up || workload.ready < workload.desired => {
+            Some(tx.with(
+                "agents.up_of",
+                &[
+                    ("ready", &workload.ready.to_string()),
+                    ("desired", &workload.desired.to_string()),
+                ],
+            ))
+        }
+        (Some(_), _) => None,
         (None, Some(_)) if agent.health == Health::Down => Some(tx.t("agents.no_workload")),
         _ => None,
     }
@@ -151,5 +156,86 @@ fn answer(tx: &Texts, agents: &[Agent]) -> Block {
             value: up.to_string(),
             label: tx.with("place.of", &[("n", &count.to_string())]),
         }],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::WorkloadKind;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+
+    fn screen(health: Health, ready: u64, desired: u64) -> Screen {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let agent = Agent {
+            name: "Hermes".into(),
+            role: "Answers questions".into(),
+            url: None,
+            workload_ref: Some("ai/hermes".into()),
+            workload: Some(Workload {
+                source: "cluster".into(),
+                scope: "ai".into(),
+                name: "hermes".into(),
+                kind: WorkloadKind::Replicated,
+                ready,
+                desired,
+                verbs: Vec::new(),
+                rollout: None,
+            }),
+            health,
+            checked_at: None,
+        };
+        let data: Section<Vec<Agent>> = Section::Ready(vec![agent]);
+        agents(&tx, &data)
+    }
+
+    fn value(screen: &Screen) -> String {
+        screen
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Cards { cards, .. } => cards[0].value.clone(),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn note(screen: &Screen) -> String {
+        screen
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Hero { eyebrow, .. } => Some(eyebrow.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_stopped_agent_does_not_say_its_workload_is_all_up() {
+        let screen = screen(Health::Down, 1, 1);
+        assert_eq!(value(&screen), "stopped");
+        assert_eq!(note(&screen), "");
+    }
+
+    #[test]
+    fn an_agent_that_answers_shows_its_workload_count() {
+        let screen = screen(Health::Up, 1, 1);
+        assert_eq!(value(&screen), "1 of 1 up");
+    }
+
+    #[test]
+    fn a_stopped_agent_with_a_missing_replica_keeps_the_count() {
+        let screen = screen(Health::Down, 0, 1);
+        assert_eq!(value(&screen), "stopped · 0 of 1 up");
+        assert_eq!(note(&screen), "Its workload has 0 of 1 up.");
     }
 }

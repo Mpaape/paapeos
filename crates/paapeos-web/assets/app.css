@@ -638,6 +638,164 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   table.stack.choices .button { min-height: 56px; padding: 6px 4px; font-size: var(--fs-xs); }
 }
 
+/* ---- Wide screens: the whole width and height of the view -------------- */
+/* A screen with a figure puts its answer beside the drawing and its lists
+   below; a screen of rows without headings shows them as cards; the foot
+   stays at the bottom of the window. */
+@media (min-width: 1100px) and (min-height: 650px) {
+  #main:has(> .figure) {
+    --fig-answer: clamp(220px, 18vw, 340px);
+    --fig-list: clamp(320px, 24vw, 440px);
+    --fig-gap: clamp(20px, 3vw, 56px);
+    --fig-width: min(calc(100% - var(--gutter) * 2 - var(--fig-answer) - var(--fig-list) - var(--fig-gap) * 2), calc(64vh * 0.82), 680px);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    padding: 0 0 var(--sp-5);
+  }
+  #main:has(> .figure) > .page-head {
+    padding: var(--sp-6) var(--gutter) var(--sp-3);
+  }
+  #main:has(> .figure) > .figure {
+    position: absolute;
+    top: clamp(100px, 14vh, 160px);
+    left: calc(var(--gutter) + var(--fig-answer) + var(--fig-gap) + (100% - var(--gutter) * 2 - var(--fig-answer) - var(--fig-list) - var(--fig-gap) * 2 - var(--fig-width)) / 2);
+    width: var(--fig-width);
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+  #main:has(> .figure) > .figure .figure-box svg {
+    max-height: 64vh;
+  }
+  #main:has(> .figure) > .answer {
+    position: absolute;
+    top: clamp(100px, 14vh, 160px);
+    left: var(--gutter);
+    width: var(--fig-answer);
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+  #main:has(> .figure) > .shelf {
+    width: var(--fig-list);
+    margin-left: auto;
+    padding: clamp(16px, 3vh, 32px) var(--gutter) 0 0;
+  }
+  #main:has(> .figure) > .page-foot {
+    margin-top: auto;
+    padding: var(--sp-5) var(--gutter) 0;
+  }
+  #main:has(> .figure) > .shelf > .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #main:has(> .figure) > .shelf > .grid > .card:only-child:has(> p .button) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3) var(--sp-5);
+  }
+  #main:has(> .figure) > .shelf > .grid > .card:only-child:has(> p .button) > .card-head {
+    flex: 1 1 180px;
+    align-items: center;
+  }
+  #main:has(> .figure) > .shelf .form:has(> .field):not(:has(> .field ~ .field)) {
+    max-width: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: var(--sp-3);
+  }
+  #main:has(> .figure) > .shelf .form:has(> .field):not(:has(> .field ~ .field)) > .form-actions {
+    padding-top: 0;
+  }
+  #main:not(:has(> .figure)):has(> .page-head) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  #main:not(:has(> .figure)):has(> .page-head) > .page-foot {
+    margin-top: auto;
+  }
+  #main:not(:has(> .figure)) > .shelf > .grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  }
+  #main:not(:has(> .figure)) > .shelf:has(> .table-wrap > table:not(:has(thead th:not(:empty)))) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding-top: 0;
+  }
+  #main:not(:has(> .figure)) > .shelf:has(> .table-wrap > table:not(:has(thead th:not(:empty)))) > .table-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+  table:not(:has(thead th:not(:empty))) {
+    flex: 1;
+    width: 100%;
+    max-height: 500px;
+    display: flex;
+    flex-direction: column;
+    font-size: inherit;
+  }
+  table:not(:has(thead th:not(:empty))) > thead { display: none; }
+  table:not(:has(thead th:not(:empty))) > tbody {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    grid-auto-rows: minmax(120px, 1fr);
+    gap: var(--sp-4);
+  }
+  table:not(:has(thead th:not(:empty))) > tbody > tr {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--sp-2);
+    margin: 0;
+    padding: var(--sp-5);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+  }
+  table:not(:has(thead th:not(:empty))) > tbody > tr:hover { background: var(--surface-2); }
+  table:not(:has(thead th:not(:empty))) > tbody > tr > :is(th, td) {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    text-align: left;
+    white-space: normal;
+  }
+  table:not(:has(thead th:not(:empty))) > tbody > tr > th {
+    font-size: var(--fs-lg);
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  table:not(:has(thead th:not(:empty))) > tbody > tr > th a {
+    color: var(--ink);
+    text-decoration: none;
+  }
+  table:not(:has(thead th:not(:empty))) > tbody > tr > th a::after {
+    content: " \203A";
+    color: var(--accent);
+  }
+  table:not(:has(thead th:not(:empty))) > tbody > tr > th a:hover { color: var(--link); }
+  table:not(:has(thead th:not(:empty))) > tbody > tr > td {
+    color: var(--soft);
+    font-size: var(--fs-sm);
+  }
+}
+
 /* Less motion: no transitions, no animation. The server also stops the
    automatic refresh when the browser says so. */
 @media (prefers-reduced-motion: reduce) {

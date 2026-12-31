@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
 - `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
 - **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
+- **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
+- **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
 
 ### Fixed
 
@@ -65,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An alert card shows its severity once**, in its coloured state and not also above the title.
 - **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
 - **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
+- **The card of the Vault shows the service's name**, not an address broken in the middle.
+- **An agent that does not answer no longer shows a count that says every replica is up**, nor a note under its answer that contradicts it.
 
 ## [0.26.0] - 2026-12-30
 

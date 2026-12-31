@@ -3457,7 +3457,11 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let lab = Lab::start(Some(&app.authority));
     let mut browser = Browser::start(&chromium);
 
-    let sizes = [("desktop", 1440, 900, false), ("phone", 390, 844, true)];
+    let sizes = [
+        ("desktop", 1440, 900, false),
+        ("phone", 390, 844, true),
+        ("landscape", 851, 393, true),
+    ];
     let apps = ["diary-ana", "notes-bo"];
     for (who, (token, name)) in lab.members.iter().zip(["ana", "bo"]).enumerate() {
         sign_in(&mut browser, &lab.url, token);
@@ -3512,6 +3516,45 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_figure(&mut browser, &lab.url);
     walk_inside(&mut browser, &lab.url);
     walk_home(&mut browser, &lab.url);
+}
+
+/// A phone on its side is short: its open window takes the whole screen, with
+/// the way back at the foot and the dock behind it.
+#[test]
+fn a_short_screen_keeps_the_phone_window_over_all_of_it() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(851, 393, true, true);
+    sign_in(browser, &lab.url, &lab.token);
+    clear_windows(browser);
+    browser.open(&format!("{}/shell?settings#settings", lab.url));
+    home(browser);
+    browser.wait_for(
+        "the list of Settings over the whole screen",
+        "document.querySelector('#os.mobile') && document.querySelector('#wins .mapp .cfg[data-view=list] .side .sb')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    let layout = browser.eval(
+        "(() => { const w = document.querySelector('#wins>.mapp').getBoundingClientRect(), \
+           b = document.querySelector('#wins>.mapp>.pe .bk').getBoundingClientRect(), \
+           p = document.elementFromPoint(innerWidth / 2, innerHeight - 6); \
+           return [paapeosShell.phone(), \
+             w.left >= 0 && w.top >= 0 && w.right <= innerWidth + 1 && w.bottom <= innerHeight + 1 \
+               && w.width >= innerWidth - 1 && w.height >= innerHeight - 1, \
+             b.top >= innerHeight * .6 && b.bottom <= innerHeight, \
+             !!p && !!p.closest('.mapp')]; })()",
+    );
+    assert_eq!(
+        layout,
+        serde_json::json!([true, true, true, true]),
+        "a short screen keeps the window of a phone"
+    );
+    browser.nothing_went_wrong("a short screen");
 }
 
 /// Opens the bookmarks app by its own icon, among all the apps, and waits for
@@ -5685,12 +5728,12 @@ fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     ));
     browser.wait_for("the folder as it was", &holds(MANY_FILES));
 
-    // A phone turned on its side is as wide as a computer, and back.
+    // A phone turned on its side is short, and keeps the phone's screen.
     if phone {
         browser.emulate(851, 393, true, true);
         browser.wait_for(
-            "the window of a computer",
-            "document.querySelector('.win.fxw .fx-cab')?.offsetWidth > 0 && !document.querySelector('.fx-top')",
+            "the screen of a phone on its side",
+            "document.querySelector('.mapp.fxw .fx-top')?.offsetWidth > 0 && !document.querySelector('.fx-cab')",
         );
         browser.wait_for("the same folder", &holds(MANY_FILES));
         browser.emulate(393, 851, true, true);
@@ -6308,6 +6351,73 @@ fn walk_wide_window(browser: &mut Browser, base: &str) {
     assert!(bar[1] > 400.0, "it went down: {bar:?}");
     browser.key("Escape", 27, 0);
     browser.nothing_went_wrong("a wide window");
+}
+
+/// The pages of a computer at 1920x1080 use its whole width and height: a
+/// screen with a figure has its answer beside the drawing and its lists at
+/// the right, and Settings shows its parts as cards with no empty heading.
+#[test]
+fn the_pages_at_a_computer_size_use_the_whole_window() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(1920, 1080, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    for path in ["/sections/study", "/vault", "/agents"] {
+        clear_windows(browser);
+        browser.open(&format!("{}{path}", lab.url));
+        browser.wait_for(
+            "a page with a figure",
+            "document.readyState === 'complete' && document.querySelector('#main>.figure') && document.querySelector('#main>.answer')",
+        );
+        let layout = browser.eval(
+            "(() => { const main = document.querySelector('#main').getBoundingClientRect(), \
+               fig = document.querySelector('#main>.figure').getBoundingClientRect(), \
+               ans = document.querySelector('#main>.answer').getBoundingClientRect(), \
+               list = document.querySelector('#main>.shelf')?.getBoundingClientRect(); \
+               return [main.height >= innerHeight - 1, main.width >= innerWidth * .8, fig.width > 300, \
+                 fig.left >= ans.right, fig.right <= innerWidth, \
+                 !list || (fig.right <= list.left && list.right <= innerWidth + 1)]; })()",
+        );
+        assert_eq!(
+            layout,
+            serde_json::json!([true, true, true, true, true, true]),
+            "{path}"
+        );
+    }
+    // Study names its decks and the button that makes one.
+    browser.open(&format!("{}/sections/study", lab.url));
+    browser.wait_for(
+        "the deck and its form",
+        "document.querySelector('#main>.figure') && document.querySelector('#main form input[name=name]') && document.querySelector('#main').textContent.includes('Castellano B1')",
+    );
+    // The vault names itself, never a broken address.
+    browser.open(&format!("{}/vault", lab.url));
+    browser.wait_for(
+        "the vault's card",
+        "document.querySelector('#main .card h3') && !document.querySelector('#main .card h3').textContent.includes('://') && document.querySelector('#main .card h3').textContent.trim() !== ''",
+    );
+    // Settings shows its parts as cards, without a blank heading.
+    browser.open(&format!("{}/settings", lab.url));
+    browser.wait_for(
+        "the settings cards",
+        "document.readyState === 'complete' && document.querySelector('#main table tbody')",
+    );
+    assert_eq!(
+        browser.eval(
+            "(() => { const t = document.querySelector('#main table'), h = t.querySelector('thead'), \
+               cards = [...t.querySelectorAll('tbody>tr')]; \
+               return [cards.length > 4, getComputedStyle(h).display, getComputedStyle(t.querySelector('tbody')).display, \
+                 t.getBoundingClientRect().width > innerWidth * .75]; })()",
+        ),
+        serde_json::json!([true, "none", "grid", true]),
+        "Settings at a computer's size"
+    );
+    browser.nothing_went_wrong("wide pages");
 }
 
 /// What runs where, and what opens it (ADR 92): in Tools, in the sheet, on the
