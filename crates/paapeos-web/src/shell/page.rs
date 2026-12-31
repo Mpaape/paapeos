@@ -9,7 +9,7 @@ use super::dials::{icon, sheet};
 use super::dock;
 use super::figures::{ring, sign};
 use super::glasses::{self, Playing};
-use super::home::{Home, Item, Open, Stand, TOOLS};
+use super::home::{Home, Item, Open, Stand, NETWORK, TOOLS};
 use super::icons::{self, line, tile, tile_of};
 use super::launcher;
 use super::state::{ring_states, sentences, state_of};
@@ -1027,11 +1027,19 @@ pub(super) fn client_links(
 
 /// The section a module's data shows in, by name: the network for each of its
 /// parts.
-fn section_name(sections: &SectionCatalog, module: Module, lang: Lang) -> Option<(&str, &str)> {
+fn section_name<'a>(input: &PageInput<'a>, module: Module) -> Option<(&'a str, &'a str)> {
+    let sections: &'a SectionCatalog = input.sections;
     let of = |module| sections.all().iter().find(|s| s.module == Some(module));
-    let part = NetworkTab::of(module).and_then(|_| of(Module::Network));
-    part.or_else(|| of(module))
-        .map(|s| (s.id.as_str(), s.names.get(lang.code())))
+    if let Some(network) = NetworkTab::of(module).and_then(|_| of(Module::Network)) {
+        // The section is called by its own tab, and the place by its name.
+        let place = input.home.items.iter().find(|item| item.key == NETWORK);
+        let name = place.map_or_else(
+            || network.names.get(input.lang.code()),
+            |place| place.name.as_str(),
+        );
+        return Some((network.id.as_str(), name));
+    }
+    of(module).map(|s| (s.id.as_str(), s.names.get(input.lang.code())))
 }
 
 /// `section`, with the tab of it that shows `module`, when it has them.
@@ -1055,7 +1063,6 @@ const MACHINES: &str = "|";
 /// and its sheet still is.
 #[allow(clippy::too_many_lines)]
 fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
-    let lang = input.lang;
     let mut functions: Vec<(&str, &str, &str)> = Vec::new();
     for section in input
         .sections
@@ -1070,7 +1077,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             .services
             .iter()
             .any(|s| s.service.modules.contains(&module));
-        let Some((id, name)) = section_name(input.sections, module, lang).filter(|_| used) else {
+        let Some((id, name)) = section_name(input, module).filter(|_| used) else {
             continue;
         };
         if !functions.iter().any(|f| f.0 == id) {
@@ -1117,7 +1124,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let of_link = |item: &'_ Item| {
         let id = item.section.as_deref().unwrap_or_default();
         let module = input.sections.get(id).and_then(|section| section.module);
-        let whole = module.and_then(|module| section_name(input.sections, module, lang));
+        let whole = module.and_then(|module| section_name(input, module));
         whole.map_or(id, |(id, _)| id).to_string()
     };
     let links = || {
@@ -1184,7 +1191,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let item = *item;
                             @let name = item.map_or(info.name.as_str(), |item| item.name.as_str());
                             @let key = item.map_or_else(|| format!("svc:{}", super::home::slug(&info.id)), |item| item.key.clone());
-                            @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
+                            @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input, *m).map(|s| s.0)).collect();
                             @let (mark_health, mark_state) = shown(status);
                             @let mark = super::home::worst(std::iter::once(mark_health));
                             button class="sv" data-svc=(info.id) data-key=(key) data-name=(name) data-f=(fs.join(" ")) data-m=[runs_on(&key, info.runs_on.as_deref())]
@@ -1256,7 +1263,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         div { dt { (tx.t("shell.runs_on")) } dd { (word) } }
                     }
                 }
-                @let shows: Vec<(Module, String)> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| (*m, tab_of(tx, *m, s.1)))).collect();
+                @let shows: Vec<(Module, String)> = info.modules.iter().filter_map(|m| section_name(input, *m).map(|s| (*m, tab_of(tx, *m, s.1)))).collect();
                 @if !shows.is_empty() {
                     h4 class="sdh" { (tx.t("shell.shows_in")) }
                     div class="lig" {
