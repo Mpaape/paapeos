@@ -835,6 +835,29 @@ pub(crate) async fn notifications(
                 .fill("cli.notifications.marked", &[("count", &count)]);
             done(ctx, &json_of(&marked), line)
         }
+        NotificationsCommand::Clear { group } => {
+            let options = crate::actions::RunOptions {
+                files: &[],
+                dry_run: false,
+                key: None,
+                yes: false,
+                wait: false,
+            };
+            let arguments = match group {
+                Some(group) => json!({ "group": group }),
+                None => json!({}),
+            }
+            .to_string();
+            crate::actions::call(
+                client,
+                "notifications_clear",
+                &[],
+                Some(&arguments),
+                &options,
+                ctx,
+            )
+            .await
+        }
         NotificationsCommand::Subscriptions => {
             let subscriptions = client.subscriptions().await?;
             if ctx.json {
