@@ -3021,9 +3021,11 @@ fn walk_form_answers(browser: &mut Browser, base: &str) {
     };
     fill(browser, "Receitas", "recipes.example.org");
     let url = format!("{form}.querySelector('[name=\"p.url\"]')");
+    // The browser gives the field the cursor when it first draws the page,
+    // which may be after its words are there.
     browser.wait_for(
-        "what the app said, under the field of the page",
-        &format!("{form} && {url}.closest('.field').querySelector('.field-error')?.textContent.trim() === '{refused}'"),
+        "what the app said, under the field of the page, and the cursor in it",
+        &format!("{form} && {url}.closest('.field').querySelector('.field-error')?.textContent.trim() === '{refused}' && document.activeElement === {url}"),
     );
     browser.shot("360-page-refused");
     for (what, holds) in [
