@@ -490,7 +490,7 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
         .iter()
         .filter_map(|disk| disk.temperature_celsius)
         .max_by(f64::total_cmp);
-    let hot = group.iter().any(Disk::temperature_high);
+    let hot = group.iter().any(|disk| disk.temperature_high());
     let hours = group.iter().filter_map(|disk| disk.power_on_hours).max();
     let mut says = vec![first.machine.clone()];
     match health {
