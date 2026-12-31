@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every section of Settings has an icon of its own, and the account shows the person's initial.
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
 - **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
+- Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
 
 ### Fixed
 
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Times are shown in the reader's own hour and language** on Media, Monitoring, Infrastructure, Updates, Projects, tasks, the shell and `paapeos`, with the full date on hover or tap; a recent one says how many minutes ago.
 - A film's release date is shown as a day only.
 - **A bar of progress no longer takes the alert colour or the word of a full disk** — a completed project milestone, reading, title or model says 100% plainly on the page, the shell, the terminal and the television.
+- A name of six letters or more with one letter off still finds the app in the shell and terminal interface search, and an app and a group of the same name appear once.
 
 ## [0.26.0] - 2026-12-30
 

@@ -298,8 +298,31 @@
     if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
     /* a group that holds the place of its name is told by it, and the others in it by their own */
     const told = b => { const own = document.getElementById('group-' + b.dataset.group); return !!own && [...own.content.querySelectorAll('.gi')].some(a => a.dataset.name === b.querySelector('.nm').textContent); };
-    $$('#pages [data-group]').filter(b => !told(b)).forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
+    $$('#pages [data-group]').filter(b => !told(b)).forEach(b => {
+      const name = b.querySelector('.nm').textContent;
+      if (!out.some(e => e.kind === 'app' && norm(e.name) === norm(name))) out.push({ kind: 'group', key: 'group:' + b.dataset.group, name, words: '', el: b });
+    });
     DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
+    const set = document.getElementById('settings');
+    if (set) {
+      const root = set.content, add = e => out.push(Object.assign({ kind: 'setting', icon: 'sliders', words: T.settings }, e));
+      root.querySelectorAll('.sb[data-cat],.sb[data-place]').forEach(b => {
+        const name = (b.lastElementChild || b).textContent.trim();
+        if (b.dataset.cat) add({ key: 'set:cat:' + b.dataset.cat, name, cat: b.dataset.cat });
+        else add({ key: 'set:place:' + b.dataset.place, name, place: b.dataset.place });
+      });
+      const pane = root.querySelector('[data-pane="appearance"]');
+      if (pane) pane.querySelectorAll(':scope>.fld').forEach((fld, at) => {
+        const label = fld.querySelector(':scope>span,:scope>label');
+        if (label) add({ key: 'set:fld:' + at, name: label.textContent.trim(), cat: 'appearance', field: at });
+        fld.querySelectorAll('.tm[data-theme]').forEach(b => add({ key: 'set:theme:' + b.dataset.theme, name: (b.querySelector('.tn') || b).textContent.trim(), theme: b.dataset.theme }));
+        for (const [k, sel] of [['accent', '[data-accent]'], ['wall', '[data-wall]'], ['tr', '[data-tr]']]) fld.querySelectorAll(sel).forEach(b => {
+          const name = (b.getAttribute('aria-label') || b.textContent).trim();
+          if (name) add({ key: 'set:' + k + ':' + b.dataset[k], name, cat: 'appearance', field: at });
+        });
+        fld.querySelectorAll('a[href^="/lang/"]').forEach(a => add({ key: 'set:lang:' + a.getAttribute('href'), name: a.textContent.trim(), cat: 'appearance', field: at }));
+      });
+    }
     return out;
   }
   /* a value against its limit: what passes it is hatched */
@@ -308,9 +331,23 @@
     const v = Math.max(0, Math.min(100, value));
     return h('span', { class: 'vb', 'aria-hidden': 'true' }, part('on', 0, Math.min(v, limit)), v > limit ? part('hatch', limit, v) : null, part('tick', limit, limit));
   }
-  function score(entry, words) {
+  const near = (a, b) => {
+    if (a === b) return true;
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, off = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; }
+      else if (++off > 1) return false;
+      else if (a.length > b.length) i++;
+      else if (a.length < b.length) j++;
+      else { i++; j++; }
+    }
+    return off + a.length - i + b.length - j <= 1;
+  };
+  function score(entry, words, loose) {
     const name = norm(entry.name), all = name + ' ' + norm(entry.words);
-    if (!words.every(w => all.includes(w))) return 0;
+    const ok = w => all.includes(w) || (loose && name.split(' ').some(t => t.length >= 6 && near(w, t)));
+    if (!words.every(ok)) return 0;
     /* its whole name comes before any that only holds it */
     return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), name === words.join(' ') ? 10 : 0);
   }
@@ -326,7 +363,7 @@
     const box = sheet('find', T.search, h('div', {}, h('label', { class: 'q' }, glyph('#b-search svg'), input), res), from);
     let entries = index();
     readPools().then(some => { if (some && box.isConnected) { entries = index(); if (input.value.trim()) draw(sel); } });
-    let rows = [], sel = 0;
+    let rows = [], sel = 0, grown = new Set();
     const select = i => {
       if (!rows.length) return;
       sel = (i + rows.length) % rows.length;
@@ -351,28 +388,36 @@
       if (!words.length) {
         const recent = recents().map(k => entries.find(e => e.key === k)).filter(Boolean).slice(0, 3);
         const suggested = entries.filter(e => e.kind === 'action' && !recent.includes(e)).slice(0, 3);
-        groups = [[T.recent, recent], [T.suggested, suggested]];
+        groups = [[T.recent, null, recent], [T.suggested, null, suggested]];
       } else {
         /* what an icon opens is no action beside it */
         const icon = e => e.kind === 'action' && entries.some(x => x.key === 'sys:' + e.id);
-        const found = entries.filter(e => !icon(e)).map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
-        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
-        let left = 8;
-        groups = groups.map(([t, l]) => { const cut = l.slice(0, left); left -= cut.length; return [t, cut]; });
+        const pool = entries.filter(e => !icon(e));
+        const pick = loose => pool.map(e => [score(e, words, loose), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+        let found = pick(false);
+        if (!found.length) found = pick(true);
+        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action'], [T.settings, 'setting']].map(([t, k]) => [t, k, found.filter(e => e.kind === k)]);
       }
-      for (const [title, list] of groups) {
+      for (const [title, kind, list] of groups) {
         if (!list.length) continue;
         res.append(h('h3', { 'aria-hidden': 'true' }, title));
-        list.forEach(e => { const r = row(e, rows.length); rows.push(r); res.append(r); });
+        const shown = !kind || grown.has(kind) ? list : list.slice(0, 3);
+        shown.forEach(e => { const r = row(e, rows.length); rows.push(r); res.append(r); });
+        if (kind && shown.length < list.length) {
+          const more = h('button', { class: 'lnk', type: 'button', role: 'option', id: 'sr-' + rows.length, 'aria-selected': 'false', tabindex: '-1' }, T.show_more.replace('{count}', list.length - shown.length));
+          more.addEventListener('click', () => { const at = rows.indexOf(more); grown.add(kind); draw(at); input.focus({ preventScroll: true }); });
+          rows.push(more); res.append(more);
+        }
       }
-      if (!rows.length && words.length) {
+      if (words.length) {
+        if (!rows.length) res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim())));
         const all = h('button', { class: 'lnk' }, T.see_apps);
         all.addEventListener('click', () => openLauncher(from));
-        res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim())), all);
+        res.append(all);
       }
       select(Number.isInteger(keep) ? keep : 0);
     }
-    input.addEventListener('input', () => draw());
+    input.addEventListener('input', () => { grown.clear(); draw(); });
     input.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); }
@@ -381,12 +426,36 @@
     draw();
     input.focus({ preventScroll: true });
   }
+  /* where a setting opens: its pane, a server part, or the field of appearance */
+  function openSetting(entry, from) {
+    if (entry.theme) { savePrefs(p => { p.theme = entry.theme; }).then(ok => { if (ok) reloadTheme(); }); return; }
+    if (!SHELL.open || !SHELL.open('settings', null, from)) { location.href = '/shell#settings'; return; }
+    let win = SHELL.window && SHELL.window.W.get('sys:settings'), root = win && win.el.querySelector('.cfg');
+    if (!root && win) {
+      SHELL.window.closeWin(win, true);
+      SHELL.open('settings', null, from);
+      win = SHELL.window && SHELL.window.W.get('sys:settings');
+      root = win && win.el.querySelector('.cfg');
+    }
+    if (!root) return;
+    if (entry.place) { const b = root.querySelector(`.sb[data-place="${CSS.escape(entry.place)}"]`); if (b) b.click(); return; }
+    const tab = root.querySelector(`.sb[data-cat="${CSS.escape(entry.cat || 'appearance')}"]`);
+    if (tab) tab.click();
+    if (entry.field != null) {
+      const pane = root.querySelector('[data-pane="appearance"]'), fld = pane && pane.querySelectorAll(':scope>.fld')[entry.field];
+      if (!fld) return;
+      fld.scrollIntoView({ block: 'center' });
+      const control = fld.querySelector('button,a,input,select,textarea');
+      if (control) control.focus({ preventScroll: true });
+    }
+  }
   /* goes to what was found, from `from` */
   function run(entry, from) {
     remember(entry.key);
     closeLayer(false);
     if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
     else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
+    else if (entry.kind === 'setting') openSetting(entry, from);
     else action(entry.id, from);
   }
 

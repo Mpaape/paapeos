@@ -4891,6 +4891,108 @@ fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
     }
 }
 
+/// The search finds the settings and applies a theme, finds an app with one
+/// letter off, and shows every result of a kind when asked.
+#[test]
+fn the_search_finds_settings_every_result_and_a_letter_off() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    browser.emulate(1440, 900, false, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.speak("pt");
+    browser.open(&format!("{}/shell", lab.url));
+    home(&mut browser);
+    let open = |browser: &mut Browser| {
+        browser.key("k", 75, 2);
+        browser.wait_for(
+            "the search field",
+            "document.querySelector('#layers input')",
+        );
+    };
+    let look = |browser: &mut Browser, text: &str| {
+        let text = serde_json::to_string(text).expect("a string");
+        browser.eval(&format!(
+            "(() => {{ const i = document.querySelector('#layers input'); i.value = {text}; i.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()"
+        ));
+    };
+    let row = |name: &str| {
+        format!(
+            "[...document.querySelectorAll('#search-res .r')].find(r => r.querySelector('b').textContent === {name:?})"
+        )
+    };
+    let close = |browser: &mut Browser| {
+        browser.click("closing the window", "#wins>.on .ctl2 .wc:last-child");
+        browser.wait_for("the window closed", "!document.querySelector('#wins > *')");
+    };
+    open(&mut browser);
+    look(&mut browser, "papel de parede");
+    browser.wait_for(
+        "the settings group",
+        "[...document.querySelectorAll('#search-res h3')].some(h => h.textContent === 'Ajustes')",
+    );
+    browser.wait_for("the wallpaper option", &row("Papel de parede"));
+    browser.eval(&format!("{}.click()", row("Papel de parede")));
+    browser.wait_for(
+        "settings at the wallpaper",
+        "document.querySelector('#wins [data-pane=\"appearance\"]:not([hidden])') && document.activeElement && document.activeElement.matches('[data-wall]')",
+    );
+    close(&mut browser);
+    open(&mut browser);
+    look(&mut browser, "pessoas");
+    browser.wait_for("the people part", &row("Pessoas"));
+    browser.eval(&format!("{}.click()", row("Pessoas")));
+    browser.wait_for(
+        "the people part open",
+        "document.querySelector('#wins .wb .scr')",
+    );
+    close(&mut browser);
+    open(&mut browser);
+    look(&mut browser, "synthwave");
+    browser.wait_for("the theme", &row("Synthwave"));
+    browser.eval(&format!("{}.click()", row("Synthwave")));
+    browser.wait_for(
+        "the theme applied",
+        "window.paapeosShell.prefs().theme === 'synthwave'",
+    );
+    open(&mut browser);
+    look(&mut browser, "qbitorrent");
+    browser.wait_for("qBittorrent", &row("qBittorrent"));
+    look(&mut browser, "a");
+    let initial = browser.eval("document.querySelectorAll('#search-res .r').length");
+    let more = "[...document.querySelectorAll('#search-res [role=option]')].find(b => b.textContent.startsWith('Mostrar mais'))";
+    browser.wait_for("the more button", more);
+    let at = browser.eval(&format!(
+        "[...document.querySelectorAll('#search-res [role=option]')].indexOf({more})"
+    ));
+    let at = at.as_u64().expect("an index");
+    for _ in 0..=at {
+        browser.key("ArrowDown", 40, 0);
+    }
+    let chosen = browser.eval(
+        "(r => r && r.textContent)(document.getElementById(document.querySelector('#layers input').getAttribute('aria-activedescendant')))",
+    );
+    assert!(
+        chosen
+            .as_str()
+            .is_some_and(|t| t.starts_with("Mostrar mais")),
+        "{chosen:?}"
+    );
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "the list grown",
+        &format!("document.querySelectorAll('#search-res .r').length > {initial}"),
+    );
+    browser.wait_for(
+        "all apps still offered",
+        "[...document.querySelectorAll('#search-res .lnk')].some(b => b.textContent === 'Ver todos os apps')",
+    );
+    browser.nothing_went_wrong("search: settings, all results and a letter off");
+}
+
 /// The files as one window: the shared folders, a folder, and what may be
 /// done in it, all of it taken back again; where they are only read, nothing
 /// that writes is there.

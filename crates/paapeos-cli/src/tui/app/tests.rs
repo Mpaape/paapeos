@@ -250,6 +250,42 @@ fn the_search_finds_tabs_things_and_actions() {
 }
 
 #[test]
+fn the_search_finds_settings_and_takes_one_letter_off() {
+    use paapeos_core::settings::SettingsPart;
+    let mut app = machines();
+    app.update(key(KeyCode::Char('/')));
+    for c in "pessoaz".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    let found = app.found();
+    let people = found.iter().any(|one| match one {
+        Found::Thing {
+            name,
+            target:
+                Target::Settings {
+                    part: SettingsPart::People,
+                    ..
+                },
+            ..
+        } => name == "Pessoas",
+        _ => false,
+    });
+    assert!(people, "{found:?}");
+    // A name with one letter off still finds its tab.
+    let mut app = machines();
+    app.update(key(KeyCode::Char('/')));
+    for c in "infraestruturo".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    let found = app.found();
+    let infra = found.iter().any(|one| match one {
+        Found::Tab(tab) => app.tabs[*tab] == Tab::Module(Module::Infra),
+        _ => false,
+    });
+    assert!(infra, "{found:?}");
+}
+
+#[test]
 fn a_meter_eases_to_its_new_value_and_rests() {
     use crate::tui::fixtures;
     let memory = |app: &App| match app.page().unwrap().drawn().unwrap().as_ref() {
