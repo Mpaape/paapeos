@@ -161,7 +161,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a [screen of its own](#places)). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms), [`days`](blocks.md#days) and [`countdown`](blocks.md#countdown). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, one older than 0.17.0 a manifest that lists `days`, and one older than 0.31.0 a manifest that lists `countdown`: say so in `app.paapeos`. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms), [`days`](blocks.md#days), [`countdown`](blocks.md#countdown) and [`reading`](blocks.md#reading). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, one older than 0.17.0 a manifest that lists `days`, and one older than 0.31.0 a manifest that lists `countdown` or `reading`: say so in `app.paapeos`. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -396,14 +396,17 @@ Everything is untrusted data:
   32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
   columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
   points, 4 series of 360 points per chart (and 32 bytes of its unit), 92 days
-  of one series or 7 of eight per board of days, 48 bytes of a row's `value`,
+  of one series or 7 of eight per board of days, 60 sentences of 60 pieces per
+  reading block (200 bytes of a piece's text or reading, 500 of a sense),
+  48 bytes of a row's `value`,
   2 KiB per text, control characters removed. A row's `icon` is kept when it
   has the form of a name, its `mark` when it is one of the four. The labels of
   a chart's `axis` are the core's, whatever the app sent. A link, a card's
   address or a card's action is kept only when `http` or `https`. Of the
   commands only [the app's own buttons](#buttons) are kept, and of the forms
   only [the ones for its own actions](#forms), written again. An internal
-  target (an `open` cell, a card's `target`) is kept when it is
+  target (an `open` cell, a card's `target`, a reading piece's `target`) is
+  kept when it is
   [a screen of the app's own](#places); any other becomes text. Logs, module
   links and a `places` block are dropped. Of a card's `picture` the `id`, `alt`
   and `private` are read, at most 12 a screen; `path` and `image` are the
@@ -489,7 +492,8 @@ blocks = ["cards", "form"]
 ```
 
 A place is named by a [target](blocks.md#target), in a card's `target`, an `open`
-cell, or the `then` of a button or a form, which is where to go once it is done:
+cell, a [`reading`](blocks.md#reading) piece's `target`, or the `then` of a
+button or a form, which is where to go once it is done:
 
 ```json
 {"kind": "app_screen", "app": "bookmarks", "screen": "one", "item": "b1"}

@@ -25,8 +25,8 @@ front end draws it. Why the contract exists is in
 > `drain_machine`. The machine pool's page is built from them. Later, the
 > `secret` block, `Card::image`, the commands `network` and `network_form` and the places
 > `network_filter`, `network_access` and `network_firewall` (ADR 28), and
-> `settings` (ADR 30), the `chart` block with `ChartStyle` and `Series`, and
-> the `countdown` block.
+> `settings` (ADR 30), the `chart` block with `ChartStyle` and `Series`, the
+> `countdown` block, and the `reading` block.
 
 ## Where screens come from
 
@@ -677,6 +677,57 @@ address or a place of the app; an `ends_at` that is no moment becomes a failed
 | Visual shell | A ring that empties with the time left, drawn in large figures; it counts by the device's clock every tick, so a telephone that was locked is right when it opens. With reduced motion only the figures change. At the end it says `countdown.done` in words and offers the action; it plays a sound or vibrates only when the person touched the screen before. |
 | Text and TUI | The heading, the duration in figures, the end moment on the reader's clock, `countdown.done` when it has passed, and the action. `--json` prints the block as it is. |
 | Television | A band with the title, the ring and the figures, the end moment and the action at the end; it counts by the television's own clock, and with reduced motion only the figures change. |
+
+### `reading`
+
+Running text to read, for a language: a title, the language as a BCP 47 tag,
+and sentences in order. Each sentence has pieces in order; each piece has its
+text, an optional reading (pinyin, kana or phonetics) and an optional place to
+open when the word is touched. A sentence may have a sense (a translation),
+shown below it. No space is added between pieces: the application puts the
+spaces in their texts. A piece that is only punctuation stays joined to the
+word before it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. |
+| `language` | `String` | The language of the text, as a BCP 47 tag; set as `lang` on the element that holds it. |
+| `sentences` | `Vec<ReadingSentence>` | The sentences, in order. |
+
+`ReadingSentence` is `{ "pieces": [ReadingPiece], "sense": String? }`, and
+`ReadingPiece` is `{ "text": String, "reading": String?, "target": Target? }`.
+`target` is the same place a row opens; a target that is not a screen of the
+app itself is dropped, and the word stays.
+
+```json
+{
+  "type": "reading",
+  "title": "Lesson",
+  "language": "ja",
+  "sentences": [
+    {
+      "pieces": [
+        { "text": "こんにちは", "reading": "konnichiwa",
+          "target": { "kind": "app_screen", "app": "language", "screen": "word", "item": "hello" } },
+        { "text": "。" }
+      ],
+      "sense": "Hello."
+    }
+  ]
+}
+```
+
+An app lists `reading` in a widget's `blocks` for a `section` or a `screen`.
+The core cleans the texts, keeps at most 60 sentences of 60 pieces, cuts a
+piece's text and reading to 200 bytes and a sense to 500, and keeps a piece's
+`target` only where a row would keep it.
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf reading">`, `<h2>` title, one `<p class="reading-sentence" lang="...">` per sentence: running text at 26 px on a computer and 24 px on a telephone, `<ruby>word<rt>reading</rt></ruby>` over a word, no space added between pieces and punctuation joined; a word with a target is a link without a box, underlined discreetly and at least 44 px high, marked while its place is open. The whole sentence is read by a screen reader; a sense is below it. |
+| Visual shell | The same text in one block: a paragraph per sentence with `lang`, ruby over a word, a target word as a button without a box, underlined discreetly and 44 px high, marked while its place is open; a sense below. Same 26 px on a computer and 24 px on a telephone. |
+| Text and TUI | The heading, each sentence as running text with each reading in parentheses after its word, punctuation joined, and the sense on the next line. `--json` prints the block as it is. |
+| Television | A band with the title, the sentence in running text with each reading in parentheses (no touch) and the sense below. |
 
 ### `secret`
 

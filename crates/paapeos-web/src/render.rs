@@ -20,8 +20,8 @@ use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
     Axis, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries,
-    DayState, Field, FieldKind, FileKind, LogLine, Mark, Picture, Screen, Series, Stream, Target,
-    Tone,
+    DayState, Field, FieldKind, FileKind, LogLine, Mark, Picture, ReadingPiece, ReadingSentence,
+    Screen, Series, Stream, Target, Tone,
 };
 
 /// The currencies that have a sign in the reader's language; any other shows
@@ -956,8 +956,64 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                 }
             }
         }
+        Block::Reading {
+            title,
+            language,
+            sentences,
+        } => html! {
+            section class="shelf reading" {
+                (heading(title))
+                @for sentence in sentences {
+                    @let label = reading_sentence_label(sentence);
+                    p class="reading-sentence" lang=(language) aria-label=(label) {
+                        @for piece in &sentence.pieces {
+                            (reading_piece(piece))
+                        }
+                    }
+                    @if let Some(sense) = sentence.sense.as_deref().filter(|sense| !sense.is_empty()) {
+                        p class="reading-sense" { (sense) }
+                    }
+                }
+            }
+        },
         // A kind of block this front end does not know yet draws nothing.
         _ => html! {},
+    }
+}
+
+/// The whole sentence in words, with each reading in parentheses, for a
+/// screen reader and for a text-only answer.
+fn reading_sentence_label(sentence: &ReadingSentence) -> String {
+    let mut out = String::new();
+    for piece in &sentence.pieces {
+        out.push_str(&piece.in_text());
+    }
+    out
+}
+
+/// One piece of a sentence on the page: punctuation is plain text, a word
+/// with a reading is a `<ruby>`, and a word that opens a place is a link
+/// around it, marked when that place is the page being read.
+fn reading_piece(piece: &ReadingPiece) -> Html {
+    if piece.is_punctuation() {
+        return html! { (piece.text) };
+    }
+    let reading = piece
+        .reading
+        .as_deref()
+        .filter(|reading| !reading.is_empty());
+    let word = match reading {
+        Some(reading) => html! { ruby { (piece.text) rt { (reading) } } },
+        None => html! { (piece.text) },
+    };
+    let Some(href) = piece.target.as_ref().and_then(target_path) else {
+        return word;
+    };
+    let here = crate::views::asked().path == href;
+    html! {
+        a class="reading-word" href=(href) aria-current=[here.then_some("page")] {
+            (word)
+        }
     }
 }
 
@@ -2146,6 +2202,68 @@ mod tests {
         );
         assert!(page.contains("Termina às 2027-01-01 00:01 UTC"), "{page}");
         assert!(page.contains(r#"<a class="button small" href="https://gym.example.org/next" rel="noopener noreferrer">Série seguinte</a>"#), "{page}");
+        assert!(!page.contains("<script"), "{page}");
+    }
+
+    #[test]
+    fn a_reading_is_running_text_with_ruby_touchable_words_and_a_sense_below() {
+        let block = Block::Reading {
+            title: "Lição".into(),
+            language: "ja".into(),
+            sentences: vec![ReadingSentence {
+                pieces: vec![
+                    ReadingPiece {
+                        text: "こんにちは".into(),
+                        reading: Some("konnichiwa".into()),
+                        target: Some(Target::AppScreen {
+                            app: "bookmarks".into(),
+                            screen: "one".into(),
+                            item: Some("word".into()),
+                        }),
+                    },
+                    ReadingPiece {
+                        text: "。".into(),
+                        reading: Some("ignored".into()),
+                        target: None,
+                    },
+                    ReadingPiece {
+                        text: " world".into(),
+                        reading: Some("world".into()),
+                        target: None,
+                    },
+                ],
+                sense: Some("Hello world.".into()),
+            }],
+        };
+        let page = in_lang(Lang::Pt, |cx| super::block(cx, &block));
+        assert!(
+            page.contains(r#"<section class="shelf reading">"#),
+            "{page}"
+        );
+        assert!(page.contains("<h2>Lição</h2>"), "{page}");
+        assert!(
+            page.contains(
+                r#"<p class="reading-sentence" lang="ja" aria-label="こんにちは (konnichiwa)。 world (world)">"#
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                r#"<a class="reading-word" href="/apps/bookmarks/screens/one?item=word">"#
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("<ruby>こんにちは<rt>konnichiwa</rt></ruby>"),
+            "{page}"
+        );
+        assert!(page.contains("</a>。"), "{page}");
+        assert!(page.contains("<ruby> world<rt>world</rt></ruby>"), "{page}");
+        assert!(
+            page.contains(r#"<p class="reading-sense">Hello world.</p>"#),
+            "{page}"
+        );
+        assert!(!page.contains("ignored"), "{page}");
         assert!(!page.contains("<script"), "{page}");
     }
 

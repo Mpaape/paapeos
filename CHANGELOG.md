@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Screens can hold running text to read** (`reading` block, also offered by the app kit): an app gives sentences of pieces with an optional reading over each word and an optional place a word opens, and a sense below; the page, the shell, the command, the terminal and the television show the same text, with ruby over each word in the page and shell (26 px on a computer, 24 px on a telephone, a subtle underline and 44 px of touch height for a word with a place, marked while open), readings in parentheses where there is no touch, punctuation joined and the sentence read whole by screen readers; it keeps up to 60 sentences of 60 pieces, 200 bytes a text or reading and 500 a sense, and an app that lists it needs a paapeOS newer than 0.30.0.
 - **Screens can hold a live countdown** (`countdown` block, also offered by the app kit): an app gives the moment it ends as RFC 3339 and how long it lasts, and the page, the shell, the television and the command count by their own clock; at the end it says so in words and offers the action, with a sound or vibration only after a touch, and with reduced motion only the figures change.
 - **An app's screen may give its own title** (`ScreenAnswer::title` in the app kit, `"title"` in the screen answer): it replaces the widget's manifest title on the page, the shell, the command and the television, cleaned and cut to 120 characters; without it the manifest title stands, and older servers ignore it.
 

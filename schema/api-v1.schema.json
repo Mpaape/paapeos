@@ -819,6 +819,37 @@
           "type": "object"
         },
         {
+          "description": "Running text to read, for a language: a title, the language of the\ntext as a BCP 47 tag, and sentences whose pieces can show a reading\nover the word and open a place when touched.",
+          "properties": {
+            "language": {
+              "description": "The language of the text, as a BCP 47 tag; set as `lang` on the\nelement that holds it.",
+              "type": "string"
+            },
+            "sentences": {
+              "description": "The sentences, in order.",
+              "items": {
+                "$ref": "#/$defs/ReadingSentence"
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "The heading.",
+              "type": "string"
+            },
+            "type": {
+              "const": "reading",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "language",
+            "sentences"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The one picture that answers the screen's question, said as data\n(ADR 88): at most one a screen, before the blocks that hold the same\ncontent as a list. Only the kernel builds one, with\n[`Figure::block`]. A front end that does not draw its kind draws the\nother blocks.",
           "properties": {
             "figure": {
@@ -5047,6 +5078,63 @@
       },
       "required": [
         "percent"
+      ],
+      "type": "object"
+    },
+    "ReadingPiece": {
+      "description": "One piece of a sentence of a [`Block::Reading`]: a word or a punctuation\nmark the application placed in the text.",
+      "properties": {
+        "reading": {
+          "default": null,
+          "description": "An optional reading over the word, such as pinyin, kana or phonetics.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A place to open when the word is touched; left out of the JSON when\nabsent."
+        },
+        "text": {
+          "description": "The text, with any spaces the language needs before or after it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "ReadingSentence": {
+      "description": "One sentence of a [`Block::Reading`].",
+      "properties": {
+        "pieces": {
+          "description": "The pieces, in order; no space is added between them.",
+          "items": {
+            "$ref": "#/$defs/ReadingPiece"
+          },
+          "type": "array"
+        },
+        "sense": {
+          "default": null,
+          "description": "A translation or sense of the whole sentence, shown below it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pieces"
       ],
       "type": "object"
     },

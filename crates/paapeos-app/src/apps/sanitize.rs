@@ -37,8 +37,9 @@ use paapeos_core::presentation::format::shortened;
 use paapeos_core::presentation::icons::{icon_name, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Column, Command, DaySeries,
-    Fact, Mark, Meter, Named, Picture, Series, SeriesKind, Status, Target, Tone,
-    COUNTDOWN_SECONDS_MAX, COUNTDOWN_SECONDS_MIN,
+    Fact, Mark, Meter, Named, Picture, ReadingPiece, ReadingSentence, Series, SeriesKind, Status,
+    Target, Tone, COUNTDOWN_SECONDS_MAX, COUNTDOWN_SECONDS_MIN, READING_PIECES_MAX,
+    READING_SENSE_MAX, READING_SENTENCES_MAX, READING_TEXT_MAX,
 };
 use serde_json::{Map, Value};
 
@@ -138,6 +139,7 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
         Block::Form { .. } => Some(BlockKind::Form),
         Block::Days { .. } => Some(BlockKind::Days),
         Block::Countdown { .. } => Some(BlockKind::Countdown),
+        Block::Reading { .. } => Some(BlockKind::Reading),
         _ => None,
     }
 }
@@ -774,6 +776,40 @@ fn block(
                 action,
             }
         }
+        Block::Reading {
+            title,
+            language,
+            sentences,
+        } => Block::Reading {
+            title: clean(&title),
+            language: clean(&language),
+            sentences: sentences
+                .into_iter()
+                .take(READING_SENTENCES_MAX)
+                .map(|sentence| ReadingSentence {
+                    pieces: sentence
+                        .pieces
+                        .into_iter()
+                        .take(READING_PIECES_MAX)
+                        .map(|piece| ReadingPiece {
+                            text: clean_to(&piece.text, READING_TEXT_MAX),
+                            reading: piece
+                                .reading
+                                .map(|reading| clean_to(&reading, READING_TEXT_MAX))
+                                .filter(|reading| !reading.is_empty()),
+                            target: piece
+                                .target
+                                .as_ref()
+                                .and_then(|target| own_place(target, reader)),
+                        })
+                        .collect(),
+                    sense: sentence
+                        .sense
+                        .map(|sense| clean_to(&sense, READING_SENSE_MAX))
+                        .filter(|sense| !sense.is_empty()),
+                })
+                .collect(),
+        },
         _ => return None,
     })
 }
@@ -866,7 +902,7 @@ mod tests {
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
 
-    const ALL: [BlockKind; 8] = [
+    const ALL: [BlockKind; 9] = [
         BlockKind::Hero,
         BlockKind::Table,
         BlockKind::Cards,
@@ -875,6 +911,7 @@ mod tests {
         BlockKind::Form,
         BlockKind::Days,
         BlockKind::Countdown,
+        BlockKind::Reading,
     ];
 
     /// What a reader reads of an app, granted nothing unless `may` says who
@@ -1272,6 +1309,76 @@ mod tests {
         assert_eq!(*tone, Tone::Failed);
         assert_eq!(*long, COUNTDOWN_SECONDS_MAX);
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn a_reading_is_cleaned_limited_and_keeps_only_the_app_s_own_places() {
+        let long = "é".repeat(300);
+        let mut pieces = vec![json!({
+            "text": "Olá\u{0007}",
+            "reading": "o\u{202E}la",
+            "target": {"kind": "app_screen", "app": "personal-finance", "screen": "bills", "item": "power-7"}
+        })];
+        pieces.push(json!({"text": long.clone(), "reading": long.clone()}));
+        pieces.extend((0..READING_PIECES_MAX + 5).map(|n| json!({"text": format!("w{n}")})));
+        let mut sentences: Vec<Value> = (0..READING_SENTENCES_MAX + 5)
+            .map(|_| json!({"pieces": [], "sense": long.clone()}))
+            .collect();
+        sentences[0] = json!({
+            "pieces": pieces,
+            "sense": long.clone()
+        });
+        let sent = json!({"blocks": [{
+            "type": "reading",
+            "title": "Li\u{0007}ção",
+            "language": "pt-BR",
+            "sentences": sentences
+        }]});
+        let bytes = serde_json::to_vec(&sent).unwrap();
+        assert!(sanitized(&bytes, &[BlockKind::Notice]).unwrap().is_empty());
+        let blocks = read(sent, &[BlockKind::Reading]);
+        let [Block::Reading {
+            title,
+            language,
+            sentences,
+        }] = &blocks[..]
+        else {
+            panic!("reading: {blocks:?}");
+        };
+        assert_eq!(title, "Li ção");
+        assert_eq!(language, "pt-BR");
+        assert_eq!(sentences.len(), READING_SENTENCES_MAX);
+        let first = &sentences[0];
+        assert_eq!(first.pieces.len(), READING_PIECES_MAX);
+        assert_eq!(first.pieces[0].text, "Olá ");
+        assert_eq!(first.pieces[0].reading.as_deref(), Some("ola"));
+        assert_eq!(
+            first.pieces[0].target,
+            Some(Target::AppScreen {
+                app: "personal-finance".into(),
+                screen: "bills".into(),
+                item: Some("power-7".into()),
+            })
+        );
+        let cut = &first.pieces[1];
+        assert!(cut.text.len() <= READING_TEXT_MAX && cut.text.ends_with('…'));
+        let reading = cut.reading.as_deref().unwrap();
+        assert!(reading.len() <= READING_TEXT_MAX && reading.ends_with('…'));
+        let sense = first.sense.as_deref().unwrap();
+        assert!(sense.len() <= READING_SENSE_MAX && sense.ends_with('…'));
+        // A target that is not a screen of the app is dropped; the word stays.
+        let other = read(
+            json!({"blocks": [{
+                "type": "reading", "title": "", "language": "en",
+                "sentences": [{"pieces": [{"text": "hi", "target": {"kind": "task_form"}}]}]
+            }]}),
+            &[BlockKind::Reading],
+        );
+        let [Block::Reading { sentences, .. }] = &other[..] else {
+            panic!("reading: {other:?}");
+        };
+        assert_eq!(sentences[0].pieces[0].text, "hi");
+        assert!(sentences[0].pieces[0].target.is_none());
     }
 
     #[test]

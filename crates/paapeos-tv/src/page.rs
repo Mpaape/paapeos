@@ -9,7 +9,9 @@
 //! done on a television, and the rest of paapeOS is on its other clients.
 
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Action, Block, Card, CardStyle, Cell, Screen, Tone};
+use paapeos_core::presentation::ui::{
+    Action, Block, Card, CardStyle, Cell, ReadingSentence, Screen, Tone,
+};
 
 /// A screen as the television draws it.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +44,16 @@ pub enum Part {
         seconds: u32,
         /// What is offered once it ends.
         action: Option<Action>,
+    },
+    /// Running text to read, with a sense below each sentence. The television
+    /// has no touch: a reading stands in parentheses after its word.
+    Reading {
+        /// The heading.
+        title: String,
+        /// The language of the text, as a BCP 47 tag.
+        language: String,
+        /// The sentences, in order.
+        sentences: Vec<ReadingSentence>,
     },
 }
 
@@ -346,6 +358,15 @@ fn part(block: &Block) -> Option<Part> {
             seconds: *seconds,
             action: action.clone(),
         }),
+        Block::Reading {
+            title,
+            language,
+            sentences,
+        } => Some(Part::Reading {
+            title: title.clone(),
+            language: language.clone(),
+            sentences: sentences.clone(),
+        }),
         _ => None,
     }
 }
@@ -462,6 +483,28 @@ mod tests {
                 }),
             }]
         );
+    }
+
+    #[test]
+    fn a_reading_is_drawn_with_its_sentences_and_language() {
+        let page = Page::from_screen(&screen(json!([
+            {"type": "reading", "title": "Lesson", "language": "ja",
+             "sentences": [{"pieces": [
+                 {"text": "こんにちは", "reading": "konnichiwa"},
+                 {"text": "。"}
+             ], "sense": "Hello."}]}
+        ])));
+        let [Part::Reading {
+            title,
+            language,
+            sentences,
+        }] = &page.parts[..]
+        else {
+            panic!("reading: {:?}", page.parts);
+        };
+        assert_eq!((title.as_str(), language.as_str()), ("Lesson", "ja"));
+        assert_eq!(sentences[0].pieces.len(), 2);
+        assert_eq!(sentences[0].sense.as_deref(), Some("Hello."));
     }
 
     #[test]

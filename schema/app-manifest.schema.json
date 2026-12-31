@@ -337,7 +337,8 @@
                 "chart",
                 "form",
                 "days",
-                "countdown"
+                "countdown",
+                "reading"
               ]
             }
           },

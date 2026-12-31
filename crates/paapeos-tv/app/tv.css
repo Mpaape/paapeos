@@ -210,6 +210,14 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .countdown .cd-act .action { display: inline-flex; }
 @media (prefers-reduced-motion: reduce) { .countdown .cd-ring { display: none; } }
 
+/* A reading: running text, its readings in parentheses where there is no
+   touch, and the sense below each sentence. */
+.reading { padding: 1rem 0 1.5rem; }
+.reading h2 { font-size: 1.6rem; line-height: 1.9rem; font-weight: 700; margin-bottom: 0.9rem; }
+.reading .rd { max-width: 70rem; font-size: 1.3rem; line-height: 2.2rem; color: var(--ink); }
+.reading .rd-s { margin: 0; }
+.reading .rd-t { margin: 0 0 1rem; color: var(--dim); font-size: 1.05rem; line-height: 1.6rem; }
+
 .notice { max-width: 74rem; padding: 1rem 0 1.5rem; }
 .notice h2 { font-size: 2.6rem; line-height: 3rem; font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; margin-bottom: 0.6rem; }
 .notice .text { font-size: 1.55rem; line-height: 2.05rem; }

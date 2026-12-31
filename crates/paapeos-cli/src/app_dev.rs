@@ -1075,6 +1075,15 @@ fn read_places(manifest: &Manifest, blocks: &[Block]) -> Vec<Dropped> {
                     read(&action.label, target);
                 }
             }
+            Block::Reading { sentences, .. } => {
+                for sentence in sentences {
+                    for piece in &sentence.pieces {
+                        if let Some(target) = &piece.target {
+                            read(&piece.text, target);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }

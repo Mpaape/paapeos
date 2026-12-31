@@ -1734,6 +1734,55 @@
   const tellCountdowns = () => $$('.cd').forEach(tellCountdown);
   setInterval(tellCountdowns, 250);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tellCountdowns(); });
+  /* A reading block: running text, a reading over each word in ruby, and a
+     word with a place opens it when touched and stays marked while it is open.
+     Punctuation stays joined to the word before it, and no space is added. */
+  const readingPunctuation = text => !!text && !/[\p{L}\p{N}]/u.test(text);
+  function readingLabel(sentence) {
+    let out = '';
+    for (const piece of sentence.pieces || []) {
+      if (!piece || typeof piece.text !== 'string') continue;
+      const word = piece.text.trimEnd();
+      out += !readingPunctuation(piece.text) && piece.reading ? word + ' (' + piece.reading + ')' + piece.text.slice(word.length) : piece.text;
+    }
+    return out;
+  }
+  function readingBlock(b, ctx) {
+    const root = h('section', { class: 'blk reading' }, heading(b.title));
+    for (const sentence of b.sentences || []) {
+      const p = h('p', { class: 'reading-sentence', lang: b.language || null, 'aria-label': readingLabel(sentence) });
+      for (const piece of sentence.pieces || []) {
+        if (!piece || typeof piece.text !== 'string') continue;
+        if (readingPunctuation(piece.text)) { p.append(document.createTextNode(piece.text)); continue; }
+        let word = document.createTextNode(piece.text);
+        if (piece.reading) {
+          const ruby = document.createElement('ruby'), rt = document.createElement('rt');
+          rt.append(document.createTextNode(piece.reading));
+          ruby.append(word, rt);
+          word = ruby;
+        }
+        if (piece.target) {
+          const btn = h('button', { class: 'reading-word', type: 'button', 'data-kind': piece.target.kind });
+          btn.append(word);
+          btn.place = piece.target;
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            root.querySelectorAll('.reading-word[aria-current]').forEach(w => w.removeAttribute('aria-current'));
+            btn.setAttribute('aria-current', 'true');
+            openPlace(piece.target, ctx);
+          });
+          p.append(btn);
+        } else p.append(word);
+      }
+      root.append(p);
+      if (sentence.sense) {
+        const sense = h('p', { class: 'reading-sense' });
+        sense.append(document.createTextNode(sentence.sense));
+        root.append(sense);
+      }
+    }
+    return root;
+  }
   /* A card's commands: the first is a small button, the others stand in a menu of the shell. */
   function cardCommands(c, ctx, host, marked) {
     const all = [marked ? null : c.command, ...(c.more || [])].filter(one => one && one.command);
@@ -2289,6 +2338,7 @@
       }
       case 'days': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, days(b));
       case 'countdown': return countdown(b, ctx);
+      case 'reading': return readingBlock(b, ctx);
       case 'notice': {
         const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
         if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }
@@ -3165,9 +3215,11 @@
   const under = win => win.views.filter(v => !v.over).pop();
   const rowTo = (win, target) => [...win.body.querySelectorAll('[data-kind=app_screen]')].find(row => samePlace(row.place, target));
   function markRow(win, target) {
-    win.body.querySelectorAll('[data-kind=app_screen][aria-current]').forEach(row => row.removeAttribute('aria-current'));
+    win.body.querySelectorAll('[data-kind=app_screen][aria-current],.reading-word[aria-current]').forEach(row => row.removeAttribute('aria-current'));
     const row = target && rowTo(win, target);
     if (row) row.setAttribute('aria-current', 'true');
+    const word = target && [...win.body.querySelectorAll('.reading-word')].find(w => w.place && (samePlace(w.place, target) || JSON.stringify(w.place) === JSON.stringify(target)));
+    if (word) word.setAttribute('aria-current', 'true');
   }
   /* Tab stays inside a sheet */
   function hold(e, el) {

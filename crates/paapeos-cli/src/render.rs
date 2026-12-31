@@ -1421,6 +1421,39 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                     out.push(countdown_action(action));
                 }
             }
+            Block::Reading {
+                title, sentences, ..
+            } => {
+                heading(title, &mut out);
+                let mut first_target = None;
+                for sentence in sentences {
+                    let mut line = Line::default();
+                    for piece in &sentence.pieces {
+                        let (word, reading, space) = piece.beside();
+                        line.spans.push(Span::new(clean(word), Role::Plain));
+                        if let Some(reading) = reading {
+                            let reading = format!(" ({})", clean(reading));
+                            line.spans.push(Span::new(reading, Role::Muted));
+                        }
+                        line.spans.push(Span::new(space.to_string(), Role::Plain));
+                        if first_target.is_none() {
+                            if let Some(target) = &piece.target {
+                                if opens(target) {
+                                    first_target = Some(target.clone());
+                                }
+                            }
+                        }
+                    }
+                    line.action = first_target.take().map(LineAction::Place);
+                    out.push(line);
+                    if let Some(sense) = &sentence.sense {
+                        let sense = clean(sense);
+                        if !sense.is_empty() {
+                            out.push(Line::of(sense, Role::Muted));
+                        }
+                    }
+                }
+            }
             // A search: the terminal does not fill it in, so it says which
             // command does.
             Block::Form {
@@ -1853,6 +1886,46 @@ pub(crate) mod tests {
         let core =
             Paint { color: false }.lines(&blocks_in(&[block("2000-01-01T00:00:00Z", None)], 80));
         assert!(core.contains("Time is up"), "{core}");
+    }
+
+    #[test]
+    fn a_reading_is_running_text_with_readings_in_parentheses_and_its_sense_below() {
+        use paapeos_core::presentation::ui::{ReadingPiece, ReadingSentence};
+        let block = Block::Reading {
+            title: "Lesson".into(),
+            language: "ja".into(),
+            sentences: vec![ReadingSentence {
+                pieces: vec![
+                    ReadingPiece {
+                        text: "こんにちは".into(),
+                        reading: Some("konnichiwa".into()),
+                        target: Some(Target::AppScreen {
+                            app: "bookmarks".into(),
+                            screen: "one".into(),
+                            item: Some("word".into()),
+                        }),
+                    },
+                    ReadingPiece {
+                        text: "。".into(),
+                        reading: Some("ignored".into()),
+                        target: None,
+                    },
+                    ReadingPiece {
+                        text: " world".into(),
+                        reading: None,
+                        target: None,
+                    },
+                ],
+                sense: Some("Hello world.".into()),
+            }],
+        };
+        let lines = drawn(std::slice::from_ref(&block), 80, None);
+        let text = Paint { color: false }.lines(&lines);
+        assert_eq!(
+            text,
+            "Lesson\nこんにちは (konnichiwa)。 world\nHello world.\n"
+        );
+        assert!(matches!(lines[1].action, Some(LineAction::Place(_))));
     }
 
     #[test]

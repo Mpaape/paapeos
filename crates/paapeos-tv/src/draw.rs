@@ -378,6 +378,27 @@ pub fn html(bands: &[Band]) -> String {
                 }
                 out.push_str("</section>");
             }
+            Band::Part(Part::Reading {
+                title,
+                language,
+                sentences,
+            }) => {
+                let _ = write!(out, r#"<section class="band reading" id="{id}">"#);
+                tag(&mut out, "h2", "", title);
+                let _ = write!(out, r#"<div class="rd" lang="{}">"#, escaped(language));
+                for sentence in sentences {
+                    out.push_str(r#"<p class="rd-s">"#);
+                    for piece in &sentence.pieces {
+                        out.push_str(&escaped(&piece.in_text()));
+                    }
+                    out.push_str("</p>");
+                    if let Some(sense) = sentence.sense.as_deref().filter(|sense| !sense.is_empty())
+                    {
+                        tag(&mut out, "p", "rd-t", sense);
+                    }
+                }
+                out.push_str("</div></section>");
+            }
             Band::Facts(facts) => facts_html(&mut out, &id, facts),
             Band::Question {
                 title,
@@ -901,6 +922,43 @@ mod tests {
             drawn.contains(r#"<span class="action">Next set</span>"#),
             "{drawn}"
         );
+        assert_eq!(lengths(&bands), [0]);
+    }
+
+    #[test]
+    fn a_reading_band_has_its_sentences_readings_in_parentheses_and_sense() {
+        use paapeos_core::presentation::ui::{ReadingPiece, ReadingSentence};
+        let bands = vec![Band::Part(Part::Reading {
+            title: "Lesson <now>".into(),
+            language: "ja".into(),
+            sentences: vec![ReadingSentence {
+                pieces: vec![
+                    ReadingPiece {
+                        text: "こんにちは".into(),
+                        reading: Some("konnichiwa".into()),
+                        target: None,
+                    },
+                    ReadingPiece {
+                        text: "。".into(),
+                        reading: None,
+                        target: None,
+                    },
+                ],
+                sense: Some("Hello.".into()),
+            }],
+        })];
+        let drawn = html(&bands);
+        assert!(
+            drawn.contains(r#"<section class="band reading" id="band-0">"#),
+            "{drawn}"
+        );
+        assert!(drawn.contains("<h2>Lesson &lt;now&gt;</h2>"), "{drawn}");
+        assert!(drawn.contains(r#"<div class="rd" lang="ja">"#), "{drawn}");
+        assert!(
+            drawn.contains(r#"<p class="rd-s">こんにちは (konnichiwa)。</p>"#),
+            "{drawn}"
+        );
+        assert!(drawn.contains(r#"<p class="rd-t">Hello.</p>"#), "{drawn}");
         assert_eq!(lengths(&bands), [0]);
     }
 
