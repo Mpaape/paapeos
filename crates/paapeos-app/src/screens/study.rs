@@ -887,10 +887,10 @@ mod tests {
             ("la llave", "the key")
         );
         assert!(
-            matches!(command, Command::Call { action, arguments, then: Some(then), .. }
+            matches!(command, Command::Call { action, arguments, then, .. }
             if action == "study_update_card"
                 && arguments["card"] == serde_json::json!(7)
-                && *then == Target::StudyCard { deck: 1, card: 7 })
+                && then.as_deref() == Some(&Target::StudyCard { deck: 1, card: 7 }))
         );
         let Block::Table { rows, .. } = &card_screen.blocks[2] else {
             panic!("{:?}", card_screen.blocks);
