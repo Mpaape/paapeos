@@ -100,8 +100,8 @@
 .caps:not(:has(.di)){display:none}
 #os.mobile #dock{left:16px;right:16px;bottom:18px;max-width:none;transform:none;justify-content:space-between}
 #os.mobile .drop{width:58px;height:58px}#os.mobile .drop[data-sys="search"]{order:-1}
-#os.mobile .caps{height:auto;min-height:66px;gap:12px;align-items:flex-start;padding:0 11px}#os.mobile .di.day{display:none}
-#os.mobile .caps .di{width:46px;height:auto;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px;border-radius:16px}#os.mobile .caps .di .ic{--s:46px}
+#os.mobile .caps{height:auto;min-height:66px;gap:12px;align-items:flex-start;padding:7px 14px 5px}
+#os.mobile .caps .di{width:46px;height:auto;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px;border-radius:16px}#os.mobile .caps .di.day{display:none}#os.mobile .caps .di .ic{--s:46px}
 #os.mobile .caps .di .nm{display:block;overflow:visible;text-overflow:clip;width:56px;min-height:0;margin-left:-5px;font-size:10.5px;line-height:12px;font-weight:650;text-align:center;white-space:normal;overflow-wrap:anywhere;text-shadow:none;color:var(--ink)}
 #os.mobile .caps .di .run{display:none}
 #os.mobile .drop{position:relative}#os.mobile .drop>.tip{display:block;position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);padding:0;background:none;box-shadow:none;font-size:10.5px;line-height:12px;white-space:nowrap}
