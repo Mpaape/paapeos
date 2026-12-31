@@ -174,13 +174,13 @@ pub(crate) fn is_on(marks: &[OnPurpose], item: &Attention) -> bool {
 }
 
 impl Service {
-    fn kept(&self) -> Option<&dyn StateStore> {
+    fn state_kept(&self) -> Option<&dyn StateStore> {
         self.state_store.as_deref()
     }
 
     /// What is marked as stopped on purpose at `now`.
     pub(crate) async fn marks(&self, now: u64) -> Vec<OnPurpose> {
-        self.on_purpose.now(self.kept(), now).await
+        self.on_purpose.now(self.state_kept(), now).await
     }
 
     /// Takes away the marks of what is back, by what this reading says:
@@ -206,7 +206,7 @@ impl Service {
             .filter(|service| self.is_sampled(service));
         let away = away.filter(|service| !is_up(&service.id));
         failing.extend(away.map(|service| format!("service:{}", service.id)));
-        self.on_purpose.seen(self.kept(), &failing, now).await;
+        self.on_purpose.seen(self.state_kept(), &failing, now).await;
     }
 
     /// The services an operator said were stopped on purpose.
@@ -303,7 +303,7 @@ impl Service {
             at: time::rfc3339(now),
             until: hours.map(|hours| time::rfc3339(now + hours * 3600)),
         };
-        let kept = self.on_purpose.put(self.kept(), mark.clone()).await;
+        let kept = self.on_purpose.put(self.state_kept(), mark.clone()).await;
         self.after_a_mark(actor, STOP_AUDIT, &title, kept).await?;
         Ok(mark)
     }
@@ -317,7 +317,7 @@ impl Service {
         let title = self.named_by(id).await.ok_or(PurposeError::NotFound)?;
         self.audited(actor, RESUME_AUDIT, &title, AuditOutcome::Requested)
             .await?;
-        let taken = self.on_purpose.take(self.kept(), id).await;
+        let taken = self.on_purpose.take(self.state_kept(), id).await;
         let there = matches!(taken, Ok(true));
         self.after_a_mark(actor, RESUME_AUDIT, &title, taken.map(|_| ()))
             .await?;

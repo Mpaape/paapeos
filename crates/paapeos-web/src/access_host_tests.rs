@@ -105,6 +105,7 @@ impl ClusterProvider for Edge {
             place: None,
             sign_in: None,
             found: Default::default(),
+            checked_at: None,
         });
         Ok(apps.to_vec())
     }
