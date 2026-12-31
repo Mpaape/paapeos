@@ -66,6 +66,7 @@ pub mod network;
 pub mod network_place;
 pub mod notices;
 pub mod openid;
+pub mod packages;
 pub mod passwords;
 pub mod people;
 pub mod personal;
