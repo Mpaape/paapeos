@@ -139,6 +139,7 @@ impl Lab {
             url: None,
             runs_on: None,
             health_url: None,
+            url_is_page: true,
         });
         let mut service = Service::new(providers, config.apps.clone(), limit)
             .with_services(registered.collect())

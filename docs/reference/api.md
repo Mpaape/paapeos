@@ -617,7 +617,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/monitoring` | api | read | Firing alerts and health checks |
 | `GET` | `/api/v1/ml` | api | read | Model sources and their models |
 | `GET` | `/api/v1/vault` | api | read | Vault status; never secrets |
-| `GET` | `/api/v1/services` | api | read | Registered services: adapter, capabilities, modules fed, where each runs, health |
+| `GET` | `/api/v1/services` | api | read | Registered services: adapter, capabilities, modules fed, where each runs, `url` and whether it is a page (`url_is_page`), health |
 | `GET` | `/api/v1/inventory` | api | read | Machines and devices as the owner declared them: address, role, hardware, how to reach each |
 | `GET` | `/api/v1/adapters` | api | read | Kinds of service this build can talk to, with the options each accepts |
 | `GET` | `/api/v1/ui/{module}` | api | read | One module's screen as generic blocks, translated (Accept-Language): for any front end |

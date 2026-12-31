@@ -53,6 +53,7 @@ fn info(id: &str, capabilities: &[Capability]) -> ServiceInfo {
         url: Some(format!("https://{id}.example.org")),
         runs_on: Some("rack".into()),
         health_url: Some(format!("https://{id}.example.org/health")),
+        url_is_page: true,
     }
 }
 

@@ -3508,6 +3508,7 @@ mod tests {
             capabilities: Vec::new(),
             modules: Vec::new(),
             health_url: None,
+            url_is_page: true,
             url: None,
             runs_on: None,
         }];
@@ -3646,6 +3647,7 @@ mod tests {
             url: health_url.map(str::to_string),
             runs_on: None,
             health_url: health_url.map(str::to_string),
+            url_is_page: true,
         }
     }
 
@@ -4511,6 +4513,7 @@ mod tests {
                 capabilities: vec![Capability::Files],
                 modules: paapeos_core::service::modules_of(&[Capability::Files]),
                 health_url: entry.health_url(),
+                url_is_page: true,
                 url: entry.url.clone(),
                 runs_on: None,
             })

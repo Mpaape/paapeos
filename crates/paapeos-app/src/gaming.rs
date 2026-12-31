@@ -831,6 +831,7 @@ mod tests {
             url: None,
             runs_on: None,
             health_url: None,
+            url_is_page: true,
         };
         let rules = "[services.tower]\npeople = { ana = \"operate\", bob = \"read\" }\n";
         let service = Arc::new(

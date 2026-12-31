@@ -331,6 +331,11 @@ pub struct ServiceInfo {
     pub modules: Vec<Module>,
     /// Its address, when it has one.
     pub url: Option<String>,
+    /// Whether `url` is a page for a person. An adapter whose address only
+    /// serves an API or metrics says false: its icon opens its page in
+    /// paapeOS, and the address is asked only to know whether it answers.
+    #[serde(default = "url_is_page_default")]
+    pub url_is_page: bool,
     /// Where it runs, in the owner's words: a machine, a cluster, a namespace.
     pub runs_on: Option<String>,
     /// Where its operator put it in the launcher (ADR 92); absent when only
@@ -340,6 +345,11 @@ pub struct ServiceInfo {
     /// The address asked to learn whether the service answers.
     #[serde(skip)]
     pub health_url: Option<String>,
+}
+
+/// Whether a service read from an older server has a page at its address.
+fn url_is_page_default() -> bool {
+    true
 }
 
 /// A service and whether it answers right now. In JSON, the fields of

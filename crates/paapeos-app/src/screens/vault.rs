@@ -338,6 +338,7 @@ mod tests {
                 runs_on: None,
                 place: None,
                 health_url: None,
+                url_is_page: true,
             },
             health: Health::Up,
             found: Found::default(),

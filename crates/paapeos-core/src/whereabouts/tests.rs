@@ -268,6 +268,7 @@ fn service(id: &str, url: Option<&str>, runs_on: Option<&str>) -> ServiceInfo {
         runs_on: runs_on.map(Into::into),
         place: None,
         health_url: None,
+        url_is_page: true,
     }
 }
 
