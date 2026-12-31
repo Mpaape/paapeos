@@ -1337,6 +1337,38 @@ impl Sessions {
         Ok(visible)
     }
 
+    /// Ends every session `by` may see that is left behind at `now` (see
+    /// [`paapeos_core::session::left_behind`]), except `keep`, the one that
+    /// asks. Each is revoked and audited as [`Sessions::revoke`] does; returns
+    /// how many were ended.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::revoke`], and [`SessionError::Store`] when the list
+    /// cannot be read.
+    pub async fn revoke_idle(
+        &self,
+        by: &Principal,
+        keep: Option<&str>,
+        now: u64,
+    ) -> Result<usize, SessionError> {
+        let ids: Vec<String> = self
+            .list(by, now)
+            .await?
+            .into_iter()
+            .filter(|record| keep != Some(record.id.as_str()))
+            .filter(|record| paapeos_core::session::left_behind(record.last_used_at, now))
+            .map(|record| record.id)
+            .collect();
+        let mut ended = 0;
+        for id in ids {
+            if self.revoke(by, &id, now).await?.is_some() {
+                ended += 1;
+            }
+        }
+        Ok(ended)
+    }
+
     /// The live sessions of televisions at `now`, most recently used first,
     /// whoever signed in there: who may send something to one is for the use
     /// case that asks.
@@ -1772,6 +1804,22 @@ mod tests {
             lab.sessions.check("s", &digest(1), 30 * DAY).await.unwrap(),
             Checked::Invalid
         );
+    }
+
+    /// The television somebody watched yesterday is not left behind.
+    #[tokio::test]
+    async fn ending_what_was_left_behind_keeps_what_is_used() {
+        let lab = lab(true);
+        for (id, secret, at) in [("asks", 1, 0), ("old", 2, 0), ("used", 3, 6 * DAY)] {
+            let opened = lab.sessions.open(new(id, secret, phone(), true), at).await;
+            opened.unwrap();
+        }
+        let by = phone();
+        let ended = lab.sessions.revoke_idle(&by, Some("asks"), 8 * DAY).await;
+        assert_eq!(ended.unwrap(), 1);
+        let left = lab.sessions.list(&phone(), 8 * DAY).await.unwrap();
+        let left: Vec<&str> = left.iter().map(|record| record.id.as_str()).collect();
+        assert_eq!(left, ["used", "asks"]);
     }
 
     #[tokio::test]

@@ -46,6 +46,7 @@ use paapeos_core::exposure::certs::{CertificateIssuer, CertificateRenewer};
 use paapeos_core::exposure::enforce::ReachEnforcer;
 use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
+use paapeos_core::packages::PackageRepository;
 use paapeos_core::ports::{
     AlertProvider, AppProber, BandwidthProvider, CheckProvider, ClusterProvider, CodeProvider,
     DnsClient, DownloadProvider, FinanceProvider, FitnessProvider, IndexerProvider,
@@ -149,6 +150,8 @@ pub struct Plug {
     pub routes: Option<Arc<dyn PublishedRoutes>>,
     /// What applies a reach; comes with the routes it reads.
     pub enforcer: Option<Arc<dyn ReachEnforcer>>,
+    /// The images and packages a repository holds (ADR 91).
+    pub packages: Option<Arc<dyn PackageRepository>>,
     /// Video links are handed to a video application (ADR 54): nothing is
     /// read, so there is no provider to plug.
     pub video_links: bool,
@@ -192,6 +195,7 @@ impl Plug {
             (Capability::Firewall, self.firewall.is_some()),
             (Capability::Certificates, self.issuer.is_some()),
             (Capability::Routes, self.routes.is_some()),
+            (Capability::Packages, self.packages.is_some()),
             (Capability::VideoLinks, self.video_links),
         ];
         present
@@ -212,6 +216,10 @@ pub struct Adapter {
     pub capabilities: &'static [Capability],
     /// Whether a `url` is required.
     pub needs_url: bool,
+    /// Whether its `url` is a page for a person. An adapter whose address
+    /// only serves an API or metrics says false: its icon opens its page in
+    /// paapeOS, and the address is asked only to know whether it answers.
+    pub url_is_page: bool,
     /// The keys it accepts under `options`.
     pub options: &'static [&'static str],
     /// Whether it reads `token_file`: a token it would ignore is refused.
@@ -229,6 +237,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Machines, filesystems and interface throughput from node_exporter metrics in Prometheus",
         capabilities: &[Capability::Machines, Capability::Bandwidth],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Optional,
         accounts: Accounts::None,
@@ -239,6 +248,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "A TrueNAS (25.04 or newer): the machine, its pools, disks and temperatures, and its alerts",
         capabilities: &[Capability::Machines, Capability::Alerts],
         needs_url: true,
+        url_is_page: true,
         options: &["username", "ca_file"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -249,6 +259,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Alerts that are firing in Alertmanager",
         capabilities: &[Capability::Alerts],
         needs_url: true,
+        url_is_page: true,
         options: &["filter", "ignore"],
         token: TokenUse::Optional,
         accounts: Accounts::None,
@@ -259,6 +270,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Health checks from Gatus",
         capabilities: &[Capability::Checks],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Optional,
         accounts: Accounts::None,
@@ -269,6 +281,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Health checks from Uptime Kuma, read from its Prometheus metrics",
         capabilities: &[Capability::Checks],
         needs_url: true,
+        url_is_page: true,
         options: &["username"],
         token: TokenUse::Required,
         accounts: Accounts::Shared,
@@ -279,6 +292,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Machines from a plain list: a node_exporter read directly, or a port that answers",
         capabilities: &[Capability::Machines],
         needs_url: false,
+        url_is_page: false,
         options: &["nodes"],
         token: TokenUse::None,
         accounts: Accounts::None,
@@ -289,6 +303,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes; what its ingresses publish, and applying a reach (ADR 33)",
         capabilities: &[Capability::Cluster, Capability::Volumes, Capability::Routes],
         needs_url: false,
+        url_is_page: false,
         options: &["ca_file", "discover_ingresses", "endpoints", "longhorn"],
         token: TokenUse::Optional,
         accounts: Accounts::Unknown,
@@ -299,6 +314,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Containers of a Docker Engine, read-only, with why each is not running and its logs (Engine API over HTTP, such as a socket proxy)",
         capabilities: &[Capability::Cluster],
         needs_url: true,
+        url_is_page: false,
         options: &[],
         token: TokenUse::Optional,
         accounts: Accounts::None,
@@ -309,6 +325,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Nodes, virtual machines and containers of a Proxmox VE cluster, read-only, with why a guest is not running",
         capabilities: &[Capability::Machines, Capability::Cluster],
         needs_url: true,
+        url_is_page: true,
         options: &["ca_file", "machines"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -319,6 +336,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Virtual machines of a libvirt host with their states, and the host itself, read-only (local socket, or TLS with a client certificate)",
         capabilities: &[Capability::Machines, Capability::Cluster],
         needs_url: false,
+        url_is_page: false,
         options: &["uri", "socket", "ca_file", "cert_file", "key_file"],
         token: TokenUse::None,
         accounts: Accounts::Shared,
@@ -329,6 +347,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Status of a Vaultwarden or Bitwarden-compatible vault; never secrets",
         capabilities: &[Capability::Vault],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::None,
         accounts: Accounts::Own,
@@ -339,6 +358,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Models of an OpenAI-compatible server (Ollama, llama.cpp, vLLM, mistral.rs)",
         capabilities: &[Capability::Models],
         needs_url: true,
+        url_is_page: false,
         options: &[],
         token: TokenUse::Optional,
         accounts: Accounts::Unknown,
@@ -349,6 +369,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Models of a Hugging Face-compatible hub (huggingface.co, Hangar, KohakuHub)",
         capabilities: &[Capability::Models],
         needs_url: false,
+        url_is_page: true,
         options: &["author"],
         token: TokenUse::Optional,
         accounts: Accounts::Unknown,
@@ -360,6 +381,7 @@ pub const ADAPTERS: &[Adapter] = &[
             "Models of a Hangar hub, with how much of each is really stored, and its download queue",
         capabilities: &[Capability::Models],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Optional,
         accounts: Accounts::Unknown,
@@ -367,10 +389,21 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "forgejo",
-        summary: "Repositories of a Forgejo or Gitea server, and the projects of the ones options.repositories names",
-        capabilities: &[Capability::Code, Capability::Projects],
+        summary: "Repositories of a Forgejo or Gitea server, the projects of the ones options.repositories names, and the images and packages of the owner options.packages names",
+        capabilities: &[Capability::Code, Capability::Projects, Capability::Packages],
         needs_url: true,
-        options: &["repositories", "decision_label"],
+        url_is_page: true,
+        options: &[
+            "repositories",
+            "decision_label",
+            "packages",
+            "distribution",
+            "component",
+            "rpm_group",
+            "public_url",
+            "limit_gb",
+            "warn_percent",
+        ],
         token: TokenUse::Optional,
         accounts: Accounts::Own,
         build: forgejo,
@@ -380,16 +413,40 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Projects on GitHub: milestones, issues, pull requests with their checks and releases of the repositories options.repositories names; a public one needs no token",
         capabilities: &[Capability::Projects],
         needs_url: false,
+        url_is_page: false,
         options: &["repositories", "decision_label"],
         token: TokenUse::Optional,
         accounts: Accounts::Own,
         build: github,
     },
     Adapter {
+        name: "oci",
+        summary: "Images of a container registry, at any address (OCI distribution API), read only",
+        capabilities: &[Capability::Packages],
+        needs_url: true,
+        url_is_page: false,
+        options: &["images", "username", "public_url", "limit_gb", "warn_percent"],
+        token: TokenUse::Optional,
+        accounts: Accounts::Unknown,
+        build: oci,
+    },
+    Adapter {
+        name: "nuget",
+        summary: "Packages of a NuGet feed, which Chocolatey installs from (versions 2 and 3), read only",
+        capabilities: &[Capability::Packages],
+        needs_url: true,
+        url_is_page: false,
+        options: &["names", "username", "public_url", "limit_gb", "warn_percent"],
+        token: TokenUse::Optional,
+        accounts: Accounts::Unknown,
+        build: nuget,
+    },
+    Adapter {
         name: "plex",
         summary: "Libraries and current playback of a Plex server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
+        url_is_page: true,
         options: &["player_url", "player_apps", "public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -400,6 +457,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Libraries, catalogue and current playback of a Jellyfin server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
+        url_is_page: true,
         options: &["user", "player_apps", "public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -410,6 +468,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Download queue and missing episodes of a Sonarr server (API v3)",
         capabilities: &[Capability::Downloads, Capability::Wanted],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Shared,
@@ -420,6 +479,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Download queue and missing films of a Radarr server (API v3)",
         capabilities: &[Capability::Downloads, Capability::Wanted],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Shared,
@@ -430,6 +490,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Speeds and active torrents of a qBittorrent client (Web API v2)",
         capabilities: &[Capability::Downloads],
         needs_url: true,
+        url_is_page: true,
         options: &["username"],
         token: TokenUse::Optional,
         accounts: Accounts::Shared,
@@ -440,6 +501,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Requests waiting for approval in Overseerr, Jellyseerr or Seerr",
         capabilities: &[Capability::Requests],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -450,6 +512,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Indexers, failing ones and health issues of a Prowlarr indexer manager (API v1)",
         capabilities: &[Capability::Indexers],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Shared,
@@ -460,6 +523,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Missing subtitles, wanted items and health issues of a Bazarr subtitle manager, and a search for the subtitle of one title",
         capabilities: &[Capability::Subtitles],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::None,
@@ -470,6 +534,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Latest speed test results of a Speedtest Tracker server (API v1)",
         capabilities: &[Capability::SpeedTests],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -480,6 +545,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Accounts and balances of a Firefly III personal finance manager (sensitive)",
         capabilities: &[Capability::Finance],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -490,6 +556,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Body weight and workouts of a wger Workout Manager (sensitive)",
         capabilities: &[Capability::Fitness],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -500,6 +567,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Titles in progress and libraries of a Kavita reading server",
         capabilities: &[Capability::Reading],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -510,6 +578,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Unread entries and feeds of a Miniflux feed reader",
         capabilities: &[Capability::News],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -520,6 +589,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Areas, devices, state and battery of a Home Assistant server; actions only where [home] allows",
         capabilities: &[Capability::Home],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -530,6 +600,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "One person's Matrix inbox (Client-Server API): conversations, unread, read and reply; only that person sees it",
         capabilities: &[Capability::Messages],
         needs_url: true,
+        url_is_page: false,
         options: &["person"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -540,6 +611,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Platforms and games of a RomM library, with a read-only client API token",
         capabilities: &[Capability::Games],
         needs_url: true,
+        url_is_page: true,
         options: &["public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -550,6 +622,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "A gaming computer that streams with Sunshine: off, free or busy, and woken up over the network",
         capabilities: &[Capability::GamingComputers],
         needs_url: true,
+        url_is_page: true,
         options: &[
             "mac",
             "broadcast",
@@ -568,6 +641,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Consoles behind a video converter that runs gbs-control: the profile loaded, the output and the filters; only at a private address, as it asks nobody to sign in",
         capabilities: &[Capability::Consoles],
         needs_url: true,
+        url_is_page: true,
         options: &["consoles", "socket_port"],
         token: TokenUse::None,
         accounts: Accounts::None,
@@ -578,6 +652,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "One person's photos, videos and albums in Immich, with that person's own API key; shown only to them",
         capabilities: &[Capability::Photos],
         needs_url: true,
+        url_is_page: true,
         options: &["person"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -588,6 +663,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "A folder of this machine, local or mounted, never left by a link; one person's or shared with the people it names; read only until the configuration says who writes",
         capabilities: &[Capability::Files],
         needs_url: false,
+        url_is_page: false,
         options: &["path", "person", "readers", "writers", "agents"],
         token: TokenUse::None,
         accounts: Accounts::Shared,
@@ -598,6 +674,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "A share of an SMB 3 server, signed and encrypted when the server offers it, never as a guest; one person's or shared with the people it names; read only until the configuration says who writes",
         capabilities: &[Capability::Files],
         needs_url: true,
+        url_is_page: false,
         options: &["user", "domain", "encryption", "person", "readers", "writers", "agents"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -608,6 +685,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Image generation with the workflows of [studio.images] on a ComfyUI server, which has no authentication of its own",
         capabilities: &[Capability::Images],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::None,
         accounts: Accounts::None,
@@ -618,6 +696,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "State, counts, local records and allow and block lists of an AdGuard Home DNS filter; DHCP leases",
         capabilities: &[Capability::DnsFilter],
         needs_url: true,
+        url_is_page: true,
         options: &["username"],
         token: TokenUse::Optional,
         accounts: Accounts::Shared,
@@ -628,6 +707,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "State, counts, local records and allow and block lists of a Pi-hole 6 DNS filter; DHCP leases",
         capabilities: &[Capability::DnsFilter],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::Optional,
         accounts: Accounts::Shared,
@@ -638,6 +718,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Devices of a Headscale mesh (Tailscale clients): who is online, enrolling with a one-time key, revoking",
         capabilities: &[Capability::Access],
         needs_url: true,
+        url_is_page: false,
         options: &["user", "public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Unknown,
@@ -648,6 +729,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Devices of a WireGuard tunnel managed by wg-easy 15: last handshake, enrolling with a one-time configuration, revoking",
         capabilities: &[Capability::Access],
         needs_url: true,
+        url_is_page: true,
         options: &["username", "endpoint"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -658,6 +740,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Devices of a Tailscale tailnet, read only: who is in and online, the subnets and exit nodes each offers and whether they are approved, when each device's key ends, and the tailnet's keys",
         capabilities: &[Capability::Access],
         needs_url: false,
+        url_is_page: false,
         options: &["tailnet", "oauth_client_id"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -668,6 +751,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Zones, rules, port forwards, what is open to the outside, DHCP leases and certificates of an OPNsense firewall; read only",
         capabilities: &[Capability::Firewall],
         needs_url: true,
+        url_is_page: true,
         options: &["outside"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
@@ -678,6 +762,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Issuers and certificates of cert-manager in a Kubernetes cluster, and the server's authority from a file or a ConfigMap; never a Secret",
         capabilities: &[Capability::Certificates],
         needs_url: false,
+        url_is_page: false,
         options: &["ca_file", "authority_file", "authority_config_map"],
         token: TokenUse::Optional,
         accounts: Accounts::Shared,
@@ -688,6 +773,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "The server's authority and the certificates it issued, from PEM files; a file with a private key is refused",
         capabilities: &[Capability::Certificates],
         needs_url: false,
+        url_is_page: false,
         options: &["authority_file", "issued_dir"],
         token: TokenUse::None,
         accounts: Accounts::Shared,
@@ -698,6 +784,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "A certificate paapeOS obtains and renews itself from a public authority, proved with a DNS record; its key and chain are files for a proxy to read",
         capabilities: &[Capability::Certificates],
         needs_url: false,
+        url_is_page: false,
         options: &[
             "names",
             "directory",
@@ -722,6 +809,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Video links open in NewPipe on the person's Android device; the server reads nothing and needs no address",
         capabilities: &[Capability::VideoLinks],
         needs_url: false,
+        url_is_page: false,
         options: &[],
         token: TokenUse::None,
         accounts: Accounts::Shared,
@@ -732,6 +820,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "What a Traefik outside a cluster publishes, and applying a reach through its file provider (ADR 55)",
         capabilities: &[Capability::Routes],
         needs_url: true,
+        url_is_page: false,
         options: &["addresses", "sees_clients", "dynamic_dir", "username"],
         token: TokenUse::Optional,
         accounts: Accounts::None,
@@ -742,6 +831,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "What a Caddy publishes, and applying a reach through its admin API (ADR 55)",
         capabilities: &[Capability::Routes],
         needs_url: true,
+        url_is_page: false,
         options: &["addresses", "sees_clients", "username"],
         token: TokenUse::Optional,
         accounts: Accounts::None,
@@ -752,6 +842,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "What a cloudflared tunnel publishes, from its metrics server; read only (ADR 55)",
         capabilities: &[Capability::Routes],
         needs_url: true,
+        url_is_page: false,
         options: &["machine"],
         token: TokenUse::None,
         accounts: Accounts::None,
@@ -762,6 +853,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "What a frp client publishes, from its web server; read only (ADR 55)",
         capabilities: &[Capability::Routes],
         needs_url: true,
+        url_is_page: true,
         options: &["username", "machine"],
         token: TokenUse::Optional,
         accounts: Accounts::Shared,
@@ -772,6 +864,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Any service with an address: it is mapped and checked, nothing is read from it",
         capabilities: &[],
         needs_url: true,
+        url_is_page: true,
         options: &[],
         token: TokenUse::None,
         accounts: Accounts::Unknown,
@@ -1089,6 +1182,31 @@ fn forgejo(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
             entry.token_file.clone(),
         ))),
         projects,
+        packages: crate::packages::forgejo::ForgejoPackages::new(
+            cx.client.clone(),
+            entry,
+            cx.http,
+        )?
+        .map(|packages| Arc::new(packages) as Arc<dyn PackageRepository>),
+        ..Plug::default()
+    })
+}
+
+fn oci(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        packages: Some(Arc::new(crate::packages::registry::RegistryPackages::new(
+            entry, cx.http,
+        )?)),
+        ..Plug::default()
+    })
+}
+
+fn nuget(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    Ok(Plug {
+        packages: Some(Arc::new(crate::packages::feed::Feed::new(
+            cx.client.clone(),
+            entry,
+        )?)),
         ..Plug::default()
     })
 }
@@ -2208,6 +2326,13 @@ pub fn build(
                 enforcer,
             ));
         }
+        if let Some(packages) = plug.packages.take() {
+            providers.packages.push(Source::new(
+                entry.id.clone(),
+                entry.display_name(),
+                packages,
+            ));
+        }
         if let Some(filter) = plug.filter.take() {
             providers
                 .filters
@@ -2221,6 +2346,7 @@ pub fn build(
             capabilities,
             health_url: entry.health_url(),
             url: entry.url.clone(),
+            url_is_page: adapter.url_is_page,
             runs_on: entry.runs_on.clone(),
             place: entry.place,
             id: entry.id.clone(),
@@ -2298,6 +2424,17 @@ mod tests {
     fn built(raw: &str) -> Result<(Providers, Vec<ServiceInfo>), String> {
         let config = paapeos_core::config::Config::from_toml(raw).expect("valid file");
         build(&config.services, &HttpSettings::default())
+    }
+
+    #[test]
+    fn an_adapter_says_whether_its_address_is_a_page() {
+        assert!(find("vaultwarden").unwrap().url_is_page);
+        assert!(find("web").unwrap().url_is_page);
+        assert!(!find("docker").unwrap().url_is_page);
+        assert!(!find("openai").unwrap().url_is_page);
+        let raw = "[[services]]\nid = \"engine\"\nadapter = \"docker\"\nurl = \"http://h\"\n";
+        let (_, services) = built(raw).unwrap();
+        assert!(!services[0].url_is_page);
     }
 
     #[test]

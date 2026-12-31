@@ -122,6 +122,10 @@ pub const NOTIFICATIONS_READ: &str = "notifications_read";
 pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
 /// What the caller chooses to be told of one installed app.
 pub const NOTIFICATIONS_CHOOSE_APP: &str = "notifications_choose_app";
+/// Refuse a device asking to sign in.
+pub const DEVICE_REQUEST_DENY: &str = "device_request_deny";
+/// End the access an approval let in, from its notice.
+pub const DEVICE_ACCESS_UNDO: &str = "device_access_undo";
 /// Say that something was stopped on purpose (ADR 63).
 pub const ATTENTION_STOP: &str = "attention_stop";
 /// Let something stopped on purpose alarm again.
@@ -130,6 +134,8 @@ pub const ATTENTION_RESUME: &str = "attention_resume";
 pub const UPDATES_KEEP: &str = "updates_keep";
 /// Stop keeping a program.
 pub const UPDATES_FORGET: &str = "updates_forget";
+/// Read the repositories of packages now (ADR 91).
+pub const PACKAGES_READ: &str = "packages_read";
 /// Look for updates and vulnerabilities now (ADR 34).
 pub const UPDATES_SCAN: &str = "updates_scan";
 /// Update one item now.
@@ -1381,6 +1387,24 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            params: vec![text("id", 64, "The request's id, as its notice gives it")],
+            ..Native::own(
+                DEVICE_REQUEST_DENY,
+                "Refuse a device request",
+                "Refuse a device asking to sign in, by its request id. Only a browser session answers.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("id", 64, "The approval's id, as its notice gives it")],
+            ..Native::own(
+                DEVICE_ACCESS_UNDO,
+                "Not me: end a device access",
+                "End the access a device approval let in, and what came from it. Only a browser session may undo it.",
+            )
+        }
+        .spec(),
+        Native {
             params: vec![
                 text("id", 400, "What was stopped: the id of an item of the overview's attention or of an alert, or service:<id>"),
                 ActionParam {
@@ -1425,6 +1449,19 @@ pub fn native() -> Vec<ActionSpec> {
                 UPDATES_FORGET,
                 "Stop keeping a program",
                 "Stop offering a program to the network's devices and remove its files from the server. Devices that installed it keep it. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![optional_text(
+                "repository",
+                64,
+                "The id of one repository, as GET /api/v1/packages lists it; every one without it",
+            )],
+            ..Native::operator(
+                PACKAGES_READ,
+                "Read the packages again",
+                "Ask the repositories of packages and images what they hold now, and not at their next time. Changes nothing in them. Audited.",
             )
         }
         .spec(),

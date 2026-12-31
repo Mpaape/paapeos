@@ -142,6 +142,39 @@ impl NetworkTab {
     }
 }
 
+/// The part of the code a tab shows, in the order of its bar: the owner's
+/// active projects first, then the whole list of repositories.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeTab {
+    /// The active projects the owner follows, with what is in progress.
+    #[default]
+    Projects,
+    /// Every repository of every code host, with a filter.
+    Repositories,
+    /// A tab this build does not know, sent by a newer server. The kernel
+    /// never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl CodeTab {
+    /// Every one, in the order of the bar.
+    pub const ALL: [CodeTab; 2] = [CodeTab::Projects, CodeTab::Repositories];
+
+    /// The word it is asked for by.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            CodeTab::Projects => "projects",
+            CodeTab::Repositories => "repositories",
+            CodeTab::Unknown => "unknown",
+        }
+    }
+}
+
 /// Where the screen of a module stands; `None` for one that is a part of
 /// another place: a tab of the network, or a part of the shell itself.
 #[must_use]
@@ -160,14 +193,14 @@ pub fn of_module(module: Module) -> Option<Shelf> {
 }
 
 /// Where a section stands: as its module does, and any other one among what
-/// is used every day, but the updates of the lab, which the server adds by
-/// itself ([`IMPLICIT`]).
+/// is used every day, but the updates of the lab and the packages (ADR 91),
+/// which the server adds by itself ([`IMPLICIT`]).
 #[must_use]
 pub fn of_section(section: &SectionDeclaration) -> Option<Shelf> {
-    let updates = section.id.as_str() == IMPLICIT[0];
+    let ours = [IMPLICIT[0], IMPLICIT[3]].contains(&section.id.as_str());
     match section.module {
         Some(module) => of_module(module),
-        None if updates => Some(Shelf::System),
+        None if ours => Some(Shelf::System),
         None => Some(Shelf::Everyday),
     }
 }
@@ -306,7 +339,7 @@ pub fn area_of_capability(capability: Capability) -> Area {
         | C::Photos
         | C::VideoLinks => Area::Media,
         C::Files | C::Volumes => Area::Files,
-        C::Code | C::Projects | C::Models | C::Images => Area::Work,
+        C::Code | C::Projects | C::Models | C::Images | C::Packages => Area::Work,
         C::Machines
         | C::Alerts
         | C::Checks
@@ -339,7 +372,7 @@ pub fn area_of_section(section: &SectionDeclaration) -> Area {
     }
     match section.id.as_str() {
         "updates" => Area::System,
-        "projects" => Area::Work,
+        "projects" | "packages" => Area::Work,
         "files" => Area::Files,
         "games" => Area::Media,
         "home" => Area::Network,
@@ -399,6 +432,29 @@ pub fn is_folder(capabilities: &[Capability]) -> bool {
     capabilities == [Capability::Files]
 }
 
+/// The module whose one place a service with these capabilities is: one that
+/// is a single installation and feeds a module of its own, such as the vault.
+/// The module stands for the service; the service is no second icon.
+///
+/// ```
+/// use paapeos_core::model::Module;
+/// use paapeos_core::service::Capability;
+/// use paapeos_core::shell::launcher::module_of_service;
+///
+/// assert_eq!(module_of_service(&[Capability::Vault]), Some(Module::Vault));
+/// assert_eq!(module_of_service(&[Capability::Media]), None);
+/// ```
+#[must_use]
+pub fn module_of_service(capabilities: &[Capability]) -> Option<Module> {
+    let [only] = capabilities else {
+        return None;
+    };
+    let [module] = only.modules() else {
+        return None;
+    };
+    (!only.many() && of_module(*module).is_some()).then_some(*module)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,6 +485,12 @@ mod tests {
         }
         let newer = serde_json::from_str::<NetworkTab>("\"of_a_newer_server\"");
         assert_eq!(newer.unwrap(), NetworkTab::Unknown);
+        for tab in CodeTab::ALL {
+            assert_eq!(serde_json::to_value(tab).unwrap(), tab.slug());
+        }
+        let newer = serde_json::from_str::<CodeTab>("\"of_a_newer_server\"");
+        assert_eq!(newer.unwrap(), CodeTab::Unknown);
+        assert_eq!(CodeTab::default(), CodeTab::Projects);
     }
 
     #[test]
@@ -481,6 +543,18 @@ mod tests {
             let module = section.module.expect("a built-in section is a module");
             assert_eq!(area_of_section(&section), area_of_module(module));
         }
+    }
+
+    #[test]
+    fn a_service_of_its_own_module_stands_with_it() {
+        assert_eq!(module_of_service(&[Capability::Vault]), Some(Module::Vault));
+        assert_eq!(module_of_service(&[Capability::Media]), None);
+        assert_eq!(module_of_service(&[Capability::Home]), None);
+        assert_eq!(
+            module_of_service(&[Capability::Vault, Capability::Files]),
+            None
+        );
+        assert_eq!(module_of_service(&[Capability::Unknown]), None);
     }
 
     #[test]

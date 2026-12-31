@@ -845,10 +845,22 @@ fn home(browser: &mut Browser) {
     );
 }
 
+/// Forgets the windows a reload would bring back, as a fresh visit does:
+/// closes what is open and removes what this browser kept for the session.
+fn clear_windows(browser: &mut Browser) {
+    browser.eval(
+        "(() => { const S = window.paapeosShell; \
+         if (S && S.window) for (const w of [...S.window.W.values()]) { try { S.window.closeWin(w, true); } catch (e) { } } \
+         try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); \
+           if (k === 'paapeos.shell.windows' || (k && k.startsWith('paapeos.shell.windows.'))) localStorage.removeItem(k); } } catch (e) { } })()",
+    );
+}
+
 /// Gives whoever is signed in a home of their own hand: every group, in an
 /// order the server does not give, six to a page. The home shows the groups a
 /// person made something of, and nobody else's.
 fn arrange_by_hand(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     let kept = browser.eval(
@@ -862,6 +874,7 @@ fn arrange_by_hand(browser: &mut Browser, base: &str) {
 fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let shot = |browser: &mut Browser, step: &str| browser.shot(&format!("{size}-{step}"));
     arrange_by_hand(browser, base);
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // A browser's session installs the shell's worker (ADR 5).
@@ -944,6 +957,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.nothing_went_wrong(&format!("{size}: a module's window"));
 
     // Search: Ctrl K on a desktop, the dock's magnifier on a phone.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     if phone {
@@ -968,6 +982,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     // Settings: one name in the window's bar, the menu beside every section on
     // a computer, and on a phone a list of the sections in groups, each a page
     // with a way back to the list.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell?settings#settings"));
     let active =
         |part: &str| format!("document.querySelector('#wins .cfg .pane > [data-pane=\"{part}\"]')");
@@ -1090,6 +1105,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     for part in &parts {
         // An address that differs from the last one, or the browser only
         // moves to its fragment and draws nothing again.
+        clear_windows(browser);
         browser.open(&format!("{base}/shell?settings={part}#settings"));
         if phone {
             browser.wait_for("the list of Settings", list);
@@ -1178,6 +1194,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
 
     // The window of every module and every section All apps lists, each
     // drawn from the API without an error.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     let apps = browser.eval(
@@ -1201,6 +1218,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         );
     }
     for app in &apps {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         let open = serde_json::to_string(app).expect("a string");
@@ -1218,6 +1236,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
 
     // The network is one window: from the machines to the map by its tabs, and
     // each of the four from before opens the tab it is.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     for (module, tab) in [
@@ -1258,9 +1277,48 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     browser.nothing_went_wrong(&format!("{size}: the network"));
 
+    // One repository of packages has a figure of its own, and not the one of
+    // the place it was opened from (ADR 91). The server reads them by itself.
+    browser.eval(
+        "(() => { const ask = () => fetch('/api/v1/packages', { credentials: 'same-origin' }).then(r => r.json()).then(all => { window.packagesRead = all.repositories.every(one => one.read); if (!window.packagesRead) setTimeout(ask, 250); }); ask(); })()",
+    );
+    browser.wait_for("every repository read", "window.packagesRead === true");
+    browser.eval("paapeosShell.open('section:packages', null, null)");
+    browser.wait_for(
+        "the packages",
+        "document.querySelector('#wins .fr .k-load svg [data-open], #wins .fr .k-load svg text')",
+    );
+    shot(browser, "10-packages");
+    browser.eval(
+        "paapeosShell.window.openPlace({ kind: 'packages', repository: 'cloud-images' }, [...paapeosShell.window.W.values()].pop())",
+    );
+    browser.wait_for(
+        "the figure of one repository",
+        "(all => all.includes('reader') && !all.includes('photos'))([...document.querySelectorAll('#wins .fr .k-load svg text')].map(t => t.textContent.trim()))",
+    );
+    shot(browser, "10-packages-one");
+    // The lines of a device are of one system at a time, each with its button.
+    browser.eval(
+        "paapeosShell.window.openPlace({ kind: 'package_ways', repository: 'git' }, [...paapeosShell.window.W.values()].pop())",
+    );
+    browser.wait_for(
+        "the lines of the first system",
+        "(all => all.length > 0 && all.every(line => !line.includes('podman')))([...document.querySelectorAll('#wins .guide pre')].map(line => line.textContent))",
+    );
+    browser.eval(
+        "[...document.querySelectorAll('#wins .guide nav button')].find(one => one.textContent.startsWith('Debian')).click()",
+    );
+    browser.wait_for(
+        "the lines of APT",
+        "(all => all.some(line => line.startsWith('deb ')) && document.querySelectorAll('#wins .guide li button').length === all.length)([...document.querySelectorAll('#wins .guide pre')].map(line => line.textContent))",
+    );
+    shot(browser, "10-packages-lines");
+    browser.nothing_went_wrong(&format!("{size}: the packages"));
+
     // All apps: few groups by what a person does, each place once, and one way
     // to the tools. Of the programs of the registry only those a person goes
     // to stand there, beside the media, and the search finds every other.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
@@ -1333,6 +1391,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.nothing_went_wrong(&format!("{size}: All apps"));
 
     // Health, then notifications: each a layer of the bar.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // The ring says it round the moon, and the bar anywhere else.
@@ -1379,6 +1438,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     }
 
     // The Services explorer, and a service's sheet.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval("window.paapeosShell.services(null)");
@@ -1396,6 +1456,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.nothing_went_wrong(&format!("{size}: Services"));
 
     // Edit mode, from Settings, and out of it.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell?edit#settings"));
     browser.click("Home screen and Dock", "#wins .sb[data-cat='home']");
     browser.click(
@@ -1415,6 +1476,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
 /// What a window shows when something goes wrong (ADR 60): a service that
 /// does not answer, then the whole server gone and back.
 fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.wait_for(
@@ -1486,6 +1548,7 @@ fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
     browser.only_this_went_wrong(&format!("{size}: a service"), "502");
 
     // The server gone: said from what was kept, and over by itself.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.nothing_went_wrong(&format!("{size}: before the server goes"));
@@ -1546,6 +1609,7 @@ fn walk_first_failures(browser: &mut Browser, base: &str, size: &str) {
     let first = |browser: &mut Browser| {
         // Forgotten on a page that never asks for them: the shell starts with
         // the words it kept, and keeps them again when its own answer comes.
+        clear_windows(browser);
         browser.open(&format!("{base}/monitoring"));
         browser.wait_for(
             "a page without the shell",
@@ -1554,6 +1618,7 @@ fn walk_first_failures(browser: &mut Browser, base: &str, size: &str) {
         browser.eval("localStorage.removeItem('paapeos.shell.failures')");
         browser.held = (502, "<h1>Bad Gateway</h1>");
         browser.hold(&["*/api/v1/*"]);
+        clear_windows(browser);
         browser.open(&format!("{base}/shell?first"));
         home(browser);
         assert_eq!(
@@ -1598,6 +1663,7 @@ fn walk_back(browser: &mut Browser, base: &str) {
         browser.eval("history.back()");
     };
     let start = |browser: &mut Browser, open: &str| {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, open);
@@ -1671,6 +1737,7 @@ fn walk_back(browser: &mut Browser, base: &str) {
     closed(browser, "the window of the secret closed");
 
     // The notice's window takes the step of the list it was in.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("the bell", "#b-bell");
@@ -1699,6 +1766,7 @@ fn walk_back(browser: &mut Browser, base: &str) {
     browser.nothing_went_wrong("back on a phone");
 
     // An answer that never comes: the page's own limit, reached at once.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(
@@ -1722,6 +1790,7 @@ fn walk_back(browser: &mut Browser, base: &str) {
 /// those words; and what can be asked for there is asked for without red.
 fn walk_searches(browser: &mut Browser, base: &str) {
     let search = |browser: &mut Browser, open: &str, field: &str, words: &str| {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, open);
@@ -1758,6 +1827,7 @@ fn walk_searches(browser: &mut Browser, base: &str) {
 /// first brought under the finger, and sends nothing.
 fn walk_double_tap(browser: &mut Browser, base: &str) {
     for gap in [150, 700] {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell?gap={gap}"));
         home(browser);
         // The section's screen leads to a list of things to do, both answered
@@ -1897,6 +1967,7 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
 /// goes to the shell: the overview at `/` is not for members.
 fn sign_in(browser: &mut Browser, base: &str, token: &str) {
     browser.forget();
+    clear_windows(browser);
     browser.open(&format!("{base}/login?with=token&next=/shell"));
     browser.wait_for("the sign-in form", "document.querySelector('#token')");
     let token = serde_json::to_string(token).expect("a string");
@@ -1925,6 +1996,7 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
         browser.shot(&format!("{size}-titles-{name}"));
         browser.nothing_went_wrong(&format!("{size}: {name}"));
     };
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
@@ -1976,6 +2048,7 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
         "document.querySelectorAll('#wins tbody tr').length === 8",
     );
     // The same place on the pages, from their own navigation.
+    clear_windows(browser);
     browser.open(&format!("{base}/sessions"));
     browser.click("films and series", "a.nav-link[href='/media/titles']");
     browser.wait_for(
@@ -1992,6 +2065,7 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
 /// What a member of the house finds: a tile for `own` and one for the media
 /// server, in sight in All apps and in search, and nothing of `other`.
 fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: &str, other: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // The page as the server drew it, the parts not opened yet included.
@@ -2019,6 +2093,7 @@ fn walk_member(browser: &mut Browser, base: &str, size: &str, phone: bool, own: 
 
     // Search finds their own by its name, and not the other's.
     for (id, found) in [(own, true), (other, false)] {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         if phone {
@@ -2053,6 +2128,7 @@ fn walk_requests(browser: &mut Browser, base: &str, size: &str) {
         assert_eq!(wide, false, "{size}: {name} is wider than its window");
         browser.shot(&format!("{size}-requests-{name}"));
     };
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "place:media_requests");
@@ -2094,6 +2170,7 @@ fn open_window(browser: &mut Browser, open: &str) {
 /// The page of a video converter, from its console in the games: a filter
 /// turned off, everything put back as the slot was saved, each asked first.
 fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "section:games");
@@ -2178,6 +2255,7 @@ fn as_a_television(
 /// played here by this test, and the window says by itself what became of it.
 fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
     let name = format!("Television {size}");
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     let form = format!("device_name={}", name.replace(' ', "+"));
@@ -2240,6 +2318,7 @@ fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
 /// said, the window leads to the player, and gives the computer back.
 fn walk_playing(browser: &mut Browser, base: &str, size: &str) {
     fn the_game(browser: &mut Browser, base: &str) {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, "section:games");
@@ -2304,6 +2383,7 @@ fn ask(browser: &mut Browser, method: &str, path: &str, body: &str) -> serde_jso
 /// left alone, a network action's question, a notice that leads to its task,
 /// and the page as the desktop application opens it.
 fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     ask(
@@ -2324,6 +2404,7 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     browser.nothing_went_wrong("the secret");
 
     // A form's groups have their headings; what is typed stays.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "place:task_form");
@@ -2400,6 +2481,7 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     browser.nothing_went_wrong("a window read again");
 
     // Pausing a filter asks with what it does.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval("window.paapeosShell.go({kind: 'network_filter', source: 'dns-filter'}, null)");
@@ -2452,6 +2534,7 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
             .any(|n| n["event"]["kind"] == "task_finished" && n["event"]["task"] == second)
             .then_some(())
     });
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("the bell", "#b-bell");
@@ -2479,6 +2562,7 @@ fn walk_choices(browser: &mut Browser, base: &str) {
     for (phone, topic) in [(false, "attention"), (true, "media")] {
         let (width, height) = if phone { (390, 844) } else { (1440, 900) };
         browser.emulate(width, height, phone, true);
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         browser.click("the bell", "#b-bell");
@@ -2540,6 +2624,7 @@ fn walk_choices(browser: &mut Browser, base: &str) {
 /// An app's own button, in the window of its section: whose it is, its
 /// question, what the app says once it ran, and the row gone.
 fn walk_app_buttons(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "module:apps");
@@ -2634,6 +2719,7 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
         "Network.setExtraHTTPHeaders",
         serde_json::json!({"headers": {"Authorization": format!("Bearer {token}")}}),
     );
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.wait_for(
@@ -2758,6 +2844,7 @@ fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instan
     // this one took of theirs.
     std::thread::sleep(Duration::from_secs(61).saturating_sub(since.elapsed()));
     browser.emulate(360, 640, true, false);
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "module:apps");
@@ -2975,6 +3062,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
     std::fs::write(app.dir.path().join("secret"), secret).expect("the app's secret");
     for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
         browser.emulate(width, height, phone, false);
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, "module:apps");
@@ -3017,6 +3105,7 @@ fn tap_on(browser: &mut Browser, of: &str) {
 /// row has its mark and its value, a reader hears the mark by its name, the
 /// board of days is also in words, and the chart has days and no instants.
 fn walk_marks(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "module:apps");
@@ -3089,10 +3178,12 @@ fn walk_marks(browser: &mut Browser, base: &str) {
     browser.shot("360-marks-screen");
     for (width, phone) in [(360, true), (1280, false)] {
         browser.emulate(width, 800, phone, false);
+        clear_windows(browser);
         browser.open(&format!("{base}/apps/bookmarks/screens/unread"));
         browser.wait_for("the rows of the page", &marked(".place-blocks .rows .card"));
         assert_eq!(sticking_out(browser), "", "at {width}");
         browser.shot(&format!("{width}-marks-page"));
+        clear_windows(browser);
         browser.open(&format!("{base}/apps"));
         browser.wait_for(
             "the board of the page",
@@ -3111,11 +3202,13 @@ fn walk_marks(browser: &mut Browser, base: &str) {
 fn walk_form_answers(browser: &mut Browser, base: &str) {
     let refused = "O endereço deve começar com https:// ou http://.";
     let title = "Favoritos: Adicionar um favorito";
+    clear_windows(browser);
     browser.open(&format!("{base}/lang/pt"));
     browser.wait_for(
         "the pages in Portuguese",
         "document.readyState === 'complete' && document.documentElement.lang.startsWith('pt')",
     );
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "module:apps");
@@ -3216,6 +3309,7 @@ fn walk_form_answers(browser: &mut Browser, base: &str) {
         "Emulation.setScriptExecutionDisabled",
         serde_json::json!({ "value": true }),
     );
+    clear_windows(browser);
     browser.open(&format!("{base}/apps"));
     let form = "document.querySelector('form.form:has([name=\"p.url\"])')";
     let fill = |browser: &mut Browser, title: &str, url: &str| {
@@ -3276,6 +3370,7 @@ fn walk_form_answers(browser: &mut Browser, base: &str) {
 /// when the command is another one now.
 fn walk_kept_height(browser: &mut Browser, base: &str) {
     for toggles in [true, false] {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell?toggles={toggles}"));
         home(browser);
         browser.eval(&format!(
@@ -3331,6 +3426,7 @@ fn walk_kept_height(browser: &mut Browser, base: &str) {
 /// also when another one has its first cell; and a form sent back about a
 /// yes or no has the focus on the answer that was given.
 fn walk_gone_and_yes_or_no(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(
@@ -3397,7 +3493,11 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let lab = Lab::start(Some(&app.authority));
     let mut browser = Browser::start(&chromium);
 
-    let sizes = [("desktop", 1440, 900, false), ("phone", 390, 844, true)];
+    let sizes = [
+        ("desktop", 1440, 900, false),
+        ("phone", 390, 844, true),
+        ("landscape", 851, 393, true),
+    ];
     let apps = ["diary-ana", "notes-bo"];
     for (who, (token, name)) in lab.members.iter().zip(["ana", "bo"]).enumerate() {
         sign_in(&mut browser, &lab.url, token);
@@ -3454,9 +3554,49 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_home(&mut browser, &lab.url);
 }
 
+/// A phone on its side is short: its open window takes the whole screen, with
+/// the way back at the foot and the dock behind it.
+#[test]
+fn a_short_screen_keeps_the_phone_window_over_all_of_it() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(851, 393, true, true);
+    sign_in(browser, &lab.url, &lab.token);
+    clear_windows(browser);
+    browser.open(&format!("{}/shell?settings#settings", lab.url));
+    home(browser);
+    browser.wait_for(
+        "the list of Settings over the whole screen",
+        "document.querySelector('#os.mobile') && document.querySelector('#wins .mapp .cfg[data-view=list] .side .sb')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    let layout = browser.eval(
+        "(() => { const w = document.querySelector('#wins>.mapp').getBoundingClientRect(), \
+           b = document.querySelector('#wins>.mapp>.pe .bk').getBoundingClientRect(), \
+           p = document.elementFromPoint(innerWidth / 2, innerHeight - 6); \
+           return [paapeosShell.phone(), \
+             w.left >= 0 && w.top >= 0 && w.right <= innerWidth + 1 && w.bottom <= innerHeight + 1 \
+               && w.width >= innerWidth - 1 && w.height >= innerHeight - 1, \
+             b.top >= innerHeight * .6 && b.bottom <= innerHeight, \
+             !!p && !!p.closest('.mapp')]; })()",
+    );
+    assert_eq!(
+        layout,
+        serde_json::json!([true, true, true, true]),
+        "a short screen keeps the window of a phone"
+    );
+    browser.nothing_went_wrong("a short screen");
+}
+
 /// Opens the bookmarks app by its own icon, among all the apps, and waits for
 /// its first place.
 fn open_bookmarks(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("all the apps", "#dock [data-sys='launcher']");
@@ -3643,6 +3783,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
     // The same place as a page.
     for (width, phone) in [(360, true), (1280, false)] {
         browser.emulate(width, 800, phone, false);
+        clear_windows(browser);
         browser.open(&format!("{base}/apps/bookmarks/screens/all"));
         browser.wait_for(
             "the page of a place",
@@ -3690,6 +3831,7 @@ fn walk_results(browser: &mut Browser, base: &str) {
     ] });
     for (width, height) in [(320, 640), (360, 640), (412, 915)] {
         browser.emulate(width, height, true, true);
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         browser.eval(&format!(
@@ -3752,6 +3894,7 @@ const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3
 
 /// Opens that screen in the window of a module, the server answering all else.
 fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(&format!(
@@ -3776,6 +3919,7 @@ fn walk_home(browser: &mut Browser, base: &str) {
     let fresh = |browser: &mut Browser| {
         // Looked at once the page before it is gone.
         browser.eval("window.before = true");
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         browser.wait_for("another page", "!window.before && window.paapeosShell");
         home(browser);
@@ -3904,6 +4048,7 @@ fn walk_home(browser: &mut Browser, base: &str) {
     browser.eval("localStorage.removeItem('paapeos.shell.hint')");
     // A tab holds 50 steps: it starts with none, as in `walk_back`. The same
     // address opened again would keep the step the window above took.
+    clear_windows(browser);
     browser.open("about:blank");
     browser.call("Page.resetNavigationHistory", serde_json::json!({}));
     browser.emulate(393, 852, true, true);
@@ -4057,6 +4202,7 @@ fn walk_inside(browser: &mut Browser, base: &str) {
           "text": "Nenhum aplicativo está instalado nesta seção.", "detail": null, "code": null },
     ] });
     let opened = |browser: &mut Browser, screen: &serde_json::Value| {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         browser.eval(&format!(
@@ -4382,6 +4528,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 /// Opens the screen of `support/moving_figure.js` by its own icon, as a person does,
 /// and gives the script that finds what the focus goes back to.
 fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'static str {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     moving_figure(browser, phone)
@@ -4565,6 +4712,7 @@ fn a_figure_moves_to_its_next_reading_and_a_screen_opens_from_what_was_touched()
 
 /// The window of the machines, with their figure in its place.
 fn open_machines(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "module:infra");
@@ -4791,6 +4939,7 @@ fn walk_machines(browser: &mut Browser, base: &str) {
 
     // With a day kept, which takes hours to read: where each usually is, and
     // the line of it under the bars.
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(
@@ -4849,6 +4998,7 @@ fn walk_machines(browser: &mut Browser, base: &str) {
 
     // Without a script: the same drawing, still, and a link a measure.
     browser.emulate(390, 844, true, true);
+    clear_windows(browser);
     browser.open(&format!("{base}/infra/machines/gama"));
     browser.wait_for(
         "the page of a machine",
@@ -4957,6 +5107,7 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
     );
     for (size, width, height, phone) in [("1440", 1440, 900, false), ("393", 393, 851, true)] {
         browser.emulate(width, height, phone, true);
+        clear_windows(&mut browser);
         browser.open(&format!("{}/shell", lab.url));
         home(&mut browser);
         browser.shot(&format!("{size}-aged-home"));
@@ -4969,6 +5120,7 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
         assert!(!told.as_str().unwrap().contains("3 min"), "{told}");
         browser.shot(&format!("{size}-aged-state"));
 
+        clear_windows(&mut browser);
         browser.open(&format!("{}/shell", lab.url));
         home(&mut browser);
         open_window(&mut browser, "module:monitoring");
@@ -4990,9 +5142,11 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
             "the check nobody ran",
             "[...document.querySelectorAll('#wins tr')].some(row => row.textContent.includes('copies') && row.textContent.includes('Não se sabe há'))",
         );
+        clear_windows(&mut browser);
         browser.open(&format!("{}/shell", lab.url));
         home(&mut browser);
         walk_aged_storage(&mut browser, size);
+        clear_windows(&mut browser);
         browser.open(&format!("{}/shell", lab.url));
         home(&mut browser);
         walk_names_of_security(&mut browser, size);
@@ -5000,6 +5154,7 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
 
     // Said on the alert itself, and taken back.
     browser.emulate(1440, 900, false, true);
+    clear_windows(&mut browser);
     browser.open(&format!("{}/shell", lab.url));
     home(&mut browser);
     open_window(&mut browser, "module:monitoring");
@@ -5047,6 +5202,7 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
 /// with less motion.
 fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let step = |name: &str| format!("{size}: {name}");
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval("document.querySelector('#dock [data-sys=launcher]').focus()");
@@ -5318,6 +5474,7 @@ fn the_search_finds_settings_every_result_and_a_letter_off() {
     browser.emulate(1440, 900, false, false);
     sign_in(&mut browser, &lab.url, &lab.token);
     browser.speak("pt");
+    clear_windows(&mut browser);
     browser.open(&format!("{}/shell", lab.url));
     home(&mut browser);
     let open = |browser: &mut Browser| {
@@ -5431,6 +5588,7 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         browser.click(what, ".fx-toast .glass-toast__action");
         browser.wait_for(what, then);
     };
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval("window.paapeosShell.open('section:files', null, null)");
@@ -5545,6 +5703,7 @@ fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     let holds = |many: usize| {
         format!("{FILES}?.place.path === 'many' && {FILES}.state === 'ready' && {FILES}.total === {many}")
     };
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(
@@ -5605,12 +5764,12 @@ fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     ));
     browser.wait_for("the folder as it was", &holds(MANY_FILES));
 
-    // A phone turned on its side is as wide as a computer, and back.
+    // A phone turned on its side is short, and keeps the phone's screen.
     if phone {
         browser.emulate(851, 393, true, true);
         browser.wait_for(
-            "the window of a computer",
-            "document.querySelector('.win.fxw .fx-cab')?.offsetWidth > 0 && !document.querySelector('.fx-top')",
+            "the screen of a phone on its side",
+            "document.querySelector('.mapp.fxw .fx-top')?.offsetWidth > 0 && !document.querySelector('.fx-cab')",
         );
         browser.wait_for("the same folder", &holds(MANY_FILES));
         browser.emulate(393, 851, true, true);
@@ -5687,6 +5846,7 @@ fn drag_window(browser: &mut Browser, to: (f64, f64), on_the_way: &str) -> serde
 /// The home nobody arranged, the dock, the windows and the control centre of a
 /// computer.
 fn walk_desk(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // One thing that was read on each glass, and each leads somewhere.
@@ -5819,6 +5979,7 @@ fn walk_desk(browser: &mut Browser, base: &str) {
         browser.eval("document.querySelector('#os').dataset.motion"),
         "none"
     );
+    clear_windows(browser);
     browser.open(&format!("{base}/shell?again"));
     home(browser);
     browser.wait_for(
@@ -5834,6 +5995,7 @@ fn walk_desk(browser: &mut Browser, base: &str) {
         ("#wins .on", "", false),
     ] {
         if word.is_empty() {
+            clear_windows(browser);
             browser.open(&format!("{base}/shell?dock"));
             home(browser);
         } else {
@@ -5869,6 +6031,7 @@ fn a_computer_has_a_dock_windows_side_by_side_and_a_control_centre() {
     walk_desk(browser, base);
 
     browser.emulate(393, 851, true, true);
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // The places of every day are on the home, whole over the dock, and the
@@ -5895,11 +6058,244 @@ fn a_computer_has_a_dock_windows_side_by_side_and_a_control_centre() {
     browser.nothing_went_wrong("the home of a phone");
 }
 
+/// Windows stay in this browser across a reload: the same place and size,
+/// the minimized ones still in the dock; a window with a password form is not
+/// kept.
+#[test]
+#[rustfmt::skip]
+fn open_windows_come_back_after_a_reload_and_minimized_stay_in_the_dock() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(&mut browser, base, &lab.token);
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell"));
+    home(&mut browser);
+    open_window(&mut browser, "module:apps");
+    browser.wait_for(
+        "the window of the apps",
+        "document.querySelector('#wins .win .wb .scr')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.eval("document.querySelector('#wins>.on').focus()");
+    browser.key("ArrowDown", 40, 3);
+    browser.wait_for(
+        "a loose window",
+        "document.querySelector('#wins>.on').dataset.place === 'free'",
+    );
+    browser.key("ArrowRight", 39, 1);
+    let at = "(() => { const w = document.querySelector('#wins>.on'); return [w.dataset.place, w.style.left, w.style.top, w.style.width, w.style.height]; })()";
+    let before = browser.eval(at);
+    open_window(&mut browser, "module:media");
+    browser.wait_for(
+        "two windows",
+        "document.querySelectorAll('#wins>.win').length === 2 && document.querySelectorAll('#wins>.win .wb .scr').length === 2",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.click(
+        "minimizing the front window",
+        "#wins>.on .ctl2 .wc:first-child",
+    );
+    browser.wait_for(
+        "a window in the dock",
+        "document.querySelector('#wins>.win[hidden]') && document.querySelector('#dock .di[data-key=\"m:media\"]').classList.contains('open')",
+    );
+    browser.call("Page.reload", serde_json::json!({}));
+    home(&mut browser);
+    browser.wait_for(
+        "the windows again",
+        "document.querySelectorAll('#wins>.win').length === 2 && document.querySelectorAll('#wins>.win .wb .scr').length === 2",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(
+        browser.eval(at),
+        before,
+        "the place and size of the window after a reload"
+    );
+    assert_eq!(
+        browser.eval(
+            "[document.querySelectorAll('#wins>.win[hidden]').length, document.querySelector('#dock .di[data-key=\"m:media\"]').classList.contains('open')]"
+        ),
+        serde_json::json!([1, true]),
+        "the minimized window after a reload"
+    );
+
+    // A form with a password is not kept.
+    browser.eval(
+        "(() => { const S = window.paapeosShell; for (const w of [...S.window.W.values()]) if (w.el.hidden) S.window.closeWin(w, true); })()",
+    );
+    browser.eval(
+        "document.querySelector('#wins>.win .wb .scr').append(Object.assign(document.createElement('form'), { innerHTML: '<input type=password name=password>' }))",
+    );
+    browser.call("Page.reload", serde_json::json!({}));
+    home(&mut browser);
+    browser.wait_for("no window kept", "!document.querySelector('#wins>.win')");
+    browser.nothing_went_wrong("the windows after a reload");
+}
+
+/// The rules of what comes back: no more than six windows, a place that is
+/// gone skipped in silence, an address that names a place in front, and no
+/// window of another person.
+#[test]
+#[rustfmt::skip]
+fn windows_follow_the_rules_of_a_reload() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(&mut browser, base, &lab.token);
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell"));
+    home(&mut browser);
+    let opens = [
+        "module:apps", "module:media", "module:security", "module:storage",
+        "module:infra", "section:projects", "section:updates",
+    ]
+    .map(|open| serde_json::to_string(open).expect("a string"))
+    .join(",");
+    browser.eval(&format!(
+        "(() => {{ const S = window.paapeosShell; [{opens}].forEach(open => S.open(open, null, null)); }})()"
+    ));
+    browser.wait_for("seven windows", "document.querySelectorAll('#wins>.win').length === 7");
+    browser.wait_for("the windows at rest", AT_REST);
+    browser.call("Page.reload", serde_json::json!({}));
+    home(&mut browser);
+    browser.wait_for("six windows", "document.querySelectorAll('#wins>.win').length === 6");
+    browser.wait_for("the windows at rest", AT_REST);
+    browser.nothing_went_wrong("no more than six windows");
+
+    // A place that is gone from the page is skipped without asking for it.
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell?gone"));
+    home(&mut browser);
+    open_window(&mut browser, "module:apps");
+    browser.wait_for("its window", "document.querySelector('#wins .win .wb .scr')");
+    browser.eval("for (const w of window.paapeosShell.window.W.values()) w.reopen = { open: 'module:gone' }");
+    browser.call("Page.reload", serde_json::json!({}));
+    home(&mut browser);
+    browser.wait_for("no window of a gone place", "!document.querySelector('#wins>.win')");
+    browser.nothing_went_wrong("a place that is gone");
+
+    // The address opens its place in front of what came back.
+    open_window(&mut browser, "module:media");
+    browser.wait_for("its window", "document.querySelector('#wins .win .wb .scr')");
+    browser.leave();
+    browser.open(&format!("{base}/shell?place#settings"));
+    home(&mut browser);
+    browser.wait_for(
+        "the address in front",
+        "document.querySelectorAll('#wins>.win').length === 2 && document.querySelector('#wins>.on .cfg')",
+    );
+    browser.nothing_went_wrong("the address of a place");
+
+    // Another person's windows are not brought back.
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell?ana"));
+    home(&mut browser);
+    open_window(&mut browser, "module:apps");
+    browser.wait_for("her window", "document.querySelector('#wins .win .wb .scr')");
+    sign_in(&mut browser, base, &lab.members[1]);
+    home(&mut browser);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins>.win').length"),
+        0,
+        "another person's window came back"
+    );
+    browser.nothing_went_wrong("another person's window");
+}
+
+/// Transparency reaches every piece of glass: the bar, the dock, the home
+/// cards, a group's panel, All apps and its search; with glass and crystal
+/// the picture behind each is blurred.
+#[test]
+#[rustfmt::skip]
+fn transparency_reaches_every_piece_of_the_shell() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(&mut browser, base, &lab.token);
+    arrange_by_hand(&mut browser, base);
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell"));
+    home(&mut browser);
+    let read = |browser: &mut Browser, selectors: &[&str]| -> (serde_json::Value, serde_json::Value) {
+        let list = selectors.iter().map(|s| serde_json::to_string(s).expect("a selector")).collect::<Vec<_>>().join(",");
+        let sample = format!(
+            "((sels) => sels.map(sel => {{ const el = document.querySelector(sel); \
+             if (!el) return null; const cs = getComputedStyle(el); \
+             return [cs.backgroundColor, cs.backdropFilter]; }}))([{list}])"
+        );
+        let put = |browser: &mut Browser, ga: &str, gw: &str, gd: &str, gb: &str| {
+            browser.eval(&format!(
+                "(() => {{ if (!window.still) {{ window.still = new CSSStyleSheet(); window.still.replaceSync('*,*::before,*::after{{transition:none!important}}'); \
+                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.still]; }} \
+                 const r = document.documentElement.style; \
+                 r.setProperty('--ga', '{ga}'); r.setProperty('--gw', '{gw}'); \
+                 r.setProperty('--gd', '{gd}'); r.setProperty('--gb', '{gb}'); \
+                 r.setProperty('--seen', 'saturate(1.8) contrast(0.55) brightness(0.70)'); }})()"
+            ));
+        };
+        put(browser, "1.000", "1.000", "1.000", "8px");
+        let opaque = browser.eval(&sample);
+        put(browser, "0.380", "0.460", "0.200", "38px");
+        let clear = browser.eval(&sample);
+        (opaque, clear)
+    };
+    let check = |selectors: &[&str], opaque: serde_json::Value, clear: serde_json::Value| {
+        for (i, sel) in selectors.iter().enumerate() {
+            assert_ne!(opaque[i][0], clear[i][0], "{sel}: the tint does not change");
+            assert!(
+                clear[i][1].as_str().unwrap_or_default().contains("blur("),
+                "{sel}: no blur behind it in crystal"
+            );
+        }
+    };
+
+    let pieces = ["#bar .pil .gl", "#dock .caps .gl", ".finder .gl", ".group-entry", ".wdg .gl"];
+    let (opaque, clear) = read(&mut browser, &pieces);
+    check(&pieces, opaque, clear);
+
+    browser.click("a group", "#pages [data-group='media'][aria-haspopup='dialog']");
+    browser.wait_for("the group panel", "document.querySelector('#layers .pop .gi')");
+    let pieces = ["#layers .pop"];
+    let (opaque, clear) = read(&mut browser, &pieces);
+    check(&pieces, opaque, clear);
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the panel closed", "!document.querySelector('#layers .pop')");
+
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("the launcher", "document.querySelector('.lpw .gi')");
+    browser.wait_for(
+        "the launcher at rest",
+        "document.querySelector('.lpw').getAnimations().every(one => one.playState === 'finished')",
+    );
+    let pieces = [".lpw", ".lpw .glass-input", ".lpw .shelf"];
+    let (opaque, clear) = read(&mut browser, &pieces);
+    check(&pieces, opaque, clear);
+    browser.eval("for (const p of ['--ga','--gw','--gd','--gb','--seen']) document.documentElement.style.removeProperty(p)");
+    browser.nothing_went_wrong("transparency in the shell");
+}
+
 /// What a wide window holds stands whole in it: the map of the network laid
 /// out for its room, the tabs of the network on the line of the title also
 /// over a page that scrolls, and a page with its first number large beside
 /// its lists. A loose window is never left under the dock.
 fn walk_wide_window(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     open_window(browser, "network:map");
@@ -5995,6 +6391,73 @@ fn walk_wide_window(browser: &mut Browser, base: &str) {
     browser.nothing_went_wrong("a wide window");
 }
 
+/// The pages of a computer at 1920x1080 use its whole width and height: a
+/// screen with a figure has its answer beside the drawing and its lists at
+/// the right, and Settings shows its parts as cards with no empty heading.
+#[test]
+fn the_pages_at_a_computer_size_use_the_whole_window() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    browser.emulate(1920, 1080, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    for path in ["/sections/study", "/vault", "/agents"] {
+        clear_windows(browser);
+        browser.open(&format!("{}{path}", lab.url));
+        browser.wait_for(
+            "a page with a figure",
+            "document.readyState === 'complete' && document.querySelector('#main>.figure') && document.querySelector('#main>.answer')",
+        );
+        let layout = browser.eval(
+            "(() => { const main = document.querySelector('#main').getBoundingClientRect(), \
+               fig = document.querySelector('#main>.figure').getBoundingClientRect(), \
+               ans = document.querySelector('#main>.answer').getBoundingClientRect(), \
+               list = document.querySelector('#main>.shelf')?.getBoundingClientRect(); \
+               return [main.height >= innerHeight - 1, main.width >= innerWidth * .8, fig.width > 300, \
+                 fig.left >= ans.right, fig.right <= innerWidth, \
+                 !list || (fig.right <= list.left && list.right <= innerWidth + 1)]; })()",
+        );
+        assert_eq!(
+            layout,
+            serde_json::json!([true, true, true, true, true, true]),
+            "{path}"
+        );
+    }
+    // Study names its decks and the button that makes one.
+    browser.open(&format!("{}/sections/study", lab.url));
+    browser.wait_for(
+        "the deck and its form",
+        "document.querySelector('#main>.figure') && document.querySelector('#main form input[name=name]') && document.querySelector('#main').textContent.includes('Castellano B1')",
+    );
+    // The vault names itself, never a broken address.
+    browser.open(&format!("{}/vault", lab.url));
+    browser.wait_for(
+        "the vault's card",
+        "document.querySelector('#main .card h3') && !document.querySelector('#main .card h3').textContent.includes('://') && document.querySelector('#main .card h3').textContent.trim() !== ''",
+    );
+    // Settings shows its parts as cards, without a blank heading.
+    browser.open(&format!("{}/settings", lab.url));
+    browser.wait_for(
+        "the settings cards",
+        "document.readyState === 'complete' && document.querySelector('#main table tbody')",
+    );
+    assert_eq!(
+        browser.eval(
+            "(() => { const t = document.querySelector('#main table'), h = t.querySelector('thead'), \
+               cards = [...t.querySelectorAll('tbody>tr')]; \
+               return [cards.length > 4, getComputedStyle(h).display, getComputedStyle(t.querySelector('tbody')).display, \
+                 t.getBoundingClientRect().width > innerWidth * .75]; })()",
+        ),
+        serde_json::json!([true, "none", "grid", true]),
+        "Settings at a computer's size"
+    );
+    browser.nothing_went_wrong("wide pages");
+}
+
 /// What runs where, and what opens it (ADR 92): in Tools, in the sheet, on the
 /// map and in the settings, for whoever may see the machines.
 #[test]
@@ -6011,12 +6474,14 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
     for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
         browser.emulate(width, height, phone, true);
         // The page has a deadline: what was read before is what it draws.
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         for list in ["services", "apps"] {
             let read = ask(browser, "GET", &format!("/api/v1/{list}"), "");
             assert!(!read.is_null(), "{size}: the {list}");
         }
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         browser.eval("window.paapeosShell.services(null)");
@@ -6045,6 +6510,7 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
             ("wiki", Some("https://wiki.homelab.example")),
             ("queue", None),
         ] {
+            clear_windows(browser);
             browser.open(&format!("{base}/shell"));
             home(browser);
             browser.eval("window.paapeosShell.services(null)");
@@ -6056,6 +6522,7 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
             );
             assert_eq!(to, serde_json::json!(opens), "{size}: {id}");
         }
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, "network:map");
@@ -6065,6 +6532,7 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
         );
         browser.wait_for("the window at rest", AT_REST);
         browser.shot(&format!("{size}-places-map"));
+        clear_windows(browser);
         browser.open(&format!("{base}/shell?settings=services#settings"));
         browser.click(
             "the services of the settings",
@@ -6078,6 +6546,7 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
             "{differ}[0].scrollIntoView({{ block: 'center' }})"
         ));
         browser.shot(&format!("{size}-places-settings"));
+        clear_windows(browser);
         browser.open(&format!("{base}/services"));
         browser.wait_for(
             "the page of the services",
@@ -6109,6 +6578,7 @@ fn a_wide_window_holds_the_map_whole_and_a_page_beside_its_first_number() {
     // page and over a figure.
     browser.emulate(393, 851, true, true);
     for (open, line) in [("section:money", ".tb"), ("network:map", ".cab")] {
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, open);
@@ -6145,6 +6615,7 @@ fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
     browser.emulate(1440, 900, false, true);
     sign_in(browser, base, &lab.token);
     browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    clear_windows(browser);
     browser.open(&format!("{base}/shell"));
     home(browser);
     // Five machines, the router, a printer and a television, each at one of two
@@ -6164,6 +6635,7 @@ fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
     });
     for (width, height, phone) in [(1440, 900, false), (393, 851, true)] {
         browser.emulate(width, height, phone, true);
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
         home(browser);
         open_window(browser, "network:map");
@@ -6293,6 +6765,7 @@ fn walk_letting_in(
     let name = format!("Bo {width}");
     browser.speak("pt");
     browser.forget();
+    clear_windows(browser);
     browser.open(&format!("{base}/login"));
     if width == 360 {
         // Nobody signed in to this server yet: it asks by itself.
@@ -6313,6 +6786,7 @@ fn walk_letting_in(
     }
     sign_in(browser, base, token);
     browser.forget();
+    clear_windows(browser);
     browser.open(&format!("{base}/login"));
     browser.wait_for(
         "the sign-in page",
@@ -6339,6 +6813,7 @@ fn walk_letting_in(
     browser.shot(&format!("{width}-waiting"));
 
     sign_in(browser, base, token);
+    clear_windows(browser);
     browser.open(&format!("{base}/device"));
     browser.wait_for("the request", "document.querySelector('.codes button')");
     browser.wait_for("its page", READY);
@@ -6359,6 +6834,7 @@ fn walk_letting_in(
     let typed = "location.pathname + '?code=' + document.querySelector('input[name=code]').value \
                  + '&who=new&role=operator'";
     let typed = browser.eval(typed);
+    clear_windows(browser);
     browser.open(&format!("{base}{}", typed.as_str().expect("an address")));
     browser.wait_for("the field", "document.querySelector('#typed')");
     browser.wait_for("its page", READY);
@@ -6389,6 +6865,7 @@ fn walk_letting_in(
     browser.shot(&format!("{width}-device-change"));
 
     // Tapped: nothing answers in the first second.
+    clear_windows(browser);
     browser.open(&format!("{base}/device"));
     let right = format!(".codes button[value=\"{code}\"]");
     browser.wait_for(
@@ -6440,6 +6917,7 @@ fn no_page_is_wider_than_a_phone() {
             ("/get/tv", ".steps"),
             ("/get/computer", ".rows .row"),
         ] {
+            clear_windows(&mut browser);
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
                 path,
@@ -6451,12 +6929,14 @@ fn no_page_is_wider_than_a_phone() {
             browser.shot(&format!("{width}{}", path.replace(['/', '?', '='], "-")));
         }
         walk_letting_in(&mut browser, base, &lab.token, (width, height), &mut look);
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/device/invite?for=ana"));
         browser.wait_for(
             "the invitation",
             &format!("document.querySelector('form.approve') && {ready}"),
         );
         look(&mut browser, format!("an invitation at {width}"));
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/sessions"));
         browser.wait_for("the navigation", "document.querySelector('a.nav-link')");
         // Its switch stands in the column of the text, and the two ways out
@@ -6480,6 +6960,7 @@ fn no_page_is_wider_than_a_phone() {
             "/games/converters/converter",
             "/games/send?source=games&game=8",
         ]) {
+            clear_windows(&mut browser);
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
                 path,
@@ -6588,6 +7069,7 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
             ("/offline", "a[href=''].button"),
             ("/nowhere", "a[href='/login']"),
         ] {
+            clear_windows(browser);
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
                 path,
@@ -6597,6 +7079,7 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
             let name = path.replace(['/', '?', '='], "-");
             browser.shot(&format!("{}-{size}{name}", worn.id));
         }
+        clear_windows(browser);
         browser.open(&format!("{base}/login"));
         browser.wait_for(
             "the sign-in page",
@@ -6641,6 +7124,7 @@ fn wears_signed_in(browser: &mut Browser, base: &str, worn: &Worn) {
             ("approve", "/device", ".codes button"),
             ("programs", "/get", "h1"),
         ] {
+            clear_windows(browser);
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
                 path,
@@ -6671,6 +7155,7 @@ fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
     // Nobody signed in to it yet: the page of the initial setup.
     for (size, width, height, phone) in SIZES {
         browser.emulate(width, height, phone, false);
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/login"));
         browser.wait_for(
             "the initial setup",
@@ -6685,6 +7170,7 @@ fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
     wears_signed_in(&mut browser, base, &approved);
 
     // The operator changes it for everyone, while the server runs.
+    clear_windows(&mut browser);
     browser.open(&format!("{base}/shell"));
     browser.wait_for("the home", "window.paapeosShell && paapeosShell.api");
     let set = browser.eval(
@@ -6704,6 +7190,7 @@ fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
     let kept = browser.eval("paapeosShell.savePrefs(p => { p.theme = 'light'; })");
     assert_eq!(kept, true, "ana keeps a theme");
     for path in ["/shell", "/sessions", "/notifications"] {
+        clear_windows(&mut browser);
         browser.open(&format!("{base}{path}"));
         browser.wait_for(
             path,
@@ -6763,6 +7250,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
             browser.shot(&format!("{width}-forward-{name}"));
         };
 
+        clear_windows(&mut browser);
         browser.open(&page);
         browser.wait_for("the sign-in page", "document.querySelector('.fact b')");
         assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
@@ -6807,6 +7295,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
                 "cookies",
             ),
         ] {
+            clear_windows(&mut browser);
             browser.open(&address);
             browser.wait_for(
                 name,
@@ -6816,6 +7305,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         }
 
         // Granted: there, with a ticket.
+        clear_windows(&mut browser);
         browser.open(&page);
         browser.wait_for(
             "the answer",
@@ -6861,6 +7351,7 @@ fn each_application_says_how_its_sign_in_stands() {
             ("/apps", "apps"),
             ("/settings/sign_in", "settings"),
         ] {
+            clear_windows(&mut browser);
             browser.open(&format!("{base}{path}"));
             browser.wait_for(path, "document.readyState === 'complete'");
             // The tiles are in the folder of the tools.
@@ -6985,6 +7476,7 @@ fn a_page_opened_over_http_says_what_to_do_and_goes_on_by_itself() {
 
     let plain = Lab::at_the_door("plain");
     let (_, base) = over_http(&plain);
+    clear_windows(&mut browser);
     browser.open(&format!("{base}/login"));
     arrives(&mut browser, "Conexão sem HTTPS", ".acts .button");
     assert_eq!(browser.eval("document.forms.length"), 0);
@@ -6995,6 +7487,7 @@ fn a_page_opened_over_http_says_what_to_do_and_goes_on_by_itself() {
     let (port, base) = over_http(&lab);
     browser.behind = port;
     let unknown = "Certificado não reconhecido";
+    clear_windows(&mut browser);
     browser.open(&format!("{base}/get"));
     arrives(&mut browser, unknown, ".acts .button");
     assert_eq!(browser.eval("document.forms.length"), 0);
@@ -7023,6 +7516,7 @@ fn a_page_opened_over_http_says_what_to_do_and_goes_on_by_itself() {
     browser.shot("360-certificate-differs");
     // Known already: straight on, to the page that was asked for.
     browser.call("Fetch.disable", serde_json::json!({}));
+    clear_windows(&mut browser);
     browser.open(&format!("{base}/get"));
     arrives(&mut browser, unknown, ".acts .button");
     browser.call("Fetch.enable", answers);
@@ -7042,6 +7536,7 @@ fn a_browser_that_keeps_no_cookies_says_so() {
         Some(r#"{"profile": {"default_content_setting_values": {"cookies": 2}}}"#),
     );
     as_an_android_phone(&mut browser, &[]);
+    clear_windows(&mut browser);
     browser.open(&format!("{}/login?with=device", lab.url));
     browser.wait_for("the name", "document.querySelector('input[name=name]')");
     browser.eval("document.querySelector('input[name=name]').value = 'Bo'");
@@ -7068,6 +7563,7 @@ fn an_android_phone_installs_the_application_before_signing_in() {
     // The file is of the project's release: nothing is downloaded here.
     browser.held = (204, "");
     browser.hold(&["https://github.com/*"]);
+    clear_windows(&mut browser);
     browser.open(&format!("{}/login?with=device", lab.url));
     browser.wait_for(
         "the offer in the page's own letters",
@@ -7215,6 +7711,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     browser.emulate(390, 844, true, false);
 
     // The operator's program asks for the invitation.
+    clear_windows(&mut browser);
     browser.open(&format!("{}/device/enrol", lab.url));
     browser.wait_for("the page", "document.querySelector('[data-enrol-app]')");
     let bearer = serde_json::json!(format!("Bearer {}", lab.token));
@@ -7252,6 +7749,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
             serde_json::json!({"userAgent": agent}),
         );
         browser.leave();
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/device/enrol#{ticket}"));
         browser.wait_for("the usual button", READY);
         assert_eq!(browser.eval(OFFERED), offered, "{agent} at {base}");
@@ -7407,9 +7905,11 @@ fn signing_in_with_an_account_fits_a_phone() {
             assert_eq!(sticking_out(browser), "", "{what} at {width}");
             browser.shot(&format!("{width}-account-{what}"));
         };
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/lang/pt"));
         browser.wait_for("Portuguese", "document.documentElement?.lang === 'pt'");
 
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/login"));
         browser.wait_for(
             "the sign-in page",
@@ -7449,6 +7949,7 @@ fn signing_in_with_an_account_fits_a_phone() {
         );
         assert_eq!(provider.last_prompt().as_deref(), Some("select_account"));
 
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/settings/people/ana"));
         browser.wait_for(
             "her accounts",
@@ -7492,6 +7993,7 @@ fn signing_in_with_an_account_fits_a_phone() {
             "document.querySelector('main')?.textContent.includes('Essa é outra conta')",
         );
         look(&mut browser, "other-account");
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/login?why=prove&next=/settings/people/ana"));
         browser.wait_for(
             "the proof again",
@@ -7504,6 +8006,7 @@ fn signing_in_with_an_account_fits_a_phone() {
             "location.pathname === '/settings/people/ana'",
         );
 
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/settings/people/ana"));
         browser.wait_for(
             "her page again",

@@ -159,6 +159,12 @@ pub(crate) struct KnownForm {
 pub(crate) struct RevokeForm {
     #[serde(default)]
     id: String,
+    /// Several sessions of one device, separated by commas.
+    #[serde(default)]
+    ids: String,
+    /// Present on "revoke the idle ones".
+    #[serde(default)]
+    idle: Option<String>,
     #[serde(default)]
     csrf: String,
 }
@@ -548,7 +554,8 @@ pub(crate) async fn form_approves(
     }
 }
 
-/// `POST /sessions/revoke`: the revoke button of the Devices page.
+/// `POST /sessions/revoke`: the revoke button of the Devices page, one
+/// session or a device's group, or every session but the one that asks.
 pub(crate) async fn form_revoke(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -560,21 +567,58 @@ pub(crate) async fn form_revoke(
     let Some(principal) = caller.principal.clone().filter(|_| session_ok) else {
         return expired(&state, &caller, &headers, "/sessions");
     };
-    match state.auth.revoke(&principal, &form.id).await {
-        Ok(Some(_)) if caller.session.as_deref() == Some(form.id.as_str()) => signed_out(&state),
-        Ok(_) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
-        Err(problem) => {
-            let cx = state.ctx(&headers, &caller, None);
-            let (status, why) = match &problem {
-                SessionError::FirstDay(day) => (
-                    StatusCode::FORBIDDEN,
-                    crate::controllers::device::first_day_words(&cx, *day),
-                ),
-                _ => (StatusCode::SERVICE_UNAVAILABLE, problem.to_string()),
-            };
-            (status, page(views::sessions_problem(&cx, &why))).into_response()
+    if form.idle.is_some() {
+        return match state
+            .auth
+            .revoke_idle(&principal, caller.session.as_deref())
+            .await
+        {
+            Ok(_) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
+            Err(problem) => problem_response(&state, &caller, &headers, &problem),
+        };
+    }
+    let many = !form.ids.is_empty();
+    let targets: Vec<&str> = if many {
+        form.ids.split(',').filter(|id| !id.is_empty()).collect()
+    } else if form.id.is_empty() {
+        Vec::new()
+    } else {
+        vec![form.id.as_str()]
+    };
+    let mut sign_out = false;
+    for id in targets {
+        // A group never ends the session that asks.
+        if many && caller.session.as_deref() == Some(id) {
+            continue;
+        }
+        match state.auth.revoke(&principal, id).await {
+            Ok(Some(_)) if caller.session.as_deref() == Some(id) => sign_out = true,
+            Ok(_) => {}
+            Err(problem) => return problem_response(&state, &caller, &headers, &problem),
         }
     }
+    if sign_out {
+        signed_out(&state)
+    } else {
+        Redirect::to(&views::Said::Done.on("/sessions")).into_response()
+    }
+}
+
+fn problem_response(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    problem: &SessionError,
+) -> Response {
+    let cx = state.ctx(headers, caller, None);
+    let (status, why) = match problem {
+        SessionError::FirstDay(day) => (
+            StatusCode::FORBIDDEN,
+            crate::controllers::device::first_day_words(&cx, *day),
+        ),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, problem.to_string()),
+    };
+    (status, page(views::sessions_problem(&cx, &why))).into_response()
 }
 
 /// `GET /api/v1/sessions`.

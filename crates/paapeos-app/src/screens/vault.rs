@@ -118,7 +118,9 @@ pub fn vault(tx: &Texts, data: &Vault, kept: &Kept, services: &[ServiceStatus]) 
         Section::Ready(status) => {
             let mut blocks = answers(tx, status.version.as_deref(), kept);
             if let Some(url) = found.address(Some(&status.url)) {
-                blocks.extend(site(super::host_of(url), tx.t("vault.open"), url));
+                let name =
+                    own.map_or_else(|| super::host_of(url), |(service, _)| service.name.as_str());
+                blocks.extend(site(name, tx.t("vault.open"), url));
             }
             blocks
         }
@@ -336,6 +338,7 @@ mod tests {
                 runs_on: None,
                 place: None,
                 health_url: None,
+                url_is_page: true,
             },
             health: Health::Up,
             found: Found::default(),

@@ -20,6 +20,7 @@ fn service(id: &str, adapter: &str, module: Module, url: Option<&str>) -> Servic
             url: url.map(Into::into),
             runs_on: None,
             health_url: None,
+            url_is_page: true,
         },
         health: Health::Up,
         found: Default::default(),
@@ -496,6 +497,62 @@ fn the_same_program_is_told_once() {
     );
 }
 
+#[test]
+fn the_vault_and_its_service_are_one_place() {
+    let mut vault = service(
+        "vaultwarden",
+        "vaultwarden",
+        Module::Vault,
+        Some("https://vault.example.org"),
+    );
+    vault.service.name = "Cofre (Vaultwarden)".into();
+    vault.service.capabilities = vec![Capability::Vault];
+    let built = home(&[vault], &[], &Arrangement::default());
+    let place = item(&built, "m:vault").unwrap();
+    assert_eq!(place.name, "Cofre");
+    assert_eq!(place.icon, icons::Icon::Logo("vaultwarden"));
+    assert_eq!(place.open, Open::Module(Module::Vault));
+    assert_eq!(place.health, Some(Health::Up));
+    assert!(place.words.join(" ").contains("vaultwarden"));
+    // The service is part of the place, not a second icon in the tools or
+    // in the search.
+    assert_eq!(item(&built, "svc:vaultwarden").unwrap().stand, Stand::Same);
+    assert!(!shelf(&built, Shelf::Tools)
+        .iter()
+        .any(|name| name.to_lowercase().contains("cofre")));
+    let visible: Vec<&Item> = built
+        .items
+        .iter()
+        .filter(|item| item.stand != Stand::Same && item.name.to_lowercase().contains("cofre"))
+        .collect();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].key, "m:vault");
+    let menu = menu_of(&built);
+    assert_eq!(
+        menu.iter().filter(|line| line.contains("m:vault")).count(),
+        1
+    );
+    assert!(menu.iter().all(|line| !line.contains("svc:vaultwarden")));
+}
+
+#[test]
+fn a_service_whose_address_is_no_page_opens_its_page_here() {
+    let mut api = service(
+        "models",
+        "openai",
+        Module::Ml,
+        Some("http://models.example.org/v1"),
+    );
+    api.service.url_is_page = false;
+    let built = home(&[api], &[], &Arrangement::default());
+    let item = item(&built, "svc:models").unwrap();
+    assert_eq!(item.open, Open::Service("models".into()));
+    assert_eq!(
+        built.located["svc:models"].address.as_deref(),
+        Some("models.example.org")
+    );
+}
+
 /// What a service answers this server at may be an address of a cluster alone:
 /// its icon opens the host in front of it, and never that address.
 #[test]
@@ -670,6 +727,34 @@ fn what_a_person_arranged_by_hand_stays() {
 /// The keys of `at`, which are places of `home`.
 fn keys_at(home: &Home, at: &[usize]) -> Vec<String> {
     at.iter().map(|i| home.items[*i].key.clone()).collect()
+}
+
+#[test]
+fn projects_and_the_code_host_stand_inside_code() {
+    let sections = SectionCatalog::default().with_implicit("projects");
+    let mut git = service(
+        "git",
+        "forgejo",
+        Module::Code,
+        Some("https://git.example.org"),
+    );
+    git.service.capabilities = vec![Capability::Code, Capability::Projects];
+    let built = home_of(&sections, &[git], &[], &[], &Arrangement::default());
+    let projects = item(&built, "s:projects").unwrap();
+    assert_eq!(projects.stand, Stand::Within("Código".into()));
+    assert!(group(&built, "projects").is_none());
+    let host = item(&built, "svc:git").unwrap();
+    assert_eq!(host.stand, Stand::Within("Código".into()));
+    let menu = menu_of(&built);
+    assert!(
+        menu.iter()
+            .all(|line| !line.contains("s:projects") && !line.contains("svc:git")),
+        "{menu:?}"
+    );
+    let shown = menu::view(&built.menu, |area| area.slug().to_string());
+    let places: Vec<_> = shown.groups.iter().flat_map(|g| g.places.iter()).collect();
+    let code = places.iter().find(|place| place.key == "m:code").unwrap();
+    assert_eq!(code.stands_for, ["code", "projects"]);
 }
 
 #[test]

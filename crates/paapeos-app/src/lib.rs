@@ -35,6 +35,7 @@ pub mod approvals;
 pub mod apps;
 mod attention;
 pub mod audit;
+pub mod code_place;
 pub mod comms;
 pub mod consoles;
 pub mod credentials;
@@ -69,6 +70,7 @@ pub mod network_place;
 pub mod notices;
 pub mod on_purpose;
 pub mod openid;
+pub mod packages;
 pub mod passwords;
 pub mod people;
 pub mod personal;
@@ -2369,7 +2371,23 @@ impl Service {
                 };
                 screens::media::media(tx, &shown)
             }
-            Module::Code => screens::code::code(tx, &self.code().await, time::now_unix()),
+            Module::Code => match self
+                .code_place(paapeos_core::shell::launcher::CodeTab::Projects, None, tx)
+                .await
+            {
+                Some(screen) => screen,
+                None => Screen {
+                    module: Module::Code,
+                    title: tx.t("code.tab.projects"),
+                    blocks: vec![paapeos_core::presentation::ui::Block::Notice {
+                        title: String::new(),
+                        tone: paapeos_core::presentation::ui::Tone::Failed,
+                        text: tx.t("audience.not_shown"),
+                        detail: None,
+                        code: None,
+                    }],
+                },
+            },
             Module::Agents => screens::agents::agents(tx, &self.agents().await),
             Module::Infra => {
                 let restartable = |workload: &Workload| self.restarts(tx.caller, workload);
@@ -3490,6 +3508,7 @@ mod tests {
             capabilities: Vec::new(),
             modules: Vec::new(),
             health_url: None,
+            url_is_page: true,
             url: None,
             runs_on: None,
         }];
@@ -3628,6 +3647,7 @@ mod tests {
             url: health_url.map(str::to_string),
             runs_on: None,
             health_url: health_url.map(str::to_string),
+            url_is_page: true,
         }
     }
 
@@ -4493,6 +4513,7 @@ mod tests {
                 capabilities: vec![Capability::Files],
                 modules: paapeos_core::service::modules_of(&[Capability::Files]),
                 health_url: entry.health_url(),
+                url_is_page: true,
                 url: entry.url.clone(),
                 runs_on: None,
             })

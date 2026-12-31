@@ -944,6 +944,7 @@ async fn serve(
     tokio::spawn(renew_certificates(runtime.clone()));
     tokio::spawn(follow_arrivals(runtime.clone()));
     tokio::spawn(sweep_files(runtime.clone()));
+    tokio::spawn(read_packages(runtime.clone()));
     let (router, live) = paapeos_web::live_router(state);
     let _ = runtime.live.set(live);
     // The peer's address tells a person approving a new device where the
@@ -1231,6 +1232,25 @@ async fn deliver_messages(comms: Arc<Comms>) {
             Err(error) => tracing::warn!(%error, "the comms worker's pass failed"),
         }
         comms.idle(COMMS_PERIOD).await;
+    }
+}
+
+/// How often it is looked whether a repository of packages is due.
+const PACKAGES_PERIOD: Duration = Duration::from_secs(60);
+
+/// Reads the repositories of packages of the services served now, each when
+/// its time has come (ADR 91).
+async fn read_packages(runtime: Arc<Runtime>) {
+    let mut ticker = tokio::time::interval(PACKAGES_PERIOD);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        let Some(service) = runtime.service() else {
+            continue;
+        };
+        if let Err(error) = service.read_packages(time::now_unix()).await {
+            tracing::warn!(%error, "what the repositories of packages hold could not be kept");
+        }
     }
 }
 

@@ -303,7 +303,7 @@ async fn a_recovery_code_signs_in_once_and_its_user_is_told() {
     assert!(stands.contains("Recovery codes left: 9."), "{stands}");
     let said = told(&server, &session).await;
     assert!(said[0].starts_with("Recovery code used. On "), "{said:?}");
-    assert!(said[0].ends_with("from 10.0.0.7."), "{said:?}");
+    assert!(!said[0].contains("10.0.0.7"), "{said:?}");
     assert!(said[1].starts_with("Two-step verification turned on. "));
     let audit = store.recent(50).await.unwrap();
     let used = |event: &&AuditEvent| event.action == "second_factor.recovery_used";

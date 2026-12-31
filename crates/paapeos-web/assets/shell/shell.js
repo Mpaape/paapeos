@@ -17,8 +17,8 @@
   if (!bearer && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   }
-  const mqPhone = matchMedia('(max-width: 720px)');
-  const mqShort = matchMedia('(max-width: 720px) and (max-height: 700px)');
+  const mqPhone = matchMedia('(max-width: 720px), (max-height: 499px)');
+  const mqShort = matchMedia('(max-width: 720px) and (max-height: 700px), (max-height: 499px)');
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = () => os.classList.contains('mobile');
@@ -468,6 +468,7 @@
     if (id === 'password') { location.href = '/password'; return; }
     if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
+      if (SHELL.clearWindows) SHELL.clearWindows();
       const form = $('#control').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
       return;
@@ -667,7 +668,7 @@
     if (e.place && e.place.kind !== 'unknown') return from => place(e.place, from);
     const section = app => { const el = app && tile('section:' + app); return el ? from => SHELL.open('section:' + app, el, from) : null; };
     if (e.kind === 'device_asking' && e.over) return null;
-    if (e.kind === 'device_asking') return () => (SHELL.answer ? SHELL.answer() : location.assign('/device'));
+    if (e.kind === 'device_asking') return () => (SHELL.answer ? SHELL.answer(e.request) : location.assign('/device' + (e.request ? '?code=' + encodeURIComponent(e.request) : '')));
     if (e.kind === 'request_changed') return from => place({ kind: 'media_requests' }, from);
     if (e.kind === 'device_moved') return from => place({ kind: 'network', tab: 'map' }, from);
     if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
@@ -681,14 +682,54 @@
   }
   /* what needs somebody is marked with more than a dot */
   const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state)) || (e.kind === 'device_asking' && !e.over);
+  const clientOf = from => { const text = String(from || ''); return text.startsWith('unknown, through ') ? '' : text.split(' (via ')[0]; };
+  function eventDetail(e) {
+    if (e.kind === 'device_asking' || e.kind === 'password_changed' || e.kind === 'second_factor_changed') {
+      const from = clientOf(e.from);
+      return from ? T.from.replace('{from}', from) : '';
+    }
+    if (e.kind === 'device_admitted' && e.person == null && e.by) {
+      const from = clientOf(e.from);
+      return (from ? T.admitted_detail.replace('{by}', e.by).replace('{from}', from) : T.admitted_detail_no_from.replace('{by}', e.by));
+    }
+    return '';
+  }
   function notice(m, opener) {
     const n = m.n, e = n.event || {}, go = leads(e), at = m.to == null ? m.from : m.to;
     const said = { down: T.stopped, degraded: T.needs, up: leaves(e) ? T.solved : null }[m.state];
-    const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null },
+    const detail = eventDetail(e);
+    const extra = [detail, e.kind === 'device_asking' && e.over ? (T.expired || '') : ''].filter(Boolean).join(' \u00b7 ');
+    const acts = [];
+    if (e.kind === 'device_asking' && !e.over && e.request) {
+      const yes = h('button', { class: 'dv-in', type: 'button' }, T.approve);
+      yes.addEventListener('click', ev => { ev.stopPropagation(); closeLayer(false); if (SHELL.answer) SHELL.answer(e.request); else location.assign('/device?code=' + encodeURIComponent(e.request)); });
+      const no = h('button', { class: 'dv-in', type: 'button' }, T.refuse);
+      no.addEventListener('click', async ev => {
+        ev.stopPropagation(); no.disabled = true;
+        const r = await api('POST', '/api/v1/device/requests/' + encodeURIComponent(e.request), { refuse: true }, 20000).catch(() => null);
+        if (r && r.ok) { no.closest('.n').remove(); S.toast(T.removed); }
+        else { no.disabled = false; S.toast(S.wrong(r)); }
+      });
+      acts.push(yes, no);
+    }
+    if (e.kind === 'device_admitted' && e.person == null && e.approval) {
+      const notMe = h('button', { class: 'dv-in', type: 'button' }, T.not_me);
+      notMe.addEventListener('click', async ev => {
+        ev.stopPropagation(); notMe.disabled = true;
+        const r = await api('POST', '/api/v1/device/approvals/' + encodeURIComponent(e.approval) + '/undo', {}, 20000).catch(() => null);
+        if (r && r.ok) location.assign('/sessions');
+        else { notMe.disabled = false; S.toast(S.wrong(r)); }
+      });
+      acts.push(notMe);
+    } else if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) {
+      acts.push(takeBack(T.undo, () => SHELL.undo(e.approval)));
+    }
+    const clickable = !!go && !acts.length;
+    const row = h(clickable ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: clickable ? 'button' : null },
       h('span', { class: 'mk' }, m.state ? markIcon(m.state) : null, said ? h('span', { class: 'vh' }, said) : null),
-      h('span', { class: 'tx' }, eventText(n)), h('time', { datetime: e.at }, isNaN(at) ? '' : hour(at)), dayLine(m));
-    if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) row.append(takeBack(T.undo, () => SHELL.undo(e.approval)));
-    if (go) row.addEventListener('click', () => {
+      h('span', { class: 'tx' }, eventText(n), extra ? h('small', {}, extra) : null), h('time', { datetime: e.at }, isNaN(at) ? '' : showAt(new Date(at), Date.now())), dayLine(m));
+    for (const b of acts) row.append(b);
+    if (clickable) row.addEventListener('click', () => {
       /* what opens takes the panel's place in history: one back closes it */
       SHELL.carry = !!LY && LY.step && phone();
       closeLayer(false, SHELL.carry);
@@ -1008,6 +1049,152 @@
   const os = $('#os');
   const W = new Map();
   let Z = 20, made = 0;
+
+  /* ---------- what is open stays on this browser, for the session that is here; a form with a password or a code is
+     never kept, and no more than six windows are restored ---------- */
+  const SAVED = 'paapeos.shell.windows', LIMIT = 6;
+  const storeKey = () => S.csrf ? SAVED + '.' + S.csrf : S.bearer ? SAVED : null;
+  let restoring = false, saving = null;
+  const sensitive = win => {
+    const node = win.el;
+    if (!node || node.dataset.secret || node.querySelector('.secret,[data-secret]')) return true;
+    for (const form of node.querySelectorAll('form')) {
+      if (form.querySelector('input[type="password"],input[autocomplete="current-password"],input[autocomplete="new-password"],input[autocomplete="one-time-code"],textarea[autocomplete="one-time-code"]')) return true;
+      for (const field of form.querySelectorAll('input:not([type="hidden"]),textarea,select')) {
+        const label = field.id && node.querySelector(`label[for="${CSS.escape(field.id)}"]`);
+        const words = [field.name, field.id, field.getAttribute('aria-label'), field.getAttribute('autocomplete'), field.getAttribute('placeholder'), label ? label.textContent : ''].filter(Boolean).join(' ').toLowerCase();
+        if (/(password|passwd|senha|contrase\u00f1a|contrasena|one[- ]?time|otp|secret|token|code|c\u00f3digo|codigo|pin|2fa)/.test(words)) return true;
+      }
+    }
+    return false;
+  };
+  function saveWindows() {
+    if (restoring || (S.phone && S.phone())) return;
+    const key = storeKey();
+    if (!key) return;
+    const list = [...W.values()].filter(win => win.reopen && !sensitive(win))
+      .sort((a, b) => (+a.el.style.zIndex || 0) - (+b.el.style.zIndex || 0)).slice(-LIMIT).map(win => {
+        const place = win.el.dataset.place || null;
+        const one = { key: win.key, reopen: win.reopen, place, hidden: !!win.el.hidden };
+        if (place === 'free' && win.loose) {
+          const { left, top, width, height } = win.loose;
+          if ([left, top, width, height].every(Number.isFinite)) one.box = { left, top, width, height };
+        }
+        return one;
+      });
+    try {
+      if (list.length) localStorage.setItem(key, JSON.stringify(list));
+      else localStorage.removeItem(key);
+    } catch (e) { }
+  }
+  function queueSave() {
+    if (restoring) return;
+    clearTimeout(saving);
+    saving = setTimeout(saveWindows, 120);
+  }
+  function forgetWindows() {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key === SAVED || (key && key.startsWith(SAVED + '.'))) localStorage.removeItem(key);
+      }
+    } catch (e) { }
+  }
+  S.clearWindows = forgetWindows;
+  /* a place this page still has: the menu, the home, a tool or an action; one gone is skipped in silence */
+  function knownOpen(open) {
+    if (open === 'settings') return !!$('#settings');
+    if (open === 'services') return !!$('#services');
+    if (open.startsWith('service:')) return !!document.getElementById('svc-' + open.slice(8));
+    if (S.DATA.actions.some(a => a.id === open)) return true;
+    if (/^network:/.test(open)) {
+      const tab = open.slice(8);
+      return !!S.DATA.lab && (tab === 'map' || Object.values(S.DATA.network).includes(tab));
+    }
+    const has = root => [...root.querySelectorAll('[data-open]')].some(el => el.dataset.open === open);
+    return has(document) || $$('template').some(t => has(t.content));
+  }
+  const TARGETS = new Set(['task', 'task_form', 'enrolment_form', 'studio', 'network_filter', 'network_access', 'network_firewall', 'updates_item', 'conversation', 'study_deck', 'study_deck_manage', 'study_card', 'study_review', 'folder', 'file', 'game_library', 'converter', 'game_send', 'game_play', 'file_search', 'updates', 'outbox', 'notifications', 'settings', 'programs', 'security_service', 'project', 'media_home', 'media_library', 'media_title', 'trust', 'topology', 'media_requests', 'media_ask', 'media_wanted', 'machine']);
+  const appHere = app => {
+    const own = el => el.dataset.key === 'app:' + app || (el.dataset.open || '').startsWith('app:' + app + '/');
+    return [...document.querySelectorAll('[data-key],[data-open]')].some(own) || $$('template').some(t => [...t.content.querySelectorAll('[data-key],[data-open]')].some(own));
+  };
+  function knownTarget(target) {
+    if (!target || typeof target !== 'object' || typeof target.kind !== 'string') return false;
+    if (target.kind === 'module') return typeof target.module === 'string' && knownOpen('module:' + target.module);
+    if (target.kind === 'app_screen') return typeof target.app === 'string' && appHere(target.app);
+    if (target.kind === 'network') return knownOpen('network:' + (target.tab || 'map'));
+    if (target.kind === 'settings') {
+      if (!$('#settings')) return false;
+      if (target.part == null) return true;
+      return typeof target.part === 'string' && !!document.querySelector(`#settings [data-place="${CSS.escape(target.part)}"], #settings [data-cat="${CSS.escape(target.part)}"]`);
+    }
+    return TARGETS.has(target.kind);
+  }
+  function restoreWindows() {
+    if (S.phone && S.phone()) return;
+    const key = storeKey();
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const other = localStorage.key(i);
+        if (other && (other === SAVED || other.startsWith(SAVED + '.')) && other !== key) localStorage.removeItem(other);
+      }
+    } catch (e) { }
+    if (!key) return;
+    let list = null;
+    try { list = JSON.parse(localStorage.getItem(key)); } catch (e) { }
+    if (!Array.isArray(list) || !list.length) return;
+    restoring = true;
+    const made = [], used = new Set();
+    try {
+      for (const item of list) {
+        if (made.length >= LIMIT) break;
+        if (!item || typeof item !== 'object' || typeof item.key !== 'string' || !item.reopen || typeof item.reopen !== 'object') continue;
+        const reopen = item.reopen, open = typeof reopen.open === 'string';
+        if (!open && !(reopen.target && typeof reopen.target === 'object')) continue;
+        if (open ? !knownOpen(reopen.open) : !knownTarget(reopen.target)) continue;
+        const before = new Set(W.keys());
+        try {
+          if (reopen.open === 'section:files') S.openFiles(reopen.files || null, null);
+          else if (open) S.open(reopen.open, null, null);
+          else S.go(reopen.target, null);
+        } catch (e) { continue; }
+        const win = W.get(item.key) || [...W.values()].find(w => !before.has(w.key));
+        if (!win || used.has(win.key)) continue;
+        used.add(win.key);
+        const place = ['left', 'right', 'full', 'free'].includes(item.place) ? item.place : null;
+        const box = place === 'free' && item.box && ['left', 'top', 'width', 'height'].every(k => Number.isFinite(item.box[k])) ? item.box : null;
+        if (box) {
+          win.loose = { ...box };
+          win.el.dataset.place = 'free';
+          for (const k of ['left', 'top', 'width', 'height']) win.el.style[k] = win.loose[k] + 'px';
+        } else if (place && place !== 'free') {
+          win.el.dataset.place = place;
+          for (const k of ['left', 'top', 'width', 'height']) win.el.style.removeProperty(k);
+        }
+        if (box || (place && place !== 'free')) {
+          const half = win.el.querySelector('[data-place="half"]');
+          if (half) half.setAttribute('aria-pressed', String(place === 'left' || place === 'right'));
+          const full = win.el.querySelector('[data-place="full"]');
+          if (full) full.setAttribute('aria-pressed', String(place === 'full'));
+        }
+        win.el.hidden = !!item.hidden;
+        made.push(win);
+      }
+    } finally { restoring = false; }
+    if (!made.length) return;
+    let z = Z;
+    for (const win of made) win.el.style.zIndex = String(++z);
+    Z = z;
+    const frontWin = made.filter(win => !win.el.hidden).pop();
+    if (frontWin) focusWin(frontWin);
+    else {
+      for (const win of made) win.el.classList.remove('on');
+      $('#appname').textContent = '';
+    }
+    dockMark();
+    settled();
+  }
 
   const safeHref = url => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))) ? url : null;
   const wordOf = health => ({ up: 'up', degraded: 'degraded', down: 'down' }[health] || 'unknown');
@@ -1711,7 +1898,20 @@
     return h('section', { class: 'blk' + (foot && !f.querySelector('.fl,.many,.err') ? ' bare' : '') }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
   /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
-  const copy = (text, then) => navigator.clipboard && navigator.clipboard.writeText(text).then(() => { S.toast(T.copied); if (then) then(); }, () => S.toast(T.failed));
+  const copy = (text, then) => {
+    const done = () => { S.toast(T.copied); if (then) then(); }, failed = () => S.toast(T.failed);
+    if (navigator.clipboard) { navigator.clipboard.writeText(text).then(done, failed); return; }
+    /* a page without TLS has no clipboard of its own: what is selected is copied */
+    const from = document.activeElement, box = h('textarea', { class: 'vh', readonly: '', 'aria-hidden': 'true' });
+    box.value = text;
+    (from && from.parentNode || document.body).append(box);
+    box.select();
+    let taken = false;
+    try { taken = document.execCommand('copy'); } catch (e) { /* refused */ }
+    box.remove();
+    if (from && from.focus) from.focus({ preventScroll: true });
+    if (taken) done(); else failed();
+  };
   /* the code is the server's: the page draws its squares as nodes, since its
      content policy loads pictures from this server only */
   function qrCode(box, text, label, failed) {
@@ -1812,13 +2012,23 @@
     el.querySelectorAll('[data-kind=app_screen]').forEach((row, i) => { row.place = own[i]; });
   }
   const samePlace = (a, b) => !!a && !!b && a.app === b.app && a.screen === b.screen && (a.item || null) === (b.item || null);
-  /* the window of the network, and the tab of it that `open` names (ADR 92) */
-  const NET = 'sys:network';
-  const tabOf = open => /^network:/.test(open) ? open.slice(8) : open === 'place:topology' ? 'map' : /^module:/.test(open) ? S.DATA.lab && S.DATA.network[open.slice(7)] : null;
+  /* the windows with tabs, and the tab that `open` names (ADR 92) */
+  const NET = 'sys:network', CODE = 'm:code';
+  const tabOf = open => {
+    if (/^network:/.test(open)) return { kind: 'network', tab: open.slice(8) };
+    if (open === 'place:topology') return { kind: 'network', tab: 'map' };
+    if (/^code:/.test(open)) return { kind: 'code', tab: open.slice(5) };
+    if (/^module:/.test(open)) {
+      const slug = open.slice(7);
+      if (S.DATA.lab && S.DATA.network[slug]) return { kind: 'network', tab: S.DATA.network[slug] };
+      if (S.DATA.code && S.DATA.code[slug]) return { kind: 'code', tab: S.DATA.code[slug] };
+    }
+    return null;
+  };
   /* the bar of the app that `frame`, the first block of its screen, tells: two places or more */
   function placeBar(frame, ctx) {
     const places = frame.places || [];
-    if (ctx && (ctx.key === 'app:' + frame.app || (ctx.key === NET && frame.app === 'network'))) { if (ctx.name === ctx.key) ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    if (ctx && (ctx.key === 'app:' + frame.app || (ctx.key === NET && frame.app === 'network') || (ctx.key === CODE && frame.app === 'code'))) { if (ctx.name === ctx.key) ctx.name = frame.name; ctx.places = places.map(p => p.target); }
     return places.length < 2 ? null : h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
       const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
       b.addEventListener('click', () => openPlace(p.target, ctx));
@@ -1829,13 +2039,13 @@
      on the line of its heading on a computer. A detail (`over`) stands over its
      list and has none. */
   function appScreen(frame, sc, ctx, over) {
-    /* the network says its name over its tabs, which stand there on a phone too */
-    const places = placeBar(frame, ctx), bar = over ? null : places, net = !!bar && ctx.key === NET;
+    /* the network and the code say their name over their tabs, which stand there on a phone too */
+    const places = placeBar(frame, ctx), bar = over ? null : places, tabs = !!bar && (ctx.key === NET || ctx.key === CODE);
     const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
     const lead = blocks[0] && blocks[0].type === 'hero';
-    out.append(h('div', { class: 'ph' }, lead && !net ? null : h('h2', { class: 'h1' + (net ? ' vh' : '') }, sc.title), bar && (net || !S.phone()) ? bar : null), flow);
+    out.append(h('div', { class: 'ph' }, lead && !tabs ? null : h('h2', { class: 'h1' + (tabs ? ' vh' : '') }, sc.title), bar && (tabs || !S.phone()) ? bar : null), flow);
     let main = false, drawn = 0;
     for (const b of blocks) {
       if (b && b.type === 'main') { main = !act.childNodes.length; continue; }
@@ -1849,7 +2059,7 @@
     if (drawn > 1) flow.classList.add('pcols');
     if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
     if (act.childNodes.length) foot.append(act);
-    if (bar && !net && S.phone()) foot.append(bar);
+    if (bar && !tabs && S.phone()) foot.append(bar);
     if (foot.childNodes.length) out.append(foot);
     return out;
   }
@@ -1876,8 +2086,10 @@
       svg.append(hole); box.replaceChildren(svg); done(); land();
       return box;
     }
-    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : section ? { section } : { module });
+    const { app, screen, item, machine, measure, tab, kind, repository } = target || {};
+    const of = new URLSearchParams(machine ? { machine } : repository ? { repository } : app ? { app, screen } : kind === 'network' ? { network: tab } : kind === 'code' ? { code: tab } : section ? { section } : { module });
     if (item) of.set('item', item);
+    if (repository && target.package) of.set('package', target.package);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
     const roomed = wide && b.figure.kind === 'map';
@@ -1900,7 +2112,7 @@
       if (!open && !to) return;
       if (!to && within(open, ctx, part)) return;
       const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
-      if (!to && !/^(module|app|network):/.test(open)) { go(); return; }
+      if (!to && !/^(module|app|network|code):/.test(open)) { go(); return; }
       const at = placeOn(part);
       S.passage(box, go, { at: () => at });
     };
@@ -2294,8 +2506,9 @@
       if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
     };
     const section = /^s:(.+)/.exec(win.key) || (win.key === 'place:updates' && [0, 'updates']);
+    const tabbed = win.key === NET || win.key === CODE;
     const node = h('div', { class: 'scr fr' + (open.length ? ' spread s-' + kind : '') + (nothingIn(drawn.figure) ? ' bare0' : '') },
-      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
+      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && !tabbed ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && tabbed ? frame.name : sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, says, section && section[1]),
       /* on a computer the buttons stand over the list that is in sight, and are reached before it */
       said || resp, phone ? open : foot, phone ? foot : open, trays);
@@ -2342,6 +2555,30 @@
     const hero = { type: 'hero', eyebrow: said.detail || '', headline: few ? '' : words, health: 'up', facts: few ? [{ value: words, label: '' }] : [] };
     return { ...sc, blocks: [...frame, { type: 'figure', summary: said.text, figure: { kind: 'none' } }, hero, ...(act ? [{ type: 'main' }, act] : [])] };
   }
+  /* the exact lines of a device: a system's name stands on its first step, and the others follow. One system is shown at
+     a time, and each line has its button. Null where `blocks` do not begin with such steps */
+  function guide(sc, ctx) {
+    const blocks = sc.blocks || [], end = blocks.findIndex(b => b.type !== 'notice' || b.tone !== 'empty'), sets = [];
+    const steps = end < 0 ? blocks : blocks.slice(0, end), rest = blocks.slice(steps.length);
+    for (const b of steps) { if (b.title || !sets.length) sets.push([]); sets[sets.length - 1].push(b); }
+    if (steps.length < 2 || !steps.some(b => b.code) || !sets.every(set => set[0].title)) return null;
+    const step = b => {
+      const take = b.code && h('button', { class: 'btn', type: 'button', 'aria-label': T.copy + ': ' + b.text }, T.copy);
+      if (take) take.addEventListener('click', () => copy(b.code));
+      return h('li', {}, h('div', { class: 'gh' }, h('h4', {}, b.text), take), b.detail && h('p', { class: 'note' }, b.detail), b.code && h('pre', { tabindex: '0' }, b.code));
+    };
+    const list = h('ol', {}), names = sets.map(set => h('button', { type: 'button' }, set[0].title));
+    const show = at => {
+      if (ctx) ctx.system = sets[at][0].title;
+      names.forEach((b, i) => { if (i === at) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+      list.setAttribute('aria-label', sets[at][0].title);
+      list.replaceChildren(...sets[at].map(step));
+    };
+    names.forEach((b, i) => b.addEventListener('click', () => show(i)));
+    show(Math.max(0, sets.findIndex(set => ctx && set[0].title === ctx.system)));
+    return h('div', { class: 'guide' }, sets.length > 1 ? h('nav', { 'aria-label': sc.title }, names) : h('h3', {}, sets[0][0].title),
+      h('div', { class: 'gb' }, list, rest.map(b => block(b, ctx))));
+  }
   function screen(sc, ctx, over, old) {
     const frame = (sc.blocks || [])[0];
     /* what the one app of a section shows in it says whose it is: its name over it would only say it again */
@@ -2358,7 +2595,9 @@
     if (!alone && (!first || first.type !== 'hero')) out.append(h('h2', { class: 'h1' }, sc.title));
     /* a block called as the screen is does not say the name again */
     const titled = out.querySelector(':scope>.h1') ? String(sc.title || '').split(' · ').pop() : null;
-    for (const b of sc.blocks || []) {
+    const lines = guide(sc, ctx);
+    if (lines) out.append(lines);
+    else for (const b of sc.blocks || []) {
       const el = block(b, ctx, alone);
       if (!el) continue;
       const said = titled && el.querySelector(':scope>.bh');
@@ -2507,9 +2746,10 @@
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
-    if (target.kind === 'network') { tabPlace(target, ctx); return; }
+    if (target.kind === 'network' || target.kind === 'code') { tabPlace(target, ctx); return; }
     if (!ctx) return;
-    if (target.kind === 'machine') {
+    /* these have a figure of their own, which is asked for by the place */
+    if (target.kind === 'machine' || target.kind === 'packages') {
       await place(ctx, target, replace);
     } else {
       const ask = () => read('POST', '/api/v1/ui/open', target);
@@ -2518,6 +2758,7 @@
       if (v && v.ask === ask) v.here = JSON.stringify(target);
     }
     if (target.kind === 'notifications') S.seen();
+    if (target.kind === 'devices') { location.assign('/sessions'); return; }
   }
 
   /* A screen of an app opens in the window of that app. A place of its bar
@@ -2544,9 +2785,10 @@
     }
     await detail(win, target, false, replace);
   }
-  /* a tab of the network takes the place of all that is shown in its window */
+  /* a tab of the network or of the code takes the place of all that is shown in its window */
   async function tabPlace(target, ctx) {
-    if (!ctx || ctx.key !== NET) { S.go(target, document.activeElement); return; }
+    const key = target.kind === 'code' ? CODE : NET;
+    if (!ctx || ctx.key !== key) { S.go(target, document.activeElement); return; }
     const over = ctx.views.length - 1;
     unbox(ctx);
     if (over > 0) { ctx.views.length = 1; if (S.phone() && S.dropStep) S.dropStep(over); }
@@ -2676,7 +2918,7 @@
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
     // So is the window of an app, by its own name; Settings keeps its name.
-    win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
+    win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET || win.key === CODE ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -2707,7 +2949,7 @@
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
     // A tab further on in a bar that slides is brought in sight.
-    const tab = win.key === NET && win.el.querySelector('.pbar [aria-current]');
+    const tab = (win.key === NET || win.key === CODE) && win.el.querySelector('.pbar [aria-current]');
     if (tab) tab.parentNode.scrollLeft = tab.offsetLeft - (tab.parentNode.clientWidth - tab.offsetWidth) / 2;
     const head = dress(win, v);
     if (v.over) {
@@ -2724,9 +2966,9 @@
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     if (head && focus) head.focus({ preventScroll: true });
   }
-  /* The tabs of the network stand on the line of the title, where a page that scrolls does not take them along. */
+  /* The tabs of the network and of the code stand on the line of the title, where a page that scrolls does not take them along. */
   function tabsUp(win, top) {
-    if (win.key !== NET || S.phone()) return;
+    if ((win.key !== NET && win.key !== CODE) || S.phone()) return;
     const held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
     if (held && (bar || held.of !== top)) held.remove();
     if (bar) { bar.of = top; win.title.after(bar); }
@@ -3081,7 +3323,8 @@
     const tb = h('div', { class: 'tb' }, tile.cloneNode(true), phone ? null : back, title, phone ? null : h('div', { class: 'ctl2' }, min, half, full, close));
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
-    const el = h('section', { class: (S.phone() ? 'mapp' : 'win v') + (key.startsWith('app:') || key === NET ? ' appw' : '') + (key === NET ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, phone ? null : h('i', { class: 'gl' }), tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
+    const tabbed = key === NET || key === CODE;
+    const el = h('section', { class: (S.phone() ? 'mapp' : 'win v') + (key.startsWith('app:') || tabbed ? ' appw' : '') + (tabbed ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, phone ? null : h('i', { class: 'gl' }), tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
     Object.assign(win, { el, body, title, back, foot: read });
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
@@ -3164,8 +3407,9 @@
   S.openFiles = async (target, from) => {
     const key = 's:files';
     from = clear(key, from);
+    const reopen = { open: 'section:files', files: target ? JSON.parse(JSON.stringify(target)) : null };
     let win = W.get(key);
-    if (win) restore(win); else { win = makeWin(key, S.DATA.files.home, tileOf(null, key), from); quietLine(win, T.loading); }
+    if (win) { win.reopen = reopen; restore(win); } else { win = makeWin(key, S.DATA.files.home, tileOf(null, key), from); win.reopen = reopen; quietLine(win, T.loading); }
     await readFiles();
     if (W.get(key) !== win) return;
     if (S.files) S.files.open(win, target);
@@ -3176,14 +3420,15 @@
     if (open === 'section:files' || open.startsWith('folder:')) { S.openFiles(open.startsWith('folder:') ? { kind: 'folder', source: open.slice(7), path: '' } : null, from || el); return true; }
     if (open === 'settings' && !S.settings) return false;
     const tab = tabOf(open);
-    if (tab) { S.go({ kind: 'network', tab }, from || el); return true; }
+    if (tab) { S.go(tab, from || el); return true; }
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
     from = clear(key, from);
     trail.push(placeOf(key));
     if (trail.length > 10) trail.shift();
     let win = W.get(key);
-    if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
+    if (win) { win.reopen = { open }; restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
     win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);
+    win.reopen = { open };
     if (open.startsWith('module:')) loadScreen(win, '/api/v1/ui/' + encodeURIComponent(open.slice(7)));
     else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
@@ -3195,24 +3440,40 @@
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
+    if (target.kind === 'devices') { location.assign('/sessions'); return; }
     if (FILED.test(target.kind)) { S.openFiles(target, from); return; }
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
-    const net = target.kind === 'network', own = net || target.kind === 'app_screen', key = net ? NET : own ? 'app:' + target.app : 'place:' + target.kind;
+    const net = target.kind === 'network', code = target.kind === 'code', own = net || code || target.kind === 'app_screen', key = net ? NET : code ? CODE : own ? 'app:' + target.app : 'place:' + target.kind;
     from = clear(key, from);
-    if (net) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
+    if (net || code) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
+    const reopen = { target: JSON.parse(JSON.stringify(target)) };
     let win = W.get(key);
-    if (win) restore(win);
-    else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : signed(key), from);
+    if (win) { win.reopen = reopen; restore(win); }
+    else { win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : signed(key), from); win.reopen = reopen; }
     openPlace(target, win, true);
   };
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
-  setTimeout(fromHash, 0);
   addEventListener('hashchange', fromHash);
   /* the window is wider or narrower than its figure was drawn for */
   const fitted = win => { const v = topView(win); if (v && figOf(v)) { v.sig = ''; reread(win); } };
   S.window = { show, screen, paint, closeWin, W, focusWin, makeWin, openPlace, minimize, front, fitted };
   S.dockMark = dockMark;
+  new MutationObserver(all => {
+    for (const m of all) {
+      if (m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && n.matches && n.matches('.win,.mapp'))) { queueSave(); return; }
+      if (m.type === 'attributes' && m.target.nodeType === 1 && m.target.matches && m.target.matches('.win,.mapp')) { queueSave(); return; }
+    }
+  }).observe($('#wins'), { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'data-place'] });
+  addEventListener('pagehide', () => { clearTimeout(saving); saving = null; saveWindows(); });
+  addEventListener('beforeunload', () => { clearTimeout(saving); saving = null; saveWindows(); });
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (form && form.matches && form.matches('form[action="/logout"]')) forgetWindows();
+  }, true);
+  const start = () => { restoreWindows(); fromHash(); };
+  if (document.readyState === 'complete') start();
+  else addEventListener('DOMContentLoaded', start, { once: true });
   /* the dock: an open app's icon brings its window back */
   $('#dock').addEventListener('click', e => {
     const d = e.target.closest('.di[data-key]');
@@ -4155,7 +4416,7 @@
     addDevice: from => adding(from),
     inviteUser: from => inviting(from),
     /* a request left for later, or one a notification tells of */
-    answer() { later.clear(); if (now && now.requests.length) askAbout(now.requests[0], {}, { focus: true }); else S.toast(T.no_asks); },
+    answer(id) { later.clear(); const one = now && now.requests.find(r => !id || r.id === id); if (one) askAbout(one, {}, { focus: true }); else S.toast(T.no_asks); },
     /* what of `approvals` and `invitations` the bell offers to take back */
     waiting: () => (now ? { approvals: now.approvals, invitations: now.invitations } : { approvals: [], invitations: [] }),
   });

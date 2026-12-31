@@ -182,6 +182,7 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/api/v1/files"),
     ("GET", "/api/v1/files/ui"),
     ("GET", "/api/v1/files/search"),
+    ("GET", "/api/v1/files/archive"),
     ("PUT", "/api/v1/files/sent"),
     ("GET", "/api/v1/files/recent"),
     ("GET", "/api/v1/files/{source}"),

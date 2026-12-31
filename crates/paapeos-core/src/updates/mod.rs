@@ -485,7 +485,7 @@ pub fn same_reference(a: &str, b: &str) -> bool {
     }
 }
 
-fn is_tag(text: &str) -> bool {
+pub(crate) fn is_tag(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 128
         && text
@@ -497,7 +497,7 @@ fn is_tag(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
-fn is_host(text: &str) -> bool {
+pub(crate) fn is_host(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 253
         && text
@@ -505,7 +505,7 @@ fn is_host(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
 }
 
-fn is_repository(text: &str) -> bool {
+pub(crate) fn is_repository(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 255
         && text.split('/').all(|part| {

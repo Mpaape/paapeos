@@ -1,7 +1,7 @@
 //! While the server restarts: what a person who opens a page sees, through a
 //! proxy that answers in the server's place, and how the page comes back.
 
-use super::{eventually, home, sign_in, Browser, Lab};
+use super::{clear_windows, eventually, home, sign_in, Browser, Lab};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -91,6 +91,7 @@ fn while_the_server_restarts_the_page_says_so_and_comes_back() {
             let at_work = browser.eval("!!navigator.serviceWorker.controller");
             (at_work == true).then_some(())
         });
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/shell"));
         home(&mut browser);
         browser.nothing_went_wrong(&format!("{width}: before the restart"));
@@ -110,6 +111,7 @@ fn while_the_server_restarts_the_page_says_so_and_comes_back() {
         }
 
         away.store(RESTARTS, Ordering::SeqCst);
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/shell?from=restart"));
         browser.wait_for(
             "the page of a restart",

@@ -19,9 +19,8 @@ use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::Block;
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
-use paapeos_core::session::SessionKind;
-use paapeos_core::session::SessionList;
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::session::{group_sessions, left_behind, SessionKind, SessionList};
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use paapeos_core::Section;
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -421,6 +420,38 @@ fn network_bar(cx: &Ctx) -> Html {
     }
 }
 
+/// The bar of the code's tabs, over a page of one of them; nothing over any
+/// other page.
+fn code_bar(cx: &Ctx) -> Html {
+    let path = asked().path;
+    let path = path.split('?').next().unwrap_or_default();
+    let path = if path == "/projects" { "/code" } else { path };
+    let under = |tab: CodeTab| {
+        let own = crate::routes::code_path(tab)?;
+        let rest = path.strip_prefix(own)?;
+        (rest.is_empty() || rest.starts_with('/')).then_some((own.len(), tab, rest.is_empty()))
+    };
+    let here = CodeTab::ALL.into_iter().filter_map(under);
+    let Some((_, here, exact)) = here.max_by_key(|(length, ..)| *length) else {
+        return html! {};
+    };
+    html! {
+        nav class="place-bar code-bar" aria-label=(cx.t("nav.code")) {
+            ul {
+                @for tab in CodeTab::ALL {
+                    @if let Some(path) = crate::routes::code_path(tab) {
+                        li {
+                            a href=(path) aria-current=[(tab == here).then_some(if exact { "page" } else { "true" })] {
+                                (cx.i18n.t(cx.lang, &format!("code.tab.{}", tab.slug())))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The page of a module that must not reload by itself: a form, whose
 /// typing a refresh would lose, or the answer to a form.
 pub(crate) fn still(cx: &Ctx, heading: &str, body: Html) -> Html {
@@ -435,9 +466,13 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
     let network = shown
         .iter()
         .any(|section| section.module == Some(Module::Network));
+    let code = shown
+        .iter()
+        .any(|section| section.module == Some(Module::Code));
     let entries: Vec<_> = shown
         .iter()
         .filter(|section| !(network && section.module.is_some_and(within_network)))
+        .filter(|section| !(code && section.id.as_str() == "projects"))
         .collect();
     let content = html! {
         a class="skip" href="#main" { (cx.t("a11y.skip")) }
@@ -464,6 +499,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
                     }
                 }
                 (network_bar(cx))
+                (code_bar(cx))
                 (body)
                 footer class="page-foot" {
                     // Pages with a refresh of their own (loading, not found)
@@ -534,9 +570,15 @@ pub(crate) fn bare(cx: &Ctx, heading: &str, body: Html) -> Html {
 }
 
 pub(crate) fn page_head(title: &str, module: Option<Module>) -> Html {
+    page_head_icon(title, module.map(module_icon))
+}
+
+/// A page's heading with a drawing of its own, such as the bell of the
+/// notifications.
+pub(crate) fn page_head_icon(title: &str, icon: Option<Html>) -> Html {
     html! {
         header class="page-head" {
-            @if let Some(module) = module { span class="page-icon" { (module_icon(module)) } }
+            @if let Some(icon) = icon { span class="page-icon" { (icon) } }
             h1 { (title) }
         }
     }
@@ -728,6 +770,29 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList, two_steps: Opt
                 (state_note("state empty", "inbox", cx.t("sessions.none"), None))
             },
             Section::Ready(sessions) => {
+                @let groups = group_sessions(sessions);
+                @let now = time::now_unix();
+                @let idle = sessions
+                    .iter()
+                    .filter(|session| !session.current)
+                    .filter(|session| time::unix(&session.last_used_at).is_some_and(|at| left_behind(at, now)))
+                    .count();
+                @if idle > 0 {
+                    @if let Some(csrf) = cx.csrf() {
+                        details class="confirm" {
+                            summary class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke_idle")) } }
+                            div class="confirm-pop" {
+                                p class="confirm-title" { (cx.i18n.count(cx.lang, "sessions.revoke_idle_ask", idle as u64)) }
+                                p class="hint" { (cx.t("sessions.revoke_idle_hint")) }
+                                form method="post" action="/sessions/revoke" {
+                                    input type="hidden" name="csrf" value=(csrf);
+                                    input type="hidden" name="idle" value="on";
+                                    button type="submit" class="button danger wide" { (cx.t("sessions.revoke_yes")) }
+                                }
+                            }
+                        }
+                    }
+                }
                 section class="shelf" {
                     div class="table-wrap" {
                         table class="stack" {
@@ -739,61 +804,75 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList, two_steps: Opt
                                 th scope="col" { span class="sr-only" { (cx.t("sessions.actions")) } }
                             } }
                             tbody {
-                                // The device that reads the page stands first: it is the one they leave from.
-                                @let here = sessions.iter().filter(|session| session.current);
-                                @for session in here.chain(sessions.iter().filter(|session| !session.current)) {
+                                @for group in &groups {
+                                    @let lead = &group.sessions[0];
+                                    @let title = group.device_title();
+                                    @let shown_device = if title.is_empty() { cx.t("sessions.unknown_device").to_string() } else { title };
+                                    @let others: Vec<&str> = group
+                                        .sessions
+                                        .iter()
+                                        .filter(|session| !session.current)
+                                        .map(|session| session.id.as_str())
+                                        .collect();
                                     tr {
                                         th scope="row" {
-                                            @if session.device.is_empty() { (cx.t("sessions.unknown_device")) } @else { (session.device) }
+                                            (shown_device)
                                             " "
                                             span class="tags" {
-                                                @if session.current { span class="tag" { (cx.t("sessions.this_device")) } }
-                                                @if session.remember { span class="tag" { (cx.t("sessions.remembered")) } }
-                                                @if session.signed_out { span class="tag" { (cx.t("out.title")) } }
-                                                @if session.kind == SessionKind::Device { span class="tag" { (cx.t("sessions.program")) } }
+                                                @if group.current { span class="tag" { (cx.t("sessions.this_device")) } }
+                                                @if group.remembered() { span class="tag" { (cx.t("sessions.remembered")) } }
+                                                @if group.signed_out() { span class="tag" { (cx.t("out.title")) } }
+                                                @if group.kind() == SessionKind::Device { span class="tag" { (cx.t("sessions.program")) } }
                                             }
-                                            // Two of the same name are told apart by when each came in.
-                                            span class="sub" { (cx.t("sessions.since").replace("{time}", &lately(cx, &session.created_at))) }
-                                            @if let Some(from) = &session.approved_from {
+                                            @if group.len() > 1 {
+                                                span class="sub" { (cx.i18n.count(cx.lang, "sessions.accesses", group.len() as u64)) }
+                                            }
+                                            span class="sub" { (cx.t("sessions.since").replace("{time}", &lately(cx, &lead.created_at))) }
+                                            @if let Some(from) = &lead.approved_from {
                                                 span class="sub" { (cx.t("sessions.approved_from").replace("{device}", match from.as_str() {
                                                     "" => cx.t("sessions.unknown_device"),
                                                     SERVER => cx.t("sessions.the_server"),
                                                     from => from,
                                                 })) }
                                             }
-                                            @if !session.reads.is_empty() {
-                                                span class="sub" { (reads_of(cx, &session.name, &session.reads)) }
+                                            @if !lead.reads.is_empty() {
+                                                span class="sub" { (reads_of(cx, &lead.name, &lead.reads)) }
                                             }
                                         }
                                         td data-label=(cx.t("sessions.who")) {
-                                            (session.name) " · " (cx.t(&format!("role.{}", session.role.slug())))
+                                            (group.name()) " · " (cx.t(&format!("role.{}", lead.role.slug())))
                                         }
-                                        td data-label=(cx.t("sessions.last_used")) { (lately(cx, &session.last_used_at)) }
-                                        td data-label=(cx.t("sessions.expires")) { (shortly(cx, &session.expires_at)) }
-                                        td class="act" {
+                                        td data-label=(cx.t("sessions.last_used")) { (lately(cx, &group.last_used_at)) }
+                                        td data-label=(cx.t("sessions.expires")) { (shortly(cx, &group.expires_at)) }
+                                        td class="act ways" {
                                             @if let Some(csrf) = cx.csrf() {
-                                                @if session.current {
+                                                @if let Some(current) = group.sessions.iter().find(|session| session.current) {
                                                     form method="post" action="/logout" class="inline" {
                                                         input type="hidden" name="csrf" value=(csrf);
                                                         button type="submit" class="button small" { (icon("logout")) span { (cx.t("out.sign_out")) } }
-                                                        @if session.remember {
+                                                        @if current.remember {
                                                             " "
                                                             button type="submit" name="forget" value="on" class="button small" { (cx.t("out.sign_out_forget")) }
                                                         }
                                                     }
-                                                } @else {
+                                                }
+                                                @if !others.is_empty() {
                                                     details class="confirm" {
                                                         summary class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke")) } }
                                                         div class="confirm-pop" {
                                                             p class="confirm-title" {
                                                                 (cx.t("sessions.revoke_ask")
-                                                                    .replace("{name}", &session.name)
-                                                                    .replace("{device}", if session.device.is_empty() { cx.t("sessions.unknown_device") } else { &session.device }))
+                                                                    .replace("{name}", group.name())
+                                                                    .replace("{device}", &shown_device))
                                                             }
                                                             p class="hint" { (cx.t("sessions.revoke_hint")) }
                                                             form method="post" action="/sessions/revoke" {
                                                                 input type="hidden" name="csrf" value=(csrf);
-                                                                input type="hidden" name="id" value=(session.id);
+                                                                @if others.len() == 1 {
+                                                                    input type="hidden" name="id" value=(others[0]);
+                                                                } @else {
+                                                                    input type="hidden" name="ids" value=(others.join(","));
+                                                                }
                                                                 button type="submit" class="button danger wide" { (cx.t("sessions.revoke_yes")) }
                                                             }
                                                         }

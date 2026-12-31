@@ -253,7 +253,7 @@ async fn a_credential_is_not_sent_to_an_address_it_was_not_given_again_for() {
     .await;
     let operator = &lab.operator;
     // The first host gets the token, as the file says.
-    operator.get_json("api/v1/ui/code").await.unwrap();
+    operator.get_json("api/v1/code").await.unwrap();
     assert!(first_seen
         .requests
         .lock()
@@ -288,7 +288,7 @@ async fn a_credential_is_not_sent_to_an_address_it_was_not_given_again_for() {
     )
     .await
     .unwrap();
-    operator.get_json("api/v1/ui/code").await.unwrap();
+    operator.get_json("api/v1/code").await.unwrap();
     let requests = second_seen.requests.lock().unwrap().clone();
     assert!(!requests.is_empty(), "the second host is asked now");
     assert!(

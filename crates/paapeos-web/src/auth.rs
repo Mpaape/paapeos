@@ -3042,6 +3042,19 @@ impl Auth {
         }
     }
 
+    /// Ends every session `by` may see except `keep`, the one that asks.
+    pub(crate) async fn revoke_idle(
+        &self,
+        by: &Principal,
+        keep: Option<&str>,
+    ) -> Result<usize, SessionError> {
+        let _alone = self.letting_in.write().await;
+        match &self.sessions {
+            Some(sessions) => sessions.revoke_idle(by, keep, time::now_unix()).await,
+            None => Ok(0),
+        }
+    }
+
     /// Whether a device can sign in by being approved from another one.
     #[must_use]
     pub fn has_device_login(&self) -> bool {

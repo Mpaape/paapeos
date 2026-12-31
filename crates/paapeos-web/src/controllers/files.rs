@@ -20,13 +20,15 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use paapeos_app::files::OpenFile;
+use paapeos_app::files::{ArchiveFile, OpenFile};
 use paapeos_app::screens::files as screens;
 use paapeos_core::files::{
-    content_disposition, FilesRefusal, FilesRefusalKind, MediaKind, Only, SortBy, CHUNK_MAX,
-    DOWNLOAD_TYPE, PAGE_DEFAULT,
+    content_disposition, FilesRefusal, FilesRefusalKind, MediaKind, Only, SortBy,
+    ARCHIVE_BYTES_MAX, CHUNK_MAX, DOWNLOAD_TYPE, PAGE_DEFAULT,
 };
 use serde::Deserialize;
+use std::io::Write as _;
+use tokio::sync::mpsc;
 
 pub(crate) fn status_of(kind: FilesRefusalKind) -> StatusCode {
     match kind {
@@ -362,6 +364,135 @@ pub(crate) async fn content(
             out.insert(header::CONTENT_RANGE, value);
         }
     }
+    response
+}
+
+/// What an archive is asked to hold: for each chosen entry a `source` and
+/// then its `path`.
+fn archive_places(fields: Vec<(String, String)>) -> Vec<(String, String)> {
+    let (mut source, mut places) = (None, Vec::new());
+    for (name, value) in fields {
+        match name.as_str() {
+            "source" => source = Some(value),
+            "path" => places.extend(source.take().map(|source| (source, value))),
+            _ => {}
+        }
+    }
+    places
+}
+
+/// A body that sends what is written to it into the response's stream.
+struct ChannelWriter(mpsc::Sender<Result<Bytes, std::io::Error>>);
+
+impl std::io::Write for ChannelWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        self.0
+            .blocking_send(Ok(Bytes::copy_from_slice(buf)))
+            .map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the download ended")
+            })?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `GET /api/v1/files/archive`: one zip of the chosen files and folders,
+/// made while it is sent. It is a link, as the download of one file is, so
+/// that every client keeps it the same way.
+pub(crate) async fn archive(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Query(fields): Query<Vec<(String, String)>>,
+) -> Response {
+    let places = archive_places(fields);
+    let asker = caller.asker();
+    let plan = match state.service.file_archive(&asker, &places).await {
+        Ok(plan) => plan,
+        Err(refused) => return refusal(refused),
+    };
+    let (sender, receiver) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
+    let writer_sender = sender.clone();
+    let handle = tokio::runtime::Handle::current();
+    let service = state.service.clone();
+    let files: Vec<ArchiveFile> = plan.files;
+    let _task = tokio::task::spawn_blocking(move || {
+        let writer = ChannelWriter(writer_sender);
+        let mut zip = zip::ZipWriter::new_stream(writer);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .large_file(true);
+        let result = (|| -> Result<(), String> {
+            let mut total = 0u64;
+            for file in &files {
+                let open = handle
+                    .block_on(service.file_open(&asker, &file.service, file.path.as_str()))
+                    .map_err(|refused| refused.message)?;
+                if total.saturating_add(open.size) > ARCHIVE_BYTES_MAX {
+                    return Err(format!(
+                        "an archive holds at most {ARCHIVE_BYTES_MAX} bytes"
+                    ));
+                }
+                zip.start_file(file.name.as_str(), options)
+                    .map_err(|error| error.to_string())?;
+                let mut offset = 0u64;
+                while offset < open.size {
+                    let want = usize::try_from(open.size - offset)
+                        .unwrap_or(CHUNK_MAX)
+                        .min(CHUNK_MAX);
+                    let chunk = handle
+                        .block_on(open.chunk(offset, want))
+                        .map_err(|refused| refused.message)?;
+                    if chunk.is_empty() {
+                        return Err("a file of the archive ended early".to_string());
+                    }
+                    total = total.saturating_add(chunk.len() as u64);
+                    if total > ARCHIVE_BYTES_MAX {
+                        return Err(format!(
+                            "an archive holds at most {ARCHIVE_BYTES_MAX} bytes"
+                        ));
+                    }
+                    zip.write_all(&chunk).map_err(|error| error.to_string())?;
+                    offset += chunk.len() as u64;
+                }
+            }
+            zip.finish().map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = sender.blocking_send(Err(std::io::Error::other(error)));
+        }
+    });
+    let pieces = futures::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|piece| (piece, receiver))
+    });
+    let mut response = Body::from_stream(pieces).into_response();
+    let out = response.headers_mut();
+    out.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/zip"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&content_disposition("files.zip", false)) {
+        out.insert(header::CONTENT_DISPOSITION, value);
+    }
+    out.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    out.insert(header::CACHE_CONTROL, HeaderValue::from_static("private"));
+    out.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    out.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
     response
 }
 

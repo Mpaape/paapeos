@@ -1010,6 +1010,8 @@ pub enum Target {
         /// The part.
         part: crate::studio::StudioPart,
     },
+    /// The caller's own devices and programs (ADR 12).
+    Devices,
     /// A screen of an installed app (ADR 87): a place of its bar, or the
     /// detail a row of it opens.
     AppScreen {
@@ -1195,6 +1197,25 @@ pub enum Target {
         /// The project, `service/owner/name`.
         project: String,
     },
+    /// Packages and images (ADR 91): every repository, or one of them, or
+    /// one thing it holds with its versions.
+    Packages {
+        /// The repository, by its service id; every one when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repository: Option<String>,
+        /// One thing of it, as `kind:name`, such as `image:lab/site`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+    },
+    /// How a device uses a repository of packages (ADR 91): the exact lines,
+    /// for each system.
+    PackageWays {
+        /// The repository, by its service id.
+        repository: String,
+        /// The thing the lines name, as `kind:name`; none when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+    },
     /// Films and series (ADR 64): what the reader was watching, then a row
     /// for each library of the media sources they browse.
     MediaHome,
@@ -1227,6 +1248,16 @@ pub enum Target {
         /// The tab that is read; the map when absent.
         #[serde(default)]
         tab: crate::shell::launcher::NetworkTab,
+    },
+    /// The code in one place: the owner's active projects and every
+    /// repository, each a tab of it.
+    Code {
+        /// The tab that is read; the projects when absent.
+        #[serde(default)]
+        tab: crate::shell::launcher::CodeTab,
+        /// The text the repositories are filtered by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        q: Option<String>,
     },
     /// One machine: what fills the measure that is shown (ADR 88).
     Machine {
@@ -1293,11 +1324,19 @@ impl Target {
             | Target::Trust
             // The use case shows an app only to whom it is for (ADR 87).
             | Target::AppScreen { .. }
-            // Each person reads and chooses only their own (ADR 63).
-            | Target::Notifications => crate::model::Audience::Member,
+            // Each person reads and chooses only their own (ADR 63), and
+            // sees the devices of their own token.
+            | Target::Notifications
+            | Target::Devices => crate::model::Audience::Member,
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,
+            // The projects' tab is for whoever may read the projects; the
+            // repositories keep the audience of the Code module.
+            Target::Code {
+                tab: crate::shell::launcher::CodeTab::Projects,
+                ..
+            } => crate::model::Audience::Member,
             // The use case admits whoever browses media, each in their own
             // view (ADR 49, 64).
             Target::MediaHome

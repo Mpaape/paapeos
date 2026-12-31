@@ -53,7 +53,7 @@ impl<T> Default for Section<T> {
 }
 
 /// Why a section failed: what kind of failure, and the provider's words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Failure {
     /// What kind of failure it is.
     pub kind: FailureKind,

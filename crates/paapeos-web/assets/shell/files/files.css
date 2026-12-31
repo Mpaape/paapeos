@@ -286,6 +286,11 @@
 #os .fone .fx-foot{display:none}
 #os .fone .fx-scroll{padding:2px 8px 0;border-radius:0;overscroll-behavior:contain;touch-action:pan-y;--fade:44px;--under:calc(58px + env(safe-area-inset-bottom))}
 #os .fone .fx-scroll>:is(.fx-grid,.fx-lines){padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+#os .fone .fx-home{min-height:100%;padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+#os .fone .fx-home>:is(.fx-grid,.fx-lines){padding-bottom:0}
+.fx-apps{display:flex;flex-direction:column;gap:2px;padding:8px 2px 0}
+#os .fone .fx-apps{padding:8px 0 0}
+#os .fone .fx-apps .fx-place{min-height:52px;padding:0 14px;border-radius:16px}
 #os .fone .fx-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
 #os .fone .fx-it{padding:7px 6px 8px;border-radius:16px}#os .fone .fx-it .fx-n{margin-top:6px;font-size:12.5px}#os .fone .fx-m{font-size:11.5px}
 #os .fone .fx-it .fx-ck{left:10px;top:10px;opacity:0}#os .fone .fx-it.sel .fx-ck,#os .fone .picking .fx-it .fx-ck,#os .fone.picking .fx-it .fx-ck{opacity:1}

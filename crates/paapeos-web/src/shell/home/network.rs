@@ -13,6 +13,9 @@ pub(crate) const NETWORK: &str = "sys:network";
 /// The id of the group that stands for `section`: the network's for each of
 /// its parts.
 pub(super) fn folded(sections: &SectionCatalog, section: &str) -> String {
+    if section == "projects" {
+        return Module::Code.slug().to_string();
+    }
     let module = sections.get(section).and_then(|section| section.module);
     match module.and_then(NetworkTab::of) {
         Some(_) => Module::Network.slug().to_string(),

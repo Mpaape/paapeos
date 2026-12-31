@@ -26,6 +26,7 @@ pub(crate) mod media_watch;
 pub(crate) mod messages;
 pub(crate) mod network;
 pub(crate) mod openid;
+pub(crate) mod packages;
 pub(crate) mod pages;
 pub(crate) mod parts;
 pub(crate) mod password;

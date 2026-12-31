@@ -768,19 +768,23 @@ pub(crate) async fn notifications(
 ) -> Answer {
     let who = principal(&caller, &headers)?;
     let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
+    let now = paapeos_core::model::time::now_unix();
+    let waiting = state.auth.waiting_for(Some(&who)).await;
     let (mut notifications, unread) = notifier(&state)?
         .list_for(
             &reader(&caller),
             &owner,
             query.unread,
             query.limit.unwrap_or(50),
+            &waiting,
+            now,
         )
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
     paapeos_app::device_notices::tell(
         &mut notifications,
-        &state.auth.waiting_for(Some(&who)).await,
-        paapeos_core::model::time::now_unix(),
+        &waiting,
+        now,
         &state.i18n,
         crate::lang_from(&headers, state.server.default_lang),
     );

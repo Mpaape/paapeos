@@ -428,7 +428,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/overview` | page | read | Overview: overall health and what needs attention |
 | `GET` | `/apps` | page | read | Every web app, with whether it answers |
 | `GET` | `/media` | page | read | Media libraries and what is playing |
-| `GET` | `/code` | page | read | Repositories on the code host |
+| `GET` | `/code` | page | read | Code: the active projects, with the repositories in their own tab |
+| `GET` | `/code/repositories` | page | read | Every repository of every code host, with a filter (?q=) |
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
 | `GET` | `/infra/topology` | page | read | Lab topology, direct neighbours and SVG download |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
@@ -449,6 +450,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/media/requests` | page | act | What was asked of the request managers, each followed to where it is now, under the search (ADR 64) |
 | `GET` | `/media/ask` | page | act | One search over what the library has and what can be asked for, with the button that asks (q=) |
 | `GET` | `/media/ask/{source}/{item}` | page | act | One title that may be asked for: its seasons and the language of a subtitle to choose, and the button that asks |
+| `GET` | `/packages` | page | read | Packages and images: how much room they take, what takes it, and each repository (ADR 91) |
+| `GET` | `/packages/{repository}` | page | read | One repository of packages, and with `package` one thing of it with its versions |
+| `GET` | `/packages/{repository}/use` | page | read | The exact lines a device uses a repository of packages with, for each system |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
@@ -613,7 +617,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/monitoring` | api | read | Firing alerts and health checks |
 | `GET` | `/api/v1/ml` | api | read | Model sources and their models |
 | `GET` | `/api/v1/vault` | api | read | Vault status; never secrets |
-| `GET` | `/api/v1/services` | api | read | Registered services: adapter, capabilities, modules fed, where each runs, health |
+| `GET` | `/api/v1/services` | api | read | Registered services: adapter, capabilities, modules fed, where each runs, `url` and whether it is a page (`url_is_page`), health |
 | `GET` | `/api/v1/inventory` | api | read | Machines and devices as the owner declared them: address, role, hardware, how to reach each |
 | `GET` | `/api/v1/adapters` | api | read | Kinds of service this build can talk to, with the options each accepts |
 | `GET` | `/api/v1/ui/{module}` | api | read | One module's screen as generic blocks, translated (Accept-Language): for any front end |
@@ -707,7 +711,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
-| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?section=`, `?app=&screen=&item=`, `?network=` with a tab, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`, and for a wide one the box it is shown in, `&w=&h=`), or, of their home, the ring (`?home=ring`) or the glasses as a piece of the page (`?home=glasses`); 404 when it has none (ADR 88) |
+| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?section=`, `?app=&screen=&item=`, `?network=` with a tab, `?code=` with a tab, `?repository=&package=` of the packages, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`, and for a wide one the box it is shown in, `&w=&h=`), or, of their home, the ring (`?home=ring`) or the glasses as a piece of the page (`?home=glasses`); 404 when it has none (ADR 88) |
 | `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
 | `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
@@ -825,13 +829,14 @@ A television is a session that asked `/api/v1/games/sent` at least once with the
 
 ### Files
 
-A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)); what changes them is [below](#changing-files). A source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 reads run at once on a server, 3 for one person, a search included; a read that goes a minute without a piece asked for gives its place up), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. Reads are not audited.
+A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)); what changes them is [below](#changing-files). A source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 reads run at once on a server, 3 for one person, a search included; a read that goes a minute without a piece asked for gives its place up), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. `POST /api/v1/files/archive` makes one zip of chosen files and folders, a `source` and a `path` for each (a browser session sends a form with `csrf`): it is streamed as it is made with entries stored and named by their cleaned relative paths, each read with the same rights as a single download, folders walked a page at a time, and refused before the first byte when its files or bytes exceed the limits. Reads are not audited.
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `GET` | `/api/v1/files` | api | act | The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36) |
 | `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
 | `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
+| `GET` | `/api/v1/files/archive` | api | act | One zip of chosen files and folders of the caller's sources (source= and path= for each), made as it is sent and never kept on disk (ADR 93) |
 | `PUT` | `/api/v1/files/sent` | api | act | A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited |
 | `GET` | `/api/v1/files/recent` | api | act | What the caller last did with their files through paapeOS (limit=), the newest first, only what is still there (ADR 93) |
 | `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; sort= name, modified, size or kind, dir=desc; only= folders, pictures, videos, sound or documents; view=ui for a screen); someone else's is 404 |
@@ -889,6 +894,17 @@ offset, or another part being written), `415` `no_picture`, `502`
 `full`. In the envelope of an action: `forbidden` with `needs`
 `options.writers`, `conflict` with `if_exists`, `state` with `offset`, and
 `failed`, with `needs` `room` or `write_access` for the last two.
+
+### Packages and images
+
+What the repositories of container images and packages hold, here and in the clouds ([ADR 91](../adr/0091-packages-and-images.md)), as each was last read in the background; no request waits for a repository. A service that keeps them adds the section `packages`. Viewers and operators read it, each only the services they may read ([ADR 49](../adr/0049-access-to-services.md)). Asking for a reading now is the action `packages_read`. Nothing is copied or deleted by this version, and `offers` says so for each kind. One repository as a screen is `POST /api/v1/ui/open` with `{"kind": "packages", "repository": "nas"}`, and its lines `{"kind": "package_ways", "repository": "nas"}`.
+
+| Method | Path | Kind | Access | Summary |
+|---|---|---|---|---|
+| `GET` | `/api/v1/packages` | api | read | Packages and images: each repository with the room it takes, what can be done there and when it was last read, and what takes most room (ADR 91) |
+| `GET` | `/api/v1/packages/ui` | api | read | The packages and images as a screen of generic blocks, translated |
+| `GET` | `/api/v1/packages/repositories/{repository}` | api | read | One repository and what it holds: each thing with its versions, their size and what runs them |
+| `GET` | `/api/v1/packages/repositories/{repository}/ways` | api | read | The exact lines a device uses the repository with, for each system; with `package` (`kind:name`), for that thing |
 
 ### Projects
 

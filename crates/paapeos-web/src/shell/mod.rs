@@ -40,7 +40,7 @@ use paapeos_core::model::{Module, Principal};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::palette::Rgb;
 use paapeos_core::presentation::ui::{Screen, Target};
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use paapeos_core::shell::prefs::{Prefs, PrefsError, SERVER_THEME};
 use paapeos_core::shell::theme::{self, Base, Role, Theme, ThemeError, WallpaperName};
 use serde::Deserialize;
@@ -681,6 +681,11 @@ pub(crate) struct FigureQuery {
     machine: Option<String>,
     measure: Option<String>,
     network: Option<NetworkTab>,
+    /// One repository of packages (ADR 91), and one thing of it.
+    repository: Option<String>,
+    package: Option<String>,
+    /// A tab of the code.
+    code: Option<CodeTab>,
     /// A section of the system, such as the updates.
     section: Option<String>,
     #[serde(default)]
@@ -710,6 +715,15 @@ impl FigureQuery {
         if let Some(tab) = self.network {
             return Some(Target::Network { tab });
         }
+        if self.repository.is_some() {
+            return Some(Target::Packages {
+                repository: self.repository,
+                package: self.package,
+            });
+        }
+        if let Some(tab) = self.code {
+            return Some(Target::Code { tab, q: None });
+        }
         match (self.module, self.app, self.screen, self.machine) {
             (Some(module), None, None, None) => Some(Target::Module {
                 module: Module::from_slug(&module)?,
@@ -729,7 +743,7 @@ impl FigureQuery {
 }
 
 /// `GET /shell/figure?module=`, `?section=`, `?app=&screen=&item=`,
-/// `?network=` or `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
+/// `?network=`, `?repository=&package=` or `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
 /// shown in (`&w=&h=`): the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
 /// screen is. With `?home=ring`, the ring of their home.

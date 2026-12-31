@@ -185,11 +185,11 @@ An installed app granted `projects` reads the same view.
 
 | Front end | Where |
 |---|---|
-| Web | `/projects`, `/projects/{service}/{owner}/{name}`, and before the apps of a declared section with id `projects` |
-| API | `GET /api/v1/projects`, `GET /api/v1/projects/{service}/{owner}/{name}` (JSON); `GET /api/v1/projects/ui` and `POST /api/v1/ui/open` with `{"kind": "project", "project": "service/owner/name"}` (screens) |
+| Web | `/code` and `/projects` (the projects tab of Code), `/projects/{service}/{owner}/{name}`, and before the apps of a declared section with id `projects` |
+| API | `GET /api/v1/projects`, `GET /api/v1/projects/{service}/{owner}/{name}` (JSON); `GET /api/v1/projects/ui`, `GET /api/v1/ui/code`, and `POST /api/v1/ui/open` with `{"kind": "project", "project": "service/owner/name"}` or `{"kind": "code", "tab": "projects"}` (screens) |
 | MCP | the read tool `projects`, with an optional `project` |
 | Command line | `paapeos projects`, `paapeos projects show <service/owner/name>`, both with `--json` |
-| Terminal interface | the **projects** tab |
+| Terminal interface | module **code**, its projects tab |
 
 ## `GET /api/v1/projects`
 

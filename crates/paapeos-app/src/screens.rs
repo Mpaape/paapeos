@@ -44,6 +44,7 @@ mod monitoring;
 pub mod network;
 pub mod networking;
 pub mod notifications;
+pub mod packages;
 pub mod personal;
 pub mod pool;
 pub mod programs;
@@ -1342,6 +1343,7 @@ mod tests {
                 url: url.map(str::to_string),
                 runs_on: None,
                 health_url: None,
+                url_is_page: true,
             },
             health: Health::Up,
             found: Default::default(),

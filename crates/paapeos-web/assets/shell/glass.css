@@ -19,9 +19,9 @@
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 .gl::after{content:"";position:absolute;inset:0;background:radial-gradient(300px circle at var(--mx,24%) var(--my,-30px),rgb(var(--edge-l)/.11),transparent 64%)}
 /* no blur: a weak device, a browser without it, or somebody who asked. The tint is nearly full, and the edge the same */
-#os[data-glass="solid"] .gl,#os[data-glass="solid"] .glass{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;--a:.95}
+#os[data-glass="solid"] :is(.gl,.glass,.pop,.group-entry){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;--a:.95}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#os .gl{--a:.95}}
-@media (prefers-reduced-transparency:reduce){#os .gl,#os .glass{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;--a:1}}
+@media (prefers-reduced-transparency:reduce){#os :is(.gl,.glass,.pop,.group-entry){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;--a:1}}
 @media (forced-colors:active){.gl{background:Canvas;border:1px solid CanvasText}}
 /* a small panel that blurs by itself: a menu, the note of a failure */
 .glass{background:linear-gradient(180deg,rgb(var(--edge-l)/.08),transparent 60%),rgb(var(--surf)/var(--a,.86));-webkit-backdrop-filter:blur(var(--gb)) var(--seen);backdrop-filter:blur(var(--gb)) var(--seen);
@@ -140,7 +140,7 @@
 #pages::-webkit-scrollbar,#dots::-webkit-scrollbar{display:none}
 .pg{flex:0 0 100%;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:var(--group);gap:var(--group-gap);scroll-snap-align:start;scroll-snap-stop:always}
 #workspace{--group:clamp(56px,7.4vh,72px);--group-gap:8px}
-.group-entry{position:relative;display:flex;align-items:stretch;min-width:0;border-radius:20px;color:var(--ink);background:linear-gradient(180deg,rgb(var(--edge-l)/.13),rgb(var(--edge-l)/.04)),rgb(var(--surf)/.74);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
+.group-entry{position:relative;display:flex;align-items:stretch;min-width:0;border-radius:20px;color:var(--ink);background:linear-gradient(180deg,rgb(var(--edge-l) / calc(var(--ga) * .13)),rgb(var(--edge-l) / calc(var(--ga) * .04))),rgb(var(--surf)/var(--ga));-webkit-backdrop-filter:blur(var(--gb)) var(--seen);backdrop-filter:blur(var(--gb)) var(--seen);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
 .hi.mv{--in:14px;--pile:42px;position:relative;flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:0 4px 0 var(--in);border-radius:inherit}
 .hi .pile{--s:var(--pile);transition:transform .2s var(--ease)}
 .hi .bdg{right:auto;left:calc(var(--in) + var(--pile) - 15px);top:calc(50% - var(--pile)/2 - 6px)}
@@ -254,7 +254,7 @@
 /* a menu is a sheet of the same glass, not a dark box: the picture is felt behind it */
 .menu{border-radius:20px}.menu.glass{--a:calc(var(--gw) + .14);-webkit-backdrop-filter:blur(calc(var(--gb)*1.25)) var(--seen);backdrop-filter:blur(calc(var(--gb)*1.25)) var(--seen)}.menu [role="menuitem"]{border-radius:14px}
 .menu kbd{font:600 12px/16px ui-monospace,"Cascadia Code",Consolas,monospace;color:var(--ink2s)}
-.pop{border-radius:26px;background:linear-gradient(180deg,rgb(var(--edge-l)/.12),rgb(var(--edge-l)/.03)),rgb(var(--surf)/.93);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.4),inset 0 0 0 1px rgb(var(--edge-l)/.12),0 30px 70px -30px rgb(var(--shade)/.9)}
+.pop{border-radius:26px;background:linear-gradient(180deg,rgb(var(--edge-l) / calc(var(--gw) * .12)),rgb(var(--edge-l) / calc(var(--gw) * .03))),rgb(var(--surf)/var(--gw));-webkit-backdrop-filter:blur(var(--gb)) var(--seen);backdrop-filter:blur(var(--gb)) var(--seen);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.4),inset 0 0 0 1px rgb(var(--edge-l)/.12),0 30px 70px -30px rgb(var(--shade)/.9)}
 
 /* ---------- the control centre ---------- */
 .lay.cs{padding-top:12px}.cs .lay-h{display:none}

@@ -20,7 +20,7 @@ use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use paapeos_core::shell::prefs::SERVER_THEME;
 use paapeos_core::shell::theme::{self, Base, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
@@ -165,7 +165,7 @@ pub(super) fn href(open: &Open) -> (String, bool) {
 /// The places that say what is being read while they are, by the id of their
 /// module or section: those with a text `shell.reading.<id>`.
 fn reading(i18n: &I18n, lang: Lang) -> BTreeMap<&'static str, String> {
-    let own = ["updates", "projects", "study"];
+    let own = ["updates", "projects", "study", "packages"];
     let ids = Module::ALL.iter().map(|module| module.slug()).chain(own);
     ids.filter_map(|id| {
         let key = format!("shell.reading.{id}");
@@ -584,6 +584,12 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("approved", "undo.approved"),
         ("undo", "undo.button"),
         ("removed", "undo.removed"),
+        ("expired", "notices.expired"),
+        ("ended", "notices.ended"),
+        ("not_me", "notices.not_me"),
+        ("from", "notices.from"),
+        ("admitted_detail", "device.admitted_detail"),
+        ("admitted_detail_no_from", "device.admitted_detail_no_from"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
@@ -722,6 +728,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "lab": input.lab,
         // Where a module that is a part of the network opens (ADR 92).
         "network": NetworkTab::ALL.iter().filter_map(|tab| Some((tab.module()?.slug(), tab.slug()))).collect::<BTreeMap<_, _>>(),
+        // Where the module whose screen has its own tabs opens.
+        "code": BTreeMap::from([(Module::Code.slug(), CodeTab::Projects.slug())]),
         "devices": input.devices.as_ref().map(|devices| json!({
             "operator": devices.operator,
             "roles": devices.roles,

@@ -447,6 +447,189 @@ pub struct SessionInfo {
     pub current: bool,
 }
 
+impl SessionInfo {
+    /// What stands for this device in a list: for a program, the name of the
+    /// program rather than the rough name of the machine it runs on (or, when
+    /// it gave none, the name of its credential); otherwise the device label.
+    #[must_use]
+    pub fn device_title(&self) -> String {
+        if self.kind == SessionKind::Device {
+            if let Some((program, _)) = self.device.split_once(" \u{b7} ") {
+                let program = program.trim();
+                if !program.is_empty() {
+                    return program.to_string();
+                }
+            }
+            let device = self.device.trim();
+            if !device.is_empty() {
+                return device.to_string();
+            }
+            if let Some((_, program)) = self.name.rsplit_once('/') {
+                if !program.is_empty() {
+                    return program.to_string();
+                }
+            }
+            return String::new();
+        }
+        self.device.trim().to_string()
+    }
+
+    /// What makes two sessions look like the same device of the same person.
+    fn group_key(&self) -> (String, SessionKind, String) {
+        let device = if self.kind == SessionKind::Device && self.device.trim().is_empty() {
+            self.name
+                .rsplit_once('/')
+                .map_or_else(String::new, |(_, program)| format!("/{program}"))
+        } else {
+            self.device.trim().to_lowercase()
+        };
+        (self.name.to_lowercase(), self.kind, device)
+    }
+}
+
+/// Sessions of one person that look like the same device, shown together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionGroup {
+    /// Its sessions: the one in use first, then the most recently used.
+    pub sessions: Vec<SessionInfo>,
+    /// The most recent use among them, as RFC 3339.
+    pub last_used_at: String,
+    /// When the session most recently used ends, as RFC 3339.
+    pub expires_at: String,
+    /// Whether one of them is the caller's own.
+    pub current: bool,
+}
+
+impl SessionGroup {
+    /// Who the sessions sign in as.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.sessions
+            .first()
+            .map_or("", |session| session.name.as_str())
+    }
+
+    /// What names the device, with the name of a program when it is one.
+    #[must_use]
+    pub fn device_title(&self) -> String {
+        self.sessions
+            .first()
+            .map(SessionInfo::device_title)
+            .unwrap_or_default()
+    }
+
+    /// What holds them: a browser, or a program.
+    #[must_use]
+    pub fn kind(&self) -> SessionKind {
+        self.sessions
+            .first()
+            .map_or(SessionKind::Browser, |session| session.kind)
+    }
+
+    /// Whether every session in it has signed out and waits to reopen.
+    #[must_use]
+    pub fn signed_out(&self) -> bool {
+        !self.sessions.is_empty() && self.sessions.iter().all(|session| session.signed_out)
+    }
+
+    /// Whether at least one renews itself.
+    #[must_use]
+    pub fn remembered(&self) -> bool {
+        self.sessions.iter().any(|session| session.remember)
+    }
+
+    /// How many sessions it joins.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Whether it joins no session.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+    }
+}
+
+fn used_unix(session: &SessionInfo) -> u64 {
+    time::unix(&session.last_used_at).unwrap_or(0)
+}
+
+/// How long a session goes without use until it counts as one left behind,
+/// in seconds.
+pub const LEFT_BEHIND: u64 = 7 * 86_400;
+
+/// Whether a session last used at `last_used_at` is one left behind at `now`
+/// (both in seconds since 1970).
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::session::{left_behind, LEFT_BEHIND};
+/// assert!(!left_behind(1_000, 1_000 + LEFT_BEHIND - 1));
+/// assert!(left_behind(1_000, 1_000 + LEFT_BEHIND));
+/// ```
+#[must_use]
+pub fn left_behind(last_used_at: u64, now: u64) -> bool {
+    now >= last_used_at.saturating_add(LEFT_BEHIND)
+}
+
+/// Groups sessions of the same person and device that look the same (same
+/// device label, or the same program name), keeping the latest use and the
+/// caller's own device first. The returned groups are ordered with the
+/// current one first, then by their latest use.
+#[must_use]
+pub fn group_sessions(sessions: &[SessionInfo]) -> Vec<SessionGroup> {
+    let mut groups: Vec<SessionGroup> = Vec::new();
+    let mut keys: Vec<(String, SessionKind, String)> = Vec::new();
+    for session in sessions {
+        let key = session.group_key();
+        let at = keys.iter().position(|known| *known == key);
+        let index = match at {
+            Some(index) => index,
+            None => {
+                keys.push(key);
+                groups.push(SessionGroup {
+                    sessions: Vec::new(),
+                    last_used_at: session.last_used_at.clone(),
+                    expires_at: session.expires_at.clone(),
+                    current: false,
+                });
+                groups.len() - 1
+            }
+        };
+        let group = &mut groups[index];
+        group.sessions.push(session.clone());
+        group.current |= session.current;
+        if time::unix(&session.last_used_at).unwrap_or(0)
+            > time::unix(&group.last_used_at).unwrap_or(0)
+        {
+            group.last_used_at = session.last_used_at.clone();
+            group.expires_at = session.expires_at.clone();
+        }
+    }
+    for group in &mut groups {
+        group.sessions.sort_by(|a, b| {
+            b.current
+                .cmp(&a.current)
+                .then_with(|| used_unix(b).cmp(&used_unix(a)))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
+    groups.sort_by(|a, b| {
+        b.current
+            .cmp(&a.current)
+            .then_with(|| {
+                time::unix(&b.last_used_at)
+                    .unwrap_or(0)
+                    .cmp(&time::unix(&a.last_used_at).unwrap_or(0))
+            })
+            .then_with(|| a.name().cmp(b.name()))
+            .then_with(|| a.device_title().cmp(&b.device_title()))
+    });
+    groups
+}
+
 /// The sessions a caller may see: all of them for an operator, their own
 /// token's for anyone else.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -962,6 +1145,125 @@ mod tests {
         assert_eq!(authorization.qr_svg, None);
         // A server older than the verification code sends none.
         assert_eq!(authorization.verification(), None);
+    }
+
+    fn info(
+        id: &str,
+        name: &str,
+        kind: SessionKind,
+        device: &str,
+        used: &str,
+        current: bool,
+    ) -> SessionInfo {
+        SessionInfo {
+            id: id.to_string(),
+            name: name.to_string(),
+            role: Role::Member,
+            kind,
+            device: device.to_string(),
+            approved_from: None,
+            reads: Vec::new(),
+            remember: true,
+            created_at: used.to_string(),
+            last_used_at: used.to_string(),
+            expires_at: "2027-12-01T00:00:00Z".to_string(),
+            signed_out: false,
+            never_approves: false,
+            current,
+        }
+    }
+
+    #[test]
+    fn sessions_of_one_device_and_person_are_one_item_with_the_latest_use() {
+        let sessions = vec![
+            info(
+                "a",
+                "ana",
+                SessionKind::Browser,
+                "Chrome \u{b7} Linux",
+                "2026-12-31T10:00:00Z",
+                true,
+            ),
+            info(
+                "b",
+                "ana",
+                SessionKind::Browser,
+                "Chrome \u{b7} Linux",
+                "2026-12-30T10:00:00Z",
+                false,
+            ),
+            info(
+                "c",
+                "ana",
+                SessionKind::Browser,
+                "Firefox \u{b7} Linux",
+                "2026-12-29T10:00:00Z",
+                false,
+            ),
+            info(
+                "d",
+                "bo",
+                SessionKind::Browser,
+                "Chrome \u{b7} Linux",
+                "2026-12-28T10:00:00Z",
+                false,
+            ),
+        ];
+        let groups = group_sessions(&sessions);
+        assert_eq!(groups.len(), 3);
+        assert!(groups[0].current, "the device in use comes first");
+        assert_eq!(groups[0].sessions.len(), 2, "same person and device");
+        assert_eq!(groups[0].name(), "ana");
+        assert_eq!(groups[0].device_title(), "Chrome \u{b7} Linux");
+        assert_eq!(groups[0].last_used_at, "2026-12-31T10:00:00Z");
+        assert_eq!(
+            groups[0]
+                .sessions
+                .iter()
+                .map(|one| one.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert_eq!(
+            groups[1].device_title(),
+            "Firefox \u{b7} Linux",
+            "by the latest use"
+        );
+        assert_eq!(groups[2].name(), "bo", "another person is another item");
+    }
+
+    #[test]
+    fn a_program_shows_the_name_of_the_program() {
+        let with_device = info(
+            "p1",
+            "ana/laptop",
+            SessionKind::Device,
+            "paapeos \u{b7} machine (windows)",
+            "2026-12-31T10:00:00Z",
+            false,
+        );
+        assert_eq!(with_device.device_title(), "paapeos");
+        let without_device = info(
+            "p2",
+            "ana/laptop",
+            SessionKind::Device,
+            "",
+            "2026-12-31T10:00:00Z",
+            false,
+        );
+        assert_eq!(without_device.device_title(), "laptop");
+        assert_eq!(
+            info(
+                "b",
+                "ana",
+                SessionKind::Browser,
+                "Chrome \u{b7} Linux",
+                "2026-12-31T10:00:00Z",
+                false,
+            )
+            .device_title(),
+            "Chrome \u{b7} Linux"
+        );
     }
 
     #[test]

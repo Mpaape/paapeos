@@ -117,6 +117,7 @@ fn info(id: &str, name: &str) -> ServiceInfo {
         place: None,
         runs_on: None,
         health_url: None,
+        url_is_page: true,
     }
 }
 

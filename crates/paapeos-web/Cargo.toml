@@ -37,6 +37,8 @@ lru = { version = "0.18", default-features = false }
 qrcodegen = "1.8"
 # Whether a link and a service are at one address.
 url = "2"
+# The archive of several files, made as it is sent (ADR 93).
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 # The tests hold the authenticator app of a user (ADR 90).

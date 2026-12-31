@@ -285,6 +285,12 @@
   const anyWrites = () => F.roots.some(r => (r.rights || []).length);
   /* the applications of the files are places beside the tree */
   const apps = () => $$('template').flatMap(tpl => [...tpl.content.querySelectorAll('.gi[data-key^="app:"]')]).filter((a, i, all) => a.dataset.in === F.win.name && all.findIndex(b => b.dataset.key === a.dataset.key) === i);
+  const appPlaces = () => apps().map(a => {
+    const icon = a.querySelector('.ic');
+    const b = h('button', { type: 'button', class: 'fx-place app' }, icon ? icon.cloneNode(true) : null, h('span', {}, a.dataset.name));
+    b.addEventListener('click', () => S.activate(a, b));
+    return b;
+  });
   function place(icon, label, to, on = same(F.place.kind, to.kind)) {
     const b = h('button', { type: 'button', class: 'fx-place', 'aria-current': on ? 'page' : null }, glyph(icon), h('span', {}, label));
     b.addEventListener('click', () => go(to));
@@ -294,7 +300,7 @@
     P.back.disabled = !F.past.length; P.fwd.disabled = !F.future.length;
     P.side.replaceChildren(place('clock-counter-clockwise', t('recent'), { kind: 'recent' }), F.tree.el,
       h('span', { class: 'fx-fill' }),
-      ...apps().map(a => { const b = h('button', { type: 'button', class: 'fx-place app' }, a.querySelector('.ic').cloneNode(true), h('span', {}, a.dataset.name)); b.addEventListener('click', () => S.activate(a, b)); return b; }),
+      ...appPlaces(),
       ...(anyWrites() ? [place('trash', t('trash'), { kind: 'trash' })] : []));
   }
   function drawPhone() {
@@ -470,10 +476,12 @@
     const focus = P.scroll.contains(document.activeElement) || F.focusBack, top = P.scroll.scrollTop, kept = F.state === 'ready' && F.drawn === JSON.stringify(p);
     F.focusBack = false; F.drawn = JSON.stringify(p); F.renaming = null;
     F.made = new Map(items().filter(el => $('.fx-mini.ph', el)).map(el => [el.dataset.pic, $('.fx-mini.ph', el)]));
-    P.scroll.replaceChildren(F.state === 'failed' ? failed() : !list.length ? none()
+    const content = F.state === 'failed' ? failed() : !list.length ? none()
       : p.kind === 'recent' ? byDay() : p.kind === 'trash' ? F.trashed(list)
         : p.kind === 'search' ? (phone() ? group('fx-lines', list.map(one => line(one, where(one)))) : table(list))
-          : grid ? group('fx-grid', list.map(tile)) : phone() ? group('fx-lines', list.map(one => line(one, second(one)))) : table(list));
+          : grid ? group('fx-grid', list.map(tile)) : phone() ? group('fx-lines', list.map(one => line(one, second(one)))) : table(list);
+    const atHome = phone() && p.kind === 'home' && F.state === 'ready' && apps().length > 0;
+    P.scroll.replaceChildren(atHome ? h('div', { class: 'fx-home' }, content, h('div', { class: 'fx-apps' }, appPlaces())) : content);
     F.made = new Map();
     P.list = $('tbody', P.scroll) || P.scroll.firstChild;
     P.scroll.scrollTop = kept ? top : 0;

@@ -1064,6 +1064,7 @@ fn info(
         url: Some(format!("https://{id}.example.org")),
         runs_on: runs_on.map(Into::into),
         health_url: None,
+        url_is_page: true,
     }
 }
 
@@ -1729,6 +1730,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
                 url: None,
                 runs_on: None,
                 health_url: None,
+                url_is_page: true,
             },
             health: *health,
             found: Default::default(),

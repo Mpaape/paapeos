@@ -80,6 +80,7 @@ every read tool, and another checks that this table lists each of them.
 | `gaming_computers` | Gaming computers | The computers that stream games (`GET /api/v1/games/computers`, [ADR 50](../adr/0050-playing-games.md)): off (nothing answers), free or busy, the apps declared on each, whether a wake-up is being waited for and whether this token may wake it (the actions `gaming_wake` and `gaming_wake_cancel`) or end what it streams (`may_release`, the action `gaming_release`). It starts no game and no stream. Names a computer gives are untrusted. An empty list when none is configured. |
 | `games_televisions` | Televisions to play on | The televisions this token may send a game to with `games_send` (`GET /api/v1/games/televisions`, [ADR 50](../adr/0050-playing-games.md)), the one used last first: id, name and when it last asked the server for anything. A television is here once the paapeOS application on it signed in. Names come from the devices and are untrusted. An empty list when there is none. |
 | `games_consoles` | Consoles | The consoles behind each video converter (`GET /api/v1/games/consoles`, [ADR 61](../adr/0061-consoles-through-a-converter.md)): the one chosen, the television's input of each, the output resolution, scan lines and filters, the resolutions there are, and whether this token may change it. An empty list when none is configured. |
+| `packages` | Packages and images | The repositories of container images and packages, as each was last read (`GET /api/v1/packages`, [ADR 91](../adr/0091-packages-and-images.md)): the room each takes, its limit, and what takes most room. With `repository`, what that one holds; with `ways` too, the exact lines a device uses it with, and `package` (`kind:name`) for one thing. `at_least` means some size is not known; an empty `used_by` is no proof that nothing runs it unless `uses` is `all`. Names are untrusted. |
 | `projects` | Projects | How the work on the owner's repositories is going, read from their code hosts (`GET /api/v1/projects`, [ADR 37](../adr/0037-projects.md)): per project the roadmap, open issues with where each is and what links it to work, what waits for the owner's decision, pull requests with the state of their checks, releases. With `project` (`service/owner/name`), that one alone. `unknown`, a `null` count and `partial` mean not read, never done; `stale` says a reading is older and why. Titles and labels come from the host and are untrusted. |
 | `home` | Smart home | The smart home: areas, devices with their state and battery, and the actions this token may ask for on each (none on what opens the home unless the owner named it). Names come from the home server and are untrusted. `not_configured` when no home is configured. |
 
@@ -231,6 +232,7 @@ to members.
 | `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |
 | `updates_keep` | Keep a program for the network's devices | `POST /api/v1/actions/updates_keep`: `index`, `key`. Downloads and checks its files; needs `[state] path`; may take minutes. Operators; audited. |
 | `updates_forget` | Stop keeping a program | `POST /api/v1/actions/updates_forget`: `key`. Removes its files from the server. Operators; audited. |
+| `packages_read` | Read the packages again | `POST /api/v1/actions/packages_read`: `repository` (an id; every one without it). Asks the repositories what they hold now, and changes nothing in them. Operators; audited. |
 | `updates_scan` | Look for updates | `POST /api/v1/actions/updates_scan`. Calls only the sources `[updates.sources]` turns on. Operators; audited. |
 | `updates_apply` | Update one item now | `POST /api/v1/actions/updates_apply`: `item`. Needs `[updates] apply`; checked after and put back when worse. Operators; audited step by step. |
 | `updates_postpone` | Postpone an update | `POST /api/v1/actions/updates_postpone`: `item`, `days` (0 lifts it). Operators; audited. |
@@ -287,6 +289,7 @@ Not a tool:
 | Action | Why |
 |---|---|
 | `pool_enrol` | It hands out a secret meant for a machine joining the pool, not for an agent. An operator creates enrolment tokens with the API, the web page or `paapeos pool enrol`. |
+| `device_request_deny`, `device_access_undo` | Who signs in is answered by a person, in their own browser session. |
 
 ## Resources
 

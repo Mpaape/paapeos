@@ -683,6 +683,8 @@ impl Service {
             !self.providers.inboxes.is_empty()
         } else if id.starts_with("study_") {
             self.study.is_some()
+        } else if id == PACKAGES_READ {
+            self.has_packages() && self.state_store.is_some()
         } else if id.starts_with("updates_") {
             self.updates().is_some()
         } else if id == STUDIO_IMAGE {
@@ -960,6 +962,7 @@ impl Service {
             MEDIA_REQUEST_CANCEL => self.run_media_request_cancel(actor, arguments, lang).await,
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
+            PACKAGES_READ => self.run_packages_read(actor, &arguments).await,
             ATTENTION_STOP | ATTENTION_RESUME => {
                 self.run_attention(actor, &spec.id, &arguments).await
             }
@@ -1416,6 +1419,30 @@ impl Service {
 
     /// Marks the reports of one failure solved (ADR 60): the use case
     /// checks the role and audits.
+    /// The repositories are read now; what each answered is on its screen.
+    async fn run_packages_read(
+        &self,
+        actor: &Principal,
+        arguments: &Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        use crate::packages::AskError;
+        let one = arguments.get("repository").and_then(Value::as_str);
+        let now = paapeos_core::model::time::now_unix();
+        // On the heap: a reading asks every repository, and whoever calls an
+        // action would carry the room for it on the stack.
+        let read = Box::pin(self.ask_packages(actor, one, now)).await;
+        let read = read.map_err(|error| {
+            let body = |kind| ErrorBody::new(kind, error.to_string());
+            match &error {
+                AskError::Forbidden => body(ErrorKind::Forbidden).needs("role operator"),
+                AskError::NotFound => body(ErrorKind::NotFound).needs("repository"),
+                AskError::TooMany(after) => body(ErrorKind::TooMany).retry_after(after.as_secs()),
+                AskError::Unavailable(_) => body(ErrorKind::Unavailable),
+            }
+        })?;
+        Ok(done(serde_json::json!({ "read": read })))
+    }
+
     async fn run_reports_solve(
         &self,
         actor: &Principal,

@@ -59,6 +59,8 @@ flate2.workspace = true
 tar.workspace = true
 futures.workspace = true
 percent-encoding = "2"
+# The digits of a checksum a package feed says (ADR 91).
+data-encoding = { version = "2", default-features = false, features = ["alloc"] }
 paapeos-core.workspace = true
 # Gaming computers (ADR 50): Sunshine's XML, and the magic packet that wakes
 # one.

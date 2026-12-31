@@ -5,9 +5,9 @@
 use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
     files_write, forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
-    media_subtitles, media_titles, media_watch, messages, network, openid, pages, password,
-    personal, pool, projects, reports, second_factor, security, session, settings_pages, sso,
-    study, system, topology, updates, workloads,
+    media_subtitles, media_titles, media_watch, messages, network, openid, packages, pages,
+    password, personal, pool, projects, reports, second_factor, security, session, settings_pages,
+    sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -16,7 +16,7 @@ use paapeos_app::openid::paths;
 use paapeos_core::media_catalog::valid_id;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::Target;
-use paapeos_core::shell::launcher::NetworkTab;
+use paapeos_core::shell::launcher::{CodeTab, NetworkTab};
 use serde_json::{json, Value};
 
 /// What a route is for.
@@ -235,6 +235,17 @@ pub fn network_path(tab: NetworkTab) -> Option<&'static str> {
     }
 }
 
+/// The address of a tab of the code: the projects at `/code`, the
+/// repositories at `/code/repositories`.
+#[must_use]
+pub fn code_path(tab: CodeTab) -> Option<&'static str> {
+    match tab {
+        CodeTab::Projects => Some("/code"),
+        CodeTab::Repositories => Some("/code/repositories"),
+        CodeTab::Unknown => None,
+    }
+}
+
 /// The address of a place inside paapeOS that a screen leads to; `None`
 /// for a place this build does not know, which is drawn as plain text.
 ///
@@ -281,6 +292,17 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
         Target::Network { tab } => network_path(*tab).map(str::to_string),
+        Target::Code { tab, q } => {
+            let path = code_path(*tab)?;
+            let pairs = q
+                .as_deref()
+                .filter(|q| !q.is_empty())
+                .map(|q| format!("q={}", query_value(q)));
+            Some(match pairs {
+                Some(pair) => format!("{path}?{pair}"),
+                None => path.to_string(),
+            })
+        }
         Target::Machine { machine, measure } => (!machine.is_empty()).then(|| {
             let path = format!("/infra/machines/{}", query_value(machine));
             let asked = measure
@@ -293,6 +315,19 @@ pub fn target_path(target: &Target) -> Option<String> {
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
             .map(|project| format!("/projects/{project}")),
+        Target::Packages {
+            repository: None, ..
+        } => Some("/packages".to_string()),
+        Target::Packages {
+            repository: Some(repository),
+            package,
+        } => service_id(repository)
+            .then(|| with_query(&format!("/packages/{repository}"), &named(package))),
+        Target::PackageWays {
+            repository,
+            package,
+        } => service_id(repository)
+            .then(|| with_query(&format!("/packages/{repository}/use"), &named(package))),
         Target::MediaHome => Some("/media/titles".to_string()),
         Target::MediaLibrary {
             source,
@@ -411,6 +446,7 @@ pub fn target_path(target: &Target) -> Option<String> {
             card: Some(card),
         } => Some(format!("/study/decks/{deck}/review?card={card}")),
         Target::Notifications => Some("/notifications".to_string()),
+        Target::Devices => Some("/sessions".to_string()),
         Target::Outbox { state: None } => Some("/outbox".to_string()),
         Target::Outbox { state: Some(state) } => {
             Some(format!("/outbox?state={}", query_value(state)))
@@ -433,6 +469,14 @@ pub fn target_path(target: &Target) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The thing of a repository a place is of, as a query.
+fn named(package: &Option<String>) -> Vec<String> {
+    let package = package.iter();
+    package
+        .map(|package| format!("package={}", query_value(package)))
+        .collect()
 }
 
 /// `path`, with the pairs of a query when there are any.
@@ -661,8 +705,15 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/code",
             Page,
-            "Repositories on the code host",
+            "Code: the owner's active projects, and the repositories in a tab of their own",
             || get(pages::code),
+        ),
+        route(
+            "GET",
+            "/code/repositories",
+            Page,
+            "Every repository of every code host, with a filter (?q=)",
+            || get(pages::code_repositories),
         ),
         route(
             "GET",
@@ -754,6 +805,27 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One item of updates: what changes, the vulnerabilities it fixes, its history and the actions",
             || get(pages::updates_item),
+        ),
+        route(
+            "GET",
+            "/packages",
+            Page,
+            "Packages and images: how much room they take, what takes it, and each repository (ADR 91)",
+            || get(pages::packages),
+        ),
+        route(
+            "GET",
+            "/packages/{repository}",
+            Page,
+            "One repository of packages, and with `package` one thing of it with its versions",
+            || get(pages::package_repository),
+        ),
+        route(
+            "GET",
+            "/packages/{repository}/use",
+            Page,
+            "The exact lines a device uses a repository of packages with, for each system",
+            || get(pages::package_ways),
         ),
         route(
             "GET",
@@ -2434,6 +2506,34 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/packages",
+            Api,
+            "Packages and images: each repository with the room it takes, what can be done there and when it was last read, and what takes most room (ADR 91)",
+            || get(packages::packages),
+        ),
+        route(
+            "GET",
+            "/api/v1/packages/ui",
+            Api,
+            "The packages and images as a screen of generic blocks, translated",
+            || get(packages::packages_ui),
+        ),
+        route(
+            "GET",
+            "/api/v1/packages/repositories/{repository}",
+            Api,
+            "One repository and what it holds: each thing with its versions, their size and what runs them",
+            || get(packages::repository),
+        ),
+        route(
+            "GET",
+            "/api/v1/packages/repositories/{repository}/ways",
+            Api,
+            "The exact lines a device uses the repository with, for each system; with `package` (`kind:name`), for that thing",
+            || get(packages::ways),
+        ),
+        route(
+            "GET",
             "/api/v1/projects",
             Api,
             "The projects: each repository's roadmap, open issues with where they are, pull requests with their checks, releases, and what waits for the owner (ADR 37)",
@@ -2480,6 +2580,15 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time",
             || get(files::search),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/files/archive",
+            Api,
+            "One zip of chosen files and folders of the caller's sources (source= and path= for each), made as it is sent and never kept on disk (ADR 93)",
+            || get(files::archive),
         )
         .with(Access::Act)
         .for_members(),
@@ -3036,7 +3145,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/figure",
             Page,
-            "The figure of a screen the caller may see, as SVG (?module=, ?app=&screen=&item=, ?machine=&measure=, or of their home the ring, ?home=ring, and the glasses as a piece of the page, ?home=glasses; &frame=phone, wide or mini, and for a wide one the box it is shown in, &w=&h=); 404 when it has none (ADR 88)",
+            "The figure of a screen the caller may see, as SVG (?module=, ?app=&screen=&item=, ?machine=&measure=, ?repository=&package=, or of their home the ring, ?home=ring, and the glasses as a piece of the page, ?home=glasses; &frame=phone, wide or mini, and for a wide one the box it is shown in, &w=&h=); 404 when it has none (ADR 88)",
             || get(shell::figure),
         )
         .for_members(),

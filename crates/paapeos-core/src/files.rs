@@ -67,6 +67,10 @@ pub const SEARCH_SECONDS: u64 = 10;
 pub const QUERY_MAX: usize = 200;
 /// The most bytes of a text file MCP returns.
 pub const MCP_TEXT_MAX: usize = 64 * 1024;
+/// The most files one download archive may hold.
+pub const ARCHIVE_FILES_MAX: usize = 10_000;
+/// The most bytes of the files of one download archive (4 GiB).
+pub const ARCHIVE_BYTES_MAX: u64 = 4 * 1024 * 1024 * 1024;
 
 /// What an entry of a folder is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]

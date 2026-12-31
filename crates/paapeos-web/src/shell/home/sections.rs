@@ -3,6 +3,7 @@
 use super::{Item, Open, Sources, Stand};
 use crate::shell::icons::Icon;
 use paapeos_core::apps::{AppState, InstalledApp, Placement};
+use paapeos_core::shell::launcher::module_of_service;
 use std::collections::BTreeSet;
 
 /// Whether the screen of `section` shows something besides the apps placed in
@@ -43,6 +44,51 @@ fn shows_its_own(src: &Sources<'_>, section: &str) -> bool {
 fn no_files(src: &Sources<'_>, section: &str) -> bool {
     let acts = src.caller.is_none_or(|caller| caller.role.may_act());
     section == "files" && src.folders.is_empty() && !acts
+}
+
+/// A service that is the one place of a module of its own, such as the vault,
+/// is that module: the module keeps its name and opens its screen, with the
+/// service's mark and state, and is found by the service's names. The service
+/// is no second icon.
+fn its_service(items: &mut [Item], src: &Sources<'_>) {
+    for status in src.services {
+        let info = &status.service;
+        let Some(module) = module_of_service(&info.capabilities) else {
+            continue;
+        };
+        let key = format!("m:{}", module.slug());
+        let Some(at) = items.iter().position(|item| item.key == key) else {
+            continue;
+        };
+        let svc = items
+            .iter()
+            .position(|item| super::is_service(item, &info.id));
+        let Some(svc) = svc else {
+            continue;
+        };
+        if items[svc].stand == Stand::Same {
+            continue;
+        }
+        let (icon, health, words) = {
+            let service = &items[svc];
+            let words = std::iter::once(service.name.clone())
+                .chain(service.words.iter().cloned())
+                .collect::<Vec<_>>();
+            (service.icon.clone(), service.health, words)
+        };
+        items[at].icon = icon;
+        if let Some(health) = health {
+            let old = items[at].health;
+            items[at].health =
+                Some(super::worst(old.into_iter().chain([health])).unwrap_or(health));
+        }
+        for word in words {
+            if !items[at].words.contains(&word) {
+                items[at].words.push(word);
+            }
+        }
+        items[svc].stand = Stand::Same;
+    }
 }
 
 /// A section and its application are one icon: of a section that would only
@@ -105,5 +151,6 @@ pub(super) fn one_icon_each(
             }
         }
     }
+    its_service(items, src);
     barren
 }

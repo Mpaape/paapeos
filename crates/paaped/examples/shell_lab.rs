@@ -71,6 +71,8 @@
 mod day;
 #[path = "shell_lab/network.rs"]
 mod network;
+#[path = "shell_lab/packages.rs"]
+mod packages;
 #[path = "shell_lab/places.rs"]
 mod places;
 #[path = "../tests/support/port.rs"]
@@ -316,7 +318,9 @@ async fn answer(method: Method, uri: Uri, body: Bytes) -> Response {
         "wger" => wger(&asked),
         "kavita" => kavita(&asked),
         "miniflux" => miniflux(&asked),
-        "forgejo" => forgejo(&asked),
+        "forgejo" => packages::of_the_code_host(&asked).or_else(|| forgejo(&asked)),
+        // A container registry answers at the root of its host.
+        "v2" => packages::registry(&asked),
         "github" => github(&asked),
         "home-assistant" => home_assistant(&asked),
         "matrix" => matrix(&asked),
@@ -1574,6 +1578,7 @@ fn service_name(id: &str) -> &'static str {
         "news" => "News",
         "git" => "Forgejo",
         "hub" => "GitHub",
+        "cloud-images" => "Registry",
         "house" => "Home Assistant",
         "inbox" => "Chat",
         "games" => "Games",
@@ -1689,7 +1694,14 @@ fn config_toml(
             "forgejo",
             "forgejo",
             true,
-            "category = \"code\"\n[services.options]\nrepositories = [\"ana/site\"]\n",
+            "category = \"code\"\n[services.options]\nrepositories = [\"ana/site\"]\npackages = \"lab\"\npublic_url = \"https://git.example.org\"\nlimit_gb = 4\n",
+        ),
+        (
+            "cloud-images",
+            "oci",
+            "",
+            false,
+            "category = \"code\"\n[services.options]\nimages = [\"example/reader\", \"example/site\"]\npublic_url = \"https://registry.example.org\"\n",
         ),
         (
             "hub",

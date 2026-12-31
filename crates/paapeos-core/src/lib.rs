@@ -27,6 +27,7 @@ pub mod messages;
 pub mod model;
 pub mod network;
 pub mod openid;
+pub mod packages;
 pub mod people;
 pub mod personal;
 pub mod plain;

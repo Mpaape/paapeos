@@ -439,6 +439,23 @@ impl ServiceEntry {
         }
     }
 
+    /// The option `key` as a whole number, zero or more; `None` when it is
+    /// not set.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError::WrongType`] when it is set to something else.
+    pub fn whole(&self, key: &str) -> Result<Option<u64>, OptionError> {
+        let wrong = || self.wrong(key, "a whole number, zero or more");
+        match self.options.get(key) {
+            None => Ok(None),
+            Some(toml::Value::Integer(value)) => {
+                u64::try_from(*value).map(Some).map_err(|_| wrong())
+            }
+            Some(_) => Err(wrong()),
+        }
+    }
+
     /// The option `key` as a list of text; `None` when it is not set.
     ///
     /// # Errors

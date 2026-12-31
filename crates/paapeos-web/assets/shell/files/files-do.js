@@ -297,12 +297,18 @@
 
   /* ---------- what may be done with things, in one list for the menu, the bar, the panel and the keys ---------- */
   let clip = null;
-  const DOWN = 3;
   function download(list) {
-    for (const one of list) {
+    if (!list.length) return;
+    if (list.length === 1 && list[0].entry.kind !== 'folder') {
+      const one = list[0];
       const a = h('a', { href: address(one.service, 'content', { path: one.entry.path, download: 1 }), download: one.entry.name });
       document.body.append(a); a.click(); a.remove();
+      return;
     }
+    /* a link, as of one file: the programs of the computer and of the telephone keep it the same way */
+    const asked = new URLSearchParams(list.flatMap(one => [['source', one.service], ['path', one.entry.path]]));
+    const a = h('a', { href: '/api/v1/files/archive?' + asked, download: 'files.zip' });
+    document.body.append(a); a.click(); a.remove();
   }
   function deeds(list) {
     if (!list.length) return {};
@@ -312,12 +318,11 @@
         ...(list.every(one => can(one.service, 'erase')) ? { erase: { icon: 'trash', label: t('erase'), short: t('erase_short'), danger: true, layer: true, run: b => erase(list, b) } } : {}),
       };
     }
-    const one = list.length === 1 ? list[0] : null, files = list.every(x => x.entry.kind !== 'folder'), every = (...rights) => list.every(x => can(x.service, ...rights));
+    const one = list.length === 1 ? list[0] : null, downloadable = list.length > 0, every = (...rights) => list.every(x => can(x.service, ...rights));
     const copies = anywhere(list, true), moves = anywhere(list, false);
     return {
       ...(one ? { open: { icon: one.entry.kind === 'folder' ? 'folder-open' : 'eye', label: t('open'), key: '↵', run: () => F.enter(one) } } : {}),
-      /* each download holds a place of the few a person has to read with */
-      ...(files && list.length <= DOWN ? { download: { icon: 'download-simple', label: t('download'), run: () => download(list) } } : {}),
+      ...(downloadable ? { download: { icon: 'download-simple', label: t('download'), run: () => download(list) } } : {}),
       ...(one && F.place.kind !== 'folder' ? { show: { icon: 'folder', label: t('show_in_folder'), run: () => { const id = idOf(one); F.after = () => { const it = F.entries.find(x => idOf(x) === id); if (it) { choose(phone() ? [] : [id]); F.focusItem(it); } }; F.go({ kind: 'folder', source: one.service, path: parentOf(one.entry.path) }); } } } : {}),
       ...(copies ? { copy: { icon: 'copy', label: t('copy'), key: t('key.ctrl') + ' C', run: () => hold(list, false) } } : {}),
       ...(moves ? { cut: { icon: 'scissors', label: t('cut'), key: t('key.ctrl') + ' X', run: () => hold(list, true) } } : {}),

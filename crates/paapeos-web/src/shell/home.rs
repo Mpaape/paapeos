@@ -31,7 +31,7 @@ use paapeos_core::api::Attention;
 use paapeos_core::apps::{AppState, InstalledApp};
 use paapeos_core::model::{App, AppSource, Audience, Health, Module, Principal};
 use paapeos_core::sections::SectionCatalog;
-use paapeos_core::service::ServiceStatus;
+use paapeos_core::service::{Capability, ServiceStatus};
 use paapeos_core::shell::launcher::{is_folder, of_section, Does, NetworkTab, Shelf};
 use paapeos_core::shell::prefs::Arrangement;
 use paapeos_core::whereabouts::{short, Found};
@@ -425,7 +425,8 @@ fn watch(items: &mut [Item], src: &Sources<'_>) {
     for item in items.iter_mut() {
         if let Open::Module(module) = item.open {
             let feeds = |one: &ServiceStatus| one.service.modules.contains(&module);
-            if item.key.starts_with("m:") && src.services.iter().any(feeds) {
+            if item.key.starts_with("m:") && item.health.is_none() && src.services.iter().any(feeds)
+            {
                 item.health = Some(read);
             }
         }
@@ -490,6 +491,16 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             .get(id)
             .is_some_and(|section| section.shown_to(src.caller))
     };
+    let code_name = src
+        .sections
+        .all()
+        .iter()
+        .find(|section| {
+            section.module == Some(Module::Code)
+                && section.shown_to(src.caller)
+                && !src.sections.is_hidden(section.id.as_str())
+        })
+        .map(|section| section.names.get(src.lang).to_string());
     for section in src
         .sections
         .all()
@@ -500,6 +511,19 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             continue;
         }
         let name = section.names.get(src.lang).to_string();
+        if section.id.as_str() == "projects" && code_name.is_some() {
+            items.push(Item {
+                key: format!("s:{}", section.id.as_str()),
+                name,
+                icon: icons::Icon::Glyph(section.icon.as_str().to_string()),
+                section: Some(section.id.as_str().to_string()),
+                health: None,
+                open: Open::Section(section.id.as_str().to_string()),
+                words: vec![section.id.as_str().to_string()],
+                stand: Stand::Within(code_name.clone().unwrap_or_default()),
+            });
+            continue;
+        }
         if let Some(module) = section.module {
             if OWN_PARTS.contains(&module) {
                 continue;
@@ -659,17 +683,32 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                     .find(|app| app.url.trim_end_matches('/') == url)?;
                 section_of_category(src.sections, &app.category).filter(reachable)
             });
-        let open = match url {
+        let page = url.filter(|_| info.url_is_page);
+        let open = match page {
             _ if folder && theirs => Open::Folder(info.id.clone()),
             Some(url) => Open::Url(url.to_string()),
             None if lab => Open::Service(info.id.clone()),
             None => Open::Nothing,
         };
-        let stand = match (place, &files) {
-            _ if own_site => Stand::Same,
-            (Some(place), _) => Stand::On(place),
-            (None, Some(files)) if folder => Stand::Within(files.clone()),
-            (None, _) => Stand::On(by_kind),
+        let in_code = code_name.is_some()
+            && info
+                .capabilities
+                .iter()
+                .any(|one| matches!(one, Capability::Code | Capability::Projects));
+        let stand = if in_code {
+            Stand::Within(code_name.clone().unwrap_or_default())
+        } else {
+            match (place, &files) {
+                _ if own_site => Stand::Same,
+                (Some(place), _) => Stand::On(place),
+                (None, Some(files)) if folder => Stand::Within(files.clone()),
+                (None, _) => Stand::On(by_kind),
+            }
+        };
+        let section = if in_code {
+            Some(Module::Code.slug().to_string())
+        } else {
+            section
         };
         let key = format!("svc:{}", slug(&info.id));
         located.insert(key.clone(), Located::new(&status.found, url));

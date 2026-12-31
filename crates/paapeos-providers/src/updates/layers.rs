@@ -10,7 +10,7 @@
 //! the limits is downloaded, and a file above its own limit is left out and
 //! said so.
 
-use super::oci::OciRegistry;
+use crate::oci::OciRegistry;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use paapeos_core::updates::packages::{
@@ -577,7 +577,7 @@ impl LayerReader {
         file.flush()
             .await
             .map_err(|e| failed(format!("a temporary file: {e}")))?;
-        if format!("sha256:{}", super::oci::hex(&hasher.finalize())) != digest {
+        if format!("sha256:{}", crate::oci::hex(&hasher.finalize())) != digest {
             return Err(failed("a layer does not match its digest"));
         }
         Ok(())

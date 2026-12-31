@@ -421,14 +421,14 @@ async fn every_administrator_is_told_who_was_let_in_and_can_undo_it() {
     assert!(said.contains("vic") && said.contains("phone"), "{said}");
     assert!(told[1].1.contains("Ana Lima"), "{told:?}");
     assert!(told[0].1.contains("by server"), "{told:?}");
-    // The others read of a device of their own, never this.
-    for other in ["vic", "ana"] {
-        let told = lab.told(other).await;
-        assert!(
-            told.iter().all(|(id, _)| id.is_empty()),
-            "{other}: {told:?}"
-        );
-    }
+    // The others read of a device of their own, which they too can undo, and
+    // never of another's.
+    let own = lab.told("vic").await;
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert_eq!(&own[0].0, approval);
+    let own = lab.told("ana").await;
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert_eq!(own[0].0, told[1].0, "what her invitation let in");
     // The other administrator undoes what the notice names.
     let leo = Home::of(&lab.server, &leo).await;
     let path = format!("/api/v1/device/approvals/{approval}/undo");

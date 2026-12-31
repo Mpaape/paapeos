@@ -4,6 +4,8 @@ Every kind of service paapeOS can read, what it reads, and the keys each one acc
 
 Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`, `runs_on`, `category`, `place` and `health_path` (see [the configuration reference](configuration.md#services)). The tables below say, per adapter, whether `url` and `token_file` are used, and which `[services.options]` keys exist. An option an adapter does not know is an error that names the service.
 
+In some adapters `url` is an API or metrics endpoint, not a page for people: `node-list`, `kubernetes`, `docker`, `libvirt`, `openai`, `github`, `oci`, `nuget`, `matrix`, `folder`, `smb`, `headscale`, `tailscale`, `cert-manager`, `certificate-files`, `acme`, `newpipe`, `traefik`, `caddy` and `cloudflared`. Their icon opens their page in paapeOS, and `url` is asked only to know whether they answer.
+
 ## Summary
 
 | Adapter | Capabilities | `url` | `token_file` | Options | Accounts |
@@ -29,8 +31,10 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
 | `hangar` | models (and its download queue) | required | optional, bearer | – | unknown |
-| `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
+| `forgejo` | code, projects, packages | required | optional, `Authorization: token` | `repositories`, `decision_label`, `packages`, `distribution`, `component`, `rpm_group`, `public_url`, `limit_gb`, `warn_percent` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
+| `oci` | packages | required | optional, the password of HTTP Basic (with `username`), or `user:password`, or a bearer token | `images`, `username`, `public_url`, `limit_gb`, `warn_percent` | unknown |
+| `nuget` | packages | required | optional, the password or key of HTTP Basic (needs `username`) | `names`, `username`, `public_url`, `limit_gb`, `warn_percent` | unknown |
 | `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps`, `public_url` | own |
 | `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps`, `public_url` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
@@ -463,7 +467,50 @@ Forgejo or Gitea. The token needs read access only.
 | `repositories` | Optional. A list of `owner/name`: each is also read as a project ([ADR 37](../adr/0037-projects.md), [reference](projects.md)). Without it the service only lists repositories. |
 | `decision_label` | The label that marks an issue as waiting for the owner; `needs-decision` when absent. Needs `repositories`. |
 | Projects read | Under `/api/v1/repos/{owner}/{name}`: `/milestones?state=open`, `/issues?state=open&type=issues`, `/pulls?state=open&sort=recentupdate`, `/branches`, `/releases`; `/issues?state=closed&type=issues&milestones={title}&limit=1` for the first three milestones (what is done is the list's length, `X-Total-Count`); `/commits/{sha}/status` for the ten most recently updated pull requests; and, when the open issues are cut, `/labels` and `/issues?...&labels={name}`. Lists are paged with `limit=50` up to the limits of the [projects reference](projects.md#limits). A status of `warning` is read as not known. |
+| `packages` | Optional. A user or an organization of the server: the images and packages it owns are read too ([ADR 91](../adr/0091-packages-and-images.md)), Debian, RPM and NuGet. The token then needs `read:package`. A second owner is a second service. The options below need it. |
+| `distribution`, `component` | What the source of APT names, `stable` and `main` when absent: the server's API does not say it. |
+| `rpm_group` | The group of the RPM packages, such as `rocky/el9`; none when absent. |
+| `public_url`, `limit_gb`, `warn_percent` | As for [every repository of packages](#repositories-of-packages). |
+| Packages read | `GET /api/v1/packages/{owner}?type={type}&limit=50&page=N` for `container`, `debian`, `rpm` and `nuget`; `.../{type}/{name}/{version}/files` for the size and the SHA-256 of each file; and `GET /v2/{owner}/{name}/manifests/...` for what an image is made of |
 | Writes | Nothing |
+
+## oci
+
+A container registry of the [OCI distribution API](https://github.com/opencontainers/distribution-spec/blob/main/spec.md), at any address, read only ([ADR 91](../adr/0091-packages-and-images.md)).
+
+| | |
+|---|---|
+| `url` | **Required.** The registry's address, a host and a port without a path, such as `https://registry.example.org`. `https://docker.io` is Docker Hub. |
+| `images` | The names of the images, such as `["lab/site"]`. Without it every one the registry lists at `/v2/_catalog` is read. That list is not in the specification, and `docker.io` and `ghcr.io` do not answer it: there the option is required. |
+| `username`, `token_file` | Optional: the user, and the file with the password or token. Without `username` the file holds `user:password`, or a bearer token. |
+| `public_url`, `limit_gb`, `warn_percent` | As for [every repository of packages](#repositories-of-packages). |
+| Reads | `GET /v2/_catalog`, `/v2/{name}/tags/list` and `/v2/{name}/manifests/{reference}`, one more for each platform of an image. When it limits the rate it is not asked again until the time it gives |
+| Writes | Nothing |
+
+## nuget
+
+A NuGet feed, anywhere, which is what Chocolatey installs from; read only ([ADR 91](../adr/0091-packages-and-images.md)).
+
+| | |
+|---|---|
+| `url` | **Required.** An address that ends in `.json` is the service index of [version 3](https://learn.microsoft.com/en-us/nuget/api/overview); any other is a feed of version 2 (OData). |
+| `names` | The packages to read, such as `["Tool.Lab"]`. Without it everything the feed lists is read, at most 5,000 versions: name them for a public feed. |
+| `username`, `token_file` | Optional, together: the user, and the file with the password or key, sent to the host of `url` only. |
+| `public_url`, `limit_gb`, `warn_percent` | As for [every repository of packages](#repositories-of-packages). |
+| Reads | Version 3: the index, its search, the list of versions of a name, and the size of each file, from the header of a `HEAD` (or of a `GET` that is not read, where there is none), since the feed says neither size nor sum. Version 2: `Packages()`, `FindPackagesById()` and one entry for each version, with its size and sum |
+| Writes | Nothing |
+
+## Repositories of packages
+
+`forgejo` with `packages`, `oci` and `nuget` take these options too:
+
+| | |
+|---|---|
+| `public_url` | The address the devices take the packages by, when it is not `url`. The lines a device is given have this one, and so have the images that are compared with what runs. |
+| `limit_gb` | The most the repository may take, in GiB. Without it there is an amount and no warning. |
+| `warn_percent` | From how much of the limit it asks for attention, 1 to 100; `85` when absent. |
+
+Each is read every six hours, and again fifteen minutes after one that failed. What is read is kept in the state store, so it needs [`[state]`](configuration.md#state).
 
 ## github
 

@@ -286,9 +286,9 @@ pub struct SectionDeclaration {
 
 /// The sections the server adds by itself when what they show is configured
 /// and no section of that id is declared: the updates of the lab (ADR 34), the
-/// projects (ADR 37) and the files (ADR 92), in this order. Their names are
-/// built in.
-pub const IMPLICIT: [&str; 3] = ["updates", "projects", "files"];
+/// projects (ADR 37), the files (ADR 92) and the packages (ADR 91), in this
+/// order. Their names are built in.
+pub const IMPLICIT: [&str; 4] = ["updates", "projects", "files", "packages"];
 
 /// The household's shared sections (ADR 31): the smart home, the game
 /// libraries and the projects (ADR 37). Their readers say who among the
@@ -558,6 +558,11 @@ impl SectionCatalog {
             "updates" => ["Updates", "Actualizaciones", "Atualizações"],
             "projects" => ["Projects", "Proyectos", "Projetos"],
             "files" => ["Files", "Archivos", "Arquivos"],
+            "packages" => [
+                "Packages and images",
+                "Paquetes e imágenes",
+                "Pacotes e imagens",
+            ],
             _ => return self,
         };
         let audience = match id {

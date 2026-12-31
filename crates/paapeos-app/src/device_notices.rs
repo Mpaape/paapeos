@@ -30,12 +30,13 @@ pub fn client_of(from: &str) -> Option<&str> {
 }
 
 /// The title and the sentence of a password that was chosen, changed or taken
-/// back: with the server's own command when there is no `device`.
+/// back: with the server's own command when there is no `device`. The network
+/// address is kept apart, in the event's `from`.
 #[must_use]
 pub fn password_words(
     what: PasswordChange,
     device: &str,
-    from: &str,
+    _from: &str,
     by: &str,
     i18n: &I18n,
     lang: Lang,
@@ -51,10 +52,7 @@ pub fn password_words(
         (_, SERVER) => "password.told.by_server",
         _ => "password.told.where",
     };
-    (
-        subject.to_string(),
-        where_from(t(text), device, from, by, t),
-    )
+    (subject.to_string(), with_device(t(text), device, by, t))
 }
 
 /// The same of a second factor (ADR 90).
@@ -62,7 +60,7 @@ pub fn password_words(
 pub fn second_factor_words(
     what: SecondFactorChange,
     device: &str,
-    from: &str,
+    _from: &str,
     by: &str,
     i18n: &I18n,
     lang: Lang,
@@ -79,17 +77,13 @@ pub fn second_factor_words(
         (_, SERVER) => "password.told.by_server",
         _ => "password.told.where",
     };
-    (
-        subject.to_string(),
-        where_from(t(text), device, from, by, t),
-    )
+    (subject.to_string(), with_device(t(text), device, by, t))
 }
 
-/// `text` with the device, where it was and who did it.
-fn where_from<'a>(
+/// `text` with the device and who did it; never a network address.
+fn with_device<'a>(
     text: &str,
     device: &'a str,
-    from: &'a str,
     by: &str,
     t: impl Fn(&'static str) -> &'a str,
 ) -> String {
@@ -97,10 +91,70 @@ fn where_from<'a>(
         "" => t("approve.unknown"),
         device => device,
     };
-    let from = client_of(from).filter(|from| !from.is_empty());
-    text.replace("{device}", device)
-        .replace("{from}", from.unwrap_or(t("approve.no_origin")))
-        .replace("{by}", by)
+    text.replace("{device}", device).replace("{by}", by)
+}
+
+/// Whether a request of access still waits, at `at`, among `waiting`.
+fn asking_over(request: Option<&str>, at: &str, waiting: &[String], now: u64) -> bool {
+    let late = time::unix(at).is_none_or(|at| now >= at.saturating_add(REQUEST_TTL));
+    late || request.is_some_and(|id| !waiting.iter().any(|one| one == id))
+}
+
+/// The legacy description a notice carried before the device and address
+/// were kept apart: `device sign-in … (program, paapeos · linux, from …)`.
+fn split_legacy(described: &str) -> Option<(String, String)> {
+    let rest = described.strip_prefix("device sign-in ")?;
+    let inside = rest.split_once('(')?.1.strip_suffix(')')?;
+    let after_kind = inside.split_once(", ")?.1;
+    match after_kind.rsplit_once(", from ") {
+        Some((device, from)) => {
+            let from = from.split_once(" (").map_or(from, |(address, _)| address);
+            Some((device.trim().to_string(), from.trim().to_string()))
+        }
+        None => Some((after_kind.trim().to_string(), String::new())),
+    }
+}
+
+/// Joins the notices of the same request, tells which request is over, and
+/// marks an over request as no longer new. It changes nothing that is stored.
+pub fn settle(listed: &mut Vec<Notification>, waiting: &[String], now: u64) {
+    let before = std::mem::take(listed);
+    for mut one in before {
+        if let EventKind::DeviceAsking { request, over, .. } = &mut one.event.kind {
+            *over = asking_over(request.as_deref(), &one.event.at, waiting, now);
+            if *over {
+                one.read = true;
+            }
+        }
+        if let EventKind::DeviceAsking { .. } = &one.event.kind {
+            let same = |other: &Notification| match (&other.event.kind, &one.event.kind) {
+                (
+                    EventKind::DeviceAsking {
+                        request: a,
+                        device: da,
+                        from: fa,
+                        ..
+                    },
+                    EventKind::DeviceAsking {
+                        request: b,
+                        device: db,
+                        from: fb,
+                        ..
+                    },
+                ) => match (a, b) {
+                    (Some(a), Some(b)) => a == b,
+                    (None, None) => da == db && fa == fb,
+                    _ => false,
+                },
+                _ => false,
+            };
+            if let Some(kept) = listed.iter_mut().find(|other| same(other)) {
+                kept.read = kept.read && one.read;
+                continue;
+            }
+        }
+        listed.push(one);
+    }
 }
 
 /// Writes the notices about devices and passwords among `listed` for a reader
@@ -114,19 +168,18 @@ pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I1
     };
     for one in listed {
         let at = one.event.at.clone();
+        let mut over_now = false;
         match &mut one.event.kind {
             EventKind::DeviceAsking {
                 text,
                 device,
-                from,
                 request,
                 over,
+                ..
             } => {
-                *text = t("approve.told")
-                    .replace("{device}", &shown(device))
-                    .replace("{from}", client_of(from).unwrap_or(t("approve.no_origin")));
-                let late = time::unix(&at).is_none_or(|at| now >= at.saturating_add(REQUEST_TTL));
-                *over = late || request.as_ref().is_some_and(|id| !waiting.contains(id));
+                *text = t("approve.told").replace("{device}", &shown(device));
+                *over = asking_over(request.as_deref(), &at, waiting, now);
+                over_now = *over;
             }
             EventKind::DeviceAdmitted {
                 subject,
@@ -136,28 +189,27 @@ pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I1
                 from,
                 person,
                 ..
-            } => match person {
-                Some(person) => {
-                    *subject = t("approve.done").to_string();
-                    *text = t("approve.let_in")
-                        .replace("{device}", &shown(device))
-                        .replace("{by}", by)
-                        .replace("{person}", person);
+            } => {
+                if let Some((named, address)) = split_legacy(device) {
+                    *device = named;
+                    if !address.is_empty() {
+                        *from = address;
+                    }
                 }
-                None => {
-                    *subject = t("device.admitted_subject").to_string();
-                    // Let in with a token, there is no device it came from.
-                    let sentence = match from.as_str() {
-                        "" => "device.admitted_by_token",
-                        _ => "device.admitted_text",
-                    };
-                    *text = t(sentence)
-                        .replace("{device}", &shown(device))
-                        .replace("{from}", from)
-                        .replace("{when}", &at)
-                        .replace("{by}", by);
+                match person {
+                    Some(person) => {
+                        *subject = t("approve.done").to_string();
+                        *text = t("approve.let_in")
+                            .replace("{device}", &shown(device))
+                            .replace("{by}", by)
+                            .replace("{person}", person);
+                    }
+                    None => {
+                        *subject = t("device.admitted_subject").to_string();
+                        *text = t("device.admitted_text").replace("{device}", &shown(device));
+                    }
                 }
-            },
+            }
             EventKind::PasswordChanged {
                 subject,
                 text,
@@ -175,6 +227,9 @@ pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I1
                 by,
             } => (*subject, *text) = second_factor_words(*what, device, from, by, i18n, lang),
             _ => {}
+        }
+        if over_now {
+            one.read = true;
         }
     }
 }
@@ -226,7 +281,7 @@ mod tests {
     #[test]
     fn a_notice_is_read_in_the_readers_language_whatever_was_stored() {
         let (text, _) = read(notice(1000, asking(Some("a"))), &["a"], 1001);
-        assert_eq!(text, "Chrome \u{b7} Android solicita acesso, de 192.0.2.7.");
+        assert_eq!(text, "Chrome \u{b7} Android solicita acesso.");
         let admitted = |person: Option<&str>| EventKind::DeviceAdmitted {
             subject: "Access approved".into(),
             text: "Access approved for Ana, by bo: Chrome.".into(),
@@ -240,21 +295,20 @@ mod tests {
         assert_eq!(text, "Acesso aprovado para Ana, por bo: Chrome.");
         // One to the person themself, or from before the parts were kept.
         let (text, _) = read(notice(1000, admitted(None)), &[], 1001);
-        assert!(text.starts_with("bo ") && !text.contains('{'), "{text}");
-        assert!(text.contains(", de bo, em "), "{text}");
-        let mut by_token = admitted(None);
-        if let EventKind::DeviceAdmitted { from, .. } = &mut by_token {
-            from.clear();
+        assert_eq!(text, "Chrome entrou como voc\u{ea}.");
+        // One kept before its parts were apart is told the same way, and its
+        // address stays out of the sentence.
+        let mut old = admitted(None);
+        if let EventKind::DeviceAdmitted { device, .. } = &mut old {
+            *device =
+                "device sign-in for ana (browser, Chrome \u{b7} Android, from 192.0.2.7)".into();
         }
-        let (text, _) = read(notice(1000, by_token), &[], 1001);
-        assert!(
-            text.contains(": Chrome, em ") && !text.contains(", de "),
-            "{text}"
-        );
+        let (text, _) = read(notice(1000, old), &[], 1001);
+        assert_eq!(text, "Chrome \u{b7} Android entrou como voc\u{ea}.");
     }
 
     #[test]
-    fn a_password_that_changed_is_told_with_where_from() {
+    fn a_password_that_changed_is_told_with_its_device() {
         let i18n = I18n::load().unwrap();
         let read = |what, device: &str, from: &str, by: &str, lang| {
             let mut one = notice(
@@ -280,10 +334,7 @@ mod tests {
         };
         let (device, from) = ("Chrome \u{b7} Android", "192.0.2.7 (via 192.0.2.1)");
         let words = read(PasswordChange::Changed, device, from, "", Lang::Pt);
-        assert_eq!(
-            words,
-            ["Senha alterada", "Em Chrome \u{b7} Android, de 192.0.2.7."]
-        );
+        assert_eq!(words, ["Senha alterada", "Em Chrome \u{b7} Android."]);
         let words = read(PasswordChange::Created, "", "", SERVER, Lang::Pt);
         assert_eq!(words, ["Senha criada", "Pelo comando do servidor."]);
         let words = read(PasswordChange::Removed, "Chrome", "", "Eva", Lang::En);
@@ -313,14 +364,14 @@ mod tests {
     }
 
     #[test]
-    fn a_second_factor_that_changed_is_told_with_where_from() {
+    fn a_second_factor_that_changed_is_told_with_its_device() {
         let i18n = I18n::load().unwrap();
         let said =
             |what, device, from, by| second_factor_words(what, device, from, by, &i18n, Lang::Pt);
         let from = "192.0.2.7 (via 192.0.2.1)";
         let (subject, text) = said(SecondFactorChange::TurnedOn, "Chrome", from, "");
         assert_eq!(subject, "Verificação em duas etapas ativada");
-        assert_eq!(text, "Em Chrome, de 192.0.2.7.");
+        assert_eq!(text, "Em Chrome.");
         let (subject, text) = said(SecondFactorChange::TurnedOff, "", "", SERVER);
         assert_eq!(subject, "Verificação em duas etapas desativada");
         assert_eq!(text, "Pelo comando do servidor.");

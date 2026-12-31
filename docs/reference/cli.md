@@ -543,6 +543,16 @@ paapeos games --playable --offset 30
 
 `paapeos games` also lists the consoles behind a video converter ([adapter](adapters.md#gbs-control)), with the input to choose on the television. An operator chooses one and changes how it is drawn with actions: `paapeos actions run consoles_select converter=converter console=console-1`, `paapeos actions run consoles_set converter=converter setting=scanlines value=on` and `paapeos actions run consoles_restore converter=converter`. The last two ask first, since the picture changes for whoever is watching; `--yes` skips the question.
 
+### `paapeos packages [list|show|use]`
+
+The repositories of container images and packages ([ADR 91](../adr/0091-packages-and-images.md)), as each was last read.
+
+- `paapeos packages` (or `list`): how much room they take, each repository, and what takes most room. `--json` prints `GET /api/v1/packages`.
+- `paapeos packages show <repository> [kind:name]`: what one repository holds, or one thing of it with its versions. `--json` prints the repository.
+- `paapeos packages use <repository> [kind:name]`: the exact lines a device uses it with, for each system.
+
+Ask for a reading now with `paapeos actions run packages_read`.
+
 ### `paapeos projects [list|show]`
 
 How the work on your repositories is going ([ADR 37](../adr/0037-projects.md), [reference](projects.md)), read from the code hosts; nothing is changed there.
@@ -596,7 +606,7 @@ Your folders and the ones shared with you ([ADR 36](../adr/0036-files.md)): the 
 - `paapeos files` or `paapeos files ls`: your roots, yours first, then the shared ones; a source that did not answer says so.
 - `paapeos files ls <source>[:<path>] [--offset N]`: one page of a folder (100 entries), folders first: a name, an icon and when it changed. Names with a line break or other control characters are shown escaped.
 - `paapeos files find <text>`: files and folders whose name contains the text, case ignored, within the server's limits of depth, entries, results and time; it says when it stopped early.
-- `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole. `--offset BYTES` and `--length BYTES` download only a part of it.
+- `paapeos files get <source>:<path>... [-o FILE|-] [--force]` (also `download`): downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. With several places or a folder, each file is saved one at a time in `--output` (the current folder by default), keeping its path from the source. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole. `--offset BYTES` and `--length BYTES` download only a part of one file.
 
 What changes something ([ADR 93](../adr/0093-writing-files.md)) needs the source's `writers` to let you do it ([who writes](adapters.md#who-writes)); otherwise the command says which option would. Nothing is replaced unless you say so: `--if-exists keep-both` takes the next free name, `--if-exists replace` sends what is there to the trash.
 

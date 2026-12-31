@@ -98,6 +98,8 @@ pub enum Capability {
     Certificates,
     /// The routes a reverse proxy or a tunnel publishes (ADR 33).
     Routes,
+    /// The container images and packages a repository holds (ADR 91).
+    Packages,
     /// Video links are handed to a video application on the person's device
     /// (ADR 54). The server reads nothing for it: that the service is listed
     /// is the whole of it.
@@ -113,7 +115,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 31] = [
+    pub const ALL: [Capability; 32] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -144,6 +146,7 @@ impl Capability {
         Capability::Firewall,
         Capability::Certificates,
         Capability::Routes,
+        Capability::Packages,
         Capability::VideoLinks,
     ];
 
@@ -194,6 +197,7 @@ impl Capability {
             Capability::Firewall => "firewall",
             Capability::Certificates => "certificates",
             Capability::Routes => "routes",
+            Capability::Packages => "packages",
             Capability::VideoLinks => "video-links",
             Capability::Unknown => "unknown",
         }
@@ -248,6 +252,8 @@ impl Capability {
             Capability::Files => &[Module::Apps],
             Capability::DnsFilter | Capability::Access | Capability::Firewall => &[Module::Network],
             Capability::Certificates | Capability::Routes => &[Module::Security],
+            // In the group of the infrastructure (ADR 91).
+            Capability::Packages => &[Module::Infra],
             Capability::Unknown => &[],
         }
     }
@@ -274,6 +280,9 @@ impl Capability {
                     | Capability::Images
                     | Capability::Files
                     | Capability::Messages
+                    // Its names and who sent them are the administrator's,
+                    // and no route gives an app a part of it (ADR 91).
+                    | Capability::Packages
                     // Nothing is read from it, so there is nothing to grant.
                     | Capability::VideoLinks
                     | Capability::Unknown
@@ -322,6 +331,11 @@ pub struct ServiceInfo {
     pub modules: Vec<Module>,
     /// Its address, when it has one.
     pub url: Option<String>,
+    /// Whether `url` is a page for a person. An adapter whose address only
+    /// serves an API or metrics says false: its icon opens its page in
+    /// paapeOS, and the address is asked only to know whether it answers.
+    #[serde(default = "url_is_page_default")]
+    pub url_is_page: bool,
     /// Where it runs, in the owner's words: a machine, a cluster, a namespace.
     pub runs_on: Option<String>,
     /// Where its operator put it in the launcher (ADR 92); absent when only
@@ -331,6 +345,11 @@ pub struct ServiceInfo {
     /// The address asked to learn whether the service answers.
     #[serde(skip)]
     pub health_url: Option<String>,
+}
+
+/// Whether a service read from an older server has a page at its address.
+fn url_is_page_default() -> bool {
+    true
 }
 
 /// A service and whether it answers right now. In JSON, the fields of

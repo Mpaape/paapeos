@@ -4,7 +4,8 @@
 //! game libraries, one whose id is `study` the caller's study decks, one
 //! whose id is `updates` the updates of the lab (ADR 34), one whose id is
 //! `files` the caller's folders and the ones shared with them (ADR 36), one
-//! whose id is `projects` the projects (ADR 37). The id is
+//! whose id is `projects` the projects (ADR 37), one whose id is `packages`
+//! the packages and images (ADR 91). The id is
 //! the convention; the owner declares the section, with its names, icon
 //! and place, in `[[sections]]` as any other. Each is built for the asker
 //! of `tx` (ADR 31): their own messages and decks, and the home and games
@@ -15,8 +16,8 @@ use crate::Service;
 use paapeos_core::presentation::ui::Block;
 
 /// The section ids that show something of their own, and what.
-pub const LEADS: [&str; 7] = [
-    "home", "messages", "games", "study", "updates", "files", "projects",
+pub const LEADS: [&str; 8] = [
+    "home", "messages", "games", "study", "updates", "files", "projects", "packages",
 ];
 
 impl Service {
@@ -53,6 +54,7 @@ impl Service {
                 Some(projects) => crate::screens::projects::projects_blocks(tx, &projects),
                 None => Vec::new(),
             },
+            "packages" => crate::screens::packages::packages_blocks(tx, &self.packages().await),
             _ => Vec::new(),
         }
     }

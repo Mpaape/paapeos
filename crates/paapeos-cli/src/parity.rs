@@ -107,6 +107,9 @@ const UPDATES: &str =
     "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
 /// Why one item's page is a command only.
 const UPDATES_ITEM: &str = "the tab lists the items; paapeos updates show opens one";
+/// Why one repository is a command only.
+const PACKAGES: &str =
+    "the tab lists the repositories; paapeos packages show opens one, and paapeos packages use gives its lines";
 const PROJECT: &str = "the tab lists the projects; paapeos projects show opens one";
 
 /// Why a search is a command only.
@@ -130,6 +133,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/apps", "apps", Tui::Module("apps")),
     entry("GET", "/media", "media", Tui::Module("media")),
     entry("GET", "/code", "code", Tui::Module("code")),
+    entry(
+        "GET",
+        "/code/repositories",
+        "code",
+        Tui::Module("code"),
+    ),
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
@@ -193,7 +202,10 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/games/converters/{id}", "games", Tui::Opened),
     entry("GET", "/games/send", "actions run", Tui::Opened),
     entry("GET", "/games/play", "actions run", Tui::Opened),
-    entry("GET", "/projects", "projects", Tui::Module("projects")),
+    entry("GET", "/packages", "packages", Tui::Module("packages")),
+    entry("GET", "/packages/{repository}", "packages show", Tui::Gap(PACKAGES)),
+    entry("GET", "/packages/{repository}/use", "packages use", Tui::Gap(PACKAGES)),
+    entry("GET", "/projects", "projects", Tui::Module("code")),
     entry(
         "GET",
         "/projects/{service}/{owner}/{name}",
@@ -1034,8 +1046,12 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("a terminal draws no images; a television asks for them in groups"),
     ),
-    entry("GET", "/api/v1/projects", "projects", Tui::Module("projects")),
-    entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("projects")),
+    entry("GET", "/api/v1/packages", "packages", Tui::Module("packages")),
+    entry("GET", "/api/v1/packages/ui", "packages", Tui::Module("packages")),
+    entry("GET", "/api/v1/packages/repositories/{repository}", "packages show", Tui::Gap(PACKAGES)),
+    entry("GET", "/api/v1/packages/repositories/{repository}/ways", "packages use", Tui::Gap(PACKAGES)),
+    entry("GET", "/api/v1/projects", "projects", Tui::Module("code")),
+    entry("GET", "/api/v1/projects/ui", "projects", Tui::Module("code")),
     entry(
         "GET",
         "/api/v1/projects/{service}/{owner}/{name}",
@@ -1062,6 +1078,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/files", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/search", "files find", Tui::Gap(FILES)),
+    entry("GET", "/api/v1/files/archive", "files get", Tui::Gap(FILES)),
     entry("PUT", "/api/v1/files/sent", "actions run", Tui::Gap(APP_BYTES)),
     entry("GET", "/api/v1/files/recent", "files recent", Tui::Gap(FILES_CHANGED)),
     entry("GET", "/api/v1/files/{source}", "files ls", Tui::Gap(FILES)),

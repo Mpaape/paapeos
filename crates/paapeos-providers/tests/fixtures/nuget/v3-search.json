@@ -1,0 +1,25 @@
+{
+  "totalHits": 1,
+  "data": [
+    {
+      "id": "Tool.Lab",
+      "version": "2.1.0-beta.1",
+      "versions": [
+        {
+          "@id": "https://git.example.org/api/packages/Lab/nuget/registration/Tool.Lab/2.0.0.json",
+          "version": "2.0.0",
+          "downloads": 0
+        },
+        {
+          "@id": "https://git.example.org/api/packages/Lab/nuget/registration/Tool.Lab/2.1.0-beta.1.json",
+          "version": "2.1.0-beta.1",
+          "downloads": 0
+        }
+      ],
+      "description": "a tool",
+      "authors": "Ana",
+      "projectURL": "",
+      "registration": "https://git.example.org/api/packages/Lab/nuget/registration/Tool.Lab/index.json"
+    }
+  ]
+}
