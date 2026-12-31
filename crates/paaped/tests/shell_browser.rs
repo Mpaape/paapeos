@@ -1583,10 +1583,7 @@ fn walk_double_tap(browser: &mut Browser, base: &str) {
         let ran = |browser: &mut Browser| browser.eval("window.ran.join()");
         browser.wait_for("what leads to the list", door);
         // What opens finishes moving first: the taps go to a point.
-        browser.wait_for(
-            "the window at rest",
-            "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
-        );
+        browser.wait_for("the window at rest", AT_REST);
         // The first tap leads to a view, and brings its button there.
         let (x, y) = point(browser, door);
         browser.tap(x, y);
@@ -3094,10 +3091,7 @@ fn walk_kept_height(browser: &mut Browser, base: &str) {
         open_window(browser, "section:home");
         let row = "[...document.querySelectorAll('#wins .wb tbody tr')].find(r => r.cells[0].textContent === 'Row 12')";
         browser.wait_for("the rows", row);
-        browser.wait_for(
-            "the window at rest",
-            "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
-        );
+        browser.wait_for("the window at rest", AT_REST);
         browser.eval(&format!("{row}.scrollIntoView({{ block: 'center' }})"));
         std::thread::sleep(Duration::from_millis(1100));
         let top = format!("{row}.getBoundingClientRect().top");
@@ -3151,10 +3145,7 @@ fn walk_gone_and_yes_or_no(browser: &mut Browser, base: &str) {
     open_window(browser, "section:home");
     let pay = "[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent === 'Pay 20')";
     browser.wait_for("the rows", pay);
-    browser.wait_for(
-        "the window at rest",
-        "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
-    );
+    browser.wait_for("the window at rest", AT_REST);
     browser.eval(&format!("{pay}.scrollIntoView({{ block: 'center' }})"));
     std::thread::sleep(Duration::from_millis(1100));
     let scroll = "document.querySelector('#wins .wb').scrollTop";
@@ -3280,12 +3271,11 @@ fn walk_places(browser: &mut Browser, base: &str) {
             "[...document.querySelectorAll('.appw .wb .c-row button.card')].find(b => b.textContent.includes('Page {n}'))"
         )
     };
-    let at_rest = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
     let sheet = "document.querySelector('.appw .psheet')";
 
     browser.emulate(360, 640, true, false);
     open_bookmarks(browser, base);
-    browser.wait_for("the window at rest", at_rest);
+    browser.wait_for("the window at rest", AT_REST);
     browser.shot("360-app-place");
     let sits = browser.eval(
         "(() => { const m = document.querySelector('.appw .mainb').getBoundingClientRect(), b = document.querySelector('.appw .pbar').getBoundingClientRect(); \
@@ -3313,7 +3303,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
         "the second place",
         "document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Por site' && document.querySelector('.appw .c-row .cmt')",
     );
-    browser.wait_for("the window at rest", at_rest);
+    browser.wait_for("the window at rest", AT_REST);
     browser.shot("360-app-second-place");
     std::thread::sleep(Duration::from_millis(1100));
     tap_on(
@@ -3338,7 +3328,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
             )),
             serde_json::json!(["dialog", "true", "Favorito", true, true])
         );
-        browser.wait_for("the sheet at rest", at_rest);
+        browser.wait_for("the sheet at rest", AT_REST);
         if by_back {
             browser.eval("history.back()");
         } else {
@@ -3388,7 +3378,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
         "the first detail beside the list",
         &format!("{panel}?.querySelector('.tw') && document.querySelector('.appw .c-row [aria-current=true]')"),
     );
-    browser.wait_for("the window at rest", at_rest);
+    browser.wait_for("the window at rest", AT_REST);
     browser.shot("1280-app-place");
     assert_eq!(
         browser.eval(&format!(
@@ -3788,8 +3778,10 @@ fn walk_home(browser: &mut Browser, base: &str) {
     browser.nothing_went_wrong("the home on a telephone");
 }
 
-/// Nothing on the page moves.
-const AT_REST: &str = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
+/// Nothing on the page moves, nor is it about to: from the moment one screen
+/// begins to pass into another until it did, a press on it is nobody's.
+const AT_REST: &str = "!document.documentElement.matches(':active-view-transition') \
+     && document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
 
 /// A place of an app that is not begun, and the repositories of the code: what
 /// the shell makes of the blocks of each (ADR 88), on a computer and a phone.
