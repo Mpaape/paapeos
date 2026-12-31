@@ -92,6 +92,12 @@ impl Texts {
         self.i18n.count(self.lang, key, count)
     }
 
+    /// One line of what needs a person, in words, as every front end says it.
+    #[must_use]
+    pub fn attention_line(&self, line: &paapeos_core::attention::Line<'_>) -> String {
+        line.text(&self.i18n, self.lang)
+    }
+
     /// Why a reach cannot be applied, and what to do next.
     pub(crate) fn refusal(&self, refusal: &paapeos_core::exposure::enforce::Refusal) -> String {
         refusal.sentence(&self.i18n, self.lang)

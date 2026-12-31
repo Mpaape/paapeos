@@ -789,18 +789,19 @@ async fn routes(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
 async fn alerts(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     if ctx.json {
         let value = client.get_json("api/v1/monitoring").await?;
-        return ctx.json_value(value.get("alerts").unwrap_or(&Value::Null));
+        let list = value
+            .get("attention")
+            .filter(|attention| attention.is_array())
+            .or_else(|| value.get("alerts"))
+            .unwrap_or(&Value::Null);
+        return ctx.json_value(list);
     }
     let monitoring = client.monitoring().await?;
-    if let Some(notice) = section_notice(ctx, "cli.alerts", &monitoring.alerts) {
-        return ctx.blocks(&[notice]);
-    }
-    let alerts = monitoring.alerts.ready().cloned().unwrap_or_default();
-    if alerts.is_empty() && monitoring.not_known.is_empty() {
+    if monitoring.attention.is_empty() {
         return ctx.blocks(&[Block::Notice {
             title: ctx.t("cli.alerts"),
             tone: Tone::Good,
-            text: ctx.t("cli.no_alerts"),
+            text: ctx.t("overview.all_good"),
             detail: None,
             code: None,
         }]);
@@ -814,53 +815,36 @@ async fn alerts(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             _ => at.to_string(),
         }
     };
-    let name = |alert: &paapeos_core::model::Alert| match &alert.about {
-        Some(about) => format!("{about} ({})", alert.name),
-        None => alert.name.clone(),
-    };
-    // What nobody knows of any more is neither firing nor over.
-    let lost = monitoring.not_known.iter().map(|lost| {
-        vec![
-            Cell::Status {
-                health: Health::Unknown,
-                label: ctx.t("attention.not_known"),
-            },
-            Cell::text(name(&lost.alert)),
-            Cell::text(&lost.alert.summary),
-            Cell::code(since(&lost.known_until)),
-        ]
-    });
-    let rows = alerts
-        .iter()
-        .map(|alert| {
-            let health = match alert.severity.to_ascii_lowercase().as_str() {
-                "critical" | "error" | "page" => Health::Down,
-                "warning" | "warn" => Health::Degraded,
-                _ => Health::Unknown,
-            };
+    let rows = paapeos_core::attention::lines(&monitoring.attention)
+        .into_iter()
+        .map(|line| {
             vec![
-                Cell::Status {
-                    health,
-                    label: alert.severity.clone(),
-                },
-                Cell::text(name(alert)),
-                Cell::text(&alert.summary),
-                Cell::code(since(&alert.since)),
+                status(ctx, line.severity),
+                Cell::text(ctx.texts.attention_line(&line)),
+                line.since().map_or_else(
+                    || Cell::text(ctx.t("attention.not_known")),
+                    |at| Cell::code(since(at)),
+                ),
             ]
         })
-        .chain(lost)
         .collect();
-    let block = table(
+    let mut block = table(
         ctx,
         "cli.alerts",
         &[
             ("cli.col.severity", false),
             ("cli.col.name", false),
-            ("cli.col.summary", false),
             ("cli.col.since", false),
         ],
         rows,
     );
+    if let Block::Table { title, .. } = &mut block {
+        let total = paapeos_core::attention::Counts::of(&monitoring.attention).total();
+        *title = format!(
+            "{title} · {}",
+            ctx.texts.count("figure.state_attention", total as u64)
+        );
+    }
     ctx.blocks(&[block])
 }
 

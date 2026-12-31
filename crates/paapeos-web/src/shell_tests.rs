@@ -1818,6 +1818,15 @@ fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
 /// The page of a home of 34 things, one a service, with these states, and
 /// with `dials` for the first of its apps.
 fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
+    page_with(states, dials, &[], None)
+}
+
+fn page_with(
+    states: &[paapeos_core::model::Health],
+    dials: usize,
+    attention: &[paapeos_core::api::Attention],
+    overview: Option<&paapeos_core::api::Overview>,
+) -> String {
     use crate::shell::{home, page, Look};
     use paapeos_core::shell::theme::{builtin, Base};
     let modules = [
@@ -1859,7 +1868,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             services: &services,
             apps: &[],
             installed: &[],
-            attention: None,
+            attention: Some(attention),
             sites: &[],
             network_names: (
                 "Rede",
@@ -1892,8 +1901,8 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
         site: "alfa",
         home: &home,
         health: Some(health),
-        attention: &[],
-        overview: None,
+        attention,
+        overview,
         playing: None,
         theme: &theme,
         moon: true,
@@ -1967,6 +1976,83 @@ fn the_ring_says_the_state_of_everything_the_home_watches() {
     assert!(state.contains("Mais 2 pedem atenção"), "{state}");
     let at = |words: &str| state.find(words).unwrap();
     assert!(at("alfa 24 parou") < at("alfa 09 pede atenção"), "{state}");
+}
+
+#[test]
+fn the_state_counts_each_kind_and_says_since_when() {
+    use paapeos_core::api::{Attention, AttentionKind, Overview};
+    use paapeos_core::model::{time, Health, Module};
+    use paapeos_core::Section;
+    let item = |kind: AttentionKind, title: &str, severity: Health, since: u64| Attention {
+        kind,
+        severity,
+        title: title.into(),
+        detail: "https://bazarr.example.org".into(),
+        module: Module::Overview,
+        suggestion: None,
+        source: None,
+        id: String::new(),
+        since: Some(time::rfc3339(since)),
+        known_until: None,
+        told_by: Vec::new(),
+        affects: Vec::new(),
+        symptoms: Vec::new(),
+    };
+    let attention = vec![
+        item(
+            AttentionKind::SignIn,
+            "Bazarr",
+            Health::Degraded,
+            1_700_000_000,
+        ),
+        item(AttentionKind::App, "Plex", Health::Degraded, 1_700_000_100),
+        item(
+            AttentionKind::App,
+            "Sonarr",
+            Health::Degraded,
+            1_700_000_200,
+        ),
+        item(
+            AttentionKind::Job,
+            "backup/night",
+            Health::Down,
+            1_700_000_300,
+        ),
+    ];
+    let overview = Overview {
+        health: Health::Down,
+        attention: attention.clone(),
+        checks: Section::NotConfigured,
+        machines: Section::NotConfigured,
+        apps: Section::NotConfigured,
+        sources: Vec::new(),
+        on_purpose: Vec::new(),
+        read: None,
+    };
+    let page = page_with(&[Health::Up; 34], 0, &attention, Some(&overview));
+    assert!(page.contains("with-text"), "{page}");
+    assert!(page.contains("4 pedem atenção"), "{page}");
+    let state = page.split_once("<template id=\"health\">").unwrap().1;
+    let state = state.split_once("</template>").unwrap().0;
+    assert!(
+        state.contains("A tarefa agendada backup/night falhou"),
+        "{state}"
+    );
+    assert!(state.contains("2 aplicativos não respondem"), "{state}");
+    assert!(state.contains("Bazarr abre sem login"), "{state}");
+    assert!(!state.contains("bazarr.example.org"), "{state}");
+    let at = |words: &str| state.find(words).unwrap();
+    assert!(at("A tarefa agendada backup/night falhou") < at("Bazarr abre sem login"));
+    let when = time::rfc3339(1_700_000_000);
+    assert!(state.contains(&format!("datetime=\"{when}\"")), "{state}");
+    assert!(state.contains("desde 2023-11-14 22:13 UTC"), "{state}");
+    let ring = page.split_once("id=\"ring\"").unwrap().1;
+    let ring = ring.split_once("</svg>").unwrap().0;
+    let name = ring.split_once("aria-label=\"").unwrap().1;
+    let name = name.split_once('"').unwrap().0;
+    assert!(name.contains("1 parado"), "{name}");
+    assert!(name.contains("3 pedem atenção"), "{name}");
+    assert!(name.contains("30 em ordem"), "{name}");
 }
 
 #[test]

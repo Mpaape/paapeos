@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On a computer one click opens a file or a folder in Files**, and the box that appears on hover or Ctrl and Shift with a click selects; the places and names have a target of 44 pixels.
 - **The dock names each icon on a telephone and All apps shows long names whole**, with no ellipsis; the icons of a computer name themselves at once on hover.
 - **Window controls, Back, the bell, the tabs of the network and of a machine's measures and "Start reviewing" have a target of at least 44 by 44 pixels**, and on a telephone the text of a button takes the touch.
+- **The state of the system says what stopped and since when**, with what stopped first and items of one kind counted on one line; the ring, the home, the state panel, the network's Alerts tab, the command line and the television all read the same attention list.
 
 ### Fixed
 
@@ -46,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Vault appears once in "All apps" and in the search**: its module and its service are one place, called as the module and with the service's logo.
 - **An agent's card leads to its workload's detail in paapeOS**, never to its health-check address: every card has the same action, and the address is asked only to measure its state.
 - **A service whose address is not a page for people opens its page in paapeOS**: each adapter says whether its address is a page, so an API or metrics endpoint is never offered as a door.
+- **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
+- **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.
 
 ## [0.28.0] - 2026-12-31
 

@@ -332,6 +332,10 @@ pub struct Storage {
 /// The monitoring module: firing alerts and health checks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Monitoring {
+    /// What needs a person, grouped as in the overview (ADR 63): alerts,
+    /// checks, machines, stores, jobs and the rest, stopped first.
+    #[serde(default)]
+    pub attention: Vec<Attention>,
     /// Firing alerts, most severe first.
     pub alerts: Section<Vec<Alert>>,
     /// Health checks, failing first.

@@ -69,7 +69,7 @@ fills them. A module shows data only when a provider supplies it.
 
 ## Monitoring: "What is wrong right now?"
 
-- **Shows:** firing alerts (not silenced, not inhibited), most severe first, and every health check grouped as the provider groups them, with response time.
+- **Shows:** what needs attention, grouped as in the overview (stopped first, including failed scheduled jobs), and how many health checks are in order as one number.
 - **Tells you without being looked at**, when you ask it to: an alert, a failing check or anything else that needs attention becomes a notification, an e-mail, a push or a webhook, once it is confirmed and once more when it is over ([how to](../how-to/set-up-communications.md#turn-events-into-messages)).
 - **Does not** decide when an alert fires, silence it or group it. That stays with Alertmanager.
 

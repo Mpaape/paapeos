@@ -4001,8 +4001,8 @@ fn walk_home(browser: &mut Browser, base: &str) {
     browser.shot("home-1440");
     holds(
         browser,
-        "the ring is the home's one indicator",
-        "document.querySelector('#ring').getClientRects().length && !document.querySelector('#b-health').offsetParent",
+        "the ring and the count of what needs a person are visible on the home",
+        "document.querySelector('#ring').getClientRects().length && document.querySelector('#b-health').offsetParent && document.querySelector('#b-health .bh-t')?.textContent.length > 0",
     );
     // The ring's middle is the moon's: the picture covers the screen.
     let round_the_moon = "(r => { const s = Math.max(innerWidth / 1672, innerHeight / 941); \
@@ -5216,10 +5216,10 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
                      document.querySelectorAll('#wins .card time').length] })()",
         );
         assert_eq!(said, serde_json::json!([false, true, true, 2]), "{size}");
-        // The check that stopped running a day ago is neither well nor ill.
+        // What is in order is one number, not a row for every check.
         browser.wait_for(
-            "the check nobody ran",
-            "[...document.querySelectorAll('#wins tr')].some(row => row.textContent.includes('copies') && row.textContent.includes('Não se sabe há'))",
+            "the checks in order counted",
+            "document.querySelector('#wins .wb').textContent.includes('1 de 3 verificações de saúde em ordem.')",
         );
         clear_windows(&mut browser);
         browser.open(&format!("{}/shell", lab.url));
@@ -6004,12 +6004,12 @@ fn walk_desk(browser: &mut Browser, base: &str) {
     assert!((1..=4).contains(&glasses.len()), "{glasses:?}");
     assert!(glasses.iter().flatten().all(|one| *one), "{glasses:?}");
     // Nothing is told twice: no group, no icon of a place, one search beside
-    // the dock's, one state, and what plays only on its glass.
+    // the dock's, the state with its count, and what plays only on its glass.
     assert_eq!(
         browser.eval(
             "[document.querySelectorAll('#pages [data-group]').length, ...['#everyday', '#b-search', '#b-health', '.isl'].map(q => document.querySelector(q)).map(e => !!e && e.getClientRects().length > 0)]"
         ),
-        serde_json::json!([0, false, false, false, false])
+        serde_json::json!([0, false, false, true, false])
     );
     // The dock has the places of every day, in the order of the menu.
     let same = browser.eval(

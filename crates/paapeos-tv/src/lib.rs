@@ -28,6 +28,7 @@
 //! server the screen asks for its address.
 
 pub mod asking;
+pub mod attention;
 pub mod catalog;
 pub mod consoles;
 pub mod diagnosis;
