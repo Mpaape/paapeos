@@ -3,11 +3,11 @@
 Touches and letters go in with `adb shell input`, as from a hand, and nothing
 under the keyboard or under a bar is touched: a step that needs it fails. Where
 to touch is read from the screen, of a package that nobody changed for it. The
-launcher, the browser, the settings and the system's dialogs are read from the
-accessibility tree (_Eyes.java). The client's pages are not: that tree has a web
-page late, and at times without its fields. They answer themselves what they show
-and where (_page.js), by the tools that the web view of a system image opens to
-whoever holds the telephone's `adb`.
+launcher, the settings and the system's dialogs are read from the accessibility
+tree (_Eyes.java). Web pages, the client's and the browser's, are not: that tree
+has a page late, at times without its fields, and at times never. They answer
+themselves what they show and where (_page.js), by the tools that the browser, and
+the web view of a system image, open to whoever holds the telephone's `adb`.
 
 `walk` takes the steps below in their order. `log FILE` prints of a logcat what
 the client said, and what the system said of it. `between PORT SERVER DIRECTORY`
@@ -138,6 +138,17 @@ class Page:
     def __init__(self):
         self.tools = None
 
+    def socket(self):
+        return f"webview_devtools_remote_{shell(f'pidof {PACKAGE}').split()[0]}"
+
+    def corner(self, page):
+        """Where the page begins on the screen."""
+        at = json.loads(page["description"])
+        return at["screenX"], at["screenY"]
+
+    def is_it(self, page):
+        return page["type"] == "page"
+
     def look(self):
         """What is in sight. Nothing, while the client starts or one page gives way to another."""
         try:
@@ -148,12 +159,12 @@ class Page:
 
     def ask(self):
         if not self.tools:
-            process = shell(f"pidof {PACKAGE}").split()[0]
+            name = self.socket()
             adb("forward", "--remove-all")
-            self.tools = int(adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{process}"))
+            self.tools = int(adb("forward", "tcp:0", f"localabstract:{name}"))
         with urllib.request.urlopen(f"http://127.0.0.1:{self.tools}/json/list", timeout=5) as answer:
-            page = [page for page in json.load(answer) if page["type"] == "page"][0]
-        at = json.loads(page["description"])
+            page = [page for page in json.load(answer) if self.is_it(page)][0]
+        x, y = self.corner(page)
         link = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
         try:
             asked = {"expression": self.ASKED, "returnByValue": True}
@@ -164,11 +175,28 @@ class Page:
         if "exceptionDetails" in answer:
             raise Failed(f"_page.js: {answer['exceptionDetails']}")
         told = json.loads(answer["result"]["value"])
-        x, y = at["screenX"], at["screenY"]
         for node in told:
             left, top, right, bottom = node["box"]
             node["box"] = left + x, top + y, right + x, bottom + y
         return [Node(node) for node in told]
+
+
+class BrowserPage(Page):
+    """The page at `address` in the browser, which stands under the browser's own bar."""
+
+    def __init__(self, address):
+        super().__init__()
+        self.address = address
+
+    def socket(self):
+        return "chrome_devtools_remote"
+
+    def corner(self, page):
+        buttons = [node for node in EYES.look()[1] if node.package == BROWSER and node.kind == "ImageButton"]
+        return 0, min(buttons, key=lambda node: node.top).bottom
+
+    def is_it(self, page):
+        return page["type"] == "page" and page["url"].split("://")[-1].startswith(self.address)
 
 
 EYES = Eyes()
@@ -551,12 +579,9 @@ class Walk:
         until("the client to end", lambda: not shell(f"pidof {PACKAGE}").strip(), 20)
 
     def browse(self, scheme, path, wanted):
-        """A page of the server's in the browser, until it shows `wanted`."""
+        """A page of the server's in the browser, until it shows `wanted`. One never opened before asks first."""
         shell(f"am start -a android.intent.action.VIEW -d {scheme}{self.server}{path} {BROWSER}")
-        return self.in_the_browser(wanted)
-
-    def in_the_browser(self, wanted):
-        """What the browser shows, once it is `wanted`. One never opened before asks first."""
+        page = BrowserPage(self.server + path)
 
         def shown():
             nodes = look()
@@ -565,7 +590,7 @@ class Walk:
                 tap(asks)
                 time.sleep(3)
                 return None
-            return find(nodes, wanted)
+            return find(page.look(), wanted) if front() == BROWSER else None
 
         return until(f"the browser's page with {wanted}", shown, 120, every=1)
 
