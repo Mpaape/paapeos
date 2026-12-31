@@ -1179,6 +1179,11 @@ async fn appearance_offers_the_theme_in_every_block() {
         account.contains(">P<") && !account.contains("g-people"),
         "{account}"
     );
+    // Every section stands in one of three groups.
+    assert_eq!(settings.matches("class=\"sb\"").count(), 13, "the sections");
+    for group in ["Personal", "System", "Network and access"] {
+        assert!(settings.contains(&format!(">{group}</h3>")), "{group}");
+    }
 }
 
 #[test]

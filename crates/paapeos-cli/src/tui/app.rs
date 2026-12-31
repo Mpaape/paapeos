@@ -1195,7 +1195,12 @@ impl App {
                 Vec::new()
             }
             Msg::Settings(result) => {
-                let result = result.map(|screen| Loaded::of(&screen, None));
+                let title = self.texts.t("settings.title");
+                let result = result.map(|screen| {
+                    let mut loaded = Loaded::of(&screen, None);
+                    loaded.title = title;
+                    loaded
+                });
                 self.loaded(View::Settings, result);
                 Vec::new()
             }

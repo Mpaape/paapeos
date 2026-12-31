@@ -2499,7 +2499,13 @@
     markRow(win, null);
   }
   /* where the window draws now, and the view under what stands over it */
-  const area = win => win.box ? win.box.body : win.body;
+  const host = win => win.stage || win.body;
+  const area = win => win.box ? win.box.body : host(win);
+  /* puts the view in the stage; a window with a stage lets go of what it kept there first */
+  function put(win, ...nodes) {
+    if (!win.box && win.park) win.park();
+    area(win).replaceChildren(...nodes);
+  }
   const under = win => win.views.filter(v => !v.over).pop();
   const rowTo = (win, target) => [...win.body.querySelectorAll('[data-kind=app_screen]')].find(row => samePlace(row.place, target));
   function markRow(win, target) {
@@ -2562,8 +2568,8 @@
   function dress(win, v) {
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
-    // So is the window of an app, by its own name.
-    win.title.textContent = win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
+    // So is the window of an app, by its own name; Settings keeps its name.
+    win.title.textContent = win.key === 'sys:settings' ? T.settings : win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -2589,7 +2595,7 @@
     // One with a figure has no window round it.
     win.el.classList.toggle('fw', (base || v).node.classList.contains('fr'));
     if (base && !base.node.isConnected) win.body.prepend(base.node);
-    if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
+    if (v.over || host(win).firstChild !== v.node || host(win).childNodes.length > 1) put(win, v.node);
     tabsUp(win, (base || v).node);
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
@@ -2603,6 +2609,7 @@
     }
     foot(win);
     if (!v.node.querySelector(':scope>.fig')) land();
+    if (win.cfg) win.cfg.dataset.view = S.phone() && win.views.length <= 1 ? 'list' : 'page';
     // On a phone the app fills the screen: back is always there, and at
     // the first view it closes the app.
     win.back.hidden = !S.phone() && (win.views.length < 2 || v.over);
@@ -2713,13 +2720,13 @@
      being read. In a sheet or a panel, the words alone. */
   function quietLine(win, text) {
     const line = h('p', { class: 'note', role: 'status' }, text);
-    if (win.box) { area(win).replaceChildren(line); return; }
+    if (win.box) { put(win, line); return; }
     win.el.classList.remove('fw');
     if (!win.title.textContent && win.name !== win.key) win.title.textContent = win.name;
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 390 390'); svg.setAttribute('class', 'waits'); svg.setAttribute('aria-hidden', 'true');
     for (const [cls, d] of [['hole', 'M55 195a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z'], ['goes', 'M195 55A140 140 0 0 1 335 195'], ['dot', 'M335 195h.01']]) { const p = document.createElementNS(ns, 'path'); p.setAttribute('class', cls); p.setAttribute('d', d); svg.append(p); }
-    area(win).replaceChildren(svg, line);
+    put(win, svg, line);
   }
   /* what is read, in the words of the place when it has some */
   const reading = win => { const [, own] = /^(?:m|s|place):(.+)/.exec(win.key) || [], { tab } = win.going || {}, id = tab === 'machines' ? 'infra' : own; return (win.views.length < 1 && S.DATA.reading[id]) || T.loading; };
@@ -2761,7 +2768,7 @@
     if (!win.box) win.el.classList.remove('fw');
     win.back.hidden = !S.phone() && !under;
     if (!r.status) S.poll();
-    if (!f) { if (!r.status) S.readFailures(); area(win).replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
+    if (!f) { if (!r.status) S.readFailures(); put(win, h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
     const words = S.failures().do;
     const at = new Date().toISOString();
     const does = {
@@ -2791,7 +2798,7 @@
       keys[(at + by + keys.length) % keys.length].focus();
     });
     foot(win);
-    area(win).replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
+    put(win, h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
       h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
     if (held && !win.quiet) keys[0].focus({ preventScroll: true });
   }
@@ -3207,17 +3214,38 @@
   S.settings = win => {
     const node = $('#settings').content.cloneNode(true);
     const root = node.querySelector('.cfg');
-    const panes = [...root.querySelectorAll('[data-pane]')];
+    const pane = root.querySelector('.pane');
+    const rest = h('div', { class: 'cfg-rest', hidden: true });
+    root.append(rest);
+    const panes = new Map();
+    [...pane.querySelectorAll(':scope>[data-pane]')].forEach(p => {
+      p.hidden = false;
+      panes.set(p.dataset.pane, p);
+      rest.append(p);
+    });
+    win.body.replaceChildren(root);
+    win.stage = pane;
+    win.cfg = root;
+    win.park = () => { for (const p of panes.values()) if (p.parentNode === pane) rest.append(p); };
+    const current = button => root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b === button)));
     const showPane = name => {
-      panes.forEach(p => { p.hidden = p.dataset.pane !== name; });
-      root.querySelectorAll('.sb').forEach(b => b.setAttribute('aria-current', String(b.dataset.cat === name || (name === 'themes' && b.dataset.cat === 'appearance'))));
-      const head = root.querySelector(`[data-pane="${name}"] .h1`);
-      if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
+      const view = panes.get(name);
+      if (!view) return;
+      const button = name === 'themes' ? root.querySelector('.sb[data-cat="appearance"]') : root.querySelector(`.sb[data-cat="${CSS.escape(name)}"]`);
+      if (button) current(button);
+      if (!S.phone()) win.views.length = 0;
+      S.window.show(win, T.settings, view, !S.phone());
+      if (name === 'appearance') sync(root);
     };
     root.querySelectorAll('.sb[data-cat]').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
     // The server's settings: each part is a place it draws, in this window.
-    root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => S.window.openPlace({ kind: 'settings', part: b.dataset.place }, win)));
-    const app = root.querySelector('[data-pane="appearance"]');
+    root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => {
+      current(b);
+      const target = { kind: 'settings', part: b.dataset.place };
+      if (S.phone()) S.window.openPlace(target, win);
+      else { win.views.length = 0; S.window.openPlace(target, win, true); }
+    }));
+    const app = panes.get('appearance');
     app.querySelectorAll('.tm').forEach(b => b.addEventListener('click', async () => { if (await save(p => { p.theme = b.dataset.theme; })) sync(root); }));
     app.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', async () => {
       const choice = b.dataset.accent;
@@ -3242,12 +3270,13 @@
       const doc = r.body.theme;
       if (await save(p => { const id = nextId(p); p.themes = [...(p.themes || []), { id, doc }]; p.theme = id; p.accent = null; p.wallpaper = null; p.transparency = null; })) location.reload();
     });
-    root.querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
-    root.querySelector('[data-act="restore"]').addEventListener('click', async () => {
+    panes.get('home').querySelector('[data-act="edit"]').addEventListener('click', () => { if (S.edit) { S.window.closeWin([...S.window.W.values()].find(w => w.key === 'sys:settings')); S.edit(); } });
+    panes.get('home').querySelector('[data-act="restore"]').addEventListener('click', async () => {
       if (await S.savePrefs(p => { p.arrangement = {}; })) { S.toast(T.restored); setTimeout(() => location.reload(), 600); }
     });
     editor(root);
-    S.window.show(win, T.settings, root, true);
+    if (S.phone()) S.window.show(win, T.settings, h('div', { class: 'cfg-list' }), true);
+    else S.window.show(win, T.settings, panes.get('appearance'), true);
     sync(root);
   };
 

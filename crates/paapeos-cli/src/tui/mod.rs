@@ -193,14 +193,31 @@ async fn studio(
 async fn settings(
     client: &Client,
 ) -> Result<paapeos_core::presentation::ui::Screen, paapeos_client::ClientError> {
-    use paapeos_core::presentation::ui::{Screen, Target};
+    use paapeos_core::presentation::ui::{Block, CardStyle, Screen, Target};
     use paapeos_core::settings::SettingsPart;
     let mut screen: Option<Screen> = None;
     for part in SettingsPart::ALL {
         let opened = client.open(&Target::Settings { part, item: None }).await?;
+        let Screen {
+            module,
+            title,
+            blocks: part_blocks,
+        } = opened.screen;
+        let mut blocks = vec![Block::Cards {
+            title: title.clone(),
+            style: CardStyle::Panel,
+            cards: Vec::new(),
+        }];
+        blocks.extend(part_blocks);
         match &mut screen {
-            None => screen = Some(opened.screen),
-            Some(screen) => screen.blocks.extend(opened.screen.blocks),
+            None => {
+                screen = Some(Screen {
+                    module,
+                    title,
+                    blocks,
+                })
+            }
+            Some(screen) => screen.blocks.extend(blocks),
         }
     }
     screen.ok_or_else(|| paapeos_client::ClientError::Config("no settings".into()))

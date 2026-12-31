@@ -867,14 +867,14 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .lg{display:flex;align-items:center;gap:11px;min-height:44px;padding:0 8px;margin:0 -8px;border-radius:calc(12px*var(--r,1));font-weight:600}.lg .ic{--s:30px}
 #os.desktop .lg:hover{background:var(--hover)}
 #os.mobile .set{flex-direction:column}
-/* On a phone the parts of Settings and the filters of Services are a row
-   of chips above what they show, not a list that fills the first screen. */
-#os.mobile .side{width:auto;padding:2px 2px 8px;flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -24px;padding-left:24px;padding-right:24px}
-#os.mobile .side::-webkit-scrollbar{display:none}
-#os.mobile .side .sdh{display:none}
-#os.mobile .side .sb{flex:none;width:auto;min-height:44px;padding:0 14px 0 8px;border-radius:999px;background:var(--fill);gap:8px;white-space:nowrap}
-#os.mobile .side .sb[aria-current="true"]{background:var(--sel)}
-#os.mobile .side .sb .ic,#os.mobile .side .sbi{--s:26px;width:26px;height:26px}
+/* On a phone the filters of Services are a row of chips above what they
+   show; Settings is a list of its sections in groups, each opening as a page. */
+#os.mobile .svc .side{width:auto;padding:2px 2px 8px;flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -24px;padding-left:24px;padding-right:24px}
+#os.mobile .svc .side::-webkit-scrollbar{display:none}
+#os.mobile .svc .side .sdh{display:none}
+#os.mobile .svc .side .sb{flex:none;width:auto;min-height:44px;padding:0 14px 0 8px;border-radius:999px;background:var(--fill);gap:8px;white-space:nowrap}
+#os.mobile .svc .side .sb[aria-current="true"]{background:var(--sel)}
+#os.mobile .svc .side .sb .ic,#os.mobile .svc .side .sbi{--s:26px;width:26px;height:26px}
 #os.mobile .pane{padding:12px 0}
 #os.mobile .sfi{display:none}
 .sheet .fit .ic{--s:64px}
@@ -885,7 +885,22 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .sfi{width:270px}
 
 /* ---------- Settings ---------- */
+.cfg .side{position:sticky;top:0;align-self:flex-start}
+.cfg-rest{display:none}
+.cfg .pane .h1{overflow-wrap:anywhere}
 .cfg .pane section{max-width:640px}
+#os.mobile .cfg{min-height:0}
+#os.mobile .cfg .side{position:static;align-self:stretch;width:auto;padding:0 0 12px;margin:0;flex-direction:column;gap:2px;overflow:visible}
+#os.mobile .cfg .side .sgrp{display:flex;flex-direction:column;gap:2px}
+#os.mobile .cfg .side .sdh{display:block;margin:14px 0 4px 10px}
+#os.mobile .cfg .side .sgrp:first-child .sdh{margin-top:4px}
+#os.mobile .cfg .side .sb{width:100%;min-height:44px;padding:0 10px;border-radius:calc(13px*var(--r,1));background:var(--fill);gap:11px;white-space:normal;flex:none}
+#os.mobile .cfg .side .sb[aria-current="true"]{background:var(--sel)}
+#os.mobile .cfg .side .sb .ic,#os.mobile .cfg .side .sbi{--s:28px;width:28px;height:28px}
+#os.mobile .cfg[data-view="list"] .pane{display:none}
+#os.mobile .cfg[data-view="page"] .side{display:none}
+#os.mobile .cfg .pane{padding:0 0 12px}
+#os.mobile .cfg .pane .h1,#os.mobile .cfg .pane .scr>.h1{position:static;width:auto;height:auto;margin:6px 0 14px;overflow:visible;clip-path:none;white-space:normal;font-size:24px;line-height:32px;font-weight:760}
 .fld{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:60px;flex-wrap:wrap}
 .fld>span:first-child,.fld>label{font-weight:600}
 .fld.col{flex-direction:column;align-items:stretch;gap:8px;padding:10px 0 4px}

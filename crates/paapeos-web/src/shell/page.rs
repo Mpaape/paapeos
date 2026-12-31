@@ -1196,20 +1196,60 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         ("glitch", "shell.motion.glitch"),
         ("none", "shell.motion.none"),
     ];
+    let part_button = |part: paapeos_core::settings::SettingsPart| {
+        html! {
+            button class="sb" data-place=(part.slug()) aria-current="false" {
+                (tile(&icons::Icon::Glyph(part_glyph(part).into())))
+                span { (tx.t(&format!("settings.part.{}", part.slug()))) }
+            }
+        }
+    };
+    let account_label = tx.t("shell.account");
+    let account = input.person.unwrap_or(&account_label);
+    let mut groups: Vec<(&str, Vec<Html>)> = vec![
+        (
+            "shell.settings_group.personal",
+            vec![
+                html! {
+                    button class="sb" data-cat="account" aria-current="false" { (tile_of(&icons::Icon::Glyph("app".into()), account)) span { (account) } }
+                },
+                html! {
+                    button class="sb" data-cat="appearance" aria-current="true" { (tile(&icons::Icon::Glyph(category_glyph("appearance").into()))) span { (tx.t("shell.appearance")) } }
+                },
+                html! {
+                    button class="sb" data-cat="home" aria-current="false" { (tile(&icons::Icon::Glyph(category_glyph("home").into()))) span { (tx.t("shell.home_dock")) } }
+                },
+            ],
+        ),
+        ("shell.settings_group.system", Vec::new()),
+        ("shell.settings_group.network", Vec::new()),
+    ];
+    if input.server_settings {
+        use paapeos_core::settings::SettingsPart;
+        for part in SettingsPart::ALL {
+            match part {
+                SettingsPart::People => groups[0].1.push(part_button(part)),
+                SettingsPart::Network | SettingsPart::Certificates | SettingsPart::SignIn => {
+                    groups[2].1.push(part_button(part));
+                }
+                _ => groups[1].1.push(part_button(part)),
+            }
+        }
+    }
+    groups[1].1.push(html! {
+        button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph(category_glyph("about").into()))) span { (tx.t("shell.about")) } }
+    });
     html! {
         template id="settings" {
             div class="set cfg" {
                 nav class="side" aria-label=(tx.t("shell.settings")) {
-                    @let account_label = tx.t("shell.account");
-                    @let account = input.person.unwrap_or(&account_label);
-                    button class="sb" data-cat="account" aria-current="false" { (tile_of(&icons::Icon::Glyph("app".into()), account)) span { (account) } }
-                    button class="sb" data-cat="appearance" aria-current="true" { (tile(&icons::Icon::Glyph(category_glyph("appearance").into()))) span { (tx.t("shell.appearance")) } }
-                    button class="sb" data-cat="home" aria-current="false" { (tile(&icons::Icon::Glyph(category_glyph("home").into()))) span { (tx.t("shell.home_dock")) } }
-                    button class="sb" data-cat="about" aria-current="false" { (tile(&icons::Icon::Glyph(category_glyph("about").into()))) span { (tx.t("shell.about")) } }
-                    // The settings of the server (ADR 30): each part a place
-                    // the server draws, opened in this window.
-                    @for part in paapeos_core::settings::SettingsPart::ALL.iter().filter(|_| input.server_settings) {
-                        button class="sb" data-place=(part.slug()) aria-current="false" { (tile(&icons::Icon::Glyph(part_glyph(*part).into()))) span { (tx.t(&format!("settings.part.{}", part.slug()))) } }
+                    @for (group, items) in &groups {
+                        @if !items.is_empty() {
+                            div class="sgrp" {
+                                h3 class="sdh" { (tx.t(group)) }
+                                @for item in items { (item) }
+                            }
+                        }
                     }
                 }
                 div class="pane" {
