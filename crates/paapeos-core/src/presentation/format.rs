@@ -198,6 +198,44 @@ fn decimal(lang: Lang, number: String) -> String {
     }
 }
 
+fn split_day(date: &str) -> Option<(usize, usize, usize)> {
+    let mut parts = date.split('-');
+    let mut number = |digits: usize| {
+        let part = parts.next().filter(|part| part.len() == digits)?;
+        let digits = part.bytes().all(|byte| byte.is_ascii_digit());
+        digits.then(|| part.parse::<usize>().ok()).flatten()
+    };
+    let (year, month, day) = (number(4)?, number(2)?, number(2)?);
+    if parts.next().is_some() || !(1..=31).contains(&day) {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+fn month_name(lang: Lang, month: usize) -> Option<&'static str> {
+    let months = match lang {
+        Lang::En => {
+            "January February March April May June July August September October November December"
+        }
+        Lang::Es => {
+            "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
+        }
+        Lang::Pt => {
+            "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro"
+        }
+    };
+    months.split(' ').nth(month.checked_sub(1)?)
+}
+
+fn month_day(lang: Lang, date: &str) -> Option<String> {
+    let (_, month, day) = split_day(date)?;
+    let month = month_name(lang, month)?;
+    Some(match lang {
+        Lang::En => format!("{day} {month}"),
+        Lang::Es | Lang::Pt => format!("{day} de {month}"),
+    })
+}
+
 /// A day written as `YYYY-MM-DD`, in words: "14 January 2027". `None` for
 /// anything that is not a day.
 ///
@@ -215,32 +253,53 @@ fn decimal(lang: Lang, number: String) -> String {
 /// ```
 #[must_use]
 pub fn day(lang: Lang, date: &str) -> Option<String> {
-    let mut parts = date.split('-');
-    let mut number = |digits: usize| {
-        let part = parts.next().filter(|part| part.len() == digits)?;
-        let digits = part.bytes().all(|byte| byte.is_ascii_digit());
-        digits.then(|| part.parse::<usize>().ok()).flatten()
-    };
-    let (year, month, day) = (number(4)?, number(2)?, number(2)?);
-    if parts.next().is_some() || !(1..=31).contains(&day) {
-        return None;
-    }
-    let months = match lang {
-        Lang::En => {
-            "January February March April May June July August September October November December"
-        }
-        Lang::Es => {
-            "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre"
-        }
-        Lang::Pt => {
-            "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro"
-        }
-    };
-    let month = months.split(' ').nth(month.checked_sub(1)?)?;
+    let (year, month, day) = split_day(date)?;
+    let month = month_name(lang, month)?;
     Some(match lang {
         Lang::En => format!("{day} {month} {year}"),
         Lang::Es | Lang::Pt => format!("{day} de {month} de {year}"),
     })
+}
+
+/// When a day at `due` unix seconds is, in `lang`, seen from `now`: "today",
+/// "tomorrow", or the day and month without the year ("3 January", "3 de
+/// enero", "3 de janeiro"). A day already passed is "today".
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::{format::near_day, i18n::Lang};
+///
+/// const DAY: u64 = 86_400;
+/// assert_eq!(near_day(Lang::Pt, 0, 0), "hoje");
+/// assert_eq!(near_day(Lang::Pt, 0, DAY), "amanhã");
+/// assert_eq!(near_day(Lang::Pt, 0, 2 * DAY), "3 de janeiro");
+/// assert_eq!(near_day(Lang::En, 0, 2 * DAY), "3 January");
+/// assert_eq!(near_day(Lang::Es, 0, 2 * DAY), "3 de enero");
+/// ```
+#[must_use]
+pub fn near_day(lang: Lang, now: u64, due: u64) -> String {
+    const DAY: u64 = 86_400;
+    let (today, when) = (now / DAY, due / DAY);
+    if when <= today {
+        return match lang {
+            Lang::En => "today",
+            Lang::Es => "hoy",
+            Lang::Pt => "hoje",
+        }
+        .to_string();
+    }
+    if when == today + 1 {
+        return match lang {
+            Lang::En => "tomorrow",
+            Lang::Es => "mañana",
+            Lang::Pt => "amanhã",
+        }
+        .to_string();
+    }
+    let text = crate::model::time::rfc3339(due);
+    let date = text.get(0..10).unwrap_or_default();
+    month_day(lang, date).unwrap_or_else(|| date.to_string())
 }
 
 #[cfg(test)]
@@ -291,5 +350,23 @@ mod tests {
             "2026-12-13 03:20 UTC"
         );
         assert_eq!(timestamp("garbage"), "garbage");
+    }
+
+    #[test]
+    fn a_day_near_is_told_in_the_readers_language() {
+        const DAY: u64 = 86_400;
+        for (lang, today, tomorrow, january) in [
+            (Lang::En, "today", "tomorrow", "3 January"),
+            (Lang::Es, "hoy", "mañana", "3 de enero"),
+            (Lang::Pt, "hoje", "amanhã", "3 de janeiro"),
+        ] {
+            assert_eq!(near_day(lang, 0, 0), today);
+            assert_eq!(near_day(lang, 0, DAY / 2), today);
+            assert_eq!(near_day(lang, DAY, 0), today);
+            assert_eq!(near_day(lang, 0, DAY), tomorrow);
+            assert_eq!(near_day(lang, 0, 2 * DAY), january);
+        }
+        assert_eq!(near_day(Lang::Pt, 0, 31 * DAY), "1 de fevereiro");
+        assert_eq!(near_day(Lang::En, 0, 31 * DAY), "1 February");
     }
 }

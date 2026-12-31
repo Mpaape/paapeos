@@ -2424,6 +2424,8 @@
 "study.add_card_submit" = "Add it"
 "study.cards_title" = "Cards"
 "study.manage" = "This deck"
+"study.manage_deck" = "Manage deck"
+"study.next_due" = "Next review: {when}"
 "study.delete_deck" = "Remove"
 "study.confirm_delete" = "Remove {deck} and its {count} cards? This cannot be undone."
 "study.done_for_now" = "Nothing left to review now."

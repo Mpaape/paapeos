@@ -647,10 +647,12 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
         out.push(Line::of(format!("  {}", clean(url)), Role::Code));
     }
     if let Some(action) = &card.action {
-        out.push(Line::of(
-            format!("  ↗ {}: {}", clean(&action.label), clean(&action.url)),
-            Role::Accent,
-        ));
+        let line = if action.url.starts_with('/') {
+            format!("  ↗ {}", clean(&action.label))
+        } else {
+            format!("  ↗ {}: {}", clean(&action.label), clean(&action.url))
+        };
+        out.push(Line::of(line, Role::Accent));
     }
 }
 

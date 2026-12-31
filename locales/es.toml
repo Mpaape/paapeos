@@ -2424,6 +2424,8 @@
 "study.add_card_submit" = "Añadirla"
 "study.cards_title" = "Tarjetas"
 "study.manage" = "Este mazo"
+"study.manage_deck" = "Administrar mazo"
+"study.next_due" = "Próximo repaso: {when}"
 "study.delete_deck" = "Eliminar"
 "study.confirm_delete" = "¿Eliminar {deck} y sus {count} tarjetas? No se puede deshacer."
 "study.done_for_now" = "No queda nada por repasar ahora."

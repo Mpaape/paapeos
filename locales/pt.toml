@@ -2424,6 +2424,8 @@
 "study.add_card_submit" = "Adicionar"
 "study.cards_title" = "Cartões"
 "study.manage" = "Este baralho"
+"study.manage_deck" = "Gerenciar baralho"
+"study.next_due" = "Próxima revisão: {when}"
 "study.delete_deck" = "Remover"
 "study.confirm_delete" = "Remover {deck} e seus {count} cartões? Não dá para desfazer."
 "study.done_for_now" = "Não há mais nada para revisar agora."
