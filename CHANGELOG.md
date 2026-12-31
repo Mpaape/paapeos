@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A service's screen on the Android client has a slim bar above the page, 44 pixels high, with Back to paapeOS and Close**, and Android's Back goes back through the service's own pages before returning to paapeOS.
-- **A service's window in the desktop client has the same bar above the page**, with Back to paapeOS and Close, taking its own room and never covering the page.
+- **A service's screen on the Android client has a native bar above the page, 44 dp high, with Back to paapeOS and Close**, outside the page, so it never covers the page's own header and the page cannot remove it; Android's Back goes back through the service's own pages before returning to paapeOS.
+- **A service's window in the desktop client holds the bar in a web view of the client above the service's own**, 44 pixels high, with Back to paapeOS and Close, resized with the window, taking its own room and never covering the page.
 
 ## [0.30.0] - 2026-12-31
 

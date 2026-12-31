@@ -19,8 +19,8 @@ use paapeos_desktop::links::{
     Pace, Shown, Step,
 };
 use paapeos_desktop::page::{
-    bar_action, message_from, native_navigation, progress, render, service_bar,
-    take_native_navigation, BarAction, Download, Message, Play, Screen, OWN_PAGE,
+    bar_action, message_from, native_navigation, progress, render, service_areas, service_bar_page,
+    take_native_navigation, BarAction, BarRect, Download, Message, Play, Screen, OWN_PAGE,
 };
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::profile;
@@ -168,11 +168,33 @@ fn next_proxy_slot(previous: &RwLock<ProxySlot>) -> ProxySlot {
     Arc::new(RwLock::new(None))
 }
 
-/// A service's window.
+/// A service's window: the client's bar and the service's page, in two web
+/// views of their own.
 struct AppWindow {
-    window: Window,
     webview: WebView,
+    bar: WebView,
+    window: Window,
     shown: Arc<Shown>,
+}
+
+impl AppWindow {
+    /// Keeps the bar at the top of the window and the page under it, as high
+    /// as what is left.
+    fn fit(&self) {
+        let scale = self.window.scale_factor();
+        let size = self.window.inner_size().to_logical::<f64>(scale);
+        let areas = service_areas(size.width, size.height);
+        let _ = self.bar.set_bounds(rect(areas.bar));
+        let _ = self.webview.set_bounds(rect(areas.page));
+    }
+}
+
+/// A rectangle of the client's window for `wry`.
+fn rect(area: BarRect) -> wry::Rect {
+    wry::Rect {
+        position: LogicalPosition::new(area.x, area.y).into(),
+        size: LogicalSize::new(area.width, area.height).into(),
+    }
 }
 
 /// The shell that is open.
@@ -419,6 +441,15 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
             },
             Event::WindowEvent {
                 window_id,
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                if let Some(service) = app.apps.get(&window_id) {
+                    service.fit();
+                }
+            }
+            Event::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
@@ -574,6 +605,35 @@ fn build(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
 )))]
 fn build(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
     builder.build(window)
+}
+
+/// A child web view of `window`, at the bounds it was given.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+))]
+fn build_child(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
+    use tao::platform::unix::WindowExtUnix;
+    use wry::WebViewBuilderExtUnix;
+    match window.default_vbox() {
+        Some(vbox) => builder.build_gtk(vbox),
+        None => Err(wry::Error::InitScriptError),
+    }
+}
+
+/// A child web view of `window`, at the bounds it was given.
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+)))]
+fn build_child(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
+    builder.build_as_child(window)
 }
 
 fn respond(answer: &Answer) -> http::Response<Vec<u8>> {
@@ -1458,16 +1518,11 @@ impl App {
             }
         };
         let id = window.id();
-        let bar_id = window.id();
-        let bar = service_bar(&self.i18n, self.lang);
-        let bar_events = self.shared.clone();
+        let scale = window.scale_factor();
+        let size = window.inner_size().to_logical::<f64>(scale);
+        let areas = service_areas(size.width, size.height);
         let builder = WebViewBuilder::new_with_web_context(&mut self.services)
-            .with_initialization_script(bar.as_str())
-            .with_ipc_handler(move |request: http::Request<String>| {
-                if let Some(action) = bar_action(request.body()) {
-                    bar_events.send(UserEvent::ServiceBar(bar_id, action));
-                }
-            })
+            .with_bounds(rect(areas.page))
             .with_permission_handler(refuse_permission)
             .with_devtools(cfg!(debug_assertions));
         let shown = Arc::new(Shown::new(address));
@@ -1519,18 +1574,38 @@ impl App {
                 return;
             }
         }
+        let bar_events = self.shared.clone();
+        let bar_builder = WebViewBuilder::new_with_web_context(&mut self.services)
+            .with_html(service_bar_page(&self.i18n, self.lang))
+            .with_bounds(rect(areas.bar))
+            .with_ipc_handler(move |request: http::Request<String>| {
+                if let Some(action) = bar_action(request.body()) {
+                    bar_events.send(UserEvent::ServiceBar(id, action));
+                }
+            })
+            .with_permission_handler(refuse_permission);
+        let bar = match build_child(bar_builder, &window) {
+            Ok(bar) => bar,
+            Err(error) => {
+                eprintln!(
+                    "paapeos-desktop: cannot open the bar of {}: {error}",
+                    app.name
+                );
+                return;
+            }
+        };
         if let Err(error) = webview.load_url(address.as_str()) {
             eprintln!("paapeos-desktop: cannot open {}: {error}", app.name);
             return;
         }
-        self.apps.insert(
-            id,
-            AppWindow {
-                window,
-                webview,
-                shown,
-            },
-        );
+        let service = AppWindow {
+            webview,
+            bar,
+            window,
+            shown,
+        };
+        service.fit();
+        self.apps.insert(id, service);
         self.find_logo(id, app.logo_names.clone());
     }
 

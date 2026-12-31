@@ -208,7 +208,10 @@ def look():
     """What is on the screen now; empty while one page gives way to another."""
     nodes = EYES.look()[1]
     if any(node.package == PACKAGE for node in nodes):
-        nodes = [node for node in nodes if node.package != PACKAGE] + PAGE.look()
+        # The client's pages answer themselves (_page.js); its native views
+        # with words or names, such as a service's bar, come from the tree.
+        native = [node for node in nodes if node.package != PACKAGE or node.text or node.name]
+        nodes = native + PAGE.look()
     return nodes
 
 

@@ -385,24 +385,27 @@ fn a_files_name_is_text_never_markup() {
 }
 
 #[test]
-fn a_service_bar_has_the_way_back_and_close_above_the_page() {
+fn a_service_bar_page_has_the_way_back_and_close_above_the_page() {
     for (lang, back, close) in [
         (Lang::En, "Back to paapeOS", "Close"),
         (Lang::Es, "Volver a paapeOS", "Cerrar"),
         (Lang::Pt, "Voltar ao paapeOS", "Fechar"),
     ] {
-        let script = service_bar(&i18n(), lang);
+        let page = service_bar_page(&i18n(), lang);
         for part in [
-            "paapeos-service-bar",
             "height:44px",
-            "setProperty(\"padding-top\",\"44px\",\"important\")",
             "service_back",
             "service_close",
-            back,
-            close,
+            &format!("aria-label=\"{back}\""),
+            &format!("aria-label=\"{close}\""),
+            &format!(">{back}</button>"),
+            &format!(">{close}</button>"),
         ] {
-            assert!(script.contains(part), "{lang:?} {part}: {script}");
+            assert!(page.contains(part), "{lang:?} {part}: {page}");
         }
+        // The bar is its own document, with no script of the service page.
+        assert!(page.starts_with("<!doctype html>"));
+        assert!(!page.contains("padding-top"));
     }
     assert_eq!(
         bar_action(r#"{"kind":"service_back"}"#),
@@ -421,6 +424,33 @@ fn a_service_bar_has_the_way_back_and_close_above_the_page() {
     ] {
         assert_eq!(bar_action(other), None, "{other}");
     }
+}
+
+#[test]
+fn a_service_window_keeps_its_bar_above_the_whole_page() {
+    let layout = service_areas(1200.0, 800.0);
+    assert_eq!(
+        layout.bar,
+        BarRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1200.0,
+            height: SERVICE_BAR_HEIGHT,
+        }
+    );
+    assert_eq!(
+        layout.page,
+        BarRect {
+            x: 0.0,
+            y: SERVICE_BAR_HEIGHT,
+            width: 1200.0,
+            height: 800.0 - SERVICE_BAR_HEIGHT,
+        }
+    );
+    // A window shorter than the bar gives what is left, never a negative page.
+    let tiny = service_areas(100.0, 20.0);
+    assert_eq!((tiny.bar.height, tiny.page.height), (20.0, 0.0));
+    assert_eq!(tiny.page.y, 20.0);
 }
 
 #[test]

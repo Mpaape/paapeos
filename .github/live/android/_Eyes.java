@@ -74,16 +74,19 @@ final class Eyes {
         if (!box.intersect(within)) {
             box.setEmpty();
         }
+        String pkg = text(node.getPackageName());
+        String kind = text(node.getClassName());
         nodes.put(new JSONObject()
                 .put("text", text(node.getText()))
                 .put("name", text(node.getContentDescription()))
-                .put("kind", text(node.getClassName()))
+                .put("kind", kind)
                 .put("id", text(node.getViewIdResourceName()))
-                .put("package", text(node.getPackageName()))
+                .put("package", pkg)
                 .put("password", node.isPassword())
                 .put("box", new JSONArray().put(box.left).put(box.top).put(box.right).put(box.bottom)));
-        // The client's pages are asked themselves (_page.js).
-        if ("org.paapeos.android".contentEquals(text(node.getPackageName()))) {
+        // The client's pages are asked themselves (_page.js); its native
+        // views around a web view, such as a service's bar, are walked.
+        if ("org.paapeos.android".contentEquals(pkg) && "android.webkit.WebView".equals(kind)) {
             return;
         }
         for (int n = 0; n < node.getChildCount(); n++) {

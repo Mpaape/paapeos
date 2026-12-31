@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 const MANIFEST: &str = include_str!("../../../packaging/android/src/main/AndroidManifest.xml");
 const NETWORK: &str =
     include_str!("../../../packaging/android/src/main/res/xml/network_security_config.xml");
+const SERVICE_ACTIVITY: &str = include_str!(
+    "../../../packaging/android/src/main/kotlin/org/paapeos/android/ServiceActivity.kt"
+);
 
 /// `xml` without its comments and with one space between words.
 fn plain(xml: &str) -> String {
@@ -88,6 +91,27 @@ fn a_change_of_the_screen_or_of_the_theme_does_not_start_the_client_over() {
     ] {
         assert!(listed.contains(&change), "{change}");
     }
+}
+
+/// The bar of a service's screen is a native view above the web view, in a
+/// vertical layout, so the page begins under it and cannot remove it.
+#[test]
+fn a_services_screen_lays_its_bar_above_the_web_view() {
+    let activity = SERVICE_ACTIVITY.replace("\r\n", "\n");
+    for part in [
+        "orientation = LinearLayout.VERTICAL",
+        "dp(44)",
+        "LinearLayout.HORIZONTAL",
+        "Button(this)",
+        "contentDescription",
+        "setServiceBar",
+        "MATCH_PARENT,\n                0,\n                1f",
+    ] {
+        assert!(activity.contains(part), "{part}");
+    }
+    // Its two buttons close the service's screen, returning to paapeOS behind.
+    assert!(activity.contains("setOnClickListener { click() }"));
+    assert!(activity.contains("finish()"));
 }
 
 fn sources(directory: &Path, found: &mut Vec<PathBuf>) {

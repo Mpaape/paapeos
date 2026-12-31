@@ -143,9 +143,10 @@ tasks.register('validateAndroidInputs') {
 }
 
 // Wry supplies the Android WebView/Activity binding. Make that generated
-// Activity concrete and inheritable; a second empty Activity provides a
-// separate service window. The application's behavior lives in Rust, but for
-// what Android tells an activity alone (src/main/kotlin).
+// Activity concrete and inheritable; ServiceActivity, which lays the client's
+// bar above a service's web view, lives in src/main/kotlin. The application's
+// behavior lives in Rust, but for what Android tells an activity alone
+// (src/main/kotlin).
 tasks.register('prepareWryKotlin', Sync) {
     dependsOn 'validateAndroidInputs'
     from(new File(staging, 'wry')) {
@@ -153,10 +154,6 @@ tasks.register('prepareWryKotlin', Sync) {
         filter { String line -> activity.inject(line) { text, from, to -> text.replace(from, to) } }
     }
     into generated
-    doLast {
-        new File(destinationDir, 'ServiceActivity.kt').text =
-            'package org.paapeos.android\n\nclass ServiceActivity : WryActivity()\n'
-    }
 }
 
 tasks.named('preBuild') {

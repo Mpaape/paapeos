@@ -252,8 +252,8 @@ pub enum BarAction {
     Close,
 }
 
-/// Reads what the bar of [`service_bar`] sent, or `None` for anything else
-/// a service page sends.
+/// Reads what the bar of [`service_bar_page`] sent, or `None` for anything
+/// else.
 #[must_use]
 pub fn bar_action(text: &str) -> Option<BarAction> {
     #[derive(Deserialize)]
@@ -270,51 +270,76 @@ pub fn bar_action(text: &str) -> Option<BarAction> {
     })
 }
 
-/// The script that draws the client's bar above a declared service's page:
-/// 44 pixels high, with **Back to paapeOS** and **Close**, and with the page
-/// kept below it. It runs before the page's own scripts and is added again
-/// when the page replaces it.
-#[must_use]
-pub fn service_bar(i18n: &I18n, lang: Lang) -> String {
-    let back = serde_json::to_string(i18n.t(lang, "desktop.play.back")).unwrap_or_default();
-    let close = serde_json::to_string(i18n.t(lang, "shell.close")).unwrap_or_default();
-    const SCRIPT: &str = r#"(function(){
-if(window.top!==window.self)return;
-var id="paapeos-service-bar",d=document;
-function add(){
-  var root=d.documentElement,body=d.body;
-  if(!root||!body)return;
-  root.style.setProperty("padding-top","44px","important");
-  root.style.setProperty("box-sizing","border-box","important");
-  if(d.getElementById(id))return;
-  var bar=d.createElement("div");
-  bar.id=id;
-  bar.setAttribute("role","toolbar");
-  bar.style.cssText="position:fixed;top:0;left:0;right:0;height:44px;box-sizing:border-box;display:flex;align-items:center;gap:4px;padding:0 4px;margin:0;background:#111318;color:#e8eaee;border-bottom:1px solid #3a3f4a;font:14px/1 system-ui,sans-serif;z-index:2147483647;direction:ltr;";
-  var button=function(label,kind,last){
-    var b=d.createElement("button");
-    b.type="button";
-    b.textContent=label;
-    b.setAttribute("aria-label",label);
-    b.style.cssText="height:44px;min-width:44px;margin:0;padding:0 12px;border:0;border-radius:0;background:transparent;color:#e8eaee;font:inherit;cursor:pointer;";
-    if(last)b.style.marginLeft="auto";
-    b.addEventListener("click",function(){window.ipc.postMessage(JSON.stringify({kind:kind}));});
-    return b;
-  };
-  bar.appendChild(button(__BACK__,"service_back",false));
-  bar.appendChild(button(__CLOSE__,"service_close",true));
-  root.appendChild(bar);
-  if(d.defaultView&&d.defaultView.MutationObserver){
-    new d.defaultView.MutationObserver(function(){if(!d.getElementById(id))add();}).observe(root,{childList:true});
-  }
+/// Height of the slim bar above a declared service's page, in logical pixels.
+pub const SERVICE_BAR_HEIGHT: f64 = 44.0;
+
+/// A rectangle of the client's window, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarRect {
+    /// Distance from the left edge.
+    pub x: f64,
+    /// Distance from the top edge.
+    pub y: f64,
+    /// Width.
+    pub width: f64,
+    /// Height.
+    pub height: f64,
 }
-if(d.readyState==="loading")d.addEventListener("DOMContentLoaded",add);
-else add();
-if(d.documentElement)add();
-})();"#;
-    SCRIPT
-        .replace("__BACK__", &back)
-        .replace("__CLOSE__", &close)
+
+/// Where the bar of the client and the page of a service stand in its window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ServiceAreas {
+    /// The client's bar at the top.
+    pub bar: BarRect,
+    /// The service's page under it.
+    pub page: BarRect,
+}
+
+/// Splits a service's window of `width` and `height` into the client's bar,
+/// [`SERVICE_BAR_HEIGHT`] high, and the page under it.
+#[must_use]
+pub fn service_areas(width: f64, height: f64) -> ServiceAreas {
+    let width = width.max(0.0);
+    let height = height.max(0.0);
+    let bar = SERVICE_BAR_HEIGHT.min(height);
+    ServiceAreas {
+        bar: BarRect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height: bar,
+        },
+        page: BarRect {
+            x: 0.0,
+            y: bar,
+            width,
+            height: (height - bar).max(0.0),
+        },
+    }
+}
+
+/// The client's own page for the bar above a declared service's page: 44
+/// pixels high, with **Back to paapeOS** and **Close**. It is a web view of
+/// its own above the service's, so the page of the service never contains it
+/// and cannot cover or remove it.
+#[must_use]
+pub fn service_bar_page(i18n: &I18n, lang: Lang) -> String {
+    let back = escape(i18n.t(lang, "desktop.play.back"));
+    let close = escape(i18n.t(lang, "shell.close"));
+    let code = lang.code();
+    const STYLE: &str = "html,body{margin:0;height:100%;overflow:hidden;background:#111318;color:#e8eaee;font:14px/1 system-ui,sans-serif}\
+.service-bar{box-sizing:border-box;height:44px;display:flex;align-items:center;gap:4px;padding:0 4px;border-bottom:1px solid #3a3f4a}\
+.service-bar button{height:44px;min-width:44px;margin:0;padding:0 12px;border:0;border-radius:0;background:transparent;color:#e8eaee;font:inherit;cursor:pointer}\
+.service-bar button.close{margin-left:auto}";
+    format!(
+        "<!doctype html><html lang=\"{code}\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>paapeOS</title><style>{STYLE}</style></head>\
+         <body><nav class=\"service-bar\" role=\"toolbar\" aria-label=\"paapeOS\">\
+         <button type=\"button\" aria-label=\"{back}\" data-send=\"service_back\">{back}</button>\
+         <button type=\"button\" class=\"close\" aria-label=\"{close}\" data-send=\"service_close\">{close}</button>\
+         </nav><script>{SCRIPT}</script></body></html>"
+    )
 }
 
 /// The message a page sent, or `None` for anything else.
