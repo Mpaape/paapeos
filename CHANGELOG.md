@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Settings > History** writes each moment in the reader's words, names what changed instead of leaving internal keys, and asks for confirmation with the list of what going back undoes.
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always
