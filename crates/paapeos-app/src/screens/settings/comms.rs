@@ -178,14 +178,19 @@ fn routes(tx: &Texts<'_>, basis: &Basis<'_>, settings: &CommsSettings) -> Block 
 }
 
 /// A channel as people call it: what delivers it, and its name in the file
-/// when that says more.
+/// when another channel is delivered the same way.
 fn channel_name(tx: &Texts<'_>, settings: &CommsSettings, name: &str) -> String {
     let adapter = settings
         .channels
         .get(name)
         .map_or(name, |channel| channel.adapter.as_str());
     let word = tx.known("settings.comms.adapter", adapter);
-    if word.eq_ignore_ascii_case(name) || adapter == name {
+    let alike = settings
+        .channels
+        .values()
+        .filter(|channel| channel.adapter == adapter)
+        .count();
+    if alike < 2 || word.eq_ignore_ascii_case(name) || adapter == name {
         word
     } else {
         format!("{word} · {name}")
@@ -481,6 +486,14 @@ mod tests {
         assert_eq!(screen.matches("\"type\":\"switches\"").count(), 4);
         assert_eq!(screen.matches("\"name\":\"channels\"").count(), 4);
         assert!(screen.contains("\"label\":\"E-mail\""), "{screen}");
+        // Two channels delivered the same way are told apart by their names.
+        let mut two = house();
+        let mail = two.channels["mail"].clone();
+        two.channels.insert("office".into(), mail);
+        let both = text(Role::Operator, Some(&two));
+        for wanted in ["E-mail · mail", "E-mail · office"] {
+            assert!(both.contains(wanted), "{wanted}: {both}");
+        }
         // No word of the configuration is among what a person reads.
         for inner in ["Route", "One per line"] {
             assert!(!screen.contains(inner), "{inner}: {screen}");

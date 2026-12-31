@@ -248,8 +248,9 @@ fn answer(tx: &Texts, models: &[Model], queue: Option<&ModelTransfers>) -> Block
 fn arriving(tx: &Texts, source: &ModelSource) -> Vec<Block> {
     let queue = match &source.transfers {
         Section::NotConfigured => return Vec::new(),
+        // The source answered: only its queue is what does not.
         Section::Failed(failure) => {
-            return vec![tx.failed_source(&source.name, failure)];
+            return vec![tx.failed_source(&tx.t("ml.queue"), failure)];
         }
         Section::Ready(queue) => queue,
     };
