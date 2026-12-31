@@ -62,7 +62,7 @@
         if (lost) throw Object.assign(new Error(said), { name: lost === 'slow' ? 'TimeoutError' : 'NetworkError' });
         let json = null;
         try { json = JSON.parse(said); } catch (e) { }
-        return { status: r.status, ok: r.ok, body: json, said };
+        return { status: r.status, ok: r.ok, body: json, said, age: Number(r.headers.get('age')) || 0 };
       });
   }
 
@@ -785,7 +785,11 @@
   if ($('#b-bell')) $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
   document.addEventListener('keydown', e => {
     trap(e);
-    if (e.key === 'Escape') { if (LY) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
+    /* a layer that came by itself took no focus: it leaves the key to the window that has it, or that is in front
+       while nothing has it, as when its next screen is being read */
+    const held = document.activeElement, nowhere = !held || held === document.body;
+    const own = LY && !(LY.still && ($('#wins').contains(held) || (nowhere && $('#wins>.on:not([hidden])'))));
+    if (e.key === 'Escape') { if (own) { e.preventDefault(); closeLayer(); } else if (SHELL.escape) SHELL.escape(e); return; }
     const typing = /^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '') || (document.activeElement || {}).isContentEditable;
     const search = $('#dock [data-sys="search"]');
     if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openSearch(search); }
@@ -990,19 +994,30 @@
     wides.observe(box); box.more = more;
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, box);
   }
-  /* a card's picture: only a path on this server, and gone if it does not load */
-  function cardImage(path) {
+  /* a card's picture: only a path on this server */
+  function cardImage(path, name) {
     if (typeof path !== 'string' || !/^\/(?!\/)[^\\\u0000-\u001f\u007f]*$/.test(path)) return null;
-    const img = h('img', { class: 'ci', src: path, alt: '', loading: 'lazy', decoding: 'async' });
-    img.addEventListener('error', () => img.remove());
-    return img;
+    return h('img', { class: 'ci', src: path, alt: '', loading: 'lazy', decoding: 'async', 'data-title': name || '' });
   }
+  /* A picture that does not come, at once or long after its page was drawn, is in no place shown as a broken one: there
+     stands a cover with the name of its title, of the same shape and size. In a figure it lies under the picture. */
+  document.addEventListener('error', e => {
+    const el = e.target;
+    if (!(el instanceof Element)) return;
+    if (el.matches('image.pic')) el.setAttribute('data-lost', '');
+    else if (el.matches('img.ci')) {
+      const says = el.alt ? { role: 'img', 'aria-label': el.alt } : { 'aria-hidden': 'true' };
+      el.replaceWith(h('span', { class: 'ci lost', ...says }, h('span', {}, el.dataset.title), svgOf('', '0 0 24 24', 'M2 5h20v14H2z', 'm10 9 5 3-5 3z')));
+    }
+  }, true);
+  /* heard at the root element: Chrome tells of a picture inside a drawing only when an element listens, not the document */
+  document.documentElement.addEventListener('load', e => { if (e.target.matches('image.pic')) e.target.removeAttribute('data-lost'); }, true);
   /* the picture an app shows in a card (ADR 87), with its words; a private one
      is not named here, and is covered below */
   function cardPicture(c) {
     const p = c.picture;
-    if (!p || p.private) return p ? null : cardImage(c.image);
-    const img = cardImage(p.path);
+    if (!p || p.private) return p ? null : cardImage(c.image, c.title);
+    const img = cardImage(p.path, c.title);
     if (img) { img.alt = p.alt || ''; img.addEventListener('error', () => S.toast(T.pic_failed)); }
     return img;
   }
@@ -1020,7 +1035,7 @@
       if (focus) b.focus();
     };
     const show = () => {
-      const img = cardImage(p.path);
+      const img = cardImage(p.path, c.title);
       if (!img) return;
       img.alt = p.alt || '';
       const b = h('button', { class: 'btn sm', type: 'button' }, T.pic_cover);
@@ -1731,7 +1746,8 @@
     if (pairs.length !== next.length || pairs.some(([e, n]) => e.tagName !== n.tagName || e.childElementCount !== n.childElementCount || (n.childElementCount && e.childNodes.length !== n.childNodes.length))) return false;
     old.run = run;
     for (const [e, n] of pairs) {
-      for (const name of e.getAttributeNames()) if (name !== 'tabindex' && !n.hasAttribute(name)) e.removeAttribute(name);
+      /* that a picture did not come is of the picture, and holds until another one does */
+      for (const name of e.getAttributeNames()) if (name !== 'tabindex' && name !== 'data-lost' && !n.hasAttribute(name)) e.removeAttribute(name);
       for (const { name, value } of n.attributes) {
         const was = e.getAttribute(name);
         if (was === value || name === 'tabindex') continue;
@@ -1759,18 +1775,29 @@
   }
 
   /* ---------- the passage (ADR 88): what was touched grows into the figure it opens, and back ---------- */
-  const WAIT = 300, EDGE = 22;
+  const WAIT = 300, FRAMES = 12, LATE = 2000, EDGE = 22;
   const figOf = v => { const box = v && v.node.isConnected && v.node.querySelector(':scope>.fig'); return box && box.querySelector('svg') ? box : null; };
-  let passing = null, land = () => { };
+  let passing = null, land = () => { }, due = null;
+  /* What was asked for and still waits for the browser's picture is done before the next thing a person does: that
+     is decided from where the last one led, and not from the page as it stood before it. */
+  const done = () => { if (due) due(); };
+  for (const kind of ['keydown', 'pointerdown', 'touchstart']) addEventListener(kind, done, true);
   /* `go` changes the page, and may ask the server first: what is shown stays WAIT at most, and a screen that is not
      here by then, or has no figure, opens as any window. `old` is what was touched, `fresh` finds what it becomes,
-     `at` the place in the figure, in percent, from which its part grows or into which it goes `back`. */
+     `at` the place in the figure, in percent, from which its part grows or into which it goes `back`.
+     The browser takes a picture of the page before it calls what changes it, with the next frame, and may never take
+     it: what a person did is done without a passage once FRAMES went by, or LATE without so many. */
   S.passage = (old, go, { fresh, at, back, fade } = {}) => {
     if (!document.startViewTransition || S.calm()) { go(); return; }
     const root = document.documentElement, me = passing = {}, now = () => figOf(topView(front() || { views: [] }));
     const only = el => { $$('.vt').forEach(x => x.classList.remove('vt')); if (el && !fade) el.classList.add('vt'); };
+    const over = () => { if (passing === me) { only(null); delete root.dataset.vt; } };
     only(old);
+    let gone = false;
     const v = document.startViewTransition(async () => {
+      if (gone) return;
+      gone = true;
+      if (due === late) due = null;
       const was = now(), opened = () => { const box = now(); return box === was ? null : box; };
       const here = new Promise(done => { land = done; setTimeout(done, WAIT); });
       go();
@@ -1779,12 +1806,16 @@
       const el = back ? fresh() : opened();
       if (!el && !back) { v.skipTransition(); return; }
       only(el);
-      if (at) { const [x, y] = at(); root.style.setProperty('--ox', x + '%'); root.style.setProperty('--oy', y + '%'); }
+      if (el && at) { const [x, y] = at(); root.style.setProperty('--ox', x + '%'); root.style.setProperty('--oy', y + '%'); }
       root.dataset.vt = fade ? 'troca' : !at ? '' : back ? 'sai' : 'entra';
       if (!back) el.closest('.mapp,.win').style.animation = 'none';
     });
     v.ready.catch(() => { });
-    v.finished.finally(() => { if (passing === me) { only(null); delete root.dataset.vt; } });
+    v.finished.finally(over);
+    const late = () => { if (due === late) due = null; if (!gone) { gone = true; over(); go(); v.skipTransition(); } };
+    const count = left => requestAnimationFrame(() => { if (!gone) { if (left) count(left - 1); else late(); } });
+    count(FRAMES); setTimeout(late, LATE);
+    due = late;
   };
   /* where a part is in its figure: as its painter wrote it, else its middle */
   function placeOn(part) {
@@ -2433,7 +2464,8 @@
     // What is shown stays when the reading fails, and the foot says so.
     v.lost = !r.body || !Array.isArray(r.body.blocks);
     if (!v.lost) {
-      v.at = Date.now();
+      v.at = Date.now() - (r.age || 0) * 1000;
+      v.old = r.age > 0;
       const sig = JSON.stringify(r.body);
       if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); if (!age) redrawn(win); } else flow(figOf(v));
     }
@@ -2480,8 +2512,11 @@
   /* a moment later, so that the click that brought it forward lands first */
   const came = win => setTimeout(() => reread(win, STALE), 300);
   setInterval(() => {
-    const win = front(), v = win && topView(win), every = win && win.soon > Date.now() ? OFTEN : EVERY;
+    /* one shown from its last reading is being read again on the server: the new one is asked for soon */
+    const win = front(), v = win && topView(win), every = win && (win.soon > Date.now() || (v && v.old)) ? OFTEN : EVERY;
     if (v && Date.now() - (v.tried || v.at) >= every) reread(win, every);
+    /* so is one that stands behind another window: it says that it is being read again, and must not go on saying it */
+    for (const other of W.values()) { const o = topView(other); if (other !== win && o && o.old && Date.now() - (o.tried || o.at) >= OFTEN) reread(other, OFTEN); }
   }, OFTEN);
   document.addEventListener('visibilitychange', () => { const win = front(); if (win && document.visibilityState === 'visible') came(win); });
   /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */
@@ -2521,7 +2556,7 @@
       show(win, r.body.title, screen(r.body, win, !!win.box), replace, unasked);
       if (!unasked) redrawn(win);
       // How it was read, to read it again.
-      Object.assign(topView(win), { ask, at: Date.now(), tried: 0, sig: JSON.stringify(r.body) });
+      Object.assign(topView(win), { ask, at: Date.now() - (r.age || 0) * 1000, old: r.age > 0, tried: 0, sig: JSON.stringify(r.body) });
       foot(win);
       if (was) S.poll();
       return;
@@ -2697,7 +2732,13 @@
     else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
   });
   /* back, by a key or by a finger from the left edge: what stands over the screen first */
-  function goBack(win) { if (win.box) up(win); else if (!fold(win)) level(win); }
+  const reads = win => win.views.length && !win.box && win.body.querySelector(':scope>.waits');
+  function goBack(win) {
+    if (win.box) up(win);
+    /* a screen still being read is given up: the one it was asked for from is there again */
+    else if (reads(win)) paint(win);
+    else if (!fold(win)) level(win);
+  }
   $('#wins').addEventListener('touchstart', e => {
     const win = front();
     if (win && S.phone() && e.touches[0].clientX <= EDGE) S.finger(e, (dx, dy) => { if (dx >= 60 && dx > Math.abs(dy) && W.get(win.key) === win) goBack(win); });
@@ -2882,12 +2923,15 @@
   }, true);
   /* `moved`: the browser drew the way back itself */
   S.back = moved => {
+    done();
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
     // What draws its own places goes back among them first.
     if (win.own && win.own.back(true)) return;
     // Closed before it was here, a detail gives its window the step back.
     if (coming(win)) { if (S.phone() && S.pushStep) S.pushStep(); backIn(win); return; }
+    /* So does a screen that is still being read: it is given up, and the one it was asked for from is there again. */
+    if (reads(win)) { if (S.phone() && S.pushStep) S.pushStep(); paint(win); return; }
     if (fold(win, true)) return;
     win.stepped = false; // the browser took the step back itself
     if (unread(win)) {
@@ -2902,7 +2946,9 @@
   S.escape = () => {
     const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
     if (!win) return;
-    if (!document.activeElement || !win.el.contains(document.activeElement)) return;
+    /* While a screen is read what held the focus is gone, and nothing holds it: the key is for the window in front. */
+    const at = document.activeElement;
+    if (at && at !== document.body && !win.el.contains(at)) return;
     goBack(win);
   };
 })();
@@ -3637,8 +3683,9 @@
     const r = await api('POST', at('offer'), {}, 10000).catch(() => null);
     if (turn !== offers) return;
     if (!r || !r.ok) { if (!still) S.toast(failed(r)); return; }
-    /* what somebody opened while the server answered is not taken from them: it comes by itself later */
-    if (still && S.layered() && !mine()) { begun = false; api('DELETE', at('offer')).catch(() => null); return; }
+    /* what somebody opened while the server answered is not taken from them: it comes by itself later, or, when that
+       was a window, with the next page */
+    if (still && ((S.layered() && !mine()) || $('.win'))) { begun = false; api('DELETE', at('offer')).catch(() => null); return; }
     const { address, qr: code } = r.body;
     const code_ = code ? qr(code, T.add_device) : null;
     const server = () => h('p', { class: 'dv-kv' }, h('span', {}, T.add_server), h('b', {}, address));

@@ -28,6 +28,9 @@ const KEPT_FOR: Duration = Duration::from_secs(3600);
 /// How long it is remembered that there is no such picture, and of how many.
 const NONE_FOR: Duration = Duration::from_secs(600);
 const NONE_KEPT: usize = 1000;
+/// The same, that a source serves no pictures at all. It is a setting of that
+/// program: once it is turned on, its pictures come soon.
+const REFUSED_FOR: Duration = Duration::from_secs(60);
 
 /// Source, item, kind and width.
 pub(crate) type Key = (String, String, PictureKind, u32);
@@ -84,7 +87,27 @@ impl PictureCache {
     fn none(&self, key: &Key) -> Option<ProviderError> {
         let kept = self.lock();
         let (said, error) = kept.none.get(key)?;
-        (said.elapsed() < NONE_FOR).then(|| error.clone())
+        let held = match error {
+            ProviderError::Unsupported(_) => REFUSED_FOR,
+            _ => NONE_FOR,
+        };
+        (said.elapsed() < held).then(|| error.clone())
+    }
+
+    /// Whether `source`, asked lately, said that it serves no pictures, and
+    /// none of its own is kept.
+    pub(crate) fn refused_by(&self, source: &str) -> bool {
+        let kept = self.lock();
+        let refused = kept.none.iter().any(|((from, ..), (said, error))| {
+            from == source
+                && said.elapsed() < NONE_FOR
+                && matches!(error, ProviderError::Unsupported(_))
+        });
+        let served = kept
+            .pictures
+            .iter()
+            .any(|((from, ..), (read, _))| from == source && read.elapsed() < KEPT_FOR);
+        refused && !served
     }
 
     fn put_none(&self, key: Key, error: ProviderError) {

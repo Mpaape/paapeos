@@ -383,6 +383,8 @@ symbol[id^="dl-"] path[fill="#08070f"]:is([opacity],[fill-opacity]){fill:var(--d
 /* ---------- the places whose list is in sight: what plays, the code and the projects ---------- */
 /* a picture of a title and the mark of a program keep their own colours in every theme */
 .fig :is(image.pic,image.lg){filter:none}
+/* the cover under a picture: filled while the picture is on its way, with the name of its title when it does not come */
+.cover image[data-lost]{visibility:hidden}.cover:not(:has(image[data-lost])) :is(text,path){visibility:hidden}
 .waits.none{position:absolute;inset:0;width:100%;height:100%;max-height:none;animation:none}
 .asks{margin:14px 0 0;pointer-events:auto}.asks .fl{margin:0}
 .win a.btn,.pe a.btn,.racts a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What moved is told once**: a device joined elsewhere is on the map for a week and is an event, `device_moved`, of the topic `attention`.
 - `[network] measure` (on by default, for the server's own network only) and `measure_networks`, in [the configuration](docs/reference/configuration.md#network). Also **Settings > Network and DNS**, `paapeos settings network --measure on|off` and `measure` of `settings_network_set`. Off, nothing is sent and what was measured is erased.
 - The graph of `GET /api/v1/infra/topology` has the measured relations, with the source `measured` and the points where branches meet.
+- The icon `board` (or `kanban`), a board of tasks with its cards, that an app may name in its [manifest](docs/reference/app-manifest.md) and in its rows: such an app no longer borrows the terminal of the place Code.
 
 ### Changed
 
@@ -33,6 +34,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Whoever may only know that an application is there is no longer told its host.** With `discover` in `[access]`, a viewer read in **Settings > Sign-in for applications** the host of an application of `[forward_auth.apps]`, also in place of a name it did not have, and the paths it lets anybody reach. An application that a cluster publishes at that host, and a link without a rule that leads there, told it too: on the Apps page and the home screen, in `GET /api/v1/apps`, in the command line and in what agents read. So did the ingresses of a cluster, the map, the local records of a DNS filter, the routes and the certificates, in **Network** and **Security**, and the event that a certificate ends, which is now told only to who has nothing hidden.
 - **A member is told nothing of an application of `[forward_auth.apps]` that is an installed app without a rule**, whose sign-in refuses them. What needs attention could name its host.
+- **Security opens at once** from its last reading, with how long ago that was made ("Read 12 min ago, and being read again"), and the new one takes its place when it is there: it asks every service, and took seconds each time. The server makes the first reading by itself, a few seconds after it starts, and for whoever sees only part of the services when their home is opened. `GET /api/v1/ui/security` carries the age of such an answer in the header `Age`. The home, which says no age, shows the dial and the number of Security only from a reading of the last two minutes. A window that stands behind another one is asked for the new reading as well.
+- The headline of Security names the thing and the problem in a few words ("8 programs answer without a sign-in"). The address stays in its row.
+- The drawing of Security writes a name at the end of a beam, where it has room. What needs attention for another reason keeps its mark among the others, and its name is in the list: three such names stood over each other in the middle.
+
+### Fixed
+
+- **A picture that does not come is a cover with the name of its title**, of the same shape and size, where the browser's sign of a broken picture stood: in the drawing of Media, on the covers and on the pages of titles, also when a picture fails after its page was drawn. While a picture is on its way its place is filled. Where the name already stands beside the picture or under it, the cover has the sign of a film, and the name is read once.
+- When a request manager serves no pictures, **Settings > Services** says so and names the option that turns them on (Enable Image Caching, in Seerr). The refusal is remembered for one minute, no longer for ten.
+- A declaration or a reach applied while Security was being read could be followed by the reading from before it. Whoever waited for that reading is given the one made after the change.
+- **The Escape key could be lost once.** With a single device, "Add a device" comes by itself on the home of a computer; when a window was opened while the server prepared it, it came over that window without the focus and took its next Escape. It no longer covers a window, and what comes by itself leaves the keys to the window that has the focus.
+- **No step waits for an animation.** The passage from one screen to the next begins with a picture of the page that the browser takes, and when it took none the key was lost for good. The page now changes without the passage when the picture is not taken within a few frames, or within two seconds where no frame is drawn. Escape is also heard while the next screen is still being read: it gives that screen up and shows the one before it.
+- **A key pressed before the passage is drawn is not taken for the screen before it.** On a slow machine Escape, pressed right after a part of a drawing was opened, closed the whole window. What was asked for is now done before the next key, touch or way back is decided, so that Escape gives up the screen that was asked for.
+- On a phone the way back gives up a screen that is still being read, as Escape does, and no longer closes its window. A request of another device that stands over a window takes no key from it while its next screen is read.
+- On a phone the title of a window ends before the time of its reading, and no longer runs into it.
 
 ## [0.25.0] - 2026-12-30
 

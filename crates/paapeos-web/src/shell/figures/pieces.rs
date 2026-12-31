@@ -71,16 +71,19 @@ pub(super) fn within(
     )
 }
 
-/// The picture at `path`, a path on this server, filling a box.
+/// The picture at `path`, a path on this server, filling a box, over `under`:
+/// what stands there while the picture is on its way, and when it does not
+/// come. The shell shows the words of `under` in the second case alone.
 pub(super) fn picture(
     ids: &mut Ids,
     path: &str,
     place: (f64, f64, f64, f64),
     round: f64,
+    under: &str,
 ) -> String {
     let (x, y, w, h) = place;
     let image = format!(
-        r#"<image class="pic" href="{}" x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="xMidYMid slice"/>"#,
+        r#"<g class="cover">{under}<image class="pic" href="{}" x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="xMidYMid slice"/></g>"#,
         esc(path),
         f2(x),
         f2(y),
@@ -174,6 +177,7 @@ mod tests {
             "/a\"><script>",
             (0.0, 0.0, 9.0, 9.0),
             1.0,
+            "",
         );
         assert!(!drawn.contains("<script"), "{drawn}");
     }

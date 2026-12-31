@@ -134,6 +134,9 @@ struct Cached<T> {
     ttl: Duration,
     slot: std::sync::Mutex<Option<(Instant, T)>>,
     loading: Mutex<()>,
+    /// How many times it was forgotten: a load that began before the last
+    /// time says how things were then, and is not kept.
+    cleared: std::sync::atomic::AtomicU64,
 }
 
 impl<T: Clone> Cached<T> {
@@ -142,6 +145,7 @@ impl<T: Clone> Cached<T> {
             ttl,
             slot: std::sync::Mutex::new(None),
             loading: Mutex::new(()),
+            cleared: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -194,18 +198,64 @@ impl<T: Clone> Cached<T> {
                 guard
             }
         };
+        self.load(load).await
+    }
+
+    /// The value, waiting for the load under way when the last one is older
+    /// than its time: for whoever is not told how old it is.
+    async fn get_fresh<F, Fut>(&self, load: F) -> T
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        if let Some((_, fresh)) = self.peek_at(Some(self.ttl)) {
+            return fresh;
+        }
+        let _guard = self.loading.lock().await;
+        if let Some((_, fresh)) = self.peek_at(Some(self.ttl)) {
+            return fresh;
+        }
+        // What was forgotten while it was loaded says how things were before:
+        // it is loaded again, and nobody is given it here.
+        let cleared = || self.cleared.load(std::sync::atomic::Ordering::SeqCst);
+        loop {
+            let before = cleared();
+            let (_, value) = self.load(&load).await;
+            if cleared() == before {
+                return value;
+            }
+        }
+    }
+
+    /// Loads it and keeps it. Whoever calls it holds `loading`.
+    async fn load<F, Fut>(&self, load: F) -> (Instant, T)
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let cleared = || self.cleared.load(std::sync::atomic::Ordering::SeqCst);
+        let before = cleared();
         let value = load().await;
         let at = Instant::now();
-        self.store(at, value.clone());
+        let mut slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cleared() == before {
+            *slot = Some((at, value.clone()));
+        }
         (at, value)
     }
 
     /// Forgets the value, so the next reader loads it again.
     fn clear(&self) {
-        *self
+        let mut slot = self
             .slot
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.cleared
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *slot = None;
     }
 }
 
@@ -2179,7 +2229,10 @@ impl Service {
                 screen.blocks = blocks;
                 screen
             }
-            Module::Security => screens::security::overview(tx, &*self.security().await),
+            Module::Security => {
+                let (view, ago) = self.security_shown().await;
+                screens::security::overview_read(tx, &view, ago)
+            }
             Module::Networking => screens::networking::screen(tx, &self.networking().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::models::machine_learning(tx, &self.machine_learning().await),
@@ -2579,6 +2632,50 @@ mod tests {
         assert_eq!((a, b), (2, 1));
         cache.clear();
         assert!(cache.peek_at(None).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_load_that_began_before_it_was_forgotten_is_not_kept() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache: Cached<usize> = Cached::new(Duration::from_secs(60));
+        let now = AtomicUsize::new(1);
+        let load = || async {
+            let seen = now.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            seen
+        };
+        let change = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            now.store(2, Ordering::SeqCst);
+            cache.clear();
+            // Whoever reads after the change is told of it, though the other
+            // load is still under way.
+            cache.get(load).await
+        };
+        let (before, after) = tokio::join!(cache.get(load), change);
+        assert_eq!((before, after), (1, 2));
+        assert_eq!(cache.get(load).await, 2);
+    }
+
+    #[tokio::test]
+    async fn whoever_is_told_no_age_is_not_given_what_was_forgotten_meanwhile() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache: Cached<usize> = Cached::new(Duration::from_secs(60));
+        let now = AtomicUsize::new(1);
+        let load = || async {
+            let seen = now.load(Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            seen
+        };
+        let change = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            now.store(2, Ordering::SeqCst);
+            cache.clear();
+        };
+        // The load under way began before the change: it is made again.
+        let (given, ()) = tokio::join!(cache.get_fresh(load), change);
+        assert_eq!(given, 2);
+        assert_eq!(cache.get_fresh(load).await, 2);
     }
 
     #[tokio::test]

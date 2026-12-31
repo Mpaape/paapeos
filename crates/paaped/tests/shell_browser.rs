@@ -27,10 +27,16 @@
 
 #[path = "support/example_app.rs"]
 mod example_app;
+#[path = "shell_browser/passages.rs"]
+mod passages;
+#[path = "shell_browser/pictures.rs"]
+mod pictures;
 #[path = "support/port.rs"]
 mod port;
 #[path = "support/provider.rs"]
 mod provider;
+#[path = "shell_browser/readings.rs"]
+mod readings;
 #[path = "support/test_dir.rs"]
 mod test_dir;
 #[path = "shell_browser/two_steps.rs"]
@@ -101,6 +107,12 @@ impl Lab {
     /// The lab with the machines of the day the figures are drawn with.
     fn on_a_day(day: &str) -> Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
+    }
+
+    /// The lab in which a film plays and what was asked for is on its way,
+    /// whose request manager serves pictures or `refused` to.
+    fn with_pictures(how: &str) -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_MEDIA", how)), None)
     }
 
     /// A server that was told of no cable, on a network that measures itself.
@@ -4178,6 +4190,11 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'static str {
     browser.open(&format!("{base}/shell"));
     home(browser);
+    moving_figure(browser, phone)
+}
+
+/// The same from the home that is shown.
+fn moving_figure(browser: &mut Browser, phone: bool) -> &'static str {
     browser.eval(include_str!("support/moving_figure.js"));
     let (tile, app) = if phone {
         browser.eval("document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]').click()");

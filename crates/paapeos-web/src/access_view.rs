@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 use paapeos_app::access::Visible;
 use paapeos_core::access::Subject;
+use paapeos_core::model::Module;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
@@ -60,6 +61,9 @@ impl Views {
         let Some(visible) = visible else {
             return (self.state.clone(), self.whole.clone());
         };
+        let caller = request.extensions().get::<Caller>();
+        let who = caller.and_then(|caller| caller.principal.as_ref());
+        let reads_security = who.is_some() && self.state.service.shows(Module::Security, who);
         let mut cut = self
             .cut
             .lock()
@@ -79,6 +83,17 @@ impl Views {
             sections: whole.sections.clone(),
             version: whole.version,
         });
+        if reads_security {
+            // A view begins with nothing read, and this reading takes seconds:
+            // it is made behind the first page, not in front of its own place.
+            // One that settings replaced before it began reads nothing.
+            let service = Arc::downgrade(&state.service);
+            tokio::spawn(async move {
+                if let Some(service) = service.upgrade() {
+                    service.security().await;
+                }
+            });
+        }
         let view = (state.clone(), routes_over(state));
         cut.insert(visible, view.clone());
         view
