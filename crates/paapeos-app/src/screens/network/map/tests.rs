@@ -1,7 +1,10 @@
+mod measured;
+
 use super::*;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::ServiceInfo;
 use paapeos_core::topology::Topology;
+use std::net::IpAddr;
 
 fn device(name: &str, kind: &str, health: Health) -> Device {
     Device {
@@ -71,6 +74,10 @@ fn topology(devices: Vec<Device>, links: Vec<Link>) -> Topology {
     }
 }
 
+const NAMES: [&str; 6] = [
+    "internet", "network", "devices", "meeting", "switch", "router",
+];
+
 fn drawn(map: &Topology, services: &[ServiceStatus]) -> Map {
     let measured = BTreeSet::from(["alfa".to_string(), "192.0.2.12:9100".to_string()]);
     let src = Sources {
@@ -78,10 +85,11 @@ fn drawn(map: &Topology, services: &[ServiceStatus]) -> Map {
         services,
         links: &[],
         measured: &measured,
+        detected: &Detected::default(),
         enrols: true,
         settings: true,
     };
-    build(&src, ["internet", "network", "devices"].map(Into::into))
+    build(&src, NAMES.map(Into::into))
 }
 
 /// `id < what it hangs from`, in the order of the map.
@@ -278,6 +286,7 @@ fn screen_of(map: &Topology, services: &[ServiceStatus]) -> Screen {
         services,
         links: &[],
         measured: &BTreeSet::new(),
+        detected: &Detected::default(),
         enrols: true,
         settings: true,
     };
@@ -323,10 +332,11 @@ fn a_program_stands_on_the_machines_it_was_found_on() {
         services: &services,
         links: &links,
         measured: &BTreeSet::new(),
+        detected: &Detected::default(),
         enrols: true,
         settings: true,
     };
-    let map = build(&src, ["internet", "network", "devices"].map(Into::into));
+    let map = build(&src, NAMES.map(Into::into));
     let runs = |id: &str| -> Vec<String> {
         let spot = map.spots.iter().find(|spot| spot.id == id).unwrap();
         spot.runs.iter().map(Run::told).collect()

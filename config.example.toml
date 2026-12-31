@@ -509,6 +509,12 @@ query_log = false
 # Letting a device in through a way in from outside makes the lab reachable
 # by that device from anywhere: off by default. Taking one out always works.
 remote_access = false
+# The machines of the pool on this server's own network time small echoes to the
+# devices there, one machine at a time, so that the map shows where each is
+# joined. On by default; false sends nothing and forgets what was measured.
+measure = true
+# Networks of machines enrolled elsewhere, to measure them too.
+# measure_networks = ["198.51.100.0/24"]
 
 [[network.resolvers]]
 name = "Main DNS"

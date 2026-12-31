@@ -12,6 +12,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use compose::{Applier, Runtime};
 use paapeos_app::apps::{Apps, AppsSettings, PersonalNotices};
 use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
+use paapeos_app::detect::{Detector, Pace, Rules};
 use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
 use paapeos_app::kept_sessions::KeptSessions;
 use paapeos_app::pool::{Pool, RunnerOptions};
@@ -660,6 +661,7 @@ async fn serve(
     if config.app_platform.enabled {
         tokio::spawn(apps_tick(apps.clone()));
     }
+    let detector = measure(&stores.state, &bus, &effective.config).await;
     let mut pool_built = None;
     if config.pool.enabled {
         if !stores.persistent {
@@ -676,7 +678,8 @@ async fn serve(
             config.pool.clone(),
         )
         .with_artifacts(stores.artifacts.clone())
-        .with_bundles(stores.bundles.clone());
+        .with_bundles(stores.bundles.clone())
+        .with_detector(detector.clone());
         // Machines' package reports are kept only for updates (ADR 34),
         // under their own keys, never in the machines' records.
         if config.updates.enabled {
@@ -877,6 +880,7 @@ async fn serve(
         apps,
         comms: comms_built,
         pool: pool_built,
+        detector: detector.clone(),
         programs: programs_built,
         updates: updates_running,
         app_platform: config.app_platform.enabled,
@@ -934,6 +938,7 @@ async fn serve(
     if let Ok(mut current) = runtime.current.write() {
         *current = Some(state.service.clone());
     }
+    tokio::spawn(detector.run(Arc::new(paapeos_probe::Here::default())));
     tokio::spawn(renew_certificates(runtime.clone()));
     tokio::spawn(follow_arrivals(runtime.clone()));
     tokio::spawn(sweep_files(runtime.clone()));
@@ -947,6 +952,31 @@ async fn serve(
         .await?;
     drop(key_file);
     Ok(())
+}
+
+/// What measures the network the server is on (ADR 94), with what was known of
+/// it before. What cannot be read is measured again.
+async fn measure(
+    state: &Arc<dyn paapeos_core::ports::StateStore>,
+    bus: &Arc<Bus>,
+    config: &Config,
+) -> Arc<Detector> {
+    let mut detector = Detector::new(state.clone(), Arc::new(SystemClock)).with_events(bus.clone());
+    // For a lab, which has no ten minutes between two rounds.
+    let pause = std::env::var("PAAPEOS_MEASURE_PAUSE_SECONDS");
+    if let Some(first) = pause.ok().and_then(|pause| pause.parse().ok()) {
+        detector = detector.with_pace(Pace {
+            first,
+            ..Pace::default()
+        });
+    }
+    if let Err(error) = detector.load().await {
+        tracing::warn!(%error, "what was measured of the network is not read: it is measured again");
+    }
+    if let Err(error) = detector.set_rules(Rules::from(&config.network)).await {
+        tracing::warn!(%error, "what was measured of the network is not forgotten yet");
+    }
+    Arc::new(detector)
 }
 
 /// Whether health and what needs attention are sampled in the background:

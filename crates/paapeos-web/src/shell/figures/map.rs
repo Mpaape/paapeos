@@ -73,7 +73,14 @@ impl Tree {
         !self.below[i].is_empty()
             || !matches!(
                 spots[i].what,
-                What::Machine | What::Storage | What::Devices | What::Unknown
+                What::Machine
+                    | What::Storage
+                    | What::Printer
+                    | What::Media
+                    | What::Console
+                    | What::Phone
+                    | What::Devices
+                    | What::Unknown
             )
     }
 }
@@ -306,8 +313,8 @@ fn as_f64(count: usize) -> f64 {
     count as f64
 }
 
-/// The line from what a thing hangs from: whole for a cable, thin for the
-/// air, in pieces when nobody told how it is joined or it does not answer.
+/// The line from what a thing hangs from: whole for a cable, thinner for what
+/// was measured, thin and pale for the air, in pieces when nobody told how it is joined or it does not answer.
 fn joined(spot: &Spot, from: Place, to: Place, frame: Frame, via: Round) -> String {
     let path = if frame == Frame::Wide {
         let (x0, y0) = (from.x + from.w, from.middle());
@@ -349,6 +356,8 @@ fn joined(spot: &Spot, from: Place, to: Place, frame: Frame, via: Round) -> Stri
     let drawn = match spot.by {
         _ if stopped => line(&path, SOFT, 1.6, r#"stroke-dasharray="1.5 5" opacity=".8""#),
         Some(Join::Wireless) => line(&path, SOFT, 1.6, ""),
+        // Whole, and without the flow of a cable that somebody told of.
+        Some(Join::Measured) => line(&path, NOW, 1.8, round),
         Some(_) => {
             // What goes through it, once after each reading.
             let flows = r#"class="flui" stroke-linecap="round" stroke-dasharray="1 25""#;
@@ -400,13 +409,25 @@ fn sign(what: What, x: f64, y: f64) -> String {
         What::Router => "M4 13h16v6h-16zM8 16h.01M12 16h4M7 13l-2-8M17 13l2-8",
         What::Switch => "M3 8h18v8h-18zM7 12h.01M10.300 12h.01M13.700 12h.01M17 12h.01",
         What::Wireless => "M3.500 9.500a12 12 0 0 1 17 0M6.500 13a8 8 0 0 1 11 0M9.500 16.300a4 4 0 0 1 5 0M12 19.500h.01",
+        What::Point => "M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6M12 9v-5M9.400 13.500l-4.600 3.500M14.600 13.500l4.600 3.500",
+        What::Printer => "M7 9v-6h10v6M7 18h-3v-9h16v9h-3M7 14h10v7h-10z",
+        What::Media => "M3 5h18v12h-18zM8 21h8M12 17v4",
+        What::Console => "M7 8h10a5 5 0 0 1 0 10c-2 0-2.500-2-5-2s-3 2-5 2a5 5 0 0 1 0-10M8 11.500v3M6.500 13h3M16 12h.01M17.500 14h.01",
+        What::Phone => "M8 3h8v18h-8zM11 18h2",
         What::Network => "M12 4.500a2 2 0 1 0 0 4a2 2 0 0 0 0-4M5.500 15.500a2 2 0 1 0 0 4a2 2 0 0 0 0-4M18.500 15.500a2 2 0 1 0 0 4a2 2 0 0 0 0-4M11 8.300l-4.500 7.400M13 8.300l4.500 7.400M7.500 17.500h9",
         What::Storage => "M5 6c0-1.700 3.100-3 7-3s7 1.300 7 3s-3.100 3-7 3s-7-1.300-7-3zM5 6v12c0 1.700 3.100 3 7 3s7-1.300 7-3v-12M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3",
         What::Devices => "M8 3h8v18h-8zM11 18h2",
         _ => "M4 4h16v6.500h-16zM4 13.500h16v6.500h-16zM7.500 7.300h.01M7.500 16.800h.01M11 7.300h5M11 16.800h5",
     };
     let colour = match what {
-        What::Machine | What::Storage | What::Devices | What::Unknown => INK,
+        What::Machine
+        | What::Storage
+        | What::Printer
+        | What::Media
+        | What::Console
+        | What::Phone
+        | What::Devices
+        | What::Unknown => INK,
         _ => NOW,
     };
     format!(
@@ -463,14 +484,35 @@ fn called(spot: &Spot) -> String {
     }
 }
 
+/// `name` on two lines of at most `most` letters, when one does not hold it
+/// and it has a second word.
+fn two_lines(name: &str, most: usize) -> Option<(&str, &str)> {
+    if name.chars().count() <= most {
+        return None;
+    }
+    let breaks = name.match_indices(' ').rev();
+    breaks
+        .map(|(at, _)| (&name[..at], &name[at + 1..]))
+        .find(|(first, _)| first.chars().count() <= most)
+}
+
 /// What joins the others: its sign, and its name under it.
 fn knot(spot: &Spot, place: Place) -> String {
     let middle = place.x + place.w / 2.0;
     let mut out = ground(place, spot.state) + &sign(spot.what, middle, place.y + 23.0);
     let has = spot.address.is_some();
-    let written = cut(&called(spot), fits(place.w - 6.0, 13.5));
-    let low = if has { 48.0 } else { 54.0 };
-    out += &text(middle, place.y + low, &written, name(13.5, Anchor::Middle));
+    let (called, most) = (called(spot), fits(place.w - 6.0, 13.5));
+    let mut write = |low: f64, words: &str| {
+        let words = cut(words, most);
+        out += &text(middle, place.y + low, &words, name(13.5, Anchor::Middle));
+    };
+    match two_lines(&called, most).filter(|_| !has) {
+        Some((first, second)) => {
+            write(47.0, first);
+            write(63.0, second);
+        }
+        None => write(if has { 48.0 } else { 54.0 }, &called),
+    }
     if let Some(address) = &spot.address {
         let address = cut(address, fits(place.w - 8.0, 12.0));
         out += &text(middle, place.y + 64.0, &address, note(12.0, Anchor::Middle));
@@ -619,7 +661,13 @@ fn control((at, spot): (usize, &Spot), place: Place, to: Option<&str>, words: &W
     let runs: Vec<String> = spot.runs.iter().map(|run| told(run, words)).collect();
     let runs = (!runs.is_empty()).then(|| runs.join(", "));
     let state = state_word(spot.state, words).map(str::to_string);
-    let to = to.map(|to| format!("{} {to}", words.t("map.joined").to_lowercase()));
+    // What the line shows of how sure it is, in words.
+    let sure = match spot.by {
+        Some(Join::Measured) => format!(" ({})", words.t("map.by.measured")),
+        None => format!(" ({})", words.t("map.by.unknown")),
+        _ => String::new(),
+    };
+    let to = to.map(|to| format!("{} {to}{sure}", words.t("map.joined").to_lowercase()));
     let parts = [spot.address.clone(), state, to, runs];
     let parts: Vec<String> = parts.into_iter().flatten().collect();
     let says = if parts.is_empty() {
@@ -673,11 +721,16 @@ fn legend(spots: &[Spot], (width, y): (f64, f64), words: &Words) -> String {
     };
     let sign = |state: State| move |x: f64| mark(x + 13.0, y - 4.0, state, 6.0);
     type Drawn<'a> = Box<dyn Fn(f64) -> String + 'a>;
-    let all: [(bool, &str, Drawn<'_>); 6] = [
+    let all: [(bool, &str, Drawn<'_>); 7] = [
         (
             by(Some(Join::Cable)),
             "map.by.cable",
             Box::new(stroke(NOW, 2.6, "")),
+        ),
+        (
+            by(Some(Join::Measured)),
+            "map.by.measured",
+            Box::new(stroke(NOW, 1.8, "")),
         ),
         (
             by(Some(Join::Wireless)),
@@ -686,7 +739,7 @@ fn legend(spots: &[Spot], (width, y): (f64, f64), words: &Words) -> String {
         ),
         (
             by(None),
-            "map.by.untold",
+            "map.by.unknown",
             Box::new(stroke(SOFT, 1.4, r#"stroke-dasharray="6 6""#)),
         ),
         (

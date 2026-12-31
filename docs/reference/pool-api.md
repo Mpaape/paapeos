@@ -472,7 +472,25 @@ never started is abandoned, a running one becomes uncertain.
     "lists_refreshed_at": 1767200000,
     "can_apply": true
   },
-  "maintenance": {"run": "1767225600-41", "state": "waiting"}
+  "maintenance": {"run": "1767225600-41", "state": "waiting"},
+  "network": {
+    "look": {
+      "seat": {
+        "address": "192.0.2.11", "prefix": 24, "hardware": "00:00:5e:00:53:0b",
+        "gateway": "192.0.2.1", "gateway_hardware": "00:00:5e:00:53:01",
+        "medium": "cable", "speed": 1000, "beside_server": true
+      },
+      "neighbours": [{"address": "192.0.2.1", "hardware": "00:00:5e:00:53:01"}]
+    },
+    "result": {
+      "id": 1767225600001,
+      "bursts": [
+        {"address": "192.0.2.1", "answer": "timed", "sizes": [56, 1456], "times": [[1712, 1698], [2105, 2098]]},
+        {"address": "192.0.2.60", "answer": "silent"}
+      ],
+      "announced": [["192.0.2.60", {"name": "Upstairs", "kinds": ["printer"]}]]
+    }
+  }
 }
 ```
 
@@ -491,6 +509,27 @@ report has it too.
 run (`maintenance`, below). `state` is `waiting`, `done` or `failed`, with why
 in `detail` (at most 300 bytes). An end is first said in a heartbeat that
 carries `packages` as they are after it, or after that one.
+
+`network` is in a heartbeat only when the server's last answer said
+`wants_network` (an older server refuses the field): `look` when what the
+machine sees changed and every ten minutes, `result` once for the turn the last
+answer gave (`measure`, below). See [ADR 94](../adr/0094-the-network-measures-itself.md).
+
+- `look.seat` is its place on the network of its default route; absent when it is
+  on none. `medium` is `cable`, `air` or `unknown`. `inside` says that it is a
+  virtual machine, or a container with a network of its own, and
+  `beside_server` that it reaches the server at an address of that network.
+- `look.neighbours` are the devices in the system's table of neighbours, at most
+  512.
+- `result.bursts` has the devices of the turn, at most 32. `answer` is `timed`,
+  `slow` (as a device without a cable; its place is not measured), `heard`,
+  `present` (it answered no echo, but its hardware address did), `silent` or
+  `lossy`. `times` has, for each of up to eight `sizes` in bytes, up to 64
+  round-trip times in tenths of a microsecond.
+- `result.announced` is what the devices announce of themselves on the network: a
+  name, and `kinds` among `router`, `printer`, `media`, `phone`, `console`,
+  `storage`, `computer` and `portable`.
+- `result.failed` says why nothing could be measured from there.
 
 An updated agent can include `sample.interfaces`, an array of up to 64
 entries such as `{"name":"eth0","address":"192.0.2.10","prefix":24}`.
@@ -530,7 +569,9 @@ attempt the agent holds.
   "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25},
   "upgrade": "1.2.4",
   "wants_packages": true,
-  "maintenance": "1767225600-41"
+  "maintenance": "1767225600-41",
+  "wants_network": true,
+  "measure": {"id": 1767225600001, "targets": ["192.0.2.1", "192.0.2.60"], "decks": 50, "names": true}
 }
 ```
 
@@ -540,6 +581,13 @@ attempt the agent holds.
   security updates. It names the run until the machine said how it ended and
   reported its packages after that; the agent asks its helper once per run. It
   says nothing of what to install: the machine decides that.
+- `wants_network`: absent unless the server measures its network (`[network]
+  measure`); the agent may then send `network`.
+- `measure`: absent unless it is this machine's turn to time the devices of its
+  network. It is named until its result came; one machine of a network has a
+  turn at a time. `decks` is how many echoes of each size each device gets, and
+  `0` asks only who answers. With `names` the machine asks the devices to
+  announce themselves too.
 - `upgrade`: absent unless `[pool.upgrade]` asks this machine to run that
   newer agent version now; its release passed the signature check. An agent
   that does not upgrade itself ignores it. A machine of the pool's lists has

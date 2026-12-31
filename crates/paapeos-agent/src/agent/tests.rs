@@ -18,6 +18,8 @@ use paapeos_core::api::pool::{
     HeartbeatResponse, LogPiece, LogsResponse, PoolRefusal, ReportResponse, StartResponse,
     WorkResponse,
 };
+use paapeos_core::detect::invented::Layout;
+use paapeos_core::detect::report::{Look, NetworkReport, Seat, Turn, TurnResult};
 use paapeos_core::pool::{
     Arch, Digest, EnvVar, Input, Isolation, LogStream, Os, ProcessSpec, Requirements, RunnerKind,
     TaskId, TaskSpec, TaskState,
@@ -38,12 +40,36 @@ enum Event {
     },
     /// A heartbeat carried the packages (how many there are).
     Packages(usize),
+    /// A heartbeat said what the machine sees of its network.
+    Network(NetworkReport),
     /// A heartbeat said how the security updates stand, with the packages or
     /// without.
     Maintenance(MaintenanceReport, bool),
     Start(AttemptRef),
     Logs(AttemptRef, Vec<LogPiece>),
     Report(AttemptRef, Outcome),
+}
+
+/// Sees an invented network from one of its machines.
+struct InventedEye;
+
+#[paapeos_core::async_trait]
+impl Eye for InventedEye {
+    async fn look(&self) -> Look {
+        let layout = Layout::two_switches();
+        Look {
+            seat: Some(layout.seat("alfa")),
+            neighbours: layout.neighbours("alfa"),
+        }
+    }
+
+    async fn measure(&self, seat: &Seat, turn: &Turn) -> TurnResult {
+        assert_eq!(*seat, Layout::two_switches().seat("alfa"));
+        TurnResult {
+            id: turn.id,
+            ..TurnResult::default()
+        }
+    }
 }
 
 /// How the fake server answers machine calls.
@@ -90,6 +116,9 @@ struct Script {
     upgrade: Mutex<Option<String>>,
     /// The run of security updates heartbeats name.
     maintenance: Mutex<Option<String>>,
+    /// Whether heartbeats ask about the network, and the turn they give.
+    wants_network: AtomicBool,
+    measure: Mutex<Option<Turn>>,
     /// How often work was asked for.
     polls: AtomicU64,
     /// Lease two seconds ([`SHORT_LEASE`]) instead of [`LONG_LEASE`].
@@ -226,6 +255,9 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
             return refuse(PoolRefusalKind::Conflict);
         }
     }
+    if let Some(report) = body.network {
+        fake.record(Event::Network(report));
+    }
     if let Some(report) = body.maintenance {
         fake.record(Event::Maintenance(report, body.packages.is_some()));
     }
@@ -258,6 +290,8 @@ async fn heartbeat(Axum(fake): Axum<Fake>, Json(body): Json<HeartbeatRequest>) -
         upgrade: fake.upgrade.lock().unwrap().clone(),
         wants_packages: true,
         maintenance: fake.maintenance.lock().unwrap().clone(),
+        wants_network: fake.wants_network.load(Ordering::SeqCst),
+        measure: fake.measure.lock().unwrap().clone(),
     })
     .into_response()
 }
@@ -417,6 +451,7 @@ impl Running {
             packages_root: Some(dir.0.join("system")),
             upgrades,
             security_updates: Some(dir.0.join("result.json")),
+            network: Some(Arc::new(InventedEye)),
         });
         let (stop, shutdown) = watch::channel(false);
         let agent = tokio::spawn(agent.run(shutdown));
@@ -1368,5 +1403,57 @@ async fn security_updates_are_asked_of_root_once_and_their_end_comes_with_the_pa
         .await;
     assert!(ended(&running.fake)[before].1);
     assert!(!request.exists());
+    running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_is_seen_of_the_network_is_told_to_a_server_that_asks_and_a_turn_is_done_once() {
+    let running = Running::start(Fake::default()).await;
+    let told = |fake: &Script| {
+        fake.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Network(report) => Some(report),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let beats = |fake: &Script| {
+        fake.events()
+            .iter()
+            .filter(|event| matches!(event, Event::Heartbeat { .. }))
+            .count()
+    };
+    // An older server would refuse the field.
+    running.until(20, "beats", |fake| beats(fake) >= 3).await;
+    assert!(told(&running.fake).is_empty());
+    running.fake.wants_network.store(true, Ordering::SeqCst);
+    running
+        .until(20, "a look", |fake| !told(fake).is_empty())
+        .await;
+    let first = told(&running.fake).remove(0);
+    let seat = first.look.and_then(|look| look.seat);
+    assert_eq!(seat, Some(Layout::two_switches().seat("alfa")));
+    *running.fake.measure.lock().unwrap() = Some(Turn {
+        id: 7,
+        targets: vec![Layout::two_switches().address("beta")],
+        decks: 50,
+        names: false,
+    });
+    let results = |fake: &Script| {
+        let all = told(fake).into_iter();
+        all.filter_map(|one| one.result.map(|result| result.id))
+            .collect::<Vec<_>>()
+    };
+    running
+        .until(20, "the result", |fake| !results(fake).is_empty())
+        .await;
+    // Named again, it is not done again; and what did not change is not told.
+    let seen = beats(&running.fake);
+    running
+        .until(20, "more beats", |fake| beats(fake) >= seen + 3)
+        .await;
+    assert_eq!(results(&running.fake), [7]);
+    assert_eq!(told(&running.fake).len(), 2);
     running.stop().await.unwrap();
 }

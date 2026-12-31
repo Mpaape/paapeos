@@ -604,6 +604,15 @@ pub struct Network {
     /// `false` (the default) refuses every enrolment; revoking a device is
     /// always allowed (ADR 28).
     pub remote_access: bool,
+    /// Whether the network measures itself (ADR 94): the machines of the pool
+    /// that are on the server's own network, and the server when it stands
+    /// on it, time small echoes to the devices there, one machine at a time,
+    /// so that the map shows where each is joined. `true` by default;
+    /// `false` sends nothing and forgets what was measured.
+    pub measure: bool,
+    /// Networks to measure besides the server's own, as `192.0.2.0/24`:
+    /// those of machines of the pool elsewhere. None by default.
+    pub measure_networks: Vec<String>,
 }
 
 impl Default for Network {
@@ -614,7 +623,30 @@ impl Default for Network {
             check_app_hosts: true,
             query_log: false,
             remote_access: false,
+            measure: true,
+            measure_networks: Vec::new(),
         }
+    }
+}
+
+impl Network {
+    fn validate(&self) -> Result<(), String> {
+        for network in &self.measure_networks {
+            let parts = network.split_once('/').and_then(|(address, prefix)| {
+                let address: std::net::Ipv4Addr = address.parse().ok()?;
+                Some((u32::from(address), prefix.parse::<u32>().ok()?))
+            });
+            // What it names is the network, not a device of it.
+            let whole = |(address, prefix): (u32, u32)| {
+                (8..=30).contains(&prefix) && address << prefix == 0
+            };
+            if !parts.is_some_and(whole) {
+                return Err(format!(
+                    "network.measure_networks: \"{network}\" is not a network such as 192.0.2.0/24"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -958,6 +990,7 @@ impl Config {
         self.comms.validate().map_err(ConfigError::Invalid)?;
         self.updates.validate().map_err(ConfigError::Invalid)?;
         self.home.validate().map_err(ConfigError::Invalid)?;
+        self.network.validate().map_err(ConfigError::Invalid)?;
         self.topology
             .validate(&self.inventory)
             .map_err(ConfigError::Invalid)?;

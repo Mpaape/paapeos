@@ -19,6 +19,8 @@ clap.workspace = true
 clap_mangen.workspace = true
 paapeos-app.workspace = true
 paapeos-core.workspace = true
+# The server's own place on the network it measures.
+paapeos-probe.workspace = true
 paapeos-service.workspace = true
 paapeos-providers.workspace = true
 paapeos-store.workspace = true

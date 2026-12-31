@@ -1284,6 +1284,15 @@ fn asked(state: &str) -> EventKind {
     }
 }
 
+fn moved(from: &[&str], to: &[&str]) -> EventKind {
+    let list = |all: &[&str]| all.iter().map(|one| (*one).to_string()).collect();
+    EventKind::DeviceMoved {
+        device: "gama".into(),
+        from: list(from),
+        to: list(to),
+    }
+}
+
 #[test]
 fn every_event_is_described_whole_in_every_language() {
     let i18n = paapeos_core::presentation::i18n::I18n::load().unwrap();
@@ -1341,6 +1350,9 @@ fn every_event_is_described_whole_in_every_language() {
         asked("available"),
         asked("declined"),
         asked("failed"),
+        moved(&["alfa", "beta"], &["edge"]),
+        moved(&["alfa"], &[]),
+        moved(&[], &["edge"]),
     ];
     for lang in Lang::ALL {
         for (seq, kind) in (1..).zip(kinds.clone()) {

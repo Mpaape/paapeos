@@ -440,7 +440,8 @@ pub struct Spot {
     /// to be on the same network.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Join>,
-    /// What the operator wrote of that cable, such as its speed.
+    /// What the operator wrote of that cable, such as its speed, or what the
+    /// machine reads of its own end of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Its address.
@@ -473,12 +474,23 @@ pub enum What {
     Switch,
     /// What gives a wireless network.
     Wireless,
+    /// A place where branches of the network were measured to meet (ADR 94):
+    /// a switch or the ports of the router, not known which.
+    Point,
     /// The network itself, for what nobody said how it is joined.
     Network,
     /// A machine.
     Machine,
     /// A machine whose work is to keep files.
     Storage,
+    /// A printer or a scanner.
+    Printer,
+    /// A television or another player.
+    Media,
+    /// A game console.
+    Console,
+    /// A phone or a tablet.
+    Phone,
     /// Devices that are only seen by their address.
     Devices,
     /// Something this build does not know, sent by a newer server; drawn as
@@ -494,6 +506,9 @@ pub enum What {
 pub enum Join {
     /// By a cable that was declared, or that a neighbour reported.
     Cable,
+    /// As the network measured (ADR 94): its branch surely leaves the point
+    /// it hangs from. What is on that branch is not known.
+    Measured,
     /// Without one.
     Wireless,
     /// In a way this build does not know, sent by a newer server; drawn as a

@@ -194,6 +194,7 @@ impl Nas {
                 state,
                 detail: detail.map(Into::into),
             }),
+            network: None,
         };
         server.pool.heartbeat(self.id, request).await.unwrap()
     }

@@ -21,8 +21,12 @@
 //! - It may also name a run of the system's security updates. The server has
 //!   drained the machine then; the agent asks another helper of root, and
 //!   says in its heartbeats how it goes ([`crate::maintenance`]).
+//! - It may also ask what the machine sees of its network, and give it a turn
+//!   to time the devices there.
 //! - The agent stops on a signal: it stops polling, asks what runs to stop,
 //!   kills what is left after the grace period, and reports it fenced.
+
+mod network;
 
 use crate::exec::{self, Control, Ended, Executors, Job, Lease, Stop};
 use crate::facts::Sampler;
@@ -39,6 +43,7 @@ use paapeos_core::api::pool::{
     AgentTiming, Dispatch, HeartbeatRequest, LogsRequest, PoolRefusalKind, ReportRequest,
     SessionRequest, SessionResponse, StartRequest, WorkRequest,
 };
+use paapeos_core::detect::Eye;
 use paapeos_core::pool::{
     validate_packages, AttemptKey, AttemptRef, MachineId, MaintenanceReport, MaintenanceState,
     Outcome, RefusalKind, Registration, Sample, TaskSpec, UpgradeMode,
@@ -85,6 +90,9 @@ pub struct Agent {
     /// Where root's helper writes how the system's security updates ended,
     /// when the owner lets the agent ask for them (ADR 56).
     pub security_updates: Option<std::path::PathBuf>,
+    /// What it looks at the network with, for a server that asks; none for
+    /// an agent that measures nothing.
+    pub network: Option<Arc<dyn Eye>>,
 }
 
 /// How many times the output of an attempt may fail, while the server answers
@@ -336,6 +344,7 @@ struct Session {
     sample: watch::Sender<Option<Sample>>,
     contact: Mutex<Contact>,
     packages: Mutex<PackageOutbox>,
+    network: network::Outbox,
     /// Counts the times the server answered a heartbeat again after it had
     /// stopped answering: what waits to be sent goes at once, and the agent
     /// asks for work at once.
@@ -391,6 +400,7 @@ impl Session {
             }),
             answers_again: watch::channel(0).0,
             packages: Mutex::default(),
+            network: network::Outbox::default(),
             upgrade: Mutex::new(None),
         });
         session.write_status();
@@ -574,6 +584,7 @@ impl Session {
     async fn heartbeats(self: Arc<Self>) {
         let _samples = AbortOnDrop(tokio::spawn(self.clone().samples()));
         let _packages = AbortOnDrop(tokio::spawn(self.clone().package_reports()));
+        let _network = AbortOnDrop(tokio::spawn(self.clone().network_reports()));
         // The first heartbeat carries a sample.
         let mut sampled = self.sample.subscribe();
         let _ = sampled.wait_for(Option::is_some).await;
@@ -728,6 +739,7 @@ impl Session {
             held,
             packages,
             maintenance,
+            network: self.network.take(),
         };
         match self.agent.client.pool_heartbeat(&request).await {
             Ok(answer) => {
@@ -737,6 +749,7 @@ impl Session {
                     outbox.hold = false;
                     outbox.run = answer.maintenance;
                 }
+                self.network.heard(answer.wants_network, answer.measure);
                 *self
                     .timing
                     .lock()
@@ -784,6 +797,8 @@ impl Session {
                     outbox.report.get_or_insert(report);
                     outbox.hold = true;
                 }
+                self.network
+                    .failed(request.network.filter(|_| again), again);
                 if !again {
                     // Nothing a server refused may keep leases from being
                     // renewed: it names the run again.
