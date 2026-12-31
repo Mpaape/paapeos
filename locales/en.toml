@@ -2441,7 +2441,6 @@
 "study.add_card_submit" = "Add it"
 "study.cards_title" = "Cards"
 "study.edit_card" = "Edit card"
-"study.edit_card_submit" = "Edit"
 "study.manage_card" = "This card"
 "study.delete_card" = "Remove"
 "study.confirm_delete_card" = "Remove this card? Its review history is lost with it. This cannot be undone."

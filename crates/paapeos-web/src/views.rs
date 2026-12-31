@@ -1517,11 +1517,11 @@ mod tests {
 
     #[test]
     fn a_bar_is_an_svg_with_no_style() {
-        let html = bar(54.0).into_string();
+        let html = bar(54.0, None).into_string();
         assert!(html.contains("width=\"54.0\""));
         assert!(html.contains("aria-hidden=\"true\""));
         assert!(!html.contains("style="));
-        assert!(bar(250.0).into_string().contains("width=\"100.0\""));
+        assert!(bar(250.0, None).into_string().contains("width=\"100.0\""));
     }
 
     #[test]

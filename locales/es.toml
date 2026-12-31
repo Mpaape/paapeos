@@ -2441,7 +2441,6 @@
 "study.add_card_submit" = "Añadirla"
 "study.cards_title" = "Tarjetas"
 "study.edit_card" = "Editar la tarjeta"
-"study.edit_card_submit" = "Editar"
 "study.manage_card" = "Esta tarjeta"
 "study.delete_card" = "Eliminar"
 "study.confirm_delete_card" = "¿Eliminar esta tarjeta? Su historial de repasos se pierde con ella. No se puede deshacer."

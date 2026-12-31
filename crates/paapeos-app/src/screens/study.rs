@@ -380,7 +380,7 @@ pub fn card(tx: &Texts, summary: &DeckSummary, card: &Card) -> Screen {
                     ..Field::new("back", tx.t("study.col.back"), FieldKind::Text)
                 },
             ],
-            submit: tx.t("study.edit_card_submit"),
+            submit: tx.t("shell.save"),
             error: None,
         },
         Block::Table {
@@ -866,7 +866,7 @@ mod tests {
             .iter()
             .any(|block| matches!(block, Block::Cards { .. })));
 
-        let card_screen = card(&tx, &summary, &card);
+        let card_screen = super::card(&tx, &summary, &card);
         let Block::Cards { cards, .. } = &card_screen.blocks[0] else {
             panic!("{:?}", card_screen.blocks);
         };
@@ -881,7 +881,7 @@ mod tests {
         else {
             panic!("{:?}", card_screen.blocks);
         };
-        assert_eq!(submit, "Edit");
+        assert_eq!(submit, "Save");
         assert_eq!(
             (fields[0].value.as_str(), fields[1].value.as_str()),
             ("la llave", "the key")
@@ -890,7 +890,7 @@ mod tests {
             matches!(command, Command::Call { action, arguments, then: Some(then), .. }
             if action == "study_update_card"
                 && arguments["card"] == serde_json::json!(7)
-                && **then == Target::StudyCard { deck: 1, card: 7 })
+                && *then == Target::StudyCard { deck: 1, card: 7 })
         );
         let Block::Table { rows, .. } = &card_screen.blocks[2] else {
             panic!("{:?}", card_screen.blocks);

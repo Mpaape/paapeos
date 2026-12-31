@@ -1782,8 +1782,8 @@ mod tests {
         let all = vec![
             workload("web", "web", 1, 1),
             workload("listmonk", "web", 1, 1),
-            workload("paapeoffice", "web", 1, 1),
-            workload("paapeoffice", "postgres", 1, 2),
+            workload("notes", "web", 1, 1),
+            workload("notes", "postgres", 1, 2),
             workload("kube-system", "coredns", 1, 1),
             workload("kube-system", "kube-vip-ds", 0, 1),
             workload("longhorn-system", "longhorn-csi-plugin", 1, 1),
@@ -1800,7 +1800,7 @@ mod tests {
         );
         assert_eq!(
             groups.apps.iter().map(|app| app.name).collect::<Vec<_>>(),
-            ["paapeoffice", "db", "listmonk", "web"]
+            ["notes", "db", "listmonk", "web"]
         );
         assert_eq!(groups.apps[0].health, Health::Degraded);
         assert_eq!(
@@ -1833,8 +1833,8 @@ mod tests {
     fn the_infra_screen_puts_failures_first_groups_apps_and_counts_cluster_parts() {
         let all = vec![
             workload("web", "web", 1, 1),
-            workload("paapeoffice", "web", 1, 1),
-            workload("paapeoffice", "postgres", 1, 2),
+            workload("notes", "web", 1, 1),
+            workload("notes", "postgres", 1, 2),
             workload("kube-system", "coredns", 1, 1),
             workload("kube-system", "kube-vip-ds", 0, 1),
             workload("longhorn-system", "longhorn-csi-plugin", 1, 1),
@@ -1873,14 +1873,11 @@ mod tests {
             )
             .expect("cluster parts with their count");
         assert!(failed < apps && apps < cluster);
-        let Some(Block::Cards { cards, .. }) = &screen.blocks[apps] else {
+        let Block::Cards { cards, .. } = &screen.blocks[apps] else {
             panic!("owner apps are cards");
         };
         assert_eq!(cards.len(), 2);
-        assert_eq!(
-            cards[0].title, "paapeoffice",
-            "the app with a problem first"
-        );
+        assert_eq!(cards[0].title, "notes", "the app with a problem first");
         let lines = cards[0].lines.join(" ");
         assert!(
             lines.contains("postgres") && lines.contains("web"),
