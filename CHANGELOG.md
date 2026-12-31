@@ -7,18 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A form of an app asks only for what applies, and takes several of a few choices** ([reference](docs/reference/app-manifest.md#actions), [ADR 65](docs/adr/0065-what-an-apps-screen-may-hold.md#forms)): a parameter may say `when` it is asked for, by the choice made in another one, and its field is shown only then; the type `many` takes several of its `choices`, which the app receives as one text such as `"mon,wed,fri"`. Such an app declares `paapeos = ">=0.28.0"`; the server announces `app_field_when` and `app_field_many`.
+
 ### Changed
 
 - **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
+- **Breaking (Rust API):** `Field` has the member `when`, and `ParamKind` the variant `Many`. The JSON only gains them.
+- **The television's bar follows the person's menu**: its places are in the order they gave them, a module turned off is gone, and a server from before the menu keeps the bar as it was.
+- **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
+- **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
 
 ### Fixed
 
+- The main button of an application stands on the glass of its window, without a dark box behind it.
 - **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so from 0.24.0 to 0.27.0.
 - **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
 - **The application on a telephone or a computer no longer says that paapeOS is restarting when it cannot reach it**, as without a network or away from home: it says since when there is no data.
 - **A wrong code while two-step verification is turned on is told where it is seen**: with the QR code on the page of a telephone, the sentence was scrolled away above the keyboard and only the red places were left.
 - The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
 - The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
+- **An alert card shows its severity once**, in its coloured state and not also above the title.
 
 ## [0.27.0] - 2026-12-31
 
@@ -29,13 +39,11 @@ the settings and every result.
 
 ### Added
 
-- **A form of an app asks only for what applies, and takes several of a few choices** ([reference](docs/reference/app-manifest.md#actions), [ADR 65](docs/adr/0065-what-an-apps-screen-may-hold.md#forms)): a parameter may say `when` it is asked for, by the choice made in another one, and its field is shown only then; the type `many` takes several of its `choices`, which the app receives as one text such as `"mon,wed,fri"`. Such an app declares `paapeos = ">=0.28.0"`; the server announces `app_field_when` and `app_field_many`.
 - **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **Stopped for 1 hour** or **Stopped for 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
 - **Every reading says when it was taken** ([reference](docs/reference/api.md#when-something-was-read)): `read` in each module of the API, `checked_at` in apps, agents and services. A screen whose reading is older than its period says so beside its headline.
 
 ### Changed
 
-- **Breaking (Rust API):** `Field` has the member `when`, and `ParamKind` the variant `Many`. The JSON only gains them.
 - **Study cards open on their front and back, with Edit and Remove**: editing a card changes what it asks and answers and keeps its review schedule and history; removing a card asks first.
 - **A study deck is removed in a menu of its own**, away from its cards, and still asks first.
 - `PUT /api/v1/study/cards/{id}`, the action `study_update_card`, the MCP tool `study_update_card` and `paapeos study update-card` (also `edit-card`) change a card's front and back, keeping its schedule and its owner check.
@@ -45,7 +53,6 @@ the settings and every result.
 - `GET /api/v1/menu` ([reference](docs/reference/api.md)): the caller's menu, with its groups, their names, the places in order and which are off. It is what every front end draws; `paapeos_core::shell::menu` holds the rule, and the client has `menu()`.
 - **The menu is in few groups, by what a person comes to do**, where it had a shelf of every day and a long one of the system: Media, Files, Personal, Work, Network and security, System. Each place is there once. The program that plays the libraries and the ones that obtain what is missing stand beside the media, with the word of what each does, and are no longer in the folder of the tools as well. The dock and the home of a phone have the places of every day in the order of the menu, and the order does not depend on what answers or is stopped. The entries that led to each shelf are gone.
 - **The terminal interface and `paapeos sections` follow the person's menu**: the tabs are in its order, the list of the search says the group of each, a module turned off is in neither, and `paapeos sections` lists the menu after the sections. With a server from before the menu they are as they were.
-- **The television's bar follows the person's menu**: its places are in the order they gave them, a module turned off is gone, and a server from before the menu keeps the bar as it was.
 - **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 - Scheduled jobs show their schedule in words ("Todo dia às 04:23", "Toda segunda às 03:00") in the web interface, the shell and the command line, in English, Spanish and Portuguese; a schedule that cannot be said exactly stays in cron syntax.
 - **Updates shows and counts one row per product** — a Helm release or chart, a common label of the workload, else the namespace and registry owner — with its current and new version; tapping it shows its pieces, and the technical names are only there.
@@ -56,8 +63,6 @@ the settings and every result.
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
 - **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
 - Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
-- **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
-- **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
 
 ### Fixed
 
@@ -78,7 +83,6 @@ the settings and every result.
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
-- **An alert card shows its severity once**, in its coloured state and not also above the title.
 
 ## [0.26.0] - 2026-12-30
 
