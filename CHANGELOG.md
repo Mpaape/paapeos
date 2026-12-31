@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Screens can hold a live countdown** (`countdown` block, also offered by the app kit): an app gives the moment it ends as RFC 3339 and how long it lasts, and the page, the shell, the television and the command count by their own clock; at the end it says so in words and offers the action, with a sound or vibration only after a touch, and with reduced motion only the figures change.
+### Fixed
+
+- **A service's screen on the Android client has a native bar above the page, 44 dp high, with Back to paapeOS and Close**, outside the page, so it never covers the page's own header and the page cannot remove it; Android's Back goes back through the service's own pages before returning to paapeOS.
+- **A service's window in the desktop client holds the bar in a web view of the client above the service's own**, 44 pixels high, with Back to paapeOS and Close, resized with the window, taking its own room and never covering the page.
 
 ## [0.30.0] - 2026-12-31
 

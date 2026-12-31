@@ -89,6 +89,12 @@ address is never handed over: it would need the credential.
 **An application behind the server's sign-in** (ADR 85) opens in a service's
 screen without a second sign-in: the client answers for the screen, by the
 desktop's rules (ADR 42), with its credential, which the screen never holds.
+A service's screen carries a native bar of the client above the web view, 44
+dp high, with **Back to paapeOS** and **Close**. It stands in a vertical
+layout with the web view under it, so the page begins under the bar and takes
+all the room left: it never covers the page's own header, and the page cannot
+remove it. Android's Back goes back in the service's pages and, at the first
+one, returns to paapeOS.
 
 **The client's own pages** (the form, the connection and the approval)
 take their texts from `locales/` in the system's language, and follow the

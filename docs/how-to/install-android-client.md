@@ -249,6 +249,12 @@ person tapped it. For the same reason a page of your own server could open the
 browser or a service without a tap, within that limit. When the list cannot be read, the service is not declared
 or nothing on the phone opens a link, a short message says so.
 
+A service's screen has a native bar of paapeOS above the web view, 44 dp
+high, with **Back to paapeOS** and **Close**; it stands in a vertical layout
+with the page under it, takes its own room, never covers the page's header and
+cannot be removed by the page. Android's Back goes back through the service's
+own pages and, at the first one, returns to paapeOS.
+
 ## Play a gaming computer
 
 The Games section lists the computers that stream games
@@ -402,11 +408,13 @@ SDK metadata with Android Build Tools.
 
 During Cargo's build, Wry generates its Kotlin Android binding files in the
 staging directory. The Gradle packaging step makes the generated launcher
-activity concrete and generates a second empty activity for service windows.
-Neither generated source is checked into the repository. Application behavior is
+activity concrete; the activity for service windows is in
+`packaging/android/src/main/kotlin`, with the native bar above its web view.
+No generated source is checked into the repository. Application behavior is
 implemented in Rust, but for what Android tells an activity alone, in
 `packaging/android/src/main/kotlin`: where the system's bars and the keyboard
-are, and that somebody went back. The manifest permits the local HTTP
+are, the native bar of a service's screen, and that somebody went back. The
+manifest permits the local HTTP
 loopback used by the native shell and web services on HTTP; the app requires
 HTTPS for the remote paapeOS server and its device credential. Backup of the
 app's data is disabled.
