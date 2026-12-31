@@ -19,7 +19,7 @@ const NAMED: usize = 4;
 /// The angles of a circle a dot may stand at, every so many degrees.
 const EVERY: usize = 5;
 /// How far from a mark of the middle the edge of a dot stays.
-const APART: f64 = 9.0;
+const APART: f64 = 7.5;
 
 /// The zones of a drawing, from the inside: the server itself only when
 /// something answers no further.
@@ -185,30 +185,34 @@ fn dots(
         return String::new();
     }
     let (size, places) = if from <= 0.0 {
-        // The middle: a sunflower, under the name of the zone.
-        let size = (to * 0.62 / (count as f64).sqrt()).clamp(2.2, 5.5);
-        let grown = |at: usize, all: usize| {
-            let far = to * 0.84 * ((at as f64 + 0.5) / all as f64).sqrt();
-            polar(cx, cy, far.min(to - size - 4.0), at as f64 * 137.508)
-        };
-        let under = |(x, y): &(f64, f64)| (x - cx).abs() > 24.0 || *y > cy - to + 24.0 + size;
-        // No dot under a mark, while the zone has room for that.
-        let clear = |(x, y): &(f64, f64)| {
-            let near = |(mx, my): &(f64, f64)| (x - mx).hypot(y - my) < size + APART;
-            !marks.iter().any(near)
-        };
-        let grown = |all: usize, apart: bool| -> Vec<(f64, f64)> {
-            let places = (0..all).map(|at| grown(at, all));
-            let places = places.filter(under);
-            places.filter(|place| !apart || clear(place)).collect()
+        // The middle: a sunflower of `all` places, under the name of the zone,
+        // with dots as small as that many places are close to each other.
+        let grown = |all: usize, apart: bool| -> (f64, Vec<(f64, f64)>) {
+            let size = (to * 0.62 / (all as f64).sqrt()).clamp(2.2, 5.5);
+            let place = |at: usize| {
+                let far = to * 0.84 * ((at as f64 + 0.5) / all as f64).sqrt();
+                polar(cx, cy, far.min(to - size - 4.0), at as f64 * 137.508)
+            };
+            let under = |(x, y): &(f64, f64)| (x - cx).abs() > 24.0 || *y > cy - to + 24.0 + size;
+            // No dot under a mark, while the zone has room for that.
+            let clear = |(x, y): &(f64, f64)| {
+                let near = |(mx, my): &(f64, f64)| (x - mx).hypot(y - my) < size + APART;
+                !marks.iter().any(near)
+            };
+            let places = (0..all).map(place).filter(under);
+            (
+                size,
+                places.filter(|place| !apart || clear(place)).collect(),
+            )
         };
         // As many more as the name of the zone and the marks hide.
         let found = |apart: bool| {
             let mut tries = (count..count + 60).map(|all| grown(all, apart));
-            tries.find(|places| places.len() >= count)
+            tries.find(|(_, places)| places.len() >= count)
         };
-        let places = found(true).or_else(|| found(false));
-        (size, places.unwrap_or_default())
+        found(true)
+            .or_else(|| found(false))
+            .unwrap_or((2.2, Vec::new()))
     } else {
         let angles: Vec<f64> = (0..360 / EVERY)
             .map(|at| (at * EVERY) as f64)
@@ -394,6 +398,21 @@ mod tests {
         assert!(near(&bare) > 0, "{bare}");
         assert_eq!(near(&apart), 0, "{apart}");
         assert_eq!(middles(&apart).len(), 30);
+        // The places it takes are closer to each other, and the dots smaller:
+        // none stands on another.
+        let dots = middles(&apart);
+        let radius = |drawn: &str| {
+            let first = drawn.split_once('M').unwrap().1;
+            let arc = first.split_once('a').unwrap().1;
+            arc.split(' ').next().unwrap().parse::<f64>().unwrap()
+        };
+        let size = radius(&apart);
+        assert!(size <= radius(&bare), "{size}");
+        for (at, (x, y)) in dots.iter().enumerate() {
+            for (ox, oy) in &dots[..at] {
+                assert!((x - ox).hypot(y - oy) > 2.0 * size, "{apart}");
+            }
+        }
         // With no room left for that, every one is drawn all the same.
         let everywhere: Vec<(f64, f64)> = (0..400)
             .map(|at| (f64::from(at % 20), f64::from(at / 20)))
