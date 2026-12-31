@@ -4118,6 +4118,11 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'static str {
     browser.open(&format!("{base}/shell"));
     home(browser);
+    moving_figure(browser, phone)
+}
+
+/// The same from the home that is shown.
+fn moving_figure(browser: &mut Browser, phone: bool) -> &'static str {
     browser.eval(include_str!("support/moving_figure.js"));
     let (tile, app) = if phone {
         browser.eval("document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]').click()");

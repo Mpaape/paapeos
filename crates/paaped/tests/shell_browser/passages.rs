@@ -85,16 +85,19 @@ fn what_comes_by_itself_covers_no_window_and_takes_no_key_of_it() {
              ? new Promise(done => offers.push(() => done(ask(path, how)))) : ask(path, how); })()" }),
     );
     browser.eval("localStorage.removeItem('paapeos.shell.single')");
-    open_moving_figure(browser, &lab.url, false);
+    browser.open(&format!("{}/shell", lab.url));
+    home(browser);
+    // Asked for while the home is free, and answered over a window.
     browser.wait_for("the panel being asked for", "offers.length");
+    moving_figure(browser, false);
     browser.eval("offers.splice(0).forEach(go => go()); offers = null; new Promise(done => setTimeout(done, 1500))");
-    let panel = "document.querySelector('#layers .dv-add')";
-    assert_eq!(browser.eval(&format!("!{panel}")), true, "over a window");
+    let came = browser.eval("!!document.querySelector('#layers .dv-add')");
     browser.eval(PART);
     browser.enter();
     shows(browser, "beta");
     browser.key("Escape", 27, 0);
     shows(browser, "Máquinas");
+    assert_eq!(came, false, "the panel came over a window");
     // The request of another device comes over a window: it takes no focus,
     // and so none of its keys.
     browser.eval("paapeosShell.layer('dv', document.createElement('p'), null, { still: true })");
