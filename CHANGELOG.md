@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-31
+
+The packages and the container images a house keeps are in one place, and the
+code has one place with two tabs. Several files are kept as one zip, devices
+that look the same are one row, and the windows come back where they were.
+
 ### Added
 
 - **Packages and images in one place** ([ADR 91](docs/adr/0091-packages-and-images.md), [adapters](docs/reference/adapters.md#repositories-of-packages)): the container images and the packages for Linux and Windows that you keep, on your network or in a cloud, with how much room they take and what takes it. A layer that several images share is counted once, and a repository can have a limit. It opens each repository, each thing with its versions and what runs it, and the exact lines to use it on a device with Docker, Podman, APT, DNF, Zypper, Chocolatey or .NET. It is read only: copying and deleting are not in this version.
@@ -19,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Monitoring opens the programs that give its data**: **View in** the alert manager beside alerts, **History in** the checks beside checks, and **Graphs in** the metrics beside measures, each read from the registry's capabilities; they stay in Services and in search.
 - **The overview groups what needs attention** by service and by cause: one card for each service with its symptoms inside, a card for a machine or store that is down with the services it affects, and the number at the top counts problems, not symptoms; the grid of apps is no longer repeated there.
 - **Code is one place with two tabs**, Projects and Repositories, with a filter over the whole list. The projects and the code host have no icon of their own any more; their addresses stay.
-- **Devices that look the same are one row**, the idle ones are signed out together after a question, and the notice of a new access has the button "It was not me".
+- **Devices that look the same are one row**, those not used for seven days are signed out together after a question, and the notice of a new access has the button "It was not me".
 - `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
 - **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
 - **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
@@ -1586,7 +1592,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/Mpaape/paapeos/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/Mpaape/paapeos/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/Mpaape/paapeos/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/Mpaape/paapeos/compare/v0.25.0...v0.26.0

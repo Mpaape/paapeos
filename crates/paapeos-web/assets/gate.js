@@ -298,11 +298,23 @@
         field.dispatchEvent(new Event("input", { bubbles: true }));
         field.focus();
         // Under the QR code the field is so far down that the keyboard has
-        // what is wrong scrolled away: it is said over the field then.
-        if (says.getBoundingClientRect().top < 0) {
+        // what is wrong, or the field, scrolled away: it is said over the
+        // field then, and both are brought into sight.
+        var away = function (part) {
+          var at = part.getBoundingClientRect();
+          return at.top < 0 || at.bottom > window.innerHeight;
+        };
+        var shows = function () {
+          if (!document.contains(says) || (!away(says) && !away(box))) { return; }
           form.prepend(says);
           box.scrollIntoView({ block: "nearest" });
-        }
+          says.scrollIntoView({ block: "nearest" });
+        };
+        shows();
+        // The keyboard may open, or the browser bring the field alone into
+        // sight, after the answer.
+        window.addEventListener("resize", function () { window.setTimeout(shows, 100); });
+        window.setTimeout(shows, 100);
         return;
       }
       document.title = page.title;
