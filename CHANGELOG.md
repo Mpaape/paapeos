@@ -33,9 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Downloads are drawn as a queue**: one row per series or film with its cover, progress bar, speed and time left, stuck downloads first with the reason in words, and a button to open it in the program that owns it.
 - **The shell search finds backup jobs and notices**: scheduled jobs show their last run and state in the result itself, the notices screen is searchable, and "delivery notice" leads to Communications.
 - **Updates and About show the same server version**, an update item says what changes in one sentence and keeps the image reference in Details, and `paapeos` warns how to update when the command is older than the server.
+- **The command and the terminal interface use the names of the web** for machines, network, alerts and tools, keeping the old words as hidden aliases; installed apps open by their id in the command (`paapeos app screen`), and the television no longer offers a player of its own.
+- **Settings has Devices and Approve a device on a phone and on a computer**, and the first-day notice says which application is available and for which device.
+- **Missing media is one shelf of covers**: one card for each series or film, with how many episodes or films are missing and how much has arrived; its episodes open with the title, and a title without a cover is drawn as a card with its name.
 
 ### Fixed
 
+- **Sessions of one device are one row** in the shell's Devices window as on the Devices page, by the same grouping.
 - **A long name in Tasks, on a machine's figure and in Media wraps in two lines instead of being cut with an ellipsis**.
 - **Security counts and lists the public addresses of routes and tunnels that lead to no registered service**, names what serves each, and puts those not declared for the internet under what to check.
 - **The network tabs, Media and Projects explain in Portuguese which service stopped**, since when and what stops appearing, once for each service or cause, with **Try again** and the technical text behind **Details**; with the NAS off, Media shows one notice for the NAS and lists the services it affects.

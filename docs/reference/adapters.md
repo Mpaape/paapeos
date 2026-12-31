@@ -591,7 +591,7 @@ The two share the same v3 API. `token_file` holds the API key (Settings → Gene
 | | |
 |---|---|
 | Downloads | `GET /api/v3/queue?page=1&pageSize=50` with the series and episode (Sonarr) or the film (Radarr), one line for each series or film. `totalRecords` gives the total; an item the server flags (`trackedDownloadStatus` other than `ok`) is shown with its message, and the poster comes from `/api/v3/mediacover/{id}/poster-{width}.jpg` |
-| Missing | `GET /api/v3/wanted/missing?page=1&pageSize=20&monitored=true`: monitored episodes or films not on disk, with the total |
+| Missing | `GET /api/v3/wanted/missing?page=1&pageSize=200&monitored=true`: monitored episodes or films not on disk, read page after page up to 10 pages, with the total |
 | Versions | Sonarr v3 and v4; Radarr v4 and v5 (the missing list needs a Radarr with `/api/v3/wanted/missing`; an older one shows that block as failed) |
 
 ## qbittorrent

@@ -8,7 +8,9 @@ use super::states::rows;
 use super::titles::{self, left_minutes, poster, still_of};
 use super::Texts;
 use crate::Media;
-use paapeos_core::media_catalog::{HomeShelfKind, MediaHome, Title, TitleKind};
+use paapeos_core::media_catalog::{
+    picture_path, HomeShelfKind, MediaHome, PictureKind, Title, TitleKind,
+};
 use paapeos_core::media_requests::{Followed, Progress};
 use paapeos_core::model::{Download, Health, Module, Playback};
 use paapeos_core::presentation::figure::{Arriving, Figure, ARRIVING_MAX};
@@ -357,8 +359,10 @@ fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Block> {
     if let Some(queue) = downloads(tx, media) {
         blocks.push(queue);
     }
+    if let Some(shelf) = missing(tx, shown.home, media) {
+        blocks.push(shelf);
+    }
     let mut cards: Vec<Card> = Vec::new();
-    cards.extend(missing(tx, media));
     cards.extend(asked(tx, media));
     cards.extend(indexers(tx, media));
     cards.extend(subtitles(tx, media));
@@ -552,31 +556,165 @@ fn attention(tx: &Texts) -> Status {
     }
 }
 
-/// How many are missing, and behind the row which.
-fn missing(tx: &Texts, media: &Media) -> Option<Card> {
-    let all: Vec<_> = media
-        .wanted
+/// One series or film of the missing shelf, with all its missing episodes
+/// counted together.
+struct Missing {
+    title: String,
+    series: bool,
+    count: u64,
+    /// The highest episode number missing in each season, by season.
+    last: Vec<(u32, u32)>,
+}
+
+/// The season and episode of `S02E06 · Title` (a missing episode).
+fn season_episode(detail: &str) -> Option<(u32, u32)> {
+    let bytes = detail.as_bytes();
+    if bytes.first() != Some(&b'S') {
+        return None;
+    }
+    let digits = |at: usize| -> Option<(u32, usize)> {
+        let end = bytes[at..]
+            .iter()
+            .position(|b| !b.is_ascii_digit())
+            .map_or(bytes.len(), |n| at + n);
+        if end == at {
+            return None;
+        }
+        let value = detail.get(at..end)?.parse::<u32>().ok()?;
+        Some((value, end))
+    };
+    let (season, at) = digits(1)?;
+    if bytes.get(at) != Some(&b'E') {
+        return None;
+    }
+    let (episode, _) = digits(at + 1)?;
+    Some((season, episode))
+}
+
+/// The matching title in films and series, for its cover and its page.
+fn known_title<'a>(
+    home: Option<&'a MediaHome>,
+    title: &str,
+    series: bool,
+) -> Option<(&'a str, &'a Title)> {
+    let kind = if series {
+        TitleKind::Series
+    } else {
+        TitleKind::Film
+    };
+    let name = title.trim().to_lowercase();
+    home?
+        .shelves
         .iter()
-        .filter_map(|source| source.data.ready())
-        .collect();
-    let total: u64 = all.iter().map(|wanted| wanted.total).sum();
+        .flat_map(|shelf| {
+            shelf
+                .items
+                .iter()
+                .map(move |item| (shelf.source.as_str(), item))
+        })
+        .find(|(_, item)| item.kind == kind && item.title.trim().to_lowercase() == name)
+}
+
+/// The missing series and films as one shelf of covers: one card for each,
+/// with how many are missing and how much has already arrived. Its episodes
+/// are not listed here; opening the title shows them.
+fn missing(tx: &Texts, home: Option<&MediaHome>, media: &Media) -> Option<Block> {
+    let mut groups: Vec<Missing> = Vec::new();
+    for wanted in media.wanted.iter().filter_map(|source| source.data.ready()) {
+        for item in &wanted.items {
+            let episode = item.detail.as_deref().and_then(season_episode);
+            let series = episode.is_some();
+            let key = item.title.trim().to_lowercase();
+            let at = groups.iter().position(|group| {
+                group.series == series && group.title.trim().to_lowercase() == key
+            });
+            let group = match at {
+                Some(at) => {
+                    groups[at].count += 1;
+                    &mut groups[at]
+                }
+                None => {
+                    groups.push(Missing {
+                        title: item.title.clone(),
+                        series,
+                        count: 1,
+                        last: Vec::new(),
+                    });
+                    groups.last_mut().expect("the group just pushed")
+                }
+            };
+            if let Some((season, episode)) = episode {
+                if let Some(at) = group.last.iter().position(|(one, _)| *one == season) {
+                    let last = &mut group.last[at].1;
+                    *last = (*last).max(episode);
+                } else {
+                    group.last.push((season, episode));
+                }
+            }
+        }
+    }
+    let total: u64 = groups.iter().map(|group| group.count).sum();
     if total == 0 {
         return None;
     }
-    let line = |item: &paapeos_core::model::WantedItem| {
-        let released = item
-            .released
-            .as_deref()
-            .and_then(|at| at.get(..10))
-            .and_then(|day| format::day(tx.lang, day));
-        let said = [Some(item.title.clone()), item.detail.clone(), released];
-        said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-    };
-    let items = all.iter().flat_map(|wanted| &wanted.items);
-    Some(Card {
+    let cards = groups
+        .iter()
+        .map(|group| {
+            let found = known_title(home, &group.title, group.series);
+            let image = found.and_then(|(source, title)| {
+                title
+                    .pictures
+                    .contains(&PictureKind::Poster)
+                    .then(|| picture_path(source, &title.id, PictureKind::Poster, 320))
+                    .flatten()
+            });
+            let missing = if group.series {
+                tx.count("media.missing_episodes", group.count)
+            } else {
+                tx.count("media.missing_films", group.count)
+            };
+            let total: u64 = (if group.series {
+                group.last.iter().map(|(_, last)| u64::from(*last)).sum()
+            } else {
+                group.count
+            })
+            .max(group.count);
+            let have = total.saturating_sub(group.count);
+            #[allow(clippy::cast_precision_loss)]
+            let percent = if total > 0 {
+                have as f64 * 100.0 / total as f64
+            } else {
+                0.0
+            };
+            Card {
+                title: group.title.clone(),
+                subtitle: Some(missing),
+                image,
+                target: Some(match found {
+                    Some((source, title)) => Target::MediaTitle {
+                        source: source.to_string(),
+                        item: title.id.clone(),
+                    },
+                    None => Target::MediaAsk {
+                        q: Some(group.title.clone()),
+                    },
+                }),
+                meters: vec![Meter {
+                    label: tx
+                        .t("media.arrived")
+                        .replace("{have}", &have.to_string())
+                        .replace("{total}", &total.to_string()),
+                    percent: Some(percent),
+                    ..Meter::default()
+                }],
+                ..Card::default()
+            }
+        })
+        .collect();
+    Some(Block::Cards {
         title: tx.count("media.wanted", total),
-        lines: items.take(LINES).map(line).collect(),
-        ..Card::default()
+        style: CardStyle::Shelf,
+        cards,
     })
 }
 

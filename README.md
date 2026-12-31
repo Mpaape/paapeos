@@ -64,7 +64,7 @@ Every way in, per system, and what is not there yet: [installing paapeOS](docs/r
 cargo install --path crates/paapeos-cli
 paapeos login --url https://paapeos.homelab.example
 paapeos status            # the overview, as text
-paapeos infra --json      # the JSON API's answer, for scripts and agents
+paapeos machines --json   # the JSON API's answer, for scripts and agents
 paapeos tui               # the interactive interface
 ```
 

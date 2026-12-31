@@ -361,16 +361,16 @@ fn builtin_names(module: Module) -> [&'static str; 3] {
         Module::Media => ["Media", "Multimedia", "Mídia"],
         Module::Code => ["Code", "Código", "Código"],
         Module::Agents => ["Agents", "Agentes", "Agentes"],
-        Module::Infra => ["Infrastructure", "Infraestructura", "Infraestrutura"],
+        Module::Infra => ["Machines", "Máquinas", "Máquinas"],
         Module::Pool => ["Tasks", "Tareas", "Tarefas"],
         Module::Storage => ["Storage", "Almacenamiento", "Armazenamento"],
-        Module::Network => ["Network", "Red", "Rede"],
+        Module::Network => ["Addresses", "Direcciones", "Endereços"],
         Module::Security => ["Security", "Seguridad", "Segurança"],
-        Module::Networking => ["Networking", "Conectividad", "Conectividade"],
-        Module::Monitoring => ["Monitoring", "Monitoreo", "Monitoramento"],
+        Module::Networking => ["Network", "Red", "Rede"],
+        Module::Monitoring => ["Alerts", "Alertas", "Alertas"],
         Module::Ml => ["Models", "Modelos", "Modelos"],
         Module::Vault => ["Vault", "Bóveda", "Cofre"],
-        Module::Services => ["Services", "Servicios", "Serviços"],
+        Module::Services => ["Tools", "Herramientas", "Ferramentas"],
     }
 }
 

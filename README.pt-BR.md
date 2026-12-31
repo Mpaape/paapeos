@@ -64,7 +64,7 @@ Todas as formas de instalar, por sistema, e o que ainda falta: [instalar o paape
 cargo install --path crates/paapeos-cli
 paapeos login --url https://paapeos.homelab.example
 paapeos status --lang pt  # a visão geral, em texto
-paapeos infra --json      # a resposta da API JSON, para scripts e agentes
+paapeos machines --json   # a resposta da API JSON, para scripts e agentes
 paapeos tui               # a interface interativa
 ```
 

@@ -1313,6 +1313,47 @@ async fn a_remembered_device_stays_signed_in_when_the_server_restarts() {
 }
 
 #[tokio::test]
+async fn sessions_of_one_device_are_one_group_in_the_api_and_the_page() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server(&store, true, &both_tokens());
+    let (first, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let _second = sign_in(&server, OPERATOR, PHONE, true).await;
+    let _other = sign_in(&server, OPERATOR, TV, false).await;
+    let list = call(
+        &server,
+        "GET",
+        "/api/v1/sessions",
+        &[("cookie", &first)],
+        "",
+    )
+    .await;
+    let json = list.json();
+    let groups = json["groups"].as_array().expect("the groups");
+    assert_eq!(groups.len(), 2, "{json}");
+    let phone = groups
+        .iter()
+        .find(|group| {
+            group["sessions"]
+                .as_array()
+                .is_some_and(|sessions| sessions.iter().any(|one| one["current"] == true))
+        })
+        .expect("the device in use");
+    assert_eq!(phone["sessions"].as_array().unwrap().len(), 2);
+    assert!(
+        phone["sessions"][0]["current"] == true,
+        "the one in use first"
+    );
+    let page = call(&server, "GET", "/sessions", &[("cookie", &first)], "").await;
+    assert_eq!(
+        page.body.matches("<th scope=\"row\">").count(),
+        2,
+        "one row per device: {}",
+        page.body
+    );
+    assert!(page.body.contains("2 sessions"), "{}", page.body);
+}
+
+#[tokio::test]
 async fn sessions_in_memory_promise_nothing_they_cannot_keep() {
     let store = Arc::new(MemoryStore::default());
     let server = server(&store, false, &both_tokens());

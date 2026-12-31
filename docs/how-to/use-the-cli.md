@@ -75,9 +75,9 @@ In open mode the commands that only read work without signing in: set
 
 ```sh
 paapeos status                 # the overview
-paapeos infra                  # one module, drawn as text
+paapeos machines               # one module, drawn as text
 paapeos history wiki           # one service's health samples
-paapeos infra --json | jq .    # the server's JSON, for scripts
+paapeos machines --json | jq . # the server's JSON, for scripts
 ```
 
 Every state carries a symbol (`●` up, `▲` degraded, `✖` down, `○` unknown),

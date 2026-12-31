@@ -410,7 +410,7 @@ fn y_copies_the_module_command_and_r_reloads() {
     let mut app = app();
     assert_eq!(
         app.update(key(KeyCode::Char('y'))),
-        vec![Effect::Copy("paapeos infra".into())]
+        vec![Effect::Copy("paapeos machines".into())]
     );
     assert_eq!(
         app.update(key(KeyCode::Char('r'))),
@@ -572,6 +572,43 @@ fn declared_sections_become_tabs_that_load_their_screen() {
     let mut old = on();
     old.update(Msg::Sections(Err("not found".into())));
     assert_eq!(old.tabs.len(), modules);
+}
+
+#[test]
+fn installed_apps_become_tabs_that_open_their_first_screen() {
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Module(Module::Overview),
+    );
+    let modules = app.tabs.len();
+    app.update(Msg::Apps(Ok(vec![(
+        "bookmarks".into(),
+        "Bookmarks".into(),
+        "all".into(),
+    )])));
+    assert_eq!(app.tabs.len(), modules + 1);
+    assert_eq!(app.tabs[modules], Tab::App(0));
+    assert_eq!(app.tab_name(modules), "Bookmarks");
+    let effects = app.update(key(KeyCode::Char('[')));
+    assert_eq!(app.tab(), Tab::App(0));
+    assert_eq!(effects, vec![Effect::Load(View::App(0))]);
+    assert_eq!(
+        app.app_of(View::App(0)),
+        Some(("bookmarks".into(), "all".into()))
+    );
+    assert_eq!(app.equivalent_command(), "paapeos app screen bookmarks all");
+    app.update(Msg::AppScreen(
+        0,
+        Ok(Screen {
+            module: Module::Apps,
+            title: "Bookmarks".into(),
+            blocks: Vec::new(),
+        }),
+    ));
+    assert_eq!(app.page().unwrap().title, "Bookmarks");
+    app.update(Msg::Apps(Err("not found".into())));
+    assert_eq!(app.tabs.len(), modules + 1, "an older server keeps them");
 }
 
 #[test]

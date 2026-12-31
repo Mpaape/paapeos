@@ -502,6 +502,13 @@ fn poster(card: &Card) -> Html {
         @if let Some(subtitle) = &card.subtitle { span class="poster-host" { (subtitle) } }
         @if let Some(status) = &card.status { (status_pill(status.health, &status.label)) }
         @for line in &card.lines { span class="poster-line" { (line) } }
+        @if !card.meters.is_empty() {
+            div class="poster-meters" {
+                @for item in &card.meters {
+                    (crate::views::progress(&item.label, item.percent))
+                }
+            }
+        }
     };
     let art = if card.own_image().is_some() {
         " has-art"

@@ -99,7 +99,7 @@ The foot shows five at most, those that act where one is.
 | `PgUp` `PgDn`, `g` `G`, `Home` `End` | Move the highlight of the list by ten lines, to the top, to the bottom. |
 | `r` | Load the open screen again. |
 | `R` | Load every screen already read, and who you are, again. |
-| `y` | Copy the command that shows what is chosen (`paapeos infra`, `paapeos restart web/deployment/site`) with the terminal's clipboard sequence (OSC 52), and show it, for terminals that do not support it. |
+| `y` | Copy the command that shows what is chosen (`paapeos machines`, `paapeos restart web/deployment/site`) with the terminal's clipboard sequence (OSC 52), and show it, for terminals that do not support it. |
 | `t` | The themes, each shown as one moves. |
 | `?` | Every key, the server's address and who it says you are; any key closes it. |
 | `q`, `Ctrl-C` | Leave. `q` types into the filter and the search while they are open; `Ctrl-C` always leaves. |

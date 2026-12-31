@@ -12,6 +12,7 @@ use paapeos_client::{ClientError, RestartOutcome, Version, WhoAmI};
 use paapeos_core::api::pool::MachineView;
 use paapeos_core::model::{AuditOutcome, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
+use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Block, Screen, Target};
 use paapeos_core::shell::menu::MenuView;
 use ratatui::crossterm::event::{
@@ -45,6 +46,9 @@ pub enum Tab {
     /// A declared section, as an index of [`App::sections`]: what it
     /// shows (finance...), then its apps.
     Section(u8),
+    /// An installed app, as an index of [`App::apps`]: it opens its first
+    /// screen of its own.
+    App(u8),
     /// A place with a screen of its own that is not a module (ADR 26).
     Place(Place),
     /// The Studio (ADR 29): the caller's photos, images, videos and builds.
@@ -155,7 +159,7 @@ impl Tab {
         }
     }
 
-    /// The tab of a slug: a module's, or `pool`.
+    /// The tab of a canonical slug: a module's, or `pool`.
     #[must_use]
     pub fn from_slug(slug: &str) -> Option<Tab> {
         if slug == POOL {
@@ -180,6 +184,7 @@ impl Tab {
             Tab::Module(module) => module.slug(),
             Tab::Pool => POOL,
             Tab::Section(_) => "sections",
+            Tab::App(_) => "app",
             Tab::Place(place) => place.slug(),
             Tab::Studio => STUDIO,
             Tab::Settings => SETTINGS,
@@ -190,9 +195,10 @@ impl Tab {
     #[must_use]
     pub fn name_key(self) -> String {
         match self {
-            Tab::Module(module) => format!("nav.{}", module.slug()),
+            Tab::Module(module) => module.text_key().into(),
             Tab::Pool => "tui.pool".into(),
             Tab::Section(_) => "cli.sections.title".into(),
+            Tab::App(_) => "cli.app.title".into(),
             Tab::Place(place) => place.name_key().into(),
             Tab::Studio => "studio.title".into(),
             Tab::Settings => "settings.title".into(),
@@ -206,6 +212,7 @@ impl Tab {
             Tab::Module(module) => View::Module(module),
             Tab::Pool => View::Pool,
             Tab::Section(index) => View::Section(index),
+            Tab::App(index) => View::App(index),
             Tab::Place(place) => View::Place(place),
             Tab::Studio => View::Studio,
             Tab::Settings => View::Settings,
@@ -237,6 +244,9 @@ pub enum View {
     Machine(MachineId),
     /// A declared section, as an index of [`App::sections`].
     Section(u8),
+    /// An installed app's first screen of its own, as an index of
+    /// [`App::apps`].
+    App(u8),
     /// A place's screen.
     Place(Place),
     /// A conversation, a deck or a review opened from a tab, as an index of
@@ -256,6 +266,7 @@ impl View {
             View::Task(_) => "task",
             View::Machine(_) => "machine",
             View::Section(_) => "section",
+            View::App(_) => "app",
             View::Place(place) => place.slug(),
             View::Opened(_) => "opened",
         }
@@ -272,6 +283,7 @@ impl View {
             View::Task(id) => format!("paapeos tasks show {id}"),
             View::Machine(id) => format!("paapeos pool show {id}"),
             View::Section(_) => "paapeos sections".into(),
+            View::App(_) => "paapeos app screen".into(),
             View::Place(place) => format!("paapeos {}", place.slug()),
             // The interface knows which place; see `equivalent_command`.
             View::Opened(_) => "paapeos open".into(),
@@ -531,11 +543,16 @@ pub enum Msg {
     /// The sections the server lets us see, in the order of the home's
     /// groups, as id and name.
     Sections(Result<Vec<(String, String)>, String>),
+    /// The installed apps, with their own screens: id, name and the first
+    /// screen of each.
+    Apps(Result<Vec<(String, String, String)>, String>),
     /// The person's menu (ADR 92): the order of the tabs, the group of each,
     /// and those that are turned off.
     Menu(MenuView),
     /// A section's screen arrived, or failed.
     SectionScreen(u8, Result<Screen, ClientError>),
+    /// An installed app's first screen arrived, or failed.
+    AppScreen(u8, Result<Screen, ClientError>),
     /// A call ended: done, or the sentence the server answered with.
     Called(Call, Result<Option<String>, String>),
     /// The screen of an opened place arrived, or failed: its index in
@@ -672,6 +689,9 @@ pub struct App {
     /// The declared sections, as id and name, in the order the server
     /// lists them; [`Tab::Section`] holds an index of it.
     pub sections: Vec<(String, String)>,
+    /// The installed apps, as id, name and their first own screen, in the
+    /// order the server lists them; [`Tab::App`] holds an index of it.
+    pub apps: Vec<(String, String, String)>,
 }
 
 impl App {
@@ -723,6 +743,7 @@ impl App {
             columns: 0,
             hits: HitAreas::default(),
             sections: Vec::new(),
+            apps: Vec::new(),
         }
     }
 
@@ -758,6 +779,11 @@ impl App {
                 .get(usize::from(section))
                 .map(|(_, name)| clean(name))
                 .unwrap_or_default(),
+            Tab::App(app) => self
+                .apps
+                .get(usize::from(app))
+                .map(|(_, name, _)| clean(name))
+                .unwrap_or_default(),
             tab => self.texts.t(&tab.name_key()),
         }
     }
@@ -770,6 +796,19 @@ impl App {
                 .sections
                 .get(usize::from(index))
                 .map(|(id, _)| id.clone()),
+            _ => None,
+        }
+    }
+
+    /// The id and first screen of the installed app a view shows, when it
+    /// shows one.
+    #[must_use]
+    pub fn app_of(&self, view: View) -> Option<(String, String)> {
+        match view {
+            View::App(index) => self
+                .apps
+                .get(usize::from(index))
+                .map(|(id, _, screen)| (id.clone(), screen.clone())),
             _ => None,
         }
     }
@@ -858,10 +897,13 @@ impl App {
                     .unwrap_or_else(|| "{}".into());
                 format!("paapeos actions run {id} --arguments '{arguments}'")
             }
-            None => match (self.section_id(self.view()), self.opened.last()) {
+            None => match (self.section_id(self.view()), self.app_of(self.view())) {
                 (Some(id), _) => format!("paapeos sections {id}"),
-                (None, Some(opened)) => place_command(&opened.target),
-                (None, None) => self.view().command(),
+                (None, Some((id, screen))) => format!("paapeos app screen {id} {screen}"),
+                _ => match self.opened.last() {
+                    Some(opened) => place_command(&opened.target),
+                    None => self.view().command(),
+                },
             },
         }
     }
@@ -1118,6 +1160,25 @@ impl App {
         self.groups.get(&index).map(String::as_str)
     }
 
+    /// The tab a menu place, place key or stands-for slug names, when this
+    /// terminal has a screen for it.
+    fn tab_of(&self, key: &str) -> Option<usize> {
+        let own = if let Some(id) = key.strip_prefix("app:") {
+            let at = self.apps.iter().position(|(one, _, _)| one == id)?;
+            Some(Tab::App(u8::try_from(at).ok()?))
+        } else if let Some(id) = key.strip_prefix("s:") {
+            let at = self.sections.iter().position(|(one, _)| one == id)?;
+            Some(Tab::Section(u8::try_from(at).ok()?))
+        } else {
+            let slug = key.strip_prefix("m:").unwrap_or(key);
+            Tab::from_slug(slug).or_else(|| {
+                let at = self.sections.iter().position(|(id, _)| id == slug)?;
+                u8::try_from(at).ok().map(Tab::Section)
+            })
+        }?;
+        self.tabs.iter().position(|tab| *tab == own)
+    }
+
     /// Puts the tabs in the order of the person's menu (ADR 92): the
     /// overview, where the terminal begins, then each place that is on, by
     /// its group, then what the menu does not name. A tab of what they turned
@@ -1126,28 +1187,41 @@ impl App {
         let Some(menu) = self.menu.clone() else {
             return;
         };
-        let tab_of = |app: &App, slug: &str| -> Option<usize> {
-            let own = Tab::from_slug(slug).or_else(|| {
-                let at = app.sections.iter().position(|(id, _)| id == slug)?;
-                u8::try_from(at).ok().map(Tab::Section)
-            })?;
-            app.tabs.iter().position(|tab| *tab == own)
-        };
-        let off: Vec<usize> = menu
+        let off_keys: Vec<String> = menu
+            .groups
+            .iter()
+            .flat_map(|group| &group.places)
+            .filter(|place| !place.on)
+            .flat_map(|place| {
+                std::iter::once(place.key.clone()).chain(place.stands_for.iter().cloned())
+            })
+            .collect();
+        let mut off: Vec<usize> = menu
             .off()
             .into_iter()
-            .filter_map(|slug| tab_of(self, slug))
+            .filter_map(|slug| self.tab_of(slug))
             .collect();
+        off.extend(off_keys.iter().filter_map(|key| self.tab_of(key)));
+        off.sort_unstable();
+        off.dedup();
         let overview = Tab::Module(Module::Overview);
         let mut order: Vec<usize> = Vec::new();
         order.extend(self.tabs.iter().position(|tab| *tab == overview));
         let mut groups = HashMap::new();
         for (group, place) in menu.shown() {
-            for slug in &place.stands_for {
-                let Some(at) = tab_of(self, slug) else {
-                    continue;
-                };
-                if !order.contains(&at) {
+            let mut named = Vec::new();
+            if let Some(at) = self.tab_of(&place.key) {
+                named.push(at);
+            }
+            if !place.key.starts_with("app:") && !place.key.starts_with("s:") {
+                for slug in &place.stands_for {
+                    if let Some(at) = self.tab_of(slug) {
+                        named.push(at);
+                    }
+                }
+            }
+            for at in named {
+                if !order.contains(&at) && !off.contains(&at) {
                     order.push(at);
                     groups.insert(at, clean(&group.name));
                 }
@@ -1308,6 +1382,22 @@ impl App {
             // An older server, or one that cannot be asked now: the tabs of
             // the modules are still there.
             Msg::Sections(Err(_)) => Vec::new(),
+            Msg::Apps(Ok(apps)) => {
+                for (id, name, screen) in apps {
+                    if let Ok(index) = u8::try_from(self.apps.len()) {
+                        self.apps.push((id, name, screen));
+                        let at = self.tabs.len();
+                        self.tabs.push(Tab::App(index));
+                        if !self.by_sections.contains(&at) {
+                            self.by_sections.push(at);
+                        }
+                    }
+                }
+                self.order.clone_from(&self.by_sections);
+                self.arrange();
+                Vec::new()
+            }
+            Msg::Apps(Err(_)) => Vec::new(),
             Msg::Menu(menu) => {
                 self.menu = Some(menu);
                 self.arrange();
@@ -1316,6 +1406,11 @@ impl App {
             Msg::SectionScreen(index, result) => {
                 let result = result.map(|screen| Loaded::of(&screen, None));
                 self.loaded(View::Section(index), result);
+                Vec::new()
+            }
+            Msg::AppScreen(index, result) => {
+                let result = result.map(|screen| Loaded::of(&screen, None));
+                self.loaded(View::App(index), result);
                 Vec::new()
             }
             Msg::Place(place, result) => {

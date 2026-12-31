@@ -365,7 +365,10 @@ fn menu_parts(cx: &Ctx) -> Vec<Part<NavPlace>> {
         .filter(|section| !(code && section.id.as_str() == "projects"))
         .map(|section| {
             let module = section.module;
-            let name = section.names.get(cx.lang.code()).to_string();
+            let name = match module {
+                Some(Module::Network) => cx.t("nav.network").to_string(),
+                _ => section.names.get(cx.lang.code()).to_string(),
+            };
             let key = match module {
                 Some(Module::Network) => "sys:network".to_string(),
                 Some(module) => format!("m:{}", module.slug()),

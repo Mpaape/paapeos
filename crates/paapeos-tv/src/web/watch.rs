@@ -42,7 +42,6 @@ enum Choice {
     NotThis,
     /// Bring the application to the front again.
     Open,
-    Here,
     Return,
 }
 
@@ -143,15 +142,10 @@ fn inside(server: &str) -> Inside {
     )
 }
 
-/// Watch in paapeOS, where that can be, and back; back first where the film
-/// already plays, or did, so that the centre key does not start it twice.
-fn ways(app: &App, playing: bool) -> (String, Vec<(Choice, Item)>) {
+/// Back, first where the film already plays, or did, so that the centre key
+/// does not start it twice. The television does not offer a player of its own.
+fn ways(_app: &App, playing: bool) -> (String, Vec<(Choice, Item)>) {
     let mut ways = vec![button(Choice::Return, tr().back_to_the_title)];
-    let server = app.settings.server.as_deref().unwrap_or_default();
-    if inside(server) == Inside::Ready {
-        let here = button(Choice::Here, tr().watch_in_paapeos);
-        ways.insert(0, here);
-    }
     if playing {
         ways.reverse();
     }
@@ -310,12 +304,6 @@ pub(super) fn choose(at: Position) {
     };
     match choice {
         Choice::Return => super::back(),
-        Choice::Here => {
-            let here = with(|app| (app.shown, app.settings.server.clone().unwrap_or_default()));
-            if let Some((shown, server)) = here {
-                play_here(shown, &server, None);
-            }
-        }
         // Watched again with it, and remembered once it plays there.
         Choice::Player(id) => {
             if let Some(handed) = HANDED.with(|handed| handed.borrow().clone()) {
