@@ -665,7 +665,7 @@ fn enter_on_a_todo_row_runs_its_command_and_asks_first_when_it_asks() {
                     Command::call("app.goals.tick", serde_json::json!({ "goal": "walk" })),
                 ),
                 row(
-                    "Read",
+                    "Letters",
                     paapeos_core::presentation::ui::Mark::Todo,
                     Command::call("app.goals.tick", serde_json::json!({ "goal": "read" }))
                         .confirmed("Mark the reading as done?"),
@@ -676,6 +676,15 @@ fn enter_on_a_todo_row_runs_its_command_and_asks_first_when_it_asks() {
     let mut app = app();
     app.update(Msg::Screen(Module::Infra, Ok(screen)));
     app.focus = Focus::Panel;
+    highlight(&mut app, "Letters");
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
+    assert_eq!(
+        app.asking.as_ref().and_then(|call| call.confirm.as_deref()),
+        Some("Mark the reading as done?")
+    );
+    app.update(key(KeyCode::Esc));
+    assert!(app.asking.is_none());
+    // One call at a time: the one that asks nothing is last.
     highlight(&mut app, "Walk");
     let effects = app.update(key(KeyCode::Enter));
     assert!(
@@ -683,12 +692,6 @@ fn enter_on_a_todo_row_runs_its_command_and_asks_first_when_it_asks() {
         "{effects:?}"
     );
     assert!(app.asking.is_none());
-    highlight(&mut app, "Read");
-    assert!(app.update(key(KeyCode::Enter)).is_empty());
-    assert_eq!(
-        app.asking.as_ref().and_then(|call| call.confirm.as_deref()),
-        Some("Mark the reading as done?")
-    );
 }
 
 const DECK: Target = Target::StudyDeck { deck: 3 };
