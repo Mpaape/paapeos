@@ -4,7 +4,8 @@
 //! ordinary day, `stopped` the one where delta does not answer, and `alike`
 //! the busy one of machines that are called almost the same. On the `aged` one
 //! an alert is of six hours ago and still says three minutes, and a disk has
-//! sectors that wait to be read again on a pool without errors.
+//! sectors that wait to be read again on a pool without errors. Three programs
+//! answer there with an administration page that asks nobody to sign in.
 
 use super::{deployment, list, node, vector, Reply};
 use serde_json::{json, Value};
@@ -95,6 +96,19 @@ pub fn checks(day: &str) -> Option<Reply> {
             { "name": "copies", "group": "apps", "key": "apps_copies", "results": runs(true, 86_400) }
         ]))
     })
+}
+
+/// The programs, by id and name, whose administration page asks nobody to
+/// sign in.
+pub fn open(day: &str) -> &'static [(&'static str, &'static str)] {
+    match day {
+        "aged" => &[
+            ("bookshop", "Bookshop"),
+            ("indexers", "Indexers"),
+            ("subtitles", "Subtitles"),
+        ],
+        _ => &[],
+    }
 }
 
 /// The pool and the disks of the `aged` day.

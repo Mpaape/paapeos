@@ -2168,6 +2168,12 @@ label = "1 GbE"
     if places::asked() {
         text.push_str(places::CONFIG);
     }
+    for (id, name) in day::asked().map_or(&[][..], |day| day::open(&day)) {
+        let url = at(&format!("web/{id}/admin"));
+        text.push_str(&format!(
+            "\n[[services]]\nid = \"{id}\"\nname = \"{name}\"\nadapter = \"web\"\nurl = {url}\n"
+        ));
+    }
     Ok(text)
 }
 

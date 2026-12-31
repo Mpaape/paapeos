@@ -4730,12 +4730,13 @@ fn walk_aged_storage(browser: &mut Browser, size: &str) {
     browser.shot(&format!("{size}-aged-storage-list"));
 }
 
-/// The drawing of Security, where no name covers another.
+/// The drawing of Security with three programs to look at in its middle, where
+/// no name covers another.
 fn walk_names_of_security(browser: &mut Browser, size: &str) {
     open_window(browser, "module:security");
     browser.wait_for(
         "the drawing of Security",
-        "document.querySelectorAll('#wins .fr .desenho text').length >= 3",
+        "document.querySelectorAll('#wins .fr .desenho text').length >= 3 && document.querySelectorAll('#wins .fr .alvos [role=button]').length === 3",
     );
     browser.wait_for("the window at rest", AT_REST);
     browser.shot(&format!("{size}-aged-security"));
