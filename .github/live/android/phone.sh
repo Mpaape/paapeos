@@ -6,6 +6,7 @@
 # _phone.py walks. Every step leaves a picture.
 #
 #   PHONE_ANDROID   the Android of the telephone, as the SDK names it
+#   PHONE_GPU       how the emulator draws (`emulator -help-gpu`)
 #   PHONE_RUN       the run whose package and server are tried; without it, a
 #                   run of this same commit, or else they are built here
 # test: none
@@ -37,7 +38,7 @@ phone_end() {
 trap phone_end EXIT
 stack() {
   command -v gdb > /dev/null || sudo apt-get install -qy --no-install-recommends gdb > /dev/null
-  gdb -batch -ex 'info threads' -ex 'bt 40' "$(find "$sdk/emulator/qemu" -name 'qemu-system-x86_64-headless')" "$1"
+  gdb -batch -ex 'info threads' -ex 'bt 40' -ex 'x/6i $pc' "$(find "$sdk/emulator/qemu" -name 'qemu-system-x86_64-headless')" "$1"
 }
 
 # ------------------------------------------------------------ the telephone
@@ -75,9 +76,12 @@ phone_install > "$LIVE_DIR/log/sdk" 2>&1 || { tail -n 40 "$LIVE_DIR/log/sdk"; li
 # The telephone asks this computer for names: the server's is at its own
 # address for the computer it runs on.
 echo "10.0.2.2 $name" | sudo tee -a /etc/hosts > /dev/null
+# It draws in software, by ANGLE. `swiftshader_indirect` draws OpenGL ES by an
+# older renderer, whose generated code ended the emulator while the client was
+# starting: three times on Android 16, once within fifty starts.
 echo "$LIVE_DIR/core.%e" | sudo tee /proc/sys/kernel/core_pattern > /dev/null
 ulimit -c unlimited
-emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu "${PHONE_GPU:-swiftshader_indirect}" \
+emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu "${PHONE_GPU:-swangle}" \
   -camera-back none -camera-front none > "$LIVE_DIR/log/emulator" 2>&1 &
 said "the telephone starts"
 
@@ -275,5 +279,5 @@ export PHONE_OUT=$out PHONE_SERVER=$name PHONE_PACKAGES=$packages PHONE_SECRETS=
 export PHONE_TEXTS=$root/locales/pt.toml PHONE_VERSION=$version PHONE_BEFORE=${before#v}
 telephone_is_ready
 # Once: what passes only when it is tried again is a fault to be explained.
-python3 "$here/_phone.py" "${PHONE_WALK:-walk}"
+python3 "$here/_phone.py" walk
 said "walked"

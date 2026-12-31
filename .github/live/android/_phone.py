@@ -715,6 +715,7 @@ def authority(w):
     shell("am start -a android.settings.SECURITY_SETTINGS")
     for name in SETTINGS_TO_AN_AUTHORITY:
         w.reach(*name)
+    see(w.t("trust.android.private_yes"))
     w.picture("certificate-warning")
     w.reach(w.t("trust.android.private_yes"))
     tap(see("paapeos-ca.crt"))
