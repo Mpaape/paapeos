@@ -862,6 +862,7 @@
        newest is in sight; the others open under it */
     const groupOf = e => { const G = T.notice_groups || {}; return G[e.kind] || G.unknown || { group: 'other', name: '' }; };
     const opened = new Set();
+    let fresh = false;
     const nothing = () => { if (!list.childElementCount) list.append(h('p', { class: 'none' }, T.nothing_new)); };
     function group(g, items) {
       const many = items.length > 1, id = 'ng-' + g.group;
@@ -888,6 +889,7 @@
       list.replaceChildren();
       if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
+      fresh = all.some(n => !n.read);
       list.append(...keptRows(all));
       const groups = [];
       for (const m of matters(all)) {
@@ -900,10 +902,10 @@
       nothing();
     }
     await load();
-    seen();
+    seen(fresh);
   }
-  /* what was shown is no longer new */
-  function seen() { if (unread) { api('POST', '/api/v1/notifications/read', {}).catch(() => null); unread = 0; bellDot(); } }
+  /* what was shown is no longer new: `some` of it was, as the list said, before this page had counted any */
+  function seen(some) { if (unread || some) { api('POST', '/api/v1/notifications/read', {}).catch(() => null); unread = 0; bellDot(); } }
   SHELL.seen = seen;
   function bellDot() { const d = $('#b-bell .dot'); if (d) d.hidden = !unread; }
 
@@ -2974,7 +2976,7 @@
       const v = topView(ctx);
       if (v && v.ask === ask) v.here = JSON.stringify(target);
     }
-    if (target.kind === 'notifications') S.seen();
+    if (target.kind === 'notifications') S.seen(true);
     if (target.kind === 'devices') { if (S.openDevices) S.openDevices(win && win.el); else location.assign('/sessions'); return; }
   }
 

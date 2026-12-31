@@ -2700,6 +2700,11 @@ fn walk_choices(browser: &mut Browser, base: &str) {
         // Looked at in the bell, what is new is read.
         browser.click("the bell", "#b-bell");
         browser.wait_for("the notices", "document.querySelector('#layers .nl .n')");
+        eventually("what was shown is read", || {
+            let new = "/api/v1/notifications?unread=true&limit=1";
+            let left = ask(browser, "GET", new, "undefined");
+            left["notifications"].as_array()?.is_empty().then_some(())
+        });
         browser.key("Escape", 27, 0);
         open_window(browser, "place:notifications");
         browser.wait_for(
