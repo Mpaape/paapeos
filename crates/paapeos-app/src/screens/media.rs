@@ -49,7 +49,12 @@ struct Stage<'a> {
 /// The media screen: what plays, what arrives, and what each of the services
 /// has to say, once.
 pub fn media(tx: &Texts, shown: &Shown) -> Screen {
-    tx.screen(Module::Media, blocks(tx, shown))
+    let blocks = blocks(tx, shown);
+    let again = Target::Module {
+        module: Module::Media,
+    };
+    let blocks = tx.settle_failures(blocks, "media.off_what", again);
+    tx.screen(Module::Media, blocks)
 }
 
 fn bare() -> Figure {
@@ -91,7 +96,7 @@ fn blocks(tx: &Texts, shown: &Shown) -> Vec<Block> {
             let said = (tx.t("media.off"), others.then(|| tx.t("media.off_note")));
             let mut blocks = tx.silent(bare(), said, failure, Some(Module::Media));
             // Said in its row too, among the others: once is enough.
-            blocks.extend(rows(String::new(), told(tx, shown, false)));
+            blocks.extend(told(tx, shown, false));
             blocks.extend(lately(tx, shown.home));
             return blocks;
         }
@@ -104,7 +109,7 @@ fn blocks(tx: &Texts, shown: &Shown) -> Vec<Block> {
     if shown.requests {
         blocks.extend(tx.goes(tx.t("requests.title"), Target::MediaRequests));
     }
-    blocks.extend(rows(String::new(), told(tx, shown, true)));
+    blocks.extend(told(tx, shown, true));
     blocks.extend(lately(tx, shown.home));
     blocks
 }
@@ -338,8 +343,9 @@ fn lately(tx: &Texts, home: Option<&MediaHome>) -> Option<Block> {
 
 /// One row each for what the services say, and none for what is in order and
 /// asks for nothing. `servers`: also for a media server that does not answer.
-fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Card> {
+fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Block> {
     let media = shown.media;
+    let mut blocks: Vec<Block> = Vec::new();
     let mut cards: Vec<Card> = Vec::new();
     cards.extend(libraries(tx, shown));
     cards.extend(underway(tx, shown));
@@ -348,6 +354,9 @@ fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Card> {
     cards.extend(asked(tx, media));
     cards.extend(indexers(tx, media));
     cards.extend(subtitles(tx, media));
+    if let Some(row) = rows(String::new(), cards) {
+        blocks.push(row);
+    }
     let mut silent: Vec<(&str, &Failure)> = Vec::new();
     if servers {
         let failed = media.servers.iter().filter_map(|server| {
@@ -370,10 +379,10 @@ fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Card> {
     for (name, failure) in silent {
         if !names.contains(&name) {
             names.push(name);
-            cards.push(tx.silent_row(name, failure));
+            blocks.push(tx.failed_source(name, failure));
         }
     }
-    cards
+    blocks
 }
 
 /// `72 films · 26 series · 1 anime`, in how many libraries.

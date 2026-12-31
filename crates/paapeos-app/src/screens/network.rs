@@ -14,6 +14,7 @@ use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
+use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::Section;
 
 /// How long the pause button stops filtering.
@@ -405,6 +406,10 @@ pub fn filter(tx: &Texts, detail: &FilterDetail, may_act: bool) -> Screen {
     if may_act {
         blocks.extend(forms(tx, &detail.id));
     }
+    let again = Target::NetworkFilter {
+        source: detail.id.clone(),
+    };
+    let blocks = tx.settle_failures(blocks, "network.off_what", again);
     Screen {
         module: Module::Network,
         title: detail.name.clone(),

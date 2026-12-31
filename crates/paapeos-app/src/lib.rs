@@ -1771,6 +1771,39 @@ impl Service {
             }
         }
         told_once::attention(&mut attention);
+        let mut homes: Vec<(String, String)> = Vec::new();
+        let clues = self.last_whereabouts();
+        let machines = joined_machines.ready().map_or(&[][..], Vec::as_slice);
+        for service in &self.services {
+            let machine = service
+                .runs_on
+                .as_deref()
+                .filter(|word| {
+                    machines.iter().any(|machine| {
+                        machine.name.eq_ignore_ascii_case(word)
+                            || machine.instance.eq_ignore_ascii_case(word)
+                    })
+                })
+                .map(str::to_string)
+                .or_else(|| {
+                    let door = self.door_of_service(&service.id);
+                    clues.service(service, door).machines.into_iter().next()
+                });
+            if let Some(machine) = machine {
+                homes.push((format!("service:{}", service.id), machine.clone()));
+                homes.push((service.id.clone(), machine.clone()));
+                homes.push((service.name.clone(), machine));
+            }
+        }
+        for app in apps.ready().into_iter().flatten() {
+            let door = self.door_of_link(app);
+            if let Some(machine) = clues.at(Some(&app.url), door).machines.into_iter().next() {
+                homes.push((format!("service:{}", app.name), machine.clone()));
+                homes.push((format!("app:{}", app.name), machine.clone()));
+                homes.push((app.name.clone(), machine));
+            }
+        }
+        let attention = paapeos_core::attention::group(attention, &homes);
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
@@ -2411,7 +2444,10 @@ impl Service {
                     alone,
                 ));
                 blocks.append(&mut screen.blocks);
-                screen.blocks = blocks;
+                let again = paapeos_core::presentation::ui::Target::Network {
+                    tab: paapeos_core::shell::launcher::NetworkTab::Addresses,
+                };
+                screen.blocks = tx.settle_failures(blocks, "network.off_what", again);
                 screen
             }
             Module::Security => {

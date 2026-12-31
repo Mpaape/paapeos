@@ -126,6 +126,13 @@ pub struct Attention {
     /// for it, the service that saw it too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub told_by: Vec<String>,
+    /// What a common cause affects, such as the services on a machine or a
+    /// store whose failure explains them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affects: Vec<String>,
+    /// The symptoms of one problem shown together in its one card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symptoms: Vec<String>,
 }
 
 /// Nothing yet, of a kind nobody knows: what an item that says less leaves
@@ -144,6 +151,8 @@ impl Default for Attention {
             since: None,
             known_until: None,
             told_by: Vec::new(),
+            affects: Vec::new(),
+            symptoms: Vec::new(),
         }
     }
 }

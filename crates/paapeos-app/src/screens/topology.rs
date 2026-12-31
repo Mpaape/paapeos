@@ -1,5 +1,6 @@
 //! The textual equivalent of the diagram, also used in the terminal.
-use super::{Block, Cell, Column, Module, Screen, Texts, Tone};
+use super::{Block, Cell, Column, Module, Screen, Target, Texts, Tone};
+use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::topology::Topology;
 
 /// Full names and ports are kept here even when space on a diagram is short.
@@ -7,9 +8,13 @@ pub fn screen(tx: &Texts, map: &Topology, filtered: bool) -> Screen {
     let mut blocks = Vec::new();
     for source in &map.sources {
         if let Some(error) = source.section.failure() {
-            blocks.push(tx.failed(format!("{} · {}", source.source, source.part), error));
+            blocks.push(tx.failed(source.source.clone(), error));
         }
     }
+    let again = Target::Network {
+        tab: NetworkTab::Map,
+    };
+    let blocks = tx.settle_failures(blocks, "topology.off_what", again);
     let columns = |keys: &[&str]| {
         keys.iter()
             .map(|key| {

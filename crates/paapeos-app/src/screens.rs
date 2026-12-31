@@ -162,14 +162,177 @@ impl Texts<'_> {
         }
     }
 
-    fn failed(&self, title: String, error: &Failure) -> Block {
+    /// A failure with the name of what stopped, its reason in the reader's
+    /// language, since when, and the program's own words for Details.
+    fn failed_named(&self, name: &str, error: &Failure) -> Block {
+        let mut detail = self.why(error);
+        if let Some(since) = error.since.as_deref() {
+            let said = self.with("failure.since", &[("at", &format::timestamp(since))]);
+            if !said.is_empty() {
+                detail.push(' ');
+                detail.push_str(&said);
+            }
+        }
         Block::Notice {
-            title,
+            title: name.to_string(),
             tone: Tone::Failed,
-            text: self.t("state.failed"),
-            detail: None,
+            text: self.with("place.off", &[("name", name)]),
+            detail: Some(detail),
             code: Some(error.message.clone()),
         }
+    }
+
+    fn named_failure(&self, error: &Failure) -> String {
+        if let Some(cause) = error.cause.as_deref().filter(|cause| !cause.is_empty()) {
+            return cause.to_string();
+        }
+        if let Some(source) = error.source() {
+            return capitalize(source);
+        }
+        String::new()
+    }
+
+    fn failed(&self, title: String, error: &Failure) -> Block {
+        let name = self.named_failure(error);
+        let name = if name.is_empty() { title } else { name };
+        self.failed_named(&name, error)
+    }
+
+    /// A failure of the thing called `name`, unless a machine or store is
+    /// known to be the cause of it.
+    fn failed_source(&self, name: &str, error: &Failure) -> Block {
+        let name = error
+            .cause
+            .as_deref()
+            .filter(|cause| !cause.is_empty())
+            .unwrap_or(name);
+        self.failed_named(name, error)
+    }
+
+    /// One explanation for each service that did not answer, with what stops
+    /// appearing on this screen and a way to try again. Duplicated notices of
+    /// the same source or cause become one; the technical words stay in
+    /// Details.
+    pub(crate) fn settle_failures(
+        &self,
+        blocks: Vec<Block>,
+        what_key: &str,
+        again: Target,
+    ) -> Vec<Block> {
+        struct Found {
+            title: String,
+            detail: String,
+            code: Vec<String>,
+        }
+        let is_generated = |block: &Block| match block {
+            Block::Notice {
+                title,
+                tone: Tone::Failed,
+                text,
+                code: Some(_),
+                ..
+            } => *text == self.with("place.off", &[("name", title)]),
+            _ => false,
+        };
+        let has_retry = blocks.iter().any(|block| {
+            matches!(
+                block,
+                Block::Form {
+                    command: Command::Open { target },
+                    ..
+                } if **target == again
+            )
+        });
+        let mut found: Vec<Found> = Vec::new();
+        let mut first = None;
+        let mut rest = Vec::with_capacity(blocks.len());
+        for block in blocks {
+            if !is_generated(&block) {
+                rest.push(block);
+                continue;
+            }
+            let Block::Notice {
+                title,
+                detail,
+                code: Some(code),
+                ..
+            } = block
+            else {
+                unreachable!()
+            };
+            if first.is_none() {
+                first = Some(rest.len());
+            }
+            let key = title.to_lowercase();
+            let existing = found.iter_mut().find(|one| one.title.to_lowercase() == key);
+            match existing {
+                Some(one) => {
+                    if !one.code.contains(&code) {
+                        one.code.push(code);
+                    }
+                }
+                None => found.push(Found {
+                    title,
+                    detail: detail.unwrap_or_default(),
+                    code: vec![code],
+                }),
+            }
+        }
+        let Some(at) = first else {
+            return rest;
+        };
+        let mut explain = Vec::new();
+        for one in found {
+            let mut affected: Vec<String> = Vec::new();
+            for code in &one.code {
+                if let Some((source, _)) = code.split_once(": ") {
+                    let source = capitalize(source.trim());
+                    if !source.is_empty()
+                        && !source.eq_ignore_ascii_case(&one.title)
+                        && !affected
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(&source))
+                    {
+                        affected.push(source);
+                    }
+                }
+            }
+            let what = self.with("failure.what", &[("what", &self.t(what_key))]);
+            let affects = (!affected.is_empty())
+                .then(|| self.with("failure.affects", &[("names", &affected.join(", "))]));
+            let mut said = Vec::new();
+            if !one.detail.contains(&what) {
+                said.push(what);
+            }
+            if let Some(affects) = affects.filter(|line| !one.detail.contains(line)) {
+                said.push(affects);
+            }
+            if !one.detail.is_empty() {
+                said.push(one.detail);
+            }
+            explain.push(Block::Notice {
+                title: one.title.clone(),
+                tone: Tone::Failed,
+                text: self.with("place.off", &[("name", &one.title)]),
+                detail: Some(said.join(" ")),
+                code: Some(one.code.join("\n")),
+            });
+            if !has_retry {
+                explain.push(Block::Form {
+                    title: String::new(),
+                    note: None,
+                    command: Command::Open {
+                        target: Box::new(again.clone()),
+                    },
+                    fields: Vec::new(),
+                    submit: self.t("place.again"),
+                    error: None,
+                });
+            }
+        }
+        let mut out = rest;
+        out.splice(at..at, explain);
+        out
     }
 
     fn note(&self, title: String, tone: Tone, key: &str) -> Block {
@@ -225,6 +388,15 @@ impl Texts<'_> {
             title: self.t(module.text_key()),
             blocks,
         }
+    }
+}
+
+/// A source's name with its first letter in capitals.
+fn capitalize(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => name.to_string(),
     }
 }
 
@@ -466,7 +638,6 @@ pub fn overview(tx: &Texts, data: &Overview) -> Screen {
         });
     }
     blocks.extend(monitoring::on_purpose(tx, &data.on_purpose));
-    blocks.push(apps_block(tx, tx.t("nav.apps"), &data.apps));
     blocks.push(machines_block(tx, &data.machines));
     tx.screen(Module::Overview, blocks)
 }
@@ -570,6 +741,10 @@ pub fn network(tx: &Texts, data: &Network) -> Screen {
     blocks.extend(load_balancers_block(tx, &data.load_balancers));
     blocks.extend(ingresses_block(tx, &data.ingresses));
     blocks.extend(source_failures(tx, &data.sources));
+    let again = Target::Network {
+        tab: paapeos_core::shell::launcher::NetworkTab::Addresses,
+    };
+    let blocks = tx.settle_failures(blocks, "network.off_what", again);
     tx.screen(Module::Network, blocks)
 }
 
@@ -1001,6 +1176,10 @@ pub fn infra(
     blocks.extend(jobs_blocks(tx, &data.jobs));
     blocks.push(map);
     blocks.extend(source_failures(tx, &data.sources));
+    let again = Target::Module {
+        module: Module::Infra,
+    };
+    let blocks = tx.settle_failures(blocks, "infra.off_what", again);
     tx.screen(Module::Infra, blocks)
 }
 
@@ -1115,13 +1294,7 @@ fn source_failures(tx: &Texts, sources: &[SourceOutcome]) -> Vec<Block> {
             let others = sources
                 .iter()
                 .any(|other| other.part == outcome.part && other.section.ready().is_some());
-            others.then(|| Block::Notice {
-                title: format!("{} · {}", outcome.source, outcome.part),
-                tone: Tone::Failed,
-                text: tx.t("state.failed"),
-                detail: None,
-                code: Some(failure.message.clone()),
-            })
+            others.then(|| tx.failed(outcome.source.clone(), failure))
         })
         .collect()
 }

@@ -619,6 +619,10 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
         }
     }
     blocks.extend(source_failures(tx, &data.sources));
+    let again = Target::Module {
+        module: Module::Storage,
+    };
+    let blocks = tx.settle_failures(blocks, "storage.off_what", again);
     tx.screen(Module::Storage, blocks)
 }
 

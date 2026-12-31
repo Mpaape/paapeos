@@ -7,7 +7,7 @@ use paapeos_core::api::{BuiltinSpeedTest, NetSource, Networking};
 use paapeos_core::model::{
     Bandwidth, Health, Module, NetHealthStatus, PortStatus, SpeedTestResult, SpeedTests,
 };
-use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Screen, Target, Tone};
 use paapeos_core::service::Capability;
 use paapeos_core::Section;
 
@@ -47,6 +47,10 @@ pub fn screen(tx: &Texts, data: &Networking) -> Screen {
     for source in &data.speed_tests {
         blocks.push(speed_tests_block(tx, source));
     }
+    let again = Target::Network {
+        tab: paapeos_core::shell::launcher::NetworkTab::Connection,
+    };
+    let blocks = tx.settle_failures(blocks, "networking.off_what", again);
     tx.screen(Module::Networking, blocks)
 }
 

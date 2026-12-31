@@ -396,6 +396,10 @@ pub fn place(tx: &Texts, view: &FirewallView, now: u64) -> Screen {
             )
         }),
     );
+    let again = Target::NetworkFirewall {
+        source: view.id.clone(),
+    };
+    let blocks = tx.settle_failures(blocks, "network.off_what", again);
     Screen {
         module: Module::Network,
         title: view.name.clone(),
