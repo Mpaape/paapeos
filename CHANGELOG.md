@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
 - **The application on a telephone or a computer no longer says that paapeOS is restarting when it cannot reach it**, as without a network or away from home: it says since when there is no data.
 - **A wrong code while two-step verification is turned on is told where it is seen**: with the QR code on the page of a telephone, the sentence was scrolled away above the keyboard and only the red places were left.
-- The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two.
+- The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
 - The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
 - **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 
