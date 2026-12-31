@@ -637,7 +637,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .many input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--acc)}
 .many small{color:var(--ink2s)}
 /* Several of a few short choices: buttons in one row, each pressed or not. */
-.many .press{display:grid;grid-template-columns:repeat(auto-fit,minmax(44px,1fr));gap:4px}
+.many .press{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,var(--pw,44px))),1fr));gap:4px}
 .many .press label{position:relative;justify-content:center;padding:8px 4px;font-size:15px;text-align:center;overflow-wrap:anywhere;cursor:pointer}
 .many .press input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 /* the pressed ones have an edge, not a tone alone */

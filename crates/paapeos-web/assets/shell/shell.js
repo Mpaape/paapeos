@@ -1547,8 +1547,10 @@
         const all = h('input', { type: 'hidden', name: field.name, value: field.value });
         const boxes = (k.options || []).map(o => { const box = h('input', { type: 'checkbox', value: o.value }); box.checked = chosen.includes(o.value); return [box, h('label', {}, box, h('span', {}, o.label))]; });
         /* few and short: buttons in one row, each pressed or not */
-        const labels = boxes.map(([, label]) => label), press = boxes.length && few(k.options);
-        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, press ? h('div', { class: 'press' }, labels) : labels,
+        const labels = boxes.map(([, label]) => label), press = boxes.length && few(k.options) ? h('div', { class: 'press' }, labels) : null;
+        /* as wide as the longest word, so that none is broken */
+        if (press) press.style.setProperty('--pw', Math.max(...k.options.map(o => o.label.length)) + 2 + 'ch');
+        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, press || labels,
           field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err' }, field.error) : null);
         many.addEventListener('change', () => { all.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(','); });
         set = null; host.append(cond(field, many)); continue;
