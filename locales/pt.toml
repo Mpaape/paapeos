@@ -1850,6 +1850,7 @@
 "form.file_too_large" = "O arquivo tem mais de {max} MB."
 "form.file_busy" = "Outro arquivo está sendo enviado. Aguarde o término."
 "form.file_too_many" = "{max} arquivos foram enviados na última hora. Tente mais tarde."
+"form.only_when" = "{field}: só quando {other} é {values}."
 "file.kind.image" = "imagem"
 "file.kind.pdf" = "PDF"
 "file.kind.text" = "arquivo de texto"

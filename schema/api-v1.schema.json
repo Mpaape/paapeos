@@ -2651,6 +2651,17 @@
         "value": {
           "description": "What it holds now: a default, or what the person sent last time.",
           "type": "string"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FieldWhen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it is shown; always when absent. A front end that does not know\nit shows the field always, and the server drops what was sent for one\nthat was not asked for."
         }
       },
       "required": [
@@ -2940,6 +2951,27 @@
           "type": "object"
         }
       ]
+    },
+    "FieldWhen": {
+      "description": "When a [`Field`] is shown: while another field of the same form holds one\nof some values. While it is not shown its value is not sent, and it is not\nrequired.",
+      "properties": {
+        "field": {
+          "description": "The name of the other field, a [`FieldKind::Choice`] of the same form.",
+          "type": "string"
+        },
+        "is": {
+          "description": "The values of that field it is shown with.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "field",
+        "is"
+      ],
+      "type": "object"
     },
     "Figure": {
       "description": "What a [`Block::Figure`] shows, by kind (ADR 88). In JSON the kind is in\nthe field `kind`. Built with every limit applied by [`Figure::block`].",

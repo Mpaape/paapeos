@@ -39,6 +39,12 @@ pub const SECOND_FACTOR_CLIENT: &str = "0.19.0";
 
 /// What a server can do, as words a client checks before using it.
 pub mod feature {
+    /// A parameter of an app's action that takes several of its choices
+    /// (ADR 65).
+    pub const APP_FIELD_MANY: &str = "app_field_many";
+    /// A field of an app's form shown only while another has one of some
+    /// values (ADR 65).
+    pub const APP_FIELD_WHEN: &str = "app_field_when";
     /// The fields of an app's form that take a day, an exact number, an
     /// amount, a photograph or a file, and an app's pictures (ADR 87).
     pub const APP_FIELDS: &str = "app_fields";
@@ -72,7 +78,9 @@ pub mod feature {
 }
 
 /// Every feature a server of this build always announces, sorted.
-pub const FEATURES: [&str; 12] = [
+pub const FEATURES: [&str; 14] = [
+    feature::APP_FIELD_MANY,
+    feature::APP_FIELD_WHEN,
     feature::APP_FIELDS,
     feature::APP_MARKS,
     feature::APP_PLACES,

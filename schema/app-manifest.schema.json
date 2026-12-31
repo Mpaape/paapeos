@@ -483,6 +483,7 @@
                     "integer",
                     "boolean",
                     "choice",
+                    "many",
                     "date",
                     "decimal",
                     "amount",
@@ -586,6 +587,30 @@
                 },
                 "audited": {
                   "type": "boolean"
+                },
+                "when": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "param",
+                    "is"
+                  ],
+                  "properties": {
+                    "param": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    },
+                    "is": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 32,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      }
+                    }
+                  }
                 }
               }
             }

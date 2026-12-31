@@ -1597,6 +1597,9 @@
     const folded = b.folds && seen.some(field => !far(field)) && seen.filter(far).length > 1;
     const rest = folded ? h('details', { class: 'mopt' }, h('summary', {}, h('span', {}, T.more_options), lineSvg('m9 5 7 7-7 7'))) : null;
     let host = f;
+    /* a field asked for only with some value of another, a choice of this form: [what it says, its node] */
+    const conds = [];
+    const cond = (field, node) => { const w = field.when; if (w && seen.some(x => x.name === w.field && x.kind.type === 'choice')) conds.push([w, node]); return node; };
     for (const field of b.fields || []) {
       const k = field.kind || {}, into = rest && far(field) && k.type !== 'hidden' ? rest : f;
       if (into !== host) { host = into; set = null; }
@@ -1607,10 +1610,14 @@
         const chosen = String(field.value || '').split(',');
         const all = h('input', { type: 'hidden', name: field.name, value: field.value });
         const boxes = (k.options || []).map(o => { const box = h('input', { type: 'checkbox', value: o.value }); box.checked = chosen.includes(o.value); return [box, h('label', {}, box, h('span', {}, o.label))]; });
-        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, boxes.map(([, label]) => label),
+        /* few and short: buttons in one row, each pressed or not */
+        const labels = boxes.map(([, label]) => label), press = boxes.length && few(k.options) ? h('div', { class: 'press' }, labels) : null;
+        /* as wide as the longest word, so that none is broken */
+        if (press) press.style.setProperty('--pw', Math.max(...k.options.map(o => o.label.length)) + 2 + 'ch');
+        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, press || labels,
           field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err' }, field.error) : null);
         many.addEventListener('change', () => { all.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(','); });
-        set = null; host.append(many); continue;
+        set = null; host.append(cond(field, many)); continue;
       }
       let input, box = null;
       const options = k.options || [];
@@ -1638,9 +1645,23 @@
       if (!field.group) set = null;
       else if (!set || field.group !== grouped) { set = h('fieldset', {}, h('legend', {}, field.group)); host.append(set); }
       grouped = field.group;
-      (set || host).append(h('div', { class: 'fl' }, group ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id, id: id + '-l' }, field.label), box || input,
-        field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
+      (set || host).append(cond(field, h('div', { class: 'fl' }, group ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id, id: id + '-l' }, field.label), box || input,
+        field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null)));
     }
+    /* what is not asked for is not shown, not required and not sent: its controls are off, and on again as they were.
+       The focus stays where it is: only the field that changed is touched by the person. */
+    const settle = () => {
+      const now = new FormData(f);
+      for (const [w, node] of conds) {
+        const on = (w.is || []).includes(String(now.get(w.field) || ''));
+        node.hidden = !on;
+        for (const el of node.querySelectorAll('input,select,textarea,button')) {
+          if (!on && !el.disabled) { el.disabled = true; el.dataset.unasked = '1'; }
+          else if (on && el.dataset.unasked) { el.disabled = false; delete el.dataset.unasked; }
+        }
+      }
+    };
+    if (conds.length) { settle(); f.addEventListener('change', settle); }
     if (rest) f.append(rest);
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
     submit.what = JSON.stringify(b.command);
@@ -1655,12 +1676,12 @@
     f.addEventListener('submit', e => {
       e.preventDefault();
       /* the button is always at hand, the fields may not be: the first one left empty is shown */
-      const empty = foot && [...f.elements].find(x => x.required && !x.value.trim());
+      const empty = foot && [...f.elements].find(x => x.required && !x.disabled && !x.value.trim());
       if (empty) { empty.scrollIntoView({ block: 'center' }); empty.focus({ preventScroll: true }); return; }
       const read = () => {
         const fields = {};
         new FormData(f).forEach((v, k) => { fields[k] = String(v); });
-        for (const el of f.elements) if (el.exact) fields[el.name] = plain(el.value);
+        for (const el of f.elements) if (el.exact && !el.disabled) fields[el.name] = plain(el.value);
         return fields;
       };
       /* Enter in a field sends too: the focus leaves what was typed in */

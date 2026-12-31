@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A form of an app asks only for what applies, and takes several of a few choices** ([reference](docs/reference/app-manifest.md#actions), [ADR 65](docs/adr/0065-what-an-apps-screen-may-hold.md#forms)): a parameter may say `when` it is asked for, by the choice made in another one, and its field is shown only then; the type `many` takes several of its `choices`, which the app receives as one text such as `"mon,wed,fri"`. Such an app declares `paapeos = ">=0.28.0"`; the server announces `app_field_when` and `app_field_many`.
 - **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **Stopped for 1 hour** or **Stopped for 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
 - **Every reading says when it was taken** ([reference](docs/reference/api.md#when-something-was-read)): `read` in each module of the API, `checked_at` in apps, agents and services. A screen whose reading is older than its period says so beside its headline.
 
 ### Changed
 
+- **Breaking (Rust API):** `Field` has the member `when`, and `ParamKind` the variant `Many`. The JSON only gains them.
 - **Study cards open on their front and back, with Edit and Remove**: editing a card changes what it asks and answers and keeps its review schedule and history; removing a card asks first.
 - **A study deck is removed in a menu of its own**, away from its cards, and still asks first.
 - `PUT /api/v1/study/cards/{id}`, the action `study_update_card`, the MCP tool `study_update_card` and `paapeos study update-card` (also `edit-card`) change a card's front and back, keeping its schedule and its owner check.

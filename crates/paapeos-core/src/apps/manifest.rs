@@ -34,7 +34,7 @@ pub const ACTIONS_MAX: usize = 32;
 pub const EVENTS_MAX: usize = 32;
 /// Most parameters of an action.
 pub const PARAMS_MAX: usize = 8;
-/// Most choices of a `choice` parameter.
+/// Most choices of a `choice` or a `many` parameter.
 pub const CHOICES_MAX: usize = 32;
 /// Most authors.
 pub const AUTHORS_MAX: usize = 16;
@@ -339,6 +339,9 @@ pub enum ParamKind {
     /// One of `choices`, or of the values the app offers when it fills the
     /// form (`options = "app"`).
     Choice,
+    /// Several of `choices`: one text, the chosen ones in the declared order
+    /// with a comma between them.
+    Many,
     /// A calendar day, `YYYY-MM-DD`, from `from` to `to`.
     Date,
     /// An exact number, written as text with a dot, from `from` to `to`.
@@ -385,6 +388,27 @@ pub enum OptionsFrom {
     Unknown,
 }
 
+/// `when` of a parameter: the field that asks for it is shown, and its value
+/// is sent to the app, only while another parameter has one of some values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParamWhen {
+    /// The name of a `choice` parameter of the same action, declared before
+    /// this one, with `choices` and without a `when` of its own.
+    pub param: LocalId,
+    /// The choices of that parameter this one is asked for with.
+    pub is: Vec<LocalId>,
+}
+
+impl ParamWhen {
+    /// Whether it holds with `value` as what the parameter it names has.
+    #[must_use]
+    pub fn holds(&self, value: &serde_json::Value) -> bool {
+        value
+            .as_str()
+            .is_some_and(|value| self.is.iter().any(|one| one.as_str() == value))
+    }
+}
+
 /// `[[actions.params]]`: one parameter of an action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Param {
@@ -411,7 +435,7 @@ pub struct Param {
     /// For `integer`: the largest value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maximum: Option<i64>,
-    /// For `choice`: the allowed values.
+    /// For `choice` and `many`: the allowed values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<LocalId>,
     /// For `choice`, in place of `choices`: the app offers the values.
@@ -445,6 +469,9 @@ pub struct Param {
     /// Whether the value goes into the audit log; `true` when absent.
     #[serde(default = "yes")]
     pub audited: bool,
+    /// When it is asked for; always when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ParamWhen>,
 }
 
 fn yes() -> bool {
@@ -1520,6 +1547,10 @@ impl Manifest {
                     ));
                 }
                 validate_param(&at(&format!("params[{param_index}]")), param)?;
+                if let Some(when) = &param.when {
+                    let at = at(&format!("params[{param_index}].when"));
+                    validate_when(&at, when, &action.params[..param_index])?;
+                }
             }
             let mut files = (0..action.params.len()).filter(|i| action.params[*i].kind.is_file());
             let refused = match (files.next(), files.next()) {
@@ -1737,6 +1768,7 @@ fn validate_param(at: &str, param: &Param) -> Result<(), ManifestError> {
     let string = param.kind == ParamKind::String;
     let integer = param.kind == ParamKind::Integer;
     let choice = param.kind == ParamKind::Choice;
+    let many = param.kind == ParamKind::Many;
     if param.max_length.is_some() && !string {
         return Err(ManifestError::new(
             field("max_length"),
@@ -1751,7 +1783,7 @@ fn validate_param(at: &str, param: &Param) -> Result<(), ManifestError> {
         };
         return Err(ManifestError::new(field(name), ManifestRule::NotForType));
     }
-    if !param.choices.is_empty() && !choice {
+    if !param.choices.is_empty() && !choice && !many {
         return Err(ManifestError::new(
             field("choices"),
             ManifestRule::NotForType,
@@ -1817,7 +1849,7 @@ fn validate_param(at: &str, param: &Param) -> Result<(), ManifestError> {
                 ManifestRule::NotHere("options says that the app offers the values"),
             ));
         }
-    } else if choice {
+    } else if choice || many {
         if param.choices.is_empty() {
             return Err(ManifestError::new(field("choices"), ManifestRule::Empty));
         }
@@ -1825,6 +1857,41 @@ fn validate_param(at: &str, param: &Param) -> Result<(), ManifestError> {
         unique(&field("choices"), &param.choices)?;
     }
     Ok(())
+}
+
+/// `when` of a parameter, among the parameters declared `before` it: it names
+/// a `choice` with `choices` and without a `when`, and some of its choices.
+fn validate_when(at: &str, when: &ParamWhen, before: &[Param]) -> Result<(), ManifestError> {
+    let field = |name: &str| format!("{at}.{name}");
+    let other = before
+        .iter()
+        .find(|other| other.name == when.param)
+        .filter(|other| other.kind == ParamKind::Choice && !other.choices.is_empty());
+    let Some(other) = other else {
+        return Err(ManifestError::new(
+            field("param"),
+            ManifestRule::OneOf(
+                "the parameters of type choice with choices that the action declares before this one",
+            ),
+        ));
+    };
+    if other.when.is_some() {
+        return Err(ManifestError::new(
+            field("param"),
+            ManifestRule::NotHere("the parameter it names has a when of its own"),
+        ));
+    }
+    if when.is.is_empty() {
+        return Err(ManifestError::new(field("is"), ManifestRule::Empty));
+    }
+    unique(&field("is"), &when.is)?;
+    match when.is.iter().position(|one| !other.choices.contains(one)) {
+        Some(index) => Err(ManifestError::new(
+            format!("{}[{index}]", field("is")),
+            ManifestRule::OneOf("the choices of the parameter it names"),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The keys of a `date`, a `decimal` and an `amount`.

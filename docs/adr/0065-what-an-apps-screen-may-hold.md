@@ -131,6 +131,38 @@ What a form cannot do yet is offer a person's own things as options: `choices`
 are fixed in the manifest. An app shows those things as rows, each with a
 button, and fixes the chosen one in the command.
 
+#### Amendment of 2026-12-31: a field asked for only sometimes, and several of a few
+
+Two things a form could not say made an app ask in two steps, or accept what it
+then had to refuse: that a field is only for some answers to another one, and
+that a person may choose several of a few.
+
+1. **A parameter may say when it is asked for**: `when`, which names a `choice`
+   of the same action, declared before it and with `choices` of its own, and
+   some of those choices. The core writes the same on the field
+   (`when: { field, is }`), as it writes the rest of the field: an app sends
+   none. While the condition does not hold, the field is not shown, the value
+   is not sent to the app and `required` does not apply.
+2. **The server decides, not the front end.** Whatever arrives for a parameter
+   that is not asked for is dropped before anything is checked, and the app
+   never receives it. So a front end that does not know `when` shows every
+   field and still works, the member is left out of the JSON of a field that
+   has none, and a page hides the field with the stylesheet alone, where the
+   browser can.
+3. **One step and no chain.** The parameter it depends on has no `when` itself,
+   and only a `choice` decides: what is shown is then known from one control,
+   in every front end, without an order of evaluation.
+4. **`many` is several of the declared `choices`**, drawn with the `many`
+   field the contract already had. The app receives one text, the chosen ids in
+   the declared order with a comma between them, as `"mon,wed,fri"`: the
+   parameters of an app stay text, numbers and yes or no, and no list is added
+   to `paapeos-app/1`. The core checks each id and puts them in order; with none
+   chosen the parameter is absent.
+
+A paapeOS older than 0.28.0 refuses a manifest with either, so such an app
+declares `paapeos = ">=0.28.0"`; the server announces `app_field_when` and
+`app_field_many`.
+
 ## Consequences
 
 - An app for the household is usable where the household is: in the shell, on
