@@ -357,7 +357,9 @@ impl Updates {
         let mut scan: Option<Scan> = self.read(SCAN_KEY).await?;
         if let (Some(scan), Some(version)) = (&mut scan, self.looks.server()) {
             for status in &mut scan.items {
-                if let Installed::Paapeos { version: current } = &mut status.installed.installed {
+                if let paapeos_core::updates::Installed::Paapeos { version: current } =
+                    &mut status.installed.installed
+                {
                     *current = version.to_string();
                 }
             }

@@ -1941,7 +1941,7 @@ impl Service {
                 homes.push((app.name.clone(), machine));
             }
         }
-        let attention = paapeos_core::attention::group(attention, &homes);
+        let mut attention = paapeos_core::attention::group(attention, &homes);
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
@@ -2426,8 +2426,8 @@ impl Service {
             (mut disks, from_disks),
             (claims, from_claims),
             (volumes, from_volumes),
-            (cluster_jobs, _),
-            (machine_jobs, _),
+            cluster_jobs,
+            machine_jobs,
         ) = tokio::join!(
             joined(&p.machines, "filesystems", limit, |m| m.filesystems()),
             joined(&p.machines, "pools", limit, |m| m.pools()),

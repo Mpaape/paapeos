@@ -22,7 +22,7 @@ pub fn screen_page(tx: &Texts, map: &Topology, filtered: bool, page: usize) -> S
     let again = Target::Network {
         tab: NetworkTab::Map,
     };
-    let blocks = tx.settle_failures(blocks, "topology.off_what", again);
+    let mut blocks = tx.settle_failures(blocks, "topology.off_what", again);
     let columns = |keys: &[&str]| {
         keys.iter()
             .map(|key| {
