@@ -3,9 +3,9 @@
 //!
 //! Both servers share the same API shape: `GET /api/v3/queue` for what is
 //! being fetched and `GET /api/v3/wanted/missing` for what is monitored and
-//! not on disk. Only the first page of each is read, with the totals from
-//! `totalRecords`; the queue that follows requests is read whole, up to
-//! five pages of it.
+//! not on disk. The queue of missing items is read a page at a time, with the
+//! totals from `totalRecords`; the queue that follows requests is read whole,
+//! up to five pages of it.
 
 use crate::http::{base, capped_body, expect, json, secret, send, text};
 use async_trait::async_trait;
@@ -24,8 +24,9 @@ const QUEUE_PAGE: &str = "50";
 const FOLLOWED_PAGE: &str = "200";
 /// How many such pages are read. A longer queue is an error.
 const FOLLOWED_PAGES: u8 = 5;
-/// Items read from the missing list.
-const MISSING_PAGE: &str = "20";
+/// Items read at a time from the missing list, and the most pages read.
+const MISSING_PAGE: &str = "200";
+const MISSING_PAGES: u8 = 10;
 
 /// Which of the two servers it is: they differ in what a record embeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,17 +193,39 @@ impl WantedProvider for Arr {
     }
 
     async fn wanted(&self) -> ProviderResult<Wanted> {
-        let body = self
-            .get(
-                "/api/v3/wanted/missing",
-                &[
-                    ("page", "1"),
-                    ("pageSize", MISSING_PAGE),
-                    ("monitored", "true"),
-                    ("sortDirection", "descending"),
-                ],
-            )
-            .await?;
+        let mut whole = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        let mut total = 0;
+        for page in 1..=MISSING_PAGES {
+            let number = page.to_string();
+            let body = self
+                .get(
+                    "/api/v3/wanted/missing",
+                    &[
+                        ("page", &number),
+                        ("pageSize", MISSING_PAGE),
+                        ("monitored", "true"),
+                    ],
+                )
+                .await?;
+            let (read, all) = records(&body, self.flavour.label())?;
+            total = all;
+            let before = whole.len();
+            for item in read {
+                let key = item
+                    .get("id")
+                    .map_or_else(|| item.to_string(), Value::to_string);
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key);
+                whole.push(item.clone());
+            }
+            if whole.len() as u64 >= total || whole.len() == before || read.is_empty() {
+                break;
+            }
+        }
+        let body = json!({ "records": whole, "totalRecords": total });
         parse_missing(&body, self.flavour.label())
     }
 }

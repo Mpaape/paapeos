@@ -99,9 +99,9 @@ The overview: overall health, a few numbers and what needs attention. Alias: `ov
 
 Every web app with its address, where it was found and whether it answers. `--json`: `/api/v1/apps`.
 
-### `paapeos infra`
+### `paapeos machines`
 
-Machines (CPU, memory, disk), cluster nodes, workloads with ready and desired replicas, scheduled jobs and failed runs. An operator sees `↻ Restart` on the workloads they may restart. `--json`: `/api/v1/infra`.
+Machines (CPU, memory, disk), cluster nodes, workloads with ready and desired replicas, scheduled jobs and failed runs. Alias: `infra`. An operator sees `↻ Restart` on the workloads they may restart. `--json`: `/api/v1/infra`.
 
 ### `paapeos storage`
 
@@ -131,17 +131,17 @@ Whether the password vault answers. Never secrets. `--json`: `/api/v1/vault`.
 
 AI agents with their workload and health. `--json`: `/api/v1/agents`.
 
-### `paapeos dns`
+### `paapeos addresses`
 
-How each DNS server resolves every name that matters, load balancer addresses and ingress routes. Alias: `network`. `--json`: `/api/v1/network`.
+How each DNS server resolves every name that matters, load balancer addresses and ingress routes. Alias: `dns`. `--json`: `/api/v1/network`.
 
-### `paapeos networking`
+### `paapeos network`
 
-Ports and network health checks probed by paapeOS, bandwidth per interface from monitoring systems, the built-in scheduled speed test with its kept history and latest results from Speedtest Tracker servers. An operator sees the `Run now` command in the built-in speed test row: in `paapeos tui` Enter asks for confirmation and queues a background run; from a shell, `paapeos command '{"action":"call","id":"networking_speedtest","arguments":{}}'` or `paapeos actions run networking_speedtest` does the same, audited. `--json`: `/api/v1/networking`.
+Ports and network health checks probed by paapeOS, bandwidth per interface from monitoring systems, the built-in scheduled speed test with its kept history and latest results from Speedtest Tracker servers. Alias: `networking`. An operator sees the `Run now` command in the built-in speed test row: in `paapeos tui` Enter asks for confirmation and queues a background run; from a shell, `paapeos command '{"action":"call","id":"networking_speedtest","arguments":{}}'` or `paapeos actions run networking_speedtest` does the same, audited. `--json`: `/api/v1/networking`.
 
-### `paapeos services`
+### `paapeos tools`
 
-The service map: every registered service, its adapter, what it feeds and whether it answers. `--json`: `/api/v1/services`.
+The service map: every registered service, its adapter, what it feeds and whether it answers. Alias: `services`. `--json`: `/api/v1/services`.
 
 ### `paapeos topology`
 
@@ -185,7 +185,7 @@ Revokes a credential: the program's next request is refused, without a restart. 
 
 ### `paapeos history <service> [--limit N]`
 
-One service's health samples, newest first (30 by default). The service is its id, as `paapeos services --json` lists it. Exit code 4 for a service the server does not know. `--json`: `/api/v1/history/{service}`.
+One service's health samples, newest first (30 by default). The service is its id, as `paapeos tools --json` lists it. Exit code 4 for a service the server does not know. `--json`: `/api/v1/history/{service}`.
 
 ### `paapeos whoami`
 
@@ -243,7 +243,7 @@ The liveness probe (`/healthz`), which needs no token. Use it to check the addre
 
 ### `paapeos restart <source>/<scope>/<kind>/<name> [--yes]`
 
-A rolling restart of a workload: every instance is replaced, one at a time (for Kubernetes, what `kubectl rollout restart` does). `source` is the `[[services]]` id `paapeos infra` shows, `scope` its scope there (a Kubernetes namespace), `kind` a neutral kind (`service`, `replicated`, `per_machine`, `unit`, `virtual_machine`; the older `deployment`, `statefulset` and `daemonset` are still read): `cluster/web/service/site`. When one service can restart workloads, the source may be left out (`web/service/site`).
+A rolling restart of a workload: every instance is replaced, one at a time (for Kubernetes, what `kubectl rollout restart` does). `source` is the `[[services]]` id `paapeos machines` shows, `scope` its scope there (a Kubernetes namespace), `kind` a neutral kind (`service`, `replicated`, `per_machine`, `unit`, `virtual_machine`; the older `deployment`, `statefulset` and `daemonset` are still read): `cluster/web/service/site`. When one service can restart workloads, the source may be left out (`web/service/site`).
 
 It asks `[y/N]` first; `--yes` (`-y`) skips the question, and without a terminal the question cannot be asked, so `--yes` is required in scripts. It needs an operator token and a scope the owner allowed for that source (`[actions.allowed_scopes]`); the server audits every attempt. A refused or failed restart prints the audit event and exits with code 6. `--json` prints `{"status": 200, "event": {...}}`.
 
@@ -472,7 +472,7 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 - `paapeos app install (--endpoint URL | --manifest FILE) [--grant-read CAP]... [--grant-action ID]... [--grant-notify] [--grant-all] [--service ID] [--disabled] [--yes]`: an app served over HTTP is installed from its address, and the server reads the manifest the app serves; a link or native app from its manifest file. Nothing is granted unless named; `--grant-all` grants everything the manifest asks for. For an app served over HTTP it asks first: the app is installed disabled and granted nothing, its actions are listed with their labels beside what else it asks for, and after a yes exactly that is granted and the app enabled; a no removes it again. `--yes` skips the question and is needed with `--json` or without a terminal. Prints the app's secret once: give it to the app, which checks it on every call of the server. `--json`: `{"app", "secret"}`.
 - `paapeos app update <id> [--manifest FILE] [--grant-...] [--set-grants]`: reads an HTTP app's manifest again (or takes the new file of a link or native app); a newer version replaces the installed one and keeps the grants it still asks for. With grants named (or `--set-grants` and none), the grants are replaced.
 - `paapeos app remove <id> [--yes]`: removes the app and its manifests; asks `[y/N]` first. `paapeos app enable <id>` and `paapeos app disable <id>`: a disabled app is kept, but never contacted nor shown.
-- `paapeos app screen <id> <widget>`: draws one widget from the blocks the app sends, after the server read them as untrusted data.
+- `paapeos app screen <id> [widget]`: draws one widget from the blocks the app sends, after the server read them as untrusted data; without a widget, the app's first screen of its own.
 - `paapeos app run <id> <action> [--param NAME=VALUE]... [--yes]`: runs an action the app was granted. A value is read as JSON when it can be (`5`, `true`, `"5"`), as text otherwise. Asks `[y/N]` first; exits with 6 unless the app says it succeeded.
 - `paapeos app search <query>`: asks every app that offers search; the apps that could not answer are listed after the results.
 
@@ -489,7 +489,7 @@ Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). 
 
 ### `paapeos sections [<id>] [--data]`
 
-Every section of the navigation the caller may see, built-in and declared (`[[sections]]`), with its names, icon and order; then the caller's menu ([ADR 92](../adr/0092-one-place-each.md)): each place with its group, in the order they gave them, and whether it is on (`/api/v1/menu`; a server from before it says nothing of it). With an id, the section's screen: what it shows first when it shows a personal capability (finance...), then the apps placed in it and the widgets they put there; a section the caller does not see is not found, as for one that does not exist. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/screen`. `--data` prints what a personal section shows as JSON (`/api/v1/sections/{id}/data`), amounts as exact decimal text. See [personal sections](../how-to/set-up-personal-sections.md).
+Every section of the navigation the caller may see, built-in and declared (`[[sections]]`), with its names, icon and order; then the caller's menu ([ADR 92](../adr/0092-one-place-each.md)): each place with its group, in the order they gave them, and whether it is on (`/api/v1/menu`; a server from before it says nothing of it); then the installed apps, with their names and sections. With an id, the section's screen: what it shows first when it shows a personal capability (finance...), then the apps placed in it and the widgets they put there; a section the caller does not see is not found, as for one that does not exist. `--json`: `/api/v1/sections`, or `/api/v1/sections/{id}/screen`. `--data` prints what a personal section shows as JSON (`/api/v1/sections/{id}/data`), amounts as exact decimal text. See [personal sections](../how-to/set-up-personal-sections.md).
 
 ### `paapeos events [--after N] [--limit N] [--follow]`
 
@@ -697,7 +697,7 @@ Your own notifications: the events of the topics you subscribed to, what became 
 
 ### `paapeos ui <module>`
 
-Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `security`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
+Any module's screen by its name (`overview`, `apps`, `media`, `code`, `agents`, `machines`, `storage`, `addresses`, `network`, `security`, `alerts`, `ml`, `vault`, `tools`; the old words `infra`, `dns`, `networking`, `monitoring` and `services` still answer). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
 
 ### `paapeos report [--note TEXT] [--yes] [--discard]`
 

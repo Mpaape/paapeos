@@ -488,7 +488,7 @@ impl SessionInfo {
 }
 
 /// Sessions of one person that look like the same device, shown together.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionGroup {
     /// Its sessions: the one in use first, then the most recently used.
     pub sessions: Vec<SessionInfo>,
@@ -639,6 +639,10 @@ pub struct SessionList {
     pub persistent: bool,
     /// The sessions, most recently used first.
     pub sessions: Section<Vec<SessionInfo>>,
+    /// The sessions of one person and device together, as the Devices page
+    /// and the shell show them. Absent from a server from before the groups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<SessionGroup>,
 }
 
 /// What a device that asks to sign in without a token is given: a secret

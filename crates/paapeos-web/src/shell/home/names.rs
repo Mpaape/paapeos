@@ -41,17 +41,18 @@ pub(super) fn words_of(module: Module) -> Vec<String> {
         Module::Media => "film series music video filme pelicula torrent",
         Module::Code => "git repository repositorio",
         Module::Agents => "ai ia assistant assistente asistente",
-        Module::Infra => "infrastructure infraestrutura infraestructura server servidor cluster workload node cpu memory memoria",
+        Module::Infra => "machines maquinas infrastructure infraestrutura infraestructura server servidor cluster workload node cpu memory memoria",
         Module::Pool => "pool machine maquina task tarefa tarea",
         Module::Storage => "disk disco volume nas backup zfs",
         Module::Networking => {
-            "connectivity conectividade conectividad speed velocidade velocidad banda bandwidth port porta puerto ping latencia latency"
+            "network rede connection conexao speed velocidade velocidad banda bandwidth port porta puerto ping latencia latency connectivity conectividade conectividad"
         }
-        Module::Network => "dns vpn firewall adblock dhcp",
+        Module::Network => "addresses enderecos direcciones dns vpn firewall adblock dhcp",
         Module::Security => "security seguridad seguranca https reach tunnel trust",
-        Module::Monitoring => "monitoring monitoramento monitoreo alert alerta metric metrica check",
+        Module::Monitoring => "alerts alertas monitoring monitoramento monitoreo alert alerta metric metrica check",
         Module::Ml => "machine learning aprendizaje ai ia model modelo llm",
         Module::Vault => "password senha contrasena secret",
+        Module::Services => "tools ferramentas herramientas services servicos servicios programs programas",
         _ => "",
     };
     vec![module.slug().to_string(), more.to_string()]

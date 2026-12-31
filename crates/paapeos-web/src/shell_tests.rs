@@ -1366,9 +1366,10 @@ async fn appearance_offers_the_theme_in_every_block() {
         account.contains(">P<") && !account.contains("g-people"),
         "{account}"
     );
-    // This lab keeps no settings of the server: only the ones of a person and
-    // of the system stand there. The walk in a browser counts them all.
-    assert_eq!(settings.matches("class=\"sb\"").count(), 4, "the sections");
+    // This lab keeps no settings of the server: only the ones of a person
+    // (with their devices) and of the system stand there. The walk in a
+    // browser counts them all.
+    assert_eq!(settings.matches("class=\"sb\"").count(), 5, "the sections");
     assert!(settings.contains(">Personal</h3>"));
 }
 
@@ -1413,6 +1414,12 @@ async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
     let settings = &settings[..settings.find("</template>").unwrap()];
     assert!(settings.contains("action=\"/logout\""));
+    // In the sidebar, where a phone and a computer both see it: their
+    // devices and approving one.
+    let side = settings.split("data-pane=\"account\"").next().unwrap();
+    for act in ["devices", "approve"] {
+        assert!(side.contains(&format!("data-act=\"{act}\"")), "{act}");
+    }
     // Beside it, under the person's name: their devices and approving one,
     // which All apps and the search have too, all in windows of the shell.
     let account = settings.split("data-pane=\"account\"").nth(1).unwrap();
@@ -1421,6 +1428,13 @@ async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
         let entry = format!("data-open=\"{act}\" data-name=\"{name}\"");
         assert!(page.body.contains(&entry), "{entry}");
     }
+    // The first-day notice says which application, and for which device.
+    assert!(
+        page.body
+            .contains("paapeOS application is available for Android."),
+        "{}",
+        page.body
+    );
     assert!(account.contains("href=\"/credentials\""));
     assert!(page.body.contains("\"id\":\"sign-out\""));
     // Without a browser session there is nothing to sign out of.

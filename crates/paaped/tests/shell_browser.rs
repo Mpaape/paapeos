@@ -1033,7 +1033,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
                    [...side.querySelectorAll('.sdh')].map(h => h.textContent)]; })()"
             ),
             serde_json::json!([
-                13,
+                15,
                 true,
                 true,
                 true,
@@ -1046,7 +1046,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         browser.wait_for("Settings", &active("appearance"));
         assert_eq!(
             browser.eval(
-                "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none' && document.querySelectorAll('#wins .cfg .side .sb').length === 13"
+                "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none' && document.querySelectorAll('#wins .cfg .side .sb').length === 15"
             ),
             true,
             "{size}: the menu of Settings beside Appearance"
@@ -1205,7 +1205,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             );
             assert_eq!(
                 browser.eval(&marked),
-                serde_json::json!(["page", true, 13, true]),
+                serde_json::json!(["page", true, 15, true]),
                 "{size}: the menu of Settings beside {part}"
             );
             assert_eq!(

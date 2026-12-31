@@ -13,7 +13,7 @@ reader's machine and talks to the server over HTTP through
 paapeos ──> paapeos-client ──HTTP──> paaped
 ```
 
-- Module commands (`paapeos infra`, `paapeos storage`...) draw the same
+- Module commands (`paapeos machines`, `paapeos storage`...) draw the same
   screens as the web interface (`/api/v1/ui/{module}`) as text, with the
   `render` module: aligned tables, bars for meters, a symbol with every state
   so colour is never the only sign.
@@ -31,7 +31,7 @@ paapeos ──> paapeos-client ──HTTP──> paaped
 export PAAPEOS_URL=https://paapeos.homelab.example
 paapeos login                 # asks for a token, checks it and saves it
 paapeos status                # the overview as text
-paapeos infra --json | jq .   # the raw JSON
+paapeos machines --json | jq . # the raw JSON
 paapeos restart media/deployment/player
 paapeos tui
 ```

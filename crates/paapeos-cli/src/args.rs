@@ -163,6 +163,7 @@ pub enum Command {
     /// Every web app, with whether it answers.
     Apps,
     /// Machines, cluster nodes, workloads and scheduled jobs.
+    #[command(name = "machines", alias = "infra")]
     Infra,
     /// Filesystems, pools, disks, claims and replicated volumes.
     Storage,
@@ -184,11 +185,13 @@ pub enum Command {
         command: Option<AgentsCommand>,
     },
     /// Every name as each DNS server resolves it, load balancers, ingresses.
-    #[command(visible_alias = "network")]
+    #[command(name = "addresses", alias = "dns")]
     Dns,
     /// Ports and network health checks, bandwidth per interface and speed tests.
+    #[command(name = "network", alias = "networking")]
     Networking,
     /// The service map: every registered service and its health.
+    #[command(name = "tools", alias = "services")]
     Services,
     /// Machines and devices as the owner declared them.
     Inventory,
@@ -232,7 +235,7 @@ pub enum Command {
     },
     /// One service's health samples, newest first.
     History {
-        /// The service's id, as `paapeos services` lists it.
+        /// The service's id, as `paapeos tools` lists it.
         service: String,
         /// How many samples, at most.
         #[arg(long, default_value_t = 30)]
@@ -276,7 +279,7 @@ pub enum Command {
     /// and its recent events; with `--logs`, its last lines (operator token
     /// only; audited). What the workload wrote is shown as data.
     Workload {
-        /// `source/scope/name`, as `paapeos infra` lists it.
+        /// `source/scope/name`, as `paapeos machines` lists it.
         #[arg(value_parser = parse_workload, value_name = "SOURCE/SCOPE/NAME")]
         workload: WorkloadRef,
         /// Also read its last lines.
@@ -324,8 +327,8 @@ pub enum Command {
     Logout,
     /// One module's screen, drawn as text (or its blocks with `--json`).
     Ui {
-        /// overview, apps, media, code, agents, infra, pool, storage,
-        /// network, security, networking, monitoring, ml, vault or services.
+        /// overview, apps, media, code, agents, machines, pool, storage,
+        /// addresses, network, security, alerts, ml, vault or tools.
         #[arg(value_parser = parse_module, value_name = "MODULE")]
         module: Module,
     },
@@ -1223,8 +1226,9 @@ pub enum AppCommand {
     Screen {
         /// The app's id.
         id: String,
-        /// The widget's id, as the manifest declares it.
-        widget: String,
+        /// The widget's id, as the manifest declares it; the app's first
+        /// place when absent.
+        widget: Option<String>,
     },
     /// Run an action of an app that it was granted. Asks first (operator;
     /// audited).
@@ -2793,13 +2797,22 @@ pub enum PriorityArg {
     Batch,
 }
 
-/// Reads a tab of the terminal interface: a module's slug, or `pool`.
+/// Reads a tab of the terminal interface: a module's name, or `pool`.
 ///
 /// # Errors
 ///
-/// A sentence listing them when the slug is not one.
+/// A sentence listing them when the name is not one.
 pub fn parse_tab(text: &str) -> Result<Tab, String> {
-    Tab::from_slug(&text.to_ascii_lowercase()).ok_or_else(|| {
+    let lower = text.to_ascii_lowercase();
+    let slug = match lower.as_str() {
+        "machines" | "infra" => "infra",
+        "addresses" | "dns" => "network",
+        "network" | "networking" => "networking",
+        "tools" | "services" => "services",
+        "alerts" | "monitoring" => "monitoring",
+        other => other,
+    };
+    Tab::from_slug(slug).ok_or_else(|| {
         let all: Vec<&str> = Tab::all().into_iter().map(Tab::slug).collect();
         format!("{text:?} is not a module: {}", all.join(", "))
     })
@@ -2871,13 +2884,23 @@ pub fn parse_workload(text: &str) -> Result<WorkloadRef, String> {
         .ok_or_else(|| format!("{text:?}: expected source/scope/name, such as cluster/web/site"))
 }
 
-/// Reads a module's slug.
+/// Reads a module's name: the name the web and the command share, or an old
+/// word the command keeps as a hidden alias.
 ///
 /// # Errors
 ///
-/// A sentence listing the modules when the slug is not one.
+/// A sentence listing the modules when the name is not one.
 pub fn parse_module(text: &str) -> Result<Module, String> {
-    Module::from_slug(&text.to_ascii_lowercase()).ok_or_else(|| {
+    let lower = text.to_ascii_lowercase();
+    let named = match lower.as_str() {
+        "machines" | "infra" => Some(Module::Infra),
+        "addresses" | "dns" => Some(Module::Network),
+        "network" | "networking" => Some(Module::Networking),
+        "alerts" | "monitoring" => Some(Module::Monitoring),
+        "tools" | "services" => Some(Module::Services),
+        _ => None,
+    };
+    named.or_else(|| Module::from_slug(&lower)).ok_or_else(|| {
         let all: Vec<&str> = Module::ALL.iter().map(|m| m.slug()).collect();
         format!("{text:?} is not a module: {}", all.join(", "))
     })
@@ -2912,7 +2935,10 @@ impl Command {
 pub fn module_command(module: Module) -> &'static str {
     match module {
         Module::Overview => "status",
-        Module::Network => "dns",
+        Module::Infra => "machines",
+        Module::Network => "addresses",
+        Module::Networking => "network",
+        Module::Services => "tools",
         other => other.slug(),
     }
 }
@@ -3122,9 +3148,31 @@ mod tests {
         assert_eq!(parse_module("ML"), Ok(Module::Ml));
         assert!(parse_module("nope").unwrap_err().contains("overview"));
         let cli = parse(&["network"]);
-        assert_eq!(cli.command.module(), Some(Module::Network));
-        assert_eq!(module_command(Module::Network), "dns");
+        assert_eq!(cli.command.module(), Some(Module::Networking));
+        assert_eq!(module_command(Module::Network), "addresses");
         assert_eq!(module_command(Module::Overview), "status");
+        // The old words still work as hidden aliases.
+        for (old, module) in [
+            ("infra", Module::Infra),
+            ("dns", Module::Network),
+            ("networking", Module::Networking),
+            ("services", Module::Services),
+        ] {
+            assert_eq!(parse(&[old]).command.module(), Some(module));
+        }
+        assert_eq!(parse_module("machines"), Ok(Module::Infra));
+        assert_eq!(parse_module("addresses"), Ok(Module::Network));
+        assert_eq!(parse_module("network"), Ok(Module::Networking));
+        assert_eq!(parse_module("tools"), Ok(Module::Services));
+        assert_eq!(parse_module("alerts"), Ok(Module::Monitoring));
+        for (old, module) in [
+            ("infra", Module::Infra),
+            ("dns", Module::Network),
+            ("networking", Module::Networking),
+            ("services", Module::Services),
+        ] {
+            assert_eq!(parse_module(old), Ok(module));
+        }
         for module in Module::ALL {
             let cli = parse(&[module_command(module)]);
             if module.slug() == "pool" {
@@ -3391,6 +3439,15 @@ mod tests {
     fn the_interface_opens_on_a_module_or_the_pool() {
         assert_eq!(parse_tab("pool"), Ok(Tab::Pool));
         assert_eq!(parse_tab("Infra"), Ok(Tab::Module(Module::Infra)));
+        for (name, module) in [
+            ("machines", Module::Infra),
+            ("addresses", Module::Network),
+            ("network", Module::Networking),
+            ("alerts", Module::Monitoring),
+            ("tools", Module::Services),
+        ] {
+            assert_eq!(parse_tab(name), Ok(Tab::Module(module)), "{name}");
+        }
         assert!(parse_tab("nope").unwrap_err().contains("pool"));
         let cli = parse(&["tui", "--module", "pool"]);
         assert!(matches!(

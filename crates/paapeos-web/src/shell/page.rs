@@ -623,7 +623,6 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("first_single", "first.single"),
         ("first_another", "first.add_another"),
         ("first_add", "first.add"),
-        ("first_app", "first.app"),
         ("first_download", "first.download"),
         ("approved", "undo.approved"),
         ("undo", "undo.button"),
@@ -660,6 +659,14 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         serde_json::Value::String(
             tx.t("password.new_rule")
                 .replace("{count}", &paapeos_app::passwords::SHORTEST.to_string()),
+        ),
+    );
+    texts.insert(
+        "first_app".into(),
+        serde_json::Value::String(
+            tx.t("first.app")
+                .replace("{app}", &tx.t("client.app"))
+                .replace("{device}", &tx.t("programs.platform.android-arm64")),
         ),
     );
     let signs = crate::render::CURRENCIES.map(|code| (code, tx.t(&format!("currency.{code}"))));
@@ -1426,6 +1433,18 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         ("shell.settings_group.system", Vec::new()),
         ("shell.settings_group.network", Vec::new()),
     ];
+    // The system menu that holds them is not on a phone's bar: both stand in
+    // Settings as places of their own, on a phone and on a computer.
+    if input.person.is_some() || input.devices.is_some() {
+        groups[0].1.push(html! {
+            button class="sb" data-act="devices" aria-current="false" { (tile(&icons::Icon::Glyph("interface".into()))) span { (tx.t("sessions.title")) } }
+        });
+    }
+    if input.devices.is_some() {
+        groups[0].1.push(html! {
+            button class="sb" data-act="approve" aria-current="false" { (tile(&icons::Icon::Glyph("security".into()))) span { (tx.t("device.approve_title")) } }
+        });
+    }
     if input.server_settings {
         use paapeos_core::settings::SettingsPart;
         for part in SettingsPart::ALL {

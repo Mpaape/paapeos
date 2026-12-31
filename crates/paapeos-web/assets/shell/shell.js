@@ -3742,8 +3742,7 @@
       if (name === 'appearance') sync(root);
     };
     root.querySelectorAll('.sb[data-cat]').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
-    const accountPane = panes.get('account');
-    if (accountPane) accountPane.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => S.action(b.dataset.act, b)));
+    root.querySelectorAll('[data-act="devices"],[data-act="approve"],[data-act="password"]').forEach(b => b.addEventListener('click', () => S.action(b.dataset.act, b)));
     // The server's settings: each part is a place it draws, in this window.
     root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => {
       current(b);
@@ -4602,27 +4601,56 @@
         else {
           const sessions = list.data || [];
           if (!sessions.length) section.append(h('p', { class: 'note' }, T.sessions_none));
+          const grouped = list => {
+            const out = [], keys = [];
+            for (const one of list) {
+              const device = one.kind === 'device' && !String(one.device || '').trim()
+                ? '/' + String(one.name || '').split('/').pop()
+                : String(one.device || '').trim().toLowerCase();
+              const key = `${String(one.name || '').toLowerCase()}|${one.kind}|${device}`;
+              let at_ = keys.indexOf(key);
+              if (at_ < 0) {
+                keys.push(key);
+                out.push({ sessions: [], last_used_at: one.last_used_at, expires_at: one.expires_at, current: false });
+                at_ = out.length - 1;
+              }
+              const group = out[at_];
+              group.sessions.push(one);
+              group.current = group.current || !!one.current;
+              if (Date.parse(one.last_used_at) > Date.parse(group.last_used_at)) {
+                group.last_used_at = one.last_used_at;
+                group.expires_at = one.expires_at;
+              }
+            }
+            return out;
+          };
+          const groups = Array.isArray(r.body.groups) && r.body.groups.length ? r.body.groups : grouped(sessions);
           const rows = h('div', { class: 'rows' });
-          for (const one of sessions) {
+          for (const group of groups) {
+            const one = (group.sessions || [])[0] || {};
+            const others = (group.sessions || []).filter(session => !session.current);
             const title = deviceName(one);
             const info = h('span', { class: 'nm' },
               h('b', {}, title),
-              h('small', {}, `${one.name}${one.current ? ' \u00b7 ' + T.sessions_this : ''}`),
-              h('small', {}, `${T.sessions_who}: ${one.name} \u00b7 ${T.sessions_last_used}: ${when(one.last_used_at)} \u00b7 ${T.sessions_expires}: ${when(one.expires_at)}`));
+              h('small', {}, `${one.name || ''}${group.current ? ' \u00b7 ' + T.sessions_this : ''}`),
+              h('small', {}, `${T.sessions_who}: ${one.name || ''} \u00b7 ${T.sessions_last_used}: ${when(group.last_used_at)} \u00b7 ${T.sessions_expires}: ${when(group.expires_at)}`));
             const acts = h('span', { class: 'acts' });
-            if (one.current) {
+            if (group.current) {
               const out = h('button', { class: 'btn', type: 'button' }, T.sign_out || 'Sign out');
               out.addEventListener('click', () => S.action('sign-out', out));
               acts.append(out);
-            } else {
+            }
+            if (others.length) {
               const revoke = h('button', { class: 'btn', type: 'button' }, T.sessions_revoke);
               revoke.addEventListener('click', async () => {
                 revoke.disabled = true;
-                const answer = await api('DELETE', '/api/v1/sessions/' + encodeURIComponent(one.id)).catch(() => null);
-                if (!answer || !answer.ok) {
-                  revoke.disabled = false;
-                  S.toast((answer && answer.body && answer.body.error) || T.sessions_revoke_failed);
-                  return;
+                for (const session of others) {
+                  const answer = await api('DELETE', '/api/v1/sessions/' + encodeURIComponent(session.id)).catch(() => null);
+                  if (!answer || !answer.ok) {
+                    revoke.disabled = false;
+                    S.toast((answer && answer.body && answer.body.error) || T.sessions_revoke_failed);
+                    return;
+                  }
                 }
                 load();
               });
