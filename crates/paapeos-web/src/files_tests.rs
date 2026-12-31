@@ -536,7 +536,7 @@ async fn a_zip_holds_the_chosen_files_and_the_folders_walked() {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     assert_eq!(zip.len(), 6);
     let mut names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().to_string())
         .collect();
     names.sort();
     assert_eq!(

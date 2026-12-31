@@ -604,7 +604,7 @@ async fn device_from_notice(
                 message: None,
                 said: None,
             },
-            Err(paapeos_app::device_login::DeviceLoginError::Refused(
+            Err(crate::auth::DeviceLoginError::Refused(
                 paapeos_app::device_login::DeviceError::NotFound,
             )) => Ran::Screen(
                 StatusCode::NOT_FOUND,
@@ -622,14 +622,13 @@ async fn device_from_notice(
             ),
         };
     }
-    let mut lost = Vec::new();
-    match crate::controllers::device::undo(state, principal, id, &mut lost).await {
+    match crate::controllers::device::undo(state, principal, id).await {
         Ok(_) => Ran::Done {
             target: then.unwrap_or(Target::Devices),
             message: None,
             said: None,
         },
-        Err(SessionError::FirstDay(day)) => Ran::Screen(
+        Err(paapeos_app::sessions::SessionError::FirstDay(day)) => Ran::Screen(
             StatusCode::FORBIDDEN,
             notice(
                 tx,
