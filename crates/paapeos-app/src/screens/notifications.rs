@@ -345,9 +345,6 @@ pub fn screen(tx: &Texts, notices: &Notices) -> Screen {
     if notices.its_own {
         blocks.push(sentence(Tone::Empty, tx.t("notices.its_own")));
     }
-    if !notices.choices.is_empty() || !notices.apps.is_empty() {
-        blocks.extend(choices(tx, notices, Target::Notifications));
-    }
     match &notices.listed {
         None => blocks.push(sentence(Tone::Failed, tx.t("notices.unread"))),
         Some(listed) if listed.is_empty() => {
@@ -389,6 +386,10 @@ pub fn screen(tx: &Texts, notices: &Notices) -> Screen {
                 });
             }
         }
+    }
+    // What was told comes first; what to be told of is after it.
+    if !notices.choices.is_empty() || !notices.apps.is_empty() {
+        blocks.extend(choices(tx, notices, Target::Notifications));
     }
     Screen {
         module: Module::Overview,
