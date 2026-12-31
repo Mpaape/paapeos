@@ -2477,9 +2477,10 @@ mod tests {
         let stale = service_state(facts(Some(Health::Up), Some(&old), None));
         assert_eq!((stale.health, stale.checked), (Health::Unknown, true));
         assert!(stale.since.is_some());
-        let reading = service_state(facts(Some(Health::Up), None, Some(&workload(0))));
+        let stopped = workload(0);
+        let reading = service_state(facts(Some(Health::Up), None, Some(&stopped)));
         assert_eq!((reading.health, reading.checked), (Health::Up, true));
-        let down = service_state(facts(None, None, Some(&workload(0))));
+        let down = service_state(facts(None, None, Some(&stopped)));
         assert_eq!((down.health, down.checked), (Health::Down, true));
         let none = service_state(facts(None, None, None));
         assert_eq!((none.health, none.checked), (Health::Unknown, false));

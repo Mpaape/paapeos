@@ -3,6 +3,7 @@
 
 use super::Texts;
 use crate::{Attention, Monitoring};
+use paapeos_core::api::AttentionKind;
 use paapeos_core::model::{time, Health, Module, OnPurpose};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -358,7 +359,6 @@ pub(crate) fn say_age(tx: &Texts, screen: &mut Screen, age: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::api::AttentionKind;
     use paapeos_core::model::{Check, Principal, Role};
     use paapeos_core::presentation::ui::Cell;
 

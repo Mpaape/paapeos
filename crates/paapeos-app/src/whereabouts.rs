@@ -116,13 +116,13 @@ impl Service {
     }
 
     /// The host that `[forward_auth.apps]` puts in front of a service.
-    fn door_of_service(&self, id: &str) -> Option<&str> {
+    pub(crate) fn door_of_service(&self, id: &str) -> Option<&str> {
         self.door(|named| matches!(named, Resource::Service(own) if *own == id))
     }
 
     /// The host that it puts in front of a link, or of the service that the
     /// link is.
-    fn door_of_link(&self, app: &App) -> Option<&str> {
+    pub(crate) fn door_of_link(&self, app: &App) -> Option<&str> {
         if app.source != AppSource::Declared {
             return None;
         }

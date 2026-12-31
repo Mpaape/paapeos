@@ -25,7 +25,7 @@ pub fn home_row(answer: &Answer, lang: Lang) -> Option<Band> {
     if answer.attention.is_empty() {
         return None;
     }
-    let i18n = I18n::load().expect("the built-in locale files are valid");
+    let i18n = I18n::load().ok()?;
     let lines = attention_lines(&answer.attention);
     let total = Counts::of(&answer.attention).total();
     let title = i18n.count(lang, "figure.state_attention", total as u64);

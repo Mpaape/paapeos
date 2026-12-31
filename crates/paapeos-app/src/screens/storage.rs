@@ -10,7 +10,6 @@ use paapeos_core::api::Storage;
 use paapeos_core::model::{time, Disk, Filesystem, Health, Module, Pool, Volume, VolumeClaim};
 use paapeos_core::presentation::figure::{self, Device, DeviceGroup, Figure, Stored, POOLS_MAX};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{Card, Meter, Screen, Target};
 use paapeos_core::service::Capability;
 use paapeos_core::Section;
