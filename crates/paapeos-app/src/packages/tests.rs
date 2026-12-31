@@ -120,7 +120,11 @@ async fn what_was_read_stays_when_the_place_stops_answering() {
     assert_eq!(shelf.images.load(Ordering::SeqCst), 1);
     service.read_packages(1_000 + READ_EVERY).await.unwrap();
     assert_eq!(shelf.images.load(Ordering::SeqCst), 2);
-    assert_eq!(shelf.files.load(Ordering::SeqCst), 2, "one a page, once");
+    assert_eq!(
+        shelf.files.load(Ordering::SeqCst),
+        1,
+        "what is on two pages is one"
+    );
 
     shelf.silent.store(true, Ordering::SeqCst);
     let later = 1_000 + 2 * READ_EVERY;

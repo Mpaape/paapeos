@@ -32,6 +32,14 @@ async fn files() -> Fake {
             "HEAD /package/tool.lab/2.0.0/tool.lab.2.0.0.nupkg",
             Reply::json("twelve bytes"),
         ),
+        (
+            "HEAD /package/tool.lab/2.1.0-beta.1/tool.lab.2.1.0-beta.1.nupkg",
+            Reply::status(405),
+        ),
+        (
+            "GET /package/tool.lab/2.1.0-beta.1/tool.lab.2.1.0-beta.1.nupkg",
+            Reply::json("bytes"),
+        ),
     ])
     .await
 }
@@ -66,6 +74,9 @@ async fn version_3_is_searched_and_its_files_say_their_size() {
     let contents = all.contents(&tool).await.unwrap();
     assert_eq!(contents.size(), Some(12));
     assert_eq!(contents.digest(), None, "it says no sum");
+    // Without a route for HEAD, the file itself says it.
+    let beta: PackageRef = VERSIONS[1].parse().unwrap();
+    assert_eq!(all.contents(&beta).await.unwrap().size(), Some(5));
     // The index is asked once for the search and every size.
     assert_eq!(feed.seen().len(), 1);
 

@@ -16,7 +16,7 @@ use paapeos_core::packages::{
 use paapeos_core::ports::{ProviderResult, StateStore};
 use paapeos_core::section::Failure;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where each reading is kept, by the id of its service.
 const KEY: &str = "packages.read/";
@@ -101,6 +101,9 @@ async fn read(
             }
         }
     }
+    // Two pages may both have what was sent while they were read.
+    let mut seen = BTreeSet::new();
+    held.retain(|one| seen.insert(one.package.clone()));
     let before: BTreeMap<&PackageRef, &Kept> =
         before.iter().map(|one| (one.package(), one)).collect();
     let each = held.into_iter().map(|held| {

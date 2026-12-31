@@ -76,7 +76,7 @@ What was decided while it was built:
 - **The lines are a place of their own**, one step from the repository or from one thing of it. The step for the certificate (point 17) is a way to the page that installs the server's authority, shown for an address of the network with TLS: the adapters do not know which authority signed it. For a registry without TLS there are the lines that Docker and Podman need.
 - **At most 5,000 versions of a repository are read.** Past that it says that there is more. A public feed is read by the names in its options.
 - **`oci` does not use the API of GitHub nor of Docker Hub** (point 19). `docker.io` and `ghcr.io` are read by the names in the options, and need them.
-- **A feed of version 3 says no size; the address of the file does**, by a `HEAD` for each version.
+- **A feed of version 3 says no size; the address of the file does**, by a `HEAD` for each version, or a `GET` whose bytes are not read where the feed has no `HEAD`, as Forgejo's.
 - **Two crates of point 22 were not needed.** `roxmltree`, already here, reads the feeds of version 2, and the few fields of a manifest are read by `serde`: `oci-spec` would have brought fourteen more crates for them, and a copy passes manifests on unchanged.
 - **The limit** of a repository is `limit_gb` and `warn_percent` in the options of its service. No adapter reports a quota yet.
 

@@ -312,6 +312,26 @@ impl Feed {
         Ok(all)
     }
 
+    /// Every version of each of `names`, in their order; of version 3 with its
+    /// `services`.
+    async fn of_names(
+        &self,
+        services: Option<&Services>,
+        names: Vec<String>,
+    ) -> ProviderResult<Vec<Entry>> {
+        let each = names.into_iter().map(|name| async move {
+            match services {
+                Some(services) => self.versions(services, &name).await,
+                None => self.versions_v2(&name).await,
+            }
+        });
+        let each: Vec<Vec<Entry>> = futures::stream::iter(each)
+            .buffered(AT_ONCE)
+            .try_collect()
+            .await?;
+        Ok(each.into_iter().flatten().collect())
+    }
+
     /// A page of everything the feed holds, from the `skip`th on, and from
     /// where the next one is.
     async fn everything(&self, skip: usize) -> ProviderResult<(Vec<Entry>, Option<usize>)> {
@@ -320,7 +340,12 @@ impl Feed {
             let (page, more) = self.page("Packages()", &query).await?;
             let next = skip + page.len();
             let on = !page.is_empty() && (more || page.len() >= PAGE_SIZE);
-            return Ok((page, on.then_some(next)));
+            // Some feeds list every version here, and some only the last of
+            // each name: the versions are asked of each name.
+            let mut names: Vec<String> = page.into_iter().map(|entry| entry.id).collect();
+            names.sort_unstable();
+            names.dedup();
+            return Ok((self.of_names(None, names).await?, on.then_some(next)));
         }
         let services = self.services().await?;
         let search = services.search.clone().ok_or_else(|| {
@@ -365,12 +390,14 @@ impl Feed {
     /// The size the address of a file of version 3 says, without the file.
     async fn size(&self, url: Url) -> ProviderResult<Option<u64>> {
         let request = self.at_home(self.client.head(url.clone()), &url).await?;
-        let response = answer(request, WHAT).await?;
-        let status = response.status();
-        // Some answer nothing but the file itself: its size is not known.
-        if status == reqwest::StatusCode::METHOD_NOT_ALLOWED {
-            return Ok(None);
+        let mut response = answer(request, WHAT).await?;
+        // Some answer only who asks for the file: it says its size before its
+        // bytes, which are left there.
+        if response.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            let request = self.at_home(self.client.get(url.clone()), &url).await?;
+            response = answer(request, WHAT).await?;
         }
+        let status = response.status();
         if !status.is_success() {
             return Err(status_error(WHAT, status.as_u16()));
         }
@@ -417,17 +444,7 @@ impl PackageRepository for Feed {
                 None
             };
             let services = services.as_deref();
-            let each = names.clone().into_iter().map(|name| async move {
-                match services {
-                    Some(services) => self.versions(services, &name).await,
-                    None => self.versions_v2(&name).await,
-                }
-            });
-            let each: Vec<Vec<Entry>> = futures::stream::iter(each)
-                .buffered(AT_ONCE)
-                .try_collect()
-                .await?;
-            (each.into_iter().flatten().collect(), None)
+            (self.of_names(services, names.clone()).await?, None)
         } else {
             let skip = after.and_then(|skip| skip.parse().ok()).unwrap_or(0);
             self.everything(skip).await?

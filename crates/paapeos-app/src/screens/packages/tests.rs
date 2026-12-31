@@ -206,7 +206,7 @@ fn a_thing_says_its_versions_and_what_runs_them() {
     let (number, sentence, _, detail) = hero(&screen.blocks);
     assert_eq!(
         (number.as_str(), sentence.as_str()),
-        ("2 GB", "in 2 versions")
+        ("2.0 GB", "in 2 versions")
     );
     assert!(detail.ends_with("1 version is in use."), "{detail}");
     let rows = screen.blocks.iter().find_map(|block| match block {

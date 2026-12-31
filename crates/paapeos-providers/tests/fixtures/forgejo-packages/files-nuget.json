@@ -1,0 +1,20 @@
+[
+  {
+    "id": 34,
+    "Size": 688,
+    "name": "tool.lab.2.0.0.nupkg",
+    "md5": "87ab140f0abb097c422fb62e21668bb9",
+    "sha1": "8b5378373aae5cf4ac814f3804dd0e332a99a961",
+    "sha256": "4cd42e1d5c1c771924417053a11d1284db44eda0c345b3f999477e981f38877f",
+    "sha512": "14b4cd2bfa10c99aa8416bbcab54285f9408a2afd06521579e372530c29bfb12a1550e30fbe9c5c19d16598cb48a1e4be0aa29335161cbe91cbc41bbcf305327"
+  },
+  {
+    "id": 35,
+    "Size": 246,
+    "name": "tool.lab.nuspec",
+    "md5": "e90280786202e7cb7b7651bb5fb7827c",
+    "sha1": "8177e237fd4352cd0317497c7f9deb6a59c962a8",
+    "sha256": "a7d05f0ecb5ecfbae8d48dd1ad6feee2948d62c79e6d0351080479003d95394f",
+    "sha512": "6ab48721a3c102077c9c24a19009bb116daf3251e52fc082a1dbed5e45e816a2a212c9b37447ad7e31caf910f7511d765be65e96d1378c1d46002193d537815f"
+  }
+]

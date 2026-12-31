@@ -1,0 +1,20 @@
+[
+  {
+    "id": 14,
+    "Size": 532,
+    "name": "tool_1:2.0-1_amd64.deb",
+    "md5": "7d2c4ee98ffdbc9da0d0cfb1365b33ef",
+    "sha1": "5dae60d1b30e7c4969e5b617e8bb98bb2fbea929",
+    "sha256": "51dcb40ef5f1475b2074fac91abb1bd72a2fe44981956f37e95d54499c9f2439",
+    "sha512": "f4a712bd67dba8c0f6f6b7a6db87204537a71d8a272ed1b97642d38f0b03adbe39c76538417c082cb5faf4e1e5ec250e632bb6f94305ada59cfab5bae8a2eb04"
+  },
+  {
+    "id": 21,
+    "Size": 530,
+    "name": "tool_1:2.0-1_arm64.deb",
+    "md5": "8d60b9cf0f0147e550b797e937c1af51",
+    "sha1": "06eb778901f679d3fdfaeba98201123a4a8f024f",
+    "sha256": "7974981295eecdc7f7da08c901784086598475d0d5ab489a7d004fd7c5ef59d3",
+    "sha512": "1c9cc04c31e804d9ea4d9ffdb70443d3822833014e3c606af68f2f12383b329152888c525e492acf2b128af0d8a090c2eddb17cbd4d953be67c5b8e0314e3301"
+  }
+]

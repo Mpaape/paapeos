@@ -154,7 +154,11 @@ async fn forgejo() {
         let (held, _) = everything(&named, PackageKind::Nupkg).await;
         assert_eq!(names(&held), versions, "{url}");
         let read = contents(&all, versions[0]).await;
-        assert_eq!(read.size(), direct.size(), "{url}");
+        // What a feed of version 2 says counts the description beside it.
+        assert!(
+            read.size().is_some() && read.size() >= direct.size(),
+            "{url}"
+        );
         if let Some(same) = read.same(&direct) {
             assert!(same, "{url}");
         }

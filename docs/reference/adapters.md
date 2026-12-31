@@ -495,7 +495,7 @@ A NuGet feed, anywhere, which is what Chocolatey installs from; read only ([ADR 
 | `names` | The packages to read, such as `["Tool.Lab"]`. Without it everything the feed lists is read, at most 5,000 versions: name them for a public feed. |
 | `username`, `token_file` | Optional, together: the user, and the file with the password or key, sent to the host of `url` only. |
 | `public_url`, `limit_gb`, `warn_percent` | As for [every repository of packages](#repositories-of-packages). |
-| Reads | Version 3: the index, its search, the list of versions of a name, and the size of each file with a `HEAD`, since the feed says neither size nor sum. Version 2: `Packages()`, `FindPackagesById()` and one entry for each version, with its size and sum |
+| Reads | Version 3: the index, its search, the list of versions of a name, and the size of each file, from the header of a `HEAD` (or of a `GET` that is not read, where there is none), since the feed says neither size nor sum. Version 2: `Packages()`, `FindPackagesById()` and one entry for each version, with its size and sum |
 | Writes | Nothing |
 
 ## Repositories of packages
