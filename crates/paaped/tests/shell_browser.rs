@@ -965,11 +965,47 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     browser.nothing_went_wrong(&format!("{size}: search"));
 
-    // Settings: every part of its own, and a theme chosen and kept.
+    // Settings: one name in the window's bar, the menu beside every section on
+    // a computer, and on a phone a list of the sections in groups, each a page
+    // with a way back to the list.
     browser.open(&format!("{base}/shell?settings#settings"));
-    browser.wait_for(
+    let active =
+        |part: &str| format!("document.querySelector('#wins .cfg .pane > [data-pane=\"{part}\"]')");
+    let list = "document.querySelector('#wins .cfg[data-view=\"list\"] .side') && getComputedStyle(document.querySelector('#wins .cfg .pane')).display === 'none'";
+    if phone {
+        browser.wait_for("the list of Settings", list);
+        assert_eq!(
+            browser.eval(
+                "(() => { const side = document.querySelector('#wins .cfg .side'), bs = [...side.querySelectorAll('.sb')]; \
+                 return [bs.length, bs.every(b => b.querySelector('.ic') && b.textContent.trim()), \
+                   new Set(bs.map(b => Math.round(b.getBoundingClientRect().left))).size === 1, \
+                   bs.every(b => b.getBoundingClientRect().right <= innerWidth), side.scrollWidth <= side.clientWidth + 1, \
+                   [...side.querySelectorAll('.sdh')].map(h => h.textContent)]; })()"
+            ),
+            serde_json::json!([
+                13,
+                true,
+                true,
+                true,
+                true,
+                ["Personal", "System", "Network and access"]
+            ]),
+            "{size}: the sections of Settings in groups"
+        );
+    } else {
+        browser.wait_for("Settings", &active("appearance"));
+        assert_eq!(
+            browser.eval(
+                "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none' && document.querySelectorAll('#wins .cfg .side .sb').length === 13"
+            ),
+            true,
+            "{size}: the menu of Settings beside Appearance"
+        );
+    }
+    assert_eq!(
+        browser.eval("document.querySelector('#wins .on .tb .tt').textContent"),
         "Settings",
-        "document.querySelector('#wins [data-pane=\"appearance\"]:not([hidden])')",
+        "{size}: the name of the window of Settings"
     );
     shot(browser, "5-settings");
     for part in ["home", "about", "appearance"] {
@@ -977,10 +1013,31 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             "a part of Settings",
             &format!("#wins .sb[data-cat='{part}']"),
         );
-        browser.wait_for(
-            "the part",
-            &format!("document.querySelector('#wins [data-pane=\"{part}\"]:not([hidden])')"),
-        );
+        browser.wait_for("the part", &active(part));
+        if phone {
+            let page = browser.eval(
+                "(() => { const c = document.querySelector('#wins .cfg'); return [c.dataset.view, getComputedStyle(c.querySelector('.side')).display === 'none', getComputedStyle(document.querySelector('#wins .pe .bk')).display !== 'none']; })()",
+            );
+            assert_eq!(
+                page,
+                serde_json::json!(["page", true, true]),
+                "{size}: {part} as a page"
+            );
+            browser.click("back to the list of Settings", "#wins .pe .bk");
+            browser.wait_for("the list of Settings again", list);
+        } else {
+            assert_eq!(
+                browser.eval(
+                    "getComputedStyle(document.querySelector('#wins .cfg .side')).display !== 'none'"
+                ),
+                true,
+                "{size}: the menu stays beside {part}"
+            );
+        }
+    }
+    if phone {
+        browser.click("Appearance", "#wins .sb[data-cat='appearance']");
+        browser.wait_for("Appearance", &active("appearance"));
     }
     for theme in ["dark", "auto"] {
         browser.click("a theme", &format!("#wins .tm[data-theme='{theme}']"));
@@ -1034,16 +1091,68 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         // An address that differs from the last one, or the browser only
         // moves to its fragment and draws nothing again.
         browser.open(&format!("{base}/shell?settings={part}#settings"));
+        if phone {
+            browser.wait_for("the list of Settings", list);
+        }
         browser.click(
             "a part of the server's settings",
             &format!("#wins .sb[data-place='{part}']"),
         );
         browser.wait_for(
             &format!("the server's settings: {part}"),
-            "document.querySelector('#wins .wb .scr')",
+            "document.querySelector('#wins .cfg .pane .scr')",
         );
+        assert_eq!(
+            browser.eval("document.querySelector('#wins .on .tb .tt').textContent"),
+            "Settings",
+            "{size}: Settings > {part} keeps its name"
+        );
+        // The section title is there once, not repeated as a block heading.
+        assert_eq!(
+            browser.eval(
+                "(() => { const scr = document.querySelector('#wins .cfg .pane .scr'); \
+                 const h = scr.querySelector(':scope>.h1'), hero = scr.querySelector('.hero .eb'); \
+                 const title = h ? h.textContent : hero ? hero.textContent : ''; \
+                 return [[...scr.querySelectorAll(':scope>.h1')].length <= 1, \
+                   [...scr.querySelectorAll('.bh')].every(b => b.textContent !== title)]; })()"
+            ),
+            serde_json::json!([true, true]),
+            "{size}: the title of {part} once"
+        );
+        if phone {
+            let page = browser.eval(
+                "(() => { const c = document.querySelector('#wins .cfg'); const pane = c.querySelector('.pane'); \
+                 const h = pane.querySelector('.scr>.h1, .scr .hero .eb') || pane.querySelector('.h1'); \
+                 const r = h ? h.getBoundingClientRect() : null; \
+                 return [c.dataset.view, getComputedStyle(c.querySelector('.side')).display === 'none', \
+                   !!r && r.left >= 0 && r.right <= innerWidth && h.scrollWidth <= h.clientWidth + 1, \
+                   getComputedStyle(document.querySelector('#wins .pe .bk')).display !== 'none']; })()"
+            );
+            assert_eq!(
+                page,
+                serde_json::json!(["page", true, true, true]),
+                "{size}: Settings > {part} on a phone"
+            );
+        } else {
+            let marked = format!(
+                "(() => {{ const c = document.querySelector('#wins .cfg'); \
+                 return [c.dataset.view, getComputedStyle(c.querySelector('.side')).display !== 'none', \
+                   c.querySelectorAll('.side .sb').length, \
+                   c.querySelector(`.sb[data-place='{part}'][aria-current='true']`) !== null]; }})()"
+            );
+            assert_eq!(
+                browser.eval(&marked),
+                serde_json::json!(["page", true, 13, true]),
+                "{size}: the menu of Settings beside {part}"
+            );
+        }
         shot(browser, &format!("6-settings-{part}"));
         browser.nothing_went_wrong(&format!("{size}: Settings > {part}"));
+        if phone {
+            // Back returns to the list, not out of Settings.
+            browser.click("back to the list of Settings", "#wins .pe .bk");
+            browser.wait_for("the list of Settings", list);
+        }
     }
 
     // The window of every module and every section All apps lists, each

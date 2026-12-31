@@ -227,7 +227,7 @@ fn channels(tx: &Texts<'_>, settings: &CommsSettings) -> Block {
 pub fn comms(tx: &Texts<'_>, basis: &Basis<'_>, settings: Option<&CommsSettings>) -> Screen {
     let mut blocks = header(tx, basis);
     let Some(settings) = settings else {
-        blocks.push(tx.not_configured(tx.t("settings.part.comms"), COMMS_HINT.into()));
+        blocks.push(tx.not_configured(String::new(), COMMS_HINT.into()));
         return screen(tx, Module::Overview, Some(SettingsPart::Comms), blocks);
     };
     blocks.push(routes(tx, basis, settings));
