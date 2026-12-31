@@ -980,6 +980,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "[...document.querySelectorAll('#wins .wc')].some(b => !b.hidden && b.offsetParent !== null)",
     );
     assert_eq!(back, true, "{size}: the window has no way out");
+    browser.wait_for("the window at rest", AT_REST);
     let small_win = browser.eval(
         "[...document.querySelectorAll('#wins .wc, #wins .bk, #wins .cab .bk')].filter(b => b.offsetParent !== null && getComputedStyle(b).visibility !== 'hidden') \
            .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
@@ -5258,7 +5259,9 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
         "the menu closed",
         "!document.querySelector('#layers .menu')",
     );
-    // The button is in sight on the alert, and is told by what the alert says.
+    // The button is in sight on the alert, and is told by what the alert says:
+    // measured when the window that opened over the home stands.
+    browser.wait_for("the window at rest", AT_REST);
     assert_eq!(
         browser.eval(
             "(b => { b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); \
