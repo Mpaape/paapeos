@@ -2252,6 +2252,8 @@
     const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
+    /* what is written in a detail is seen whole: its button comes after the last field, and floats over none */
+    if (over && blocks.some(b => b && b.type === 'form' && (b.fields || []).length)) foot.classList.add('after');
     const lead = blocks[0] && blocks[0].type === 'hero';
     out.append(h('div', { class: 'ph' }, lead && !tabs ? null : h('h2', { class: 'h1' + (tabs ? ' vh' : '') }, sc.title), bar && (tabs || !S.phone()) ? bar : null), flow);
     let main = false, drawn = 0;

@@ -249,6 +249,7 @@
 /* what scrolls under the button is seen through glass, never as words behind words, and with no box around it */
 :is(.panel-in,.appw:not(.mapp) .place)>.pf::before,.panel-in .pf::before{content:"";position:absolute;inset:-26px -20px 0;z-index:-1;pointer-events:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);-webkit-mask-image:linear-gradient(transparent,#000 26px);mask-image:linear-gradient(transparent,#000 26px)}
 .panel-in .pf{isolation:isolate}
+:is(.panel-in,.psheet) .pf.after{position:static;margin-top:20px}:is(.panel-in,.psheet) .pf.after::before{content:none}
 #os[data-glass="solid"] .mapp{background:var(--bg)}
 /* what scrolls under the way back fades there */
 .mapp:not(.fw,.appw)>.wb{-webkit-mask-image:linear-gradient(#000 calc(100% - 20px),transparent);mask-image:linear-gradient(#000 calc(100% - 20px),transparent)}

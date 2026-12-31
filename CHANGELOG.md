@@ -39,7 +39,7 @@ last copies and a day of the checks are in sight, and the names are whole.
 
 ### Fixed
 
-- **What scrolls under the main button of a detail is seen through glass**, and no more as words behind words.
+- **What scrolls under the main button of a detail is seen through glass**, and no more as words behind words. In a form the button comes after the last field and covers none.
 - **The Names block checks every ingress route host on every DNS server**, lists what differs or is missing first, and folds the equal names into one counted line.
 - **Disks above 50 °C are marked on Storage with their temperature in words and colour**, above 55 °C they need attention and above 60 °C they are a failure.
 - **Sessions of one device are one row** in the shell's Devices window as on the Devices page, by the same grouping.
