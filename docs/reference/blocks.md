@@ -971,9 +971,30 @@ One field of a `form`.
 | `hint` | `Option<String>` | A sentence that helps fill it in. |
 | `error` | `Option<String>` | What is wrong with the value it holds. |
 | `group` | `Option<String>` | The heading of the group of fields it belongs to; consecutive fields with the same group are drawn together. |
+| `when` | `Option<FieldWhen>` | When it is shown; left out of the JSON when it always is. Since 0.28.0. |
 
 In Rust, `Field::new(name, label, kind)` builds an empty, optional field
 with no hint.
+
+`FieldWhen` is `{ "field": String, "is": [String] }`: the field is shown only while
+the field named `field`, a `choice` of the same form, holds one of the values in `is`.
+While it is not shown its value is not sent, and `required` does not apply:
+
+```json
+{ "name": "p.days", "label": "Days", "kind": { "type": "many", "options": [] },
+  "required": true, "value": "", "hint": null, "error": null, "group": null,
+  "when": { "field": "p.repeat", "is": ["weekly"] } }
+```
+
+The server decides: a front end that does not know `when` shows the field always, and
+what it sends for a field that is not asked for is dropped. Only a form of
+[an app's action](app-manifest.md#forms) has it.
+
+| Front end | A field with `when` |
+|---|---|
+| Web | The field is in a `<div class="when wN">`, and each option of the other field that shows it has `data-shows="wN"`. The stylesheet hides it with `:has()` while no such option is chosen, without a script; a browser without `:has()` shows every field. The control has no `required`: the server asks for it. |
+| Visual shell | Shown and hidden as the other field changes, without moving the focus. While hidden its controls are disabled: it is not required and not sent. |
+| Text and TUI | A line under the command: `days: only when repeat is weekly.` |
 
 ### `FieldKind`
 
@@ -985,7 +1006,7 @@ Tagged by `type`.
 | `number` | `min: Option<u64>`, `max: Option<u64>` | A whole number. | `<input type="number" step="1" inputmode="numeric">` with `min` and `max` |
 | `lines` | none | Several lines, one item on each (arguments, `NAME=value` pairs). | `<textarea>`, as wide as the form |
 | `choice` | `options: Vec<Choice>` | One of a few values. | At most 8 options of at most 24 characters each: a group of buttons (`<input type="radio">`), one pressed at a time, with `–` first when it may be left out. Otherwise a `<select>`; a value that is none of the options shows as `–` |
-| `many` | `options: Vec<Choice>` | Any of a few values, none included: one text with those chosen separated by commas, such as `2,4`. A parameter of an action that is a list gets a list. | One `<input type="checkbox">` each; the server joins them |
+| `many` | `options: Vec<Choice>` | Any of a few values, none included: one text with those chosen separated by commas, such as `2,4`. A parameter of an action that is a list gets a list; a [`many` of an app](app-manifest.md#what-a-person-gives) gets the text. | One `<input type="checkbox">` each; the server joins them. In the shell, at most 8 options of at most 24 characters each are buttons in one row, several pressed at once |
 | `date` | `min`, `max: Option<String>` | A day, `YYYY-MM-DD`, without an hour or a zone. | `<input type="date">` with `min` and `max` |
 | `decimal` | `min`, `max`, `step`, `unit: Option<String>`, `places: u8` | An exact number, as text with a dot. | A field with the decimal keyboard and the unit beside it. In the shell, one with `min`, `max`, `step`, a value and at most 5 000 steps is a ruler, moved by a finger or the keys, with **Type the value** under it |
 | `amount` | `currency: String`, `min`, `max: Option<String>`, `places: u8` | An exact amount of money, as text with a dot. | The same field, with `R$`, `US$`, `€` or the currency's code before it |

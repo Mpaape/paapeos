@@ -188,12 +188,12 @@ At most 32.
 | Key | Required | Rule |
 |---|---|---|
 | `name` | yes | Local id; not `command`, `csrf` or `dry_run`, which the forms of paapeOS use for themselves. |
-| `type` | yes | `string`, `integer`, `boolean`, `choice`, `date`, `decimal`, `amount`, `photo` or `file` ([what each sends](#what-a-person-gives)). |
+| `type` | yes | `string`, `integer`, `boolean`, `choice`, `many`, `date`, `decimal`, `amount`, `photo` or `file` ([what each sends](#what-a-person-gives)). |
 | `label`, `labels` | no | 1 to 60 characters. |
 | `required` | no | `true` by default. |
 | `max_length` | `string` only | 1 to 1024; 256 by default. |
 | `minimum`, `maximum` | `integer` only | `minimum` ≤ `maximum`. |
-| `choices` | `choice` only, required without `options` | 1 to 32 local ids, no repeats. |
+| `choices` | `choice` and `many` only, required without `options` | 1 to 32 local ids, no repeats. |
 | `options` | `choice` only | `"app"`, in place of `choices`: the app offers the values in its form. |
 | `from`, `to` | `date`, `decimal` and `amount` only | The first and the last value, as text: a day or a number by the type; `from` ≤ `to`. |
 | `places` | `decimal` and `amount` only | The most digits after the decimal mark, 0 to 6; 2 by default. |
@@ -203,6 +203,29 @@ At most 32.
 | `kinds` | `file` only, required | 1 to 3 of `image`, `pdf` and `text`, no repeats. |
 | `max_megabytes` | `photo` and `file` only | 1 to 16; 8 by default. |
 | `audited` | no | `true` by default; `false` keeps the value out of the audit log. Of a `photo` or a `file` nothing is ever written there. |
+| `when` | no | `{ param = "repeat", is = ["weekly"] }`: the parameter is asked for only while another one has one of some values. `param` names a `choice` with `choices` (not `options = "app"`) that the same action declares before this one and that has no `when` itself; `is` is 1 or more of its choices, no repeats. |
+
+A parameter with `when` is asked for only while its condition holds. While it does
+not, its field is not shown, paapeOS drops its value whatever was sent, the app does
+not receive it, and `required` does not apply:
+
+```toml
+[[actions.params]]
+name = "repeat"
+type = "choice"
+choices = ["never", "weekly"]
+
+[[actions.params]]
+name = "days"
+type = "many"
+choices = ["mon", "wed", "fri"]
+when = { param = "repeat", is = ["weekly"] }
+```
+
+A manifest with `when` or with the type `many` is refused by a paapeOS older than
+0.28.0, so the app says `paapeos = ">=0.28.0"`. The server announces them as
+`app_field_when` and `app_field_many` in
+[`GET /api/v1/version`](compatibility.md#version-and-features).
 
 An action has at most one `photo` or `file`, and none with `danger = true`. A
 `{param}` of `confirm`, `confirms` or `audit.target` may not name one, nor a `choice`
@@ -223,6 +246,7 @@ number of JSON is not exact.
 | `decimal` | `"70.2"` | At most 12 digits before the dot and `places` after it, compared exactly. `places` is a limit, not a format: `"12"` is good. |
 | `amount` | `"1234.50"` | A decimal of `currency`. |
 | `choice` with `options = "app"` | `"savings"` | 1 to 64 of `A-Z a-z 0-9 _ . -`. paapeOS checks that form; the app, which knows whose things they are, refuses one that is not the person's. |
+| `many` | `"mon,wed,fri"` | One text: the ids of the chosen `choices`, in the declared order, with a comma between them and no space. Each is a declared choice, none twice; paapeOS puts them in order. With none chosen the parameter is absent, which `required = true` refuses. `ActionRequest::text` of the kit reads it. |
 | `photo`, `file` | `"scan-12"` | The name the app gave what it was sent: 1 to 128 of the same characters ([bytes](#bytes)). |
 
 A person may write a comma or a dot as the decimal mark; the app always gets a dot. A
@@ -550,7 +574,9 @@ It is kept when all of this holds, and is an empty cell otherwise:
   [may run the action](#actions-of-the-household), and an operator granted it.
   When nobody is signed in there is no button;
 - every argument is a declared parameter, of its type and within its bounds,
-  without characters that cannot be seen, and no required one is missing;
+  without characters that cannot be seen, and no required one is missing. A
+  `many` is one text, as `"mon,fri"`; an argument whose `when` does not hold with
+  the other arguments is dropped;
 - it is one of the first 64 kept on the screen.
 
 What a person reads is the core's, whatever the app sent as `label` or `confirm`:
@@ -598,16 +624,22 @@ paapeOS writes the fields: one for each declared parameter the command does not
 fix in `arguments`, in the declared order, with the declared `label` (or the
 `name` when there is none), kind, bounds and `required`. A `string` is a line
 of text; an `integer` a number, or text when it may be negative; a `boolean`
-yes or no; a `choice` its `choices`; a `date`, a `decimal`, an `amount`, a `photo`
+yes or no; a `choice` its `choices`; a `many` its `choices`, any of them at once; a
+`date`, a `decimal`, an `amount`, a `photo`
 and a `file` the control of a device for each
-([how they are drawn](blocks.md#fieldkind)). Of the app's field with the parameter's
+([how they are drawn](blocks.md#fieldkind)). A parameter with `when` has a field that
+says so ([`when`](blocks.md#field)): a front end shows it only while the other field
+has one of the values, and does not send it otherwise. When the command fixes the
+parameter it depends on, the field is always there or never. paapeOS writes `when`
+from the manifest and reads none from the app; `form()` of the kit writes the same.
+Of the app's field with the parameter's
 name it takes:
 
 | Key | What is kept |
 |---|---|
 | `value` | What the field is filled with: of a `string`, its first `max_length` characters; otherwise only a value the parameter takes; of a `photo` or a `file`, nothing. A `decimal` with `from`, `to`, `step` and a value may be set on a ruler that starts there: send the last one. |
 | `hint` | At most 200 bytes. |
-| the labels in `kind.options` | For a `choice`, the words shown for each declared choice, at most 60 bytes. One without words shows its id; one that is not declared is dropped. |
+| the labels in `kind.options` | For a `choice` and a `many`, the words shown for each declared choice, at most 60 bytes. One without words shows its id; one that is not declared is dropped. |
 | `kind.options` | For a `choice` with `options = "app"`, the choices themselves: at most 32, each value of the form of an id and no two alike, the words at most 60 bytes. A form without any, for a parameter that is required, is dropped. |
 
 There is no hidden field: what the person must not change goes in the command's
