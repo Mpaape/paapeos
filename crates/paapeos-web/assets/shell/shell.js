@@ -1359,16 +1359,19 @@
       const act = c.command && c.command.command, href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
       const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
       const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act;
+      /* a row that opens its thing at a touch keeps its second way beside it; any other holds it inside */
+      const beside = link && alone;
       const under = [c.subtitle, c.footer].filter(Boolean).join(' · ') || null;
       const row = drawnRow({
         name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
         rest: [c.since && (() => h('p', { class: 'nt' }, sinceOf(c))), covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
           !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
+          link && !beside && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
           act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win))),
           ...(c.more || []).filter(one => one.command).map(one => () => h('div', { class: 'ract' }, command(one.command, one.label, win)))].filter(Boolean),
       }, win);
-      return link ? h('div', { class: 'cw' }, row, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label)) : row;
+      return beside ? h('div', { class: 'cw' }, row, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label)) : row;
     });
   }
   /* a block of the list: its things as drawn rows; what has none, as anywhere */

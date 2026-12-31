@@ -5097,7 +5097,8 @@ fn the_search_finds_settings_every_result_and_a_letter_off() {
         "[...document.querySelectorAll('#search-res [role=option]')].indexOf({more})"
     ));
     let at = at.as_u64().expect("an index");
-    for _ in 0..=at {
+    // The first result is chosen already.
+    for _ in 0..at {
         browser.key("ArrowDown", 40, 0);
     }
     let chosen = browser.eval(
