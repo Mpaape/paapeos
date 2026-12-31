@@ -1402,6 +1402,7 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/shell/assets/{file}", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/logos/{file}", "--", Tui::Gap(SHELL)),
+    entry("GET", "/api/v1/shell/menu", "sections", Tui::Module("*")),
     entry("GET", "/api/v1/shell/prefs", "--", Tui::Gap(SHELL)),
     entry("PUT", "/api/v1/shell/prefs", "--", Tui::Gap(SHELL)),
     entry("GET", "/api/v1/shell/themes", "--", Tui::Gap(SHELL)),
