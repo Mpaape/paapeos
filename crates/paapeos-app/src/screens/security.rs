@@ -20,7 +20,7 @@ use serde_json::json;
 
 mod place;
 
-pub use place::overview;
+pub use place::{overview, overview_read};
 
 /// Where the authority is downloaded, as the web serves it.
 pub const CERTIFICATE_PATH: &str = "/trust/house.crt";
@@ -33,6 +33,14 @@ fn open_service(text: impl Into<String>, id: &str) -> Cell {
         target: Target::SecurityService {
             service: id.to_string(),
         },
+    }
+}
+
+impl Texts<'_> {
+    /// That what is shown was read `seconds` ago, and is being read again.
+    pub(crate) fn read_ago(&self, seconds: u64) -> String {
+        self.t("security.read_ago")
+            .replace("{time}", &self.lasting(seconds))
     }
 }
 
@@ -1217,6 +1225,104 @@ mod tests {
             assert!(text.contains("not known"), "{text}");
             assert!(!dots(&unknown)[0].measured);
             assert_eq!(number(&unknown), "1 not measured");
+        });
+    }
+
+    #[test]
+    fn the_headline_names_the_thing_and_the_problem_and_the_address_stays_in_the_row() {
+        let sign_in = |name: &str| Concern::SignIn {
+            name: name.into(),
+            host: format!("{name}.home.example.org"),
+            asked: false,
+            by_route: false,
+            direct: false,
+            finding: Finding::SignInBeside {
+                address: "http://192.0.2.20:6767".into(),
+            },
+        };
+        for (lang, one, many) in [
+            (
+                Lang::En,
+                "Subtitles: answers without a sign-in",
+                "3 programs answer without a sign-in",
+            ),
+            (
+                Lang::Es,
+                "Subtitles: responde sin inicio de sesión",
+                "3 programas responden sin inicio de sesión",
+            ),
+            (
+                Lang::Pt,
+                "Subtitles: responde sem login",
+                "3 programas respondem sem login",
+            ),
+        ] {
+            with(lang, None, |tx| {
+                let mut seen = view(vec![service("wiki", vec![], vec![])]);
+                seen.concerns = vec![sign_in("Subtitles")];
+                assert_eq!(headline(&overview(tx, &seen)).0, one);
+                // Two findings of one program are one program.
+                seen.concerns
+                    .extend(["Books", "Films", "Films"].map(sign_in));
+                let screen = overview(tx, &seen);
+                assert_eq!(headline(&screen).0, many);
+                let rows = under(&screen, &tx.count("security.count_look", 4));
+                let said = rows[0].subtitle.as_deref().unwrap_or_default();
+                assert!(said.contains("http://192.0.2.20:6767"), "{said}");
+            });
+        }
+        with(Lang::En, None, |tx| {
+            let mut seen = view(vec![]);
+            seen.concerns = vec![Concern::Authority {
+                constraint: Constraint::Wider {
+                    beyond: vec!["::/0".into()],
+                },
+            }];
+            let screen = overview(tx, &seen);
+            let said = "The server's authority is valid beyond the local names";
+            assert_eq!(headline(&screen).0, said);
+            let row = &under(&screen, "1 to look at")[0];
+            assert!(row.subtitle.as_deref().unwrap().contains("::/0"));
+            // No headline holds an address of what has a name.
+            let url = || "http://192.0.2.1/".to_string();
+            for finding in [
+                Finding::OpenWithoutSignIn {
+                    name: "0.0.0.0:80".into(),
+                },
+                Finding::AdminWithoutSignIn { url: url() },
+                Finding::CredentialsOverHttp { url: url() },
+                Finding::NoSignInInFront {
+                    reach: Reach::Internet,
+                },
+            ] {
+                let screen = overview(tx, &view(vec![service("router", vec![finding], vec![])]));
+                let said = headline(&screen).0;
+                assert!(said.starts_with("router: ") && said.len() < 60, "{said}");
+                assert!(!said.contains("192.0.2.1") && !said.contains("0.0.0.0"));
+            }
+        });
+    }
+
+    #[test]
+    fn nothing_is_said_from_an_old_reading_without_its_age() {
+        with(Lang::En, None, |tx| {
+            let clear = view(vec![service("wiki", vec![], vec![])]);
+            let unknown = view(vec![service("nas", vec![], vec![Unknown::NoRouteSource])]);
+            let open = Finding::AdminWithoutSignIn {
+                url: "http://192.0.2.1/".into(),
+            };
+            let look = view(vec![service("router", vec![open], vec![])]);
+            for seen in [clear, unknown, look, view(vec![])] {
+                let screen = overview_read(tx, &seen, Some(720));
+                let under = screen.blocks.iter().find_map(|block| match block {
+                    Block::Hero { eyebrow, .. } => Some(eyebrow.as_str()),
+                    _ => None,
+                });
+                let age = "Read 12 min ago, and being read again.";
+                assert!(under.unwrap().starts_with(age), "{under:?}");
+                let shown = serde_json::to_string(&overview(tx, &seen)).unwrap();
+                assert!(!shown.contains("being read again"), "{shown}");
+            }
         });
     }
 

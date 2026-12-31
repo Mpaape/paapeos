@@ -271,6 +271,7 @@
 .lt{position:relative;width:40px;height:40px;border-radius:50%;overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px rgb(128 140 170/.4)}.lt i{position:absolute;right:3px;top:3px;width:25px;height:25px;border-radius:50%;background:var(--lit)}
 .cc-m .th-clear i{background:#fff}
 .cc-s{display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:0 16px;border-radius:26px;font-size:15px;font-weight:650}
+.cc-out{display:flex;flex-direction:column;gap:10px}.cc-s>svg{width:20px;height:20px;flex:none}a.cc-s{text-decoration:none}
 .sw{position:relative;width:44px;height:26px;border-radius:13px;background:var(--fill2);transition:background .2s}.sw::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgb(0 0 0/.4);transition:transform .2s var(--spring)}
 [aria-checked="true"]>.sw{background:var(--acc)}[aria-checked="true"]>.sw::after{transform:translateX(18px)}
 #os.mobile .cc-t{min-height:80px}
@@ -383,6 +384,8 @@ symbol[id^="dl-"] path[fill="#08070f"]:is([opacity],[fill-opacity]){fill:var(--d
 /* ---------- the places whose list is in sight: what plays, the code and the projects ---------- */
 /* a picture of a title and the mark of a program keep their own colours in every theme */
 .fig :is(image.pic,image.lg){filter:none}
+/* the cover under a picture: filled while the picture is on its way, with the name of its title when it does not come */
+.cover image[data-lost]{visibility:hidden}.cover:not(:has(image[data-lost])) :is(text,path){visibility:hidden}
 .waits.none{position:absolute;inset:0;width:100%;height:100%;max-height:none;animation:none}
 .asks{margin:14px 0 0;pointer-events:auto}.asks .fl{margin:0}
 .win a.btn,.pe a.btn,.racts a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}

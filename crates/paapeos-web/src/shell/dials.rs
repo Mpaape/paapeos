@@ -56,7 +56,11 @@ pub(super) async fn read(state: &Shared, caller: &Caller, lang: Lang, home: &Hom
         let item_is_network = key == NETWORK;
         async move {
             let target = match open {
-                Open::Module(module) => Target::Module { module },
+                Open::Module(module) => {
+                    // The home says no age: an old reading is not drawn on it.
+                    let screen = state.service.screen_at_a_glance(module, texts);
+                    return Some((key, Box::pin(screen).await?));
+                }
                 Open::Network(tab) if item_is_network => Target::Network { tab },
                 Open::AppScreen { app, screen }
                 | Open::Site {
