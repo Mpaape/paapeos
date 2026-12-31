@@ -13,7 +13,8 @@ use crate::events::{owner_name, Notifier};
 use data_encoding::HEXLOWER;
 use paapeos_core::access::Level as Reach;
 use paapeos_core::apps::{
-    item, AppId, AppRecord, EventDeclaration, NotifyMode, Placement, Severity,
+    item, AppId, AppRecord, EventDeclaration, InstalledApp, LocalId, NotifyMode, Placement,
+    Severity,
 };
 use paapeos_core::comms::{Message, MessageKind, Priority, Recipient, SUBJECT_MAX};
 use paapeos_core::events::EventKind;
@@ -252,6 +253,48 @@ impl PersonalNotices {
                 tracing::warn!(%app, %error, "a private notice is listed and went by no route");
             }
         }
+    }
+
+    /// Tells the operators, once after an update, which actions of `app` the
+    /// manifest declares and the app was not granted.
+    pub(super) async fn ungranted(
+        &self,
+        app: &InstalledApp,
+        ungranted: &[LocalId],
+        now: u64,
+    ) -> ProviderResult<()> {
+        let lang = self.language.code();
+        let info = &app.manifest.app;
+        let name = info.names.pick(&info.name, lang);
+        let actions = ungranted
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let values = [("app", name), ("actions", actions.as_str())];
+        let say = |key: &str| fill(self.texts.t(self.language, key), &values);
+        let place = info.places.first().and_then(|screen| {
+            let widget = app.manifest.widget(screen.as_str())?;
+            (widget.placement == Placement::Screen).then(|| Target::AppScreen {
+                app: app.id().to_string(),
+                screen: widget.id.to_string(),
+                item: None,
+            })
+        });
+        self.notifier
+            .tell_operators(
+                EventKind::Message {
+                    message_kind: MessageKind::Notice,
+                    priority: Priority::Normal,
+                    subject: clean(&say("apps.ungranted.notice"), SUBJECT_MAX),
+                    text: clean(&say("apps.ungranted.notice_text"), TEXT_MAX),
+                    source: "paapeOS".to_owned(),
+                    delivery: 0,
+                    place,
+                },
+                now,
+            )
+            .await
     }
 
     /// Tells the operators, once a day for an app, that it says too much. It

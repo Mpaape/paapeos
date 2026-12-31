@@ -257,7 +257,10 @@ paapeos app update personal-finance
 ```
 
 An update keeps the grants the new manifest still asks for, and grants
-nothing new unless the operator names it (`--grant-...`).
+nothing new unless the operator names it (`--grant-...`). It names the actions
+left without a grant and the line that grants them; the app's screen lists
+them with one button that grants them, and a form or button dropped for want
+of a grant says the action waits for the permission of the administrator.
 
 ## Troubleshooting
 

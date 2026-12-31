@@ -52,6 +52,8 @@ last copies and a day of the checks are in sight, and the names are whole.
 - **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
 - **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.
 - **Models, Storage and Updates explain their errors and internal names in the reader's language**, keeping technical words in Details: a lost worker lease or a stalled download is a sentence, volumes and claims in storage have readable states and no `pvc-` names, and an update's image reference is behind Details.
+- **An updated app tells which actions lost their grant or never had one**: the update answer carries their ids, the command prints them with the exact line that grants them, the app's screen lists them with one button that grants them after one question, and operators get one notice.
+- **A form or button of an app dropped for want of a grant says in its place that the action waits for the permission of the administrator.**
 
 ## [0.29.0] - 2026-12-31
 

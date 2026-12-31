@@ -12,6 +12,7 @@ fn read(lang: Lang, blocks: Value) -> Vec<Block> {
         manifest: Manifest::from_toml(HTTP).unwrap(),
         state: AppState::Enabled,
         grants: Grants::default(),
+        ungranted: Vec::new(),
         endpoint: None,
         service: None,
         installed_at: 0,

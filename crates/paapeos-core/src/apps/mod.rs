@@ -305,6 +305,18 @@ impl Grants {
     pub fn may_run(&self, id: &str) -> bool {
         self.actions.iter().any(|action| action.as_str() == id)
     }
+
+    /// The ids of the actions `manifest` declares that these grants do not
+    /// include, in the manifest's order.
+    #[must_use]
+    pub fn ungranted(&self, manifest: &Manifest) -> Vec<LocalId> {
+        manifest
+            .actions
+            .iter()
+            .filter(|action| !self.may_run(action.id.as_str()))
+            .map(|action| action.id.clone())
+            .collect()
+    }
 }
 
 /// What the store keeps about one installed app. Its secret is kept apart
@@ -317,6 +329,10 @@ pub struct InstalledApp {
     pub state: AppState,
     /// What the operator granted.
     pub grants: Grants,
+    /// The actions the manifest declares that were not granted when it was
+    /// installed or last changed, in the manifest's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ungranted: Vec<LocalId>,
     /// For an `http` entry, the address it answers at, as the operator gave
     /// it (`http://192.0.2.40:8080`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -422,6 +438,25 @@ mod tests {
     }
 
     #[test]
+    fn ungranted_lists_the_declared_actions_without_a_grant() {
+        let manifest = Manifest::from_toml(include_str!("manifest/fixtures/http.toml")).unwrap();
+        let ids = |grants: &Grants| -> Vec<String> {
+            grants
+                .ungranted(&manifest)
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect()
+        };
+        assert_eq!(ids(&Grants::default()), ["mark_paid", "archive"]);
+        let one = Grants {
+            actions: vec![LocalId::new("archive").unwrap()],
+            ..Grants::default()
+        };
+        assert_eq!(ids(&one), ["mark_paid"]);
+        assert!(ids(&Grants::all(&manifest)).is_empty());
+    }
+
+    #[test]
     fn a_record_never_prints_its_secret() {
         let manifest = Manifest::from_toml(include_str!("manifest/fixtures/link.toml")).unwrap();
         let record = AppRecord {
@@ -429,6 +464,7 @@ mod tests {
                 manifest,
                 state: AppState::Enabled,
                 grants: Grants::default(),
+                ungranted: Vec::new(),
                 endpoint: None,
                 service: None,
                 installed_by: "owner".to_string(),

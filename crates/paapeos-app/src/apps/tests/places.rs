@@ -167,7 +167,7 @@ async fn an_app_leads_to_its_own_screens_and_to_no_other_place() {
 
 #[tokio::test]
 async fn the_main_button_is_the_first_form_after_the_mark_and_only_one() {
-    let w = installed(&["water", "dry", "archive"]).await;
+    let w = installed(&["mark_paid", "archive", "tick", "untick", "water", "dry"]).await;
     let boss = Asker::person(operator());
     let mark = || json!({ "type": "main" });
     let archive =

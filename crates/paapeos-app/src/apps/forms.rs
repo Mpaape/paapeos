@@ -3,7 +3,9 @@
 //! button and the question are the core's, from what the operator saw at
 //! install.
 
-use super::sanitize::{clean, clean_to, label_of, marked, own_call, Reader};
+use super::sanitize::{
+    clean, clean_to, label_of, marked, own_call, own_call_state, OwnCall, Reader,
+};
 use super::{lock, Apps, AskedFor, Reach};
 use crate::screens::Texts;
 use paapeos_core::api::apps::ActionDone;
@@ -31,13 +33,24 @@ pub(super) struct Sent<'a> {
     pub fields: &'a [Field],
 }
 
-/// The form `sent` as the core draws it for `reader`, or `None` when it is
-/// not for an action they may run, or for a dangerous one, or when a value
-/// that must be given can be asked by no field, or is one of the app's own
-/// things and it offers none.
-pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
-    let (declared, command) = own_call(sent.command, Given::Fixed, reader)?;
-    let mut fields = asked(declared, &command, reader.tx)?;
+/// Why a form is not drawn.
+pub(super) enum Refused<'a> {
+    /// The manifest declares the action, but the app was not granted it.
+    NeedsGrant(&'a ActionDeclaration),
+    /// It is not for an action the reader may run, or for a dangerous one,
+    /// or a value that must be given can be asked by no field, or is one of
+    /// the app's own things and it offers none.
+    Dropped,
+}
+
+/// The form `sent` as the core draws it for `reader`.
+pub(super) fn form<'a>(sent: &Sent<'_>, reader: &Reader<'a>) -> Result<Block, Refused<'a>> {
+    let (declared, command) = match own_call_state(sent.command, Given::Fixed, reader) {
+        OwnCall::Ready(declared, command) => (declared, command),
+        OwnCall::NeedsGrant(declared) => return Err(Refused::NeedsGrant(declared)),
+        OwnCall::Dropped => return Err(Refused::Dropped),
+    };
+    let mut fields = asked(declared, &command, reader.tx).ok_or(Refused::Dropped)?;
     for (param, field) in &mut fields {
         let own = sent
             .fields
@@ -46,7 +59,7 @@ pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
         if param.offers_options() {
             let options = options(own.map(|own| &own.kind));
             if options.is_empty() && param.required {
-                return None;
+                return Err(Refused::Dropped);
             }
             field.kind = FieldKind::Choice { options };
         }
@@ -63,7 +76,7 @@ pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
             relabel(&mut field.kind, &own.kind);
         }
     }
-    Some(Block::Form {
+    Ok(Block::Form {
         title: marked(&clean(sent.title), reader),
         note: sent.note.map(clean),
         command,

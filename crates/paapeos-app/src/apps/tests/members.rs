@@ -585,6 +585,14 @@ async fn an_update_says_which_actions_it_left_ungranted() {
     assert!(!updated.grants.may_run("archive") && !updated.grants.may_run("water"));
     assert!(updated.grants.may_run("tick") && updated.grants.may_run("dry"));
     assert_eq!(
+        updated
+            .ungranted
+            .iter()
+            .map(LocalId::as_str)
+            .collect::<Vec<_>>(),
+        ["mark_paid", "archive", "water"]
+    );
+    assert_eq!(
         w.last().await.target,
         "personal-finance 1.2.0 -> 1.3.0, to be granted again: archive, water"
     );
@@ -592,4 +600,59 @@ async fn an_update_says_which_actions_it_left_ungranted() {
         refused(&w.apps, &Asker::person(member()), "water", json!({})).await,
         AppRefusalKind::NotGranted
     );
+
+    // The app's screen lists them for an operator, with one button that grants
+    // them all after one question.
+    w.app
+        .json("/paapeos/v1/screens/bills", json!({ "blocks": [] }));
+    let screen = w
+        .apps
+        .screen(GOALS, "bills", None, &w.tx_for(&Asker::person(operator())))
+        .await
+        .unwrap();
+    let grant_form = screen.blocks.last().expect("the grant form");
+    let Block::Form {
+        note,
+        command,
+        fields,
+        ..
+    } = grant_form
+    else {
+        panic!("the grant form: {:?}", screen.blocks)
+    };
+    assert!(fields.is_empty());
+    let note = note.as_deref().unwrap();
+    assert!(note.contains("archive") && note.contains("water"), "{note}");
+    let paapeos_core::presentation::ui::Command::Call {
+        action,
+        arguments,
+        confirm,
+        ..
+    } = command
+    else {
+        panic!("a call: {command:?}")
+    };
+    assert_eq!(action.as_str(), "app_update");
+    let confirm = confirm.as_deref().expect("asked once");
+    assert!(
+        confirm.contains("archive") && confirm.contains("water"),
+        "{confirm}"
+    );
+    let grants: Grants = serde_json::from_value(arguments["grants"].clone()).unwrap();
+    assert!(ALL.iter().all(|action| grants.may_run(action)));
+    assert!(grants.may_run("mark_paid"));
+    assert_eq!(arguments["id"], json!(GOALS));
+    // A member is not offered the button.
+    let seen = w
+        .apps
+        .screen(GOALS, "bills", None, &w.tx_for(&Asker::person(member())))
+        .await
+        .unwrap();
+    assert!(!seen.blocks.iter().any(|block| matches!(
+        block,
+        Block::Form {
+            command: paapeos_core::presentation::ui::Command::Call { action, .. },
+            ..
+        } if action.as_str() == "app_update"
+    )));
 }

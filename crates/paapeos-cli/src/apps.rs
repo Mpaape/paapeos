@@ -95,6 +95,22 @@ fn named(args: &GrantArgs) -> bool {
     args.all || args.notify || !args.reads.is_empty() || !args.actions.is_empty()
 }
 
+/// The command line that grants `app` every action it declares, keeping the
+/// rest of its grants.
+fn grant_line(app: &InstalledApp) -> String {
+    let mut line = format!("paapeos app update {}", app.id());
+    for read in &app.grants.reads {
+        line.push_str(&format!(" --grant-read {}", read.slug()));
+    }
+    for action in &app.manifest.actions {
+        line.push_str(&format!(" --grant-action {}", action.id));
+    }
+    if app.grants.notify {
+        line.push_str(" --grant-notify");
+    }
+    line
+}
+
 fn health_cell(ctx: &Ctx<'_>, health: Option<Health>) -> Cell {
     match health {
         Some(health) => Cell::Status {
@@ -407,6 +423,9 @@ pub(crate) async fn app(
             let app = client
                 .update_app(id, &UpdateRequest { manifest, grants })
                 .await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&app));
+            }
             let line = ctx.texts.fill(
                 "cli.app.updated",
                 &[
@@ -414,7 +433,25 @@ pub(crate) async fn app(
                     ("version", &app.manifest.app.version.to_string()),
                 ],
             );
-            done(ctx, &json_of(&app), line)
+            let mut lines = vec![Line::of(line, Role::Good)];
+            if !app.ungranted.is_empty() {
+                let actions = app
+                    .ungranted
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let missing = ctx
+                    .texts
+                    .fill("cli.app.ungranted", &[("actions", &actions)]);
+                lines.push(Line::of(missing, Role::Warn));
+                let command = grant_line(&app);
+                let grant = ctx
+                    .texts
+                    .fill("cli.app.grant_them", &[("command", &command)]);
+                lines.push(Line::of(grant, Role::Plain));
+            }
+            ctx.lines(&lines)
         }
         AppCommand::Remove { id, yes } => {
             ask(
@@ -977,6 +1014,37 @@ mod tests {
             assert_eq!(typed(kind, "it", text), Ok(value), "{kind:?} {text}");
         }
         assert!(typed(Some(ParamKind::Amount), "it", "1.234,5").is_err());
+    }
+
+    #[test]
+    fn the_grant_line_keeps_the_other_grants_and_grants_every_action() {
+        let manifest = Manifest::from_toml(
+            "manifest_version = 1\n[app]\nid = \"notes\"\nversion = \"1.2.0\"\nname = \"Notes\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\", \"actions\"]\n[entry]\nkind = \"link\"\nurl = \"https://example.org\"\n[[actions]]\nid = \"wave\"\nlabel = \"Wave\"\naudit = { verb = \"wave\" }\n[[actions]]\nid = \"unwave\"\nlabel = \"Unwave\"\naudit = { verb = \"unwave\" }\n",
+        )
+        .unwrap();
+        let app = InstalledApp {
+            manifest,
+            state: paapeos_core::apps::AppState::Enabled,
+            grants: Grants {
+                reads: vec![Capability::Machines],
+                actions: vec![LocalId::new("wave").unwrap()],
+                notify: true,
+            },
+            ungranted: vec![LocalId::new("unwave").unwrap()],
+            endpoint: None,
+            service: None,
+            installed_by: "owner".into(),
+            installed_at: 0,
+            updated_at: 0,
+            revision: 1,
+            health: None,
+            events_cursor: None,
+            origin: None,
+        };
+        assert_eq!(
+            grant_line(&app),
+            "paapeos app update notes --grant-read machines --grant-action wave --grant-action unwave --grant-notify"
+        );
     }
 
     #[test]

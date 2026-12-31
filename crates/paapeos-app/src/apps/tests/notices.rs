@@ -358,6 +358,30 @@ async fn form_of(lab: &Lab, asker: &Asker) -> Vec<(String, String)> {
 }
 
 #[tokio::test]
+async fn an_update_that_leaves_actions_without_permission_tells_the_operators_once() {
+    let lab = lab(false).await;
+    let next = manifest("member")
+        .replace("version = \"1.2.0\"", "version = \"1.3.0\"")
+        .replace("label = \"Water the plants\"", "label = \"Look\"");
+    lab.w.app.manifest(&next);
+    let updated = lab
+        .w
+        .apps
+        .update(&operator(), GOALS, UpdateRequest::default())
+        .await
+        .unwrap();
+    assert!(updated.ungranted.iter().any(|id| id.as_str() == "archive"));
+    assert!(updated.ungranted.iter().any(|id| id.as_str() == "water"));
+    let told = lab.told("ops").await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].0.contains("Personal finance"), "{:?}", told[0]);
+    for action in ["archive", "water", "mark_paid"] {
+        assert!(told[0].0.contains(action), "{action}: {:?}", told[0]);
+    }
+    assert!(lab.told("kid").await.is_empty());
+}
+
+#[tokio::test]
 async fn the_choice_is_the_persons_and_is_offered_only_when_it_means_something() {
     let named = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
         rows.iter()
