@@ -153,7 +153,9 @@ One material in every theme (`glass.css`). It blurs what is behind it, lifts its
 blacks and holds its whites, so that a text is read wherever the glass stands, and
 carries a tint of the theme and a thread of light on its edge. The core computes that
 curve with the contrast of the theme ([the measure](../reference/theme-format.md#contrast)).
-It has three depths: the bar and the dock, a window, a sheet.
+It has three depths: the bar and the dock, a window, a sheet. The same transparency
+reaches the bar, the dock, the windows, the home cards, a group's panel, All apps and
+its search.
 
 | This device | What it has |
 |---|---|
@@ -176,12 +178,11 @@ The controls of the launcher (its search, the choice of a part, the empty
 result) are those of [GlassKit](https://github.com/JUNGHERZ/GlassKit), a
 stylesheet under the MIT License, kept whole in
 `crates/paapeos-web/assets/shell/glasskit` with its licence. `launcher.css` gives
-it the colours of the theme by the tokens it offers. Nothing blurs what is behind
-it while it is drawn: the ground is a small picture blurred beforehand, or the
-wallpaper with one filter that stays the same, so a browser without
-`backdrop-filter` shows the same and a phone has nothing to compute. Whoever asks
-for less motion gets it at once, and whoever asks for less transparency gets a
-plain ground.
+it the colours of the theme by the tokens it offers. Its ground, shelves, folder,
+search and results take the tint and blur of the theme's transparency, with the
+wallpaper blurred behind each; in Glass and Crystal the picture shows through.
+Whoever asks for less motion gets it at once, and whoever asks for less
+transparency gets a plain ground.
 
 ## On a phone
 
@@ -226,7 +227,10 @@ number large at the left, as the answer of a figure does, with its other numbers
 sentence under it, and its lists stand beside it; narrower, it is one column. A loose
 window stays where it can be taken again: by the pointer or by the keys its bar stops under
 the bar of the system and over the dock. A window comes forward when clicked, minimizes to the dock
-and goes back one view at a time. A menu is of the glass of a sheet. On a phone the same
+and goes back one view at a time. On a computer the open windows come back after a reload in the
+same place and size, the minimized ones still in the dock; no more than six, never another
+person's, and never a form with a password or a code. A place that is gone is skipped, and an address
+that opens a place wins. A menu is of the glass of a sheet. On a phone the same
 app fills the screen: the icon of its app and its name at the top, in 52 pixels, and at the foot,
 under the thumb, a back button of 56, which goes up one view or, at the first,
 closes the app; the back gesture does the same. On a phone a table with a

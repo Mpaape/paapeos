@@ -1004,8 +1004,8 @@
   let Z = 20, made = 0;
 
   /* ---------- what is open stays on this browser, for the session that is here; a form with a password or a code is
-     never kept ---------- */
-  const SAVED = 'paapeos.shell.windows';
+     never kept, and no more than six windows are restored ---------- */
+  const SAVED = 'paapeos.shell.windows', LIMIT = 6;
   const storeKey = () => S.csrf ? SAVED + '.' + S.csrf : S.bearer ? SAVED : null;
   let restoring = false, saving = null;
   const sensitive = win => {
@@ -1026,7 +1026,7 @@
     const key = storeKey();
     if (!key) return;
     const list = [...W.values()].filter(win => win.reopen && !sensitive(win))
-      .sort((a, b) => (+a.el.style.zIndex || 0) - (+b.el.style.zIndex || 0)).map(win => {
+      .sort((a, b) => (+a.el.style.zIndex || 0) - (+b.el.style.zIndex || 0)).slice(-LIMIT).map(win => {
         const place = win.el.dataset.place || null;
         const one = { key: win.key, reopen: win.reopen, place, hidden: !!win.el.hidden };
         if (place === 'free' && win.loose) {
@@ -1054,6 +1054,36 @@
     } catch (e) { }
   }
   S.clearWindows = forgetWindows;
+  /* a place this page still has: the menu, the home, a tool or an action; one gone is skipped in silence */
+  function knownOpen(open) {
+    if (open === 'settings') return !!$('#settings');
+    if (open === 'services') return !!$('#services');
+    if (open.startsWith('service:')) return !!document.getElementById('svc-' + open.slice(8));
+    if (S.DATA.actions.some(a => a.id === open)) return true;
+    if (/^network:/.test(open)) {
+      const tab = open.slice(8);
+      return !!S.DATA.lab && (tab === 'map' || Object.values(S.DATA.network).includes(tab));
+    }
+    const has = root => [...root.querySelectorAll('[data-open]')].some(el => el.dataset.open === open);
+    return has(document) || $$('template').some(t => has(t.content));
+  }
+  const TARGETS = new Set(['task', 'task_form', 'enrolment_form', 'studio', 'network_filter', 'network_access', 'network_firewall', 'updates_item', 'conversation', 'study_deck', 'study_deck_manage', 'study_card', 'study_review', 'folder', 'file', 'game_library', 'converter', 'game_send', 'game_play', 'file_search', 'updates', 'outbox', 'notifications', 'settings', 'programs', 'security_service', 'project', 'media_home', 'media_library', 'media_title', 'trust', 'topology', 'media_requests', 'media_ask', 'media_wanted', 'machine']);
+  const appHere = app => {
+    const own = el => el.dataset.key === 'app:' + app || (el.dataset.open || '').startsWith('app:' + app + '/');
+    return [...document.querySelectorAll('[data-key],[data-open]')].some(own) || $$('template').some(t => [...t.content.querySelectorAll('[data-key],[data-open]')].some(own));
+  };
+  function knownTarget(target) {
+    if (!target || typeof target !== 'object' || typeof target.kind !== 'string') return false;
+    if (target.kind === 'module') return typeof target.module === 'string' && knownOpen('module:' + target.module);
+    if (target.kind === 'app_screen') return typeof target.app === 'string' && appHere(target.app);
+    if (target.kind === 'network') return knownOpen('network:' + (target.tab || 'map'));
+    if (target.kind === 'settings') {
+      if (!$('#settings')) return false;
+      if (target.part == null) return true;
+      return typeof target.part === 'string' && !!document.querySelector(`#settings [data-place="${CSS.escape(target.part)}"], #settings [data-cat="${CSS.escape(target.part)}"]`);
+    }
+    return TARGETS.has(target.kind);
+  }
   function restoreWindows() {
     if (S.phone && S.phone()) return;
     const key = storeKey();
@@ -1068,49 +1098,53 @@
     try { list = JSON.parse(localStorage.getItem(key)); } catch (e) { }
     if (!Array.isArray(list) || !list.length) return;
     restoring = true;
-    const made = [];
+    const made = [], used = new Set();
     try {
       for (const item of list) {
+        if (made.length >= LIMIT) break;
         if (!item || typeof item !== 'object' || typeof item.key !== 'string' || !item.reopen || typeof item.reopen !== 'object') continue;
-        const reopen = item.reopen;
-        if (typeof reopen.open !== 'string' && !(reopen.target && typeof reopen.target === 'object')) continue;
+        const reopen = item.reopen, open = typeof reopen.open === 'string';
+        if (!open && !(reopen.target && typeof reopen.target === 'object')) continue;
+        if (open ? !knownOpen(reopen.open) : !knownTarget(reopen.target)) continue;
         const before = new Set(W.keys());
         try {
           if (reopen.open === 'section:files') S.openFiles(reopen.files || null, null);
-          else if (typeof reopen.open === 'string') S.open(reopen.open, null, null);
+          else if (open) S.open(reopen.open, null, null);
           else S.go(reopen.target, null);
         } catch (e) { continue; }
         const win = W.get(item.key) || [...W.values()].find(w => !before.has(w.key));
-        if (!win) continue;
+        if (!win || used.has(win.key)) continue;
+        used.add(win.key);
         const place = ['left', 'right', 'full', 'free'].includes(item.place) ? item.place : null;
-        if (place === 'free' && item.box && ['left', 'top', 'width', 'height'].every(k => Number.isFinite(item.box[k]))) {
-          win.loose = { left: item.box.left, top: item.box.top, width: item.box.width, height: item.box.height };
+        const box = place === 'free' && item.box && ['left', 'top', 'width', 'height'].every(k => Number.isFinite(item.box[k])) ? item.box : null;
+        if (box) {
+          win.loose = { ...box };
           win.el.dataset.place = 'free';
           for (const k of ['left', 'top', 'width', 'height']) win.el.style[k] = win.loose[k] + 'px';
         } else if (place && place !== 'free') {
           win.el.dataset.place = place;
           for (const k of ['left', 'top', 'width', 'height']) win.el.style.removeProperty(k);
         }
-        const half = win.el.querySelector('[data-place="half"]');
-        if (half) half.setAttribute('aria-pressed', String(place === 'left' || place === 'right'));
-        const full = win.el.querySelector('[data-place="full"]');
-        if (full) full.setAttribute('aria-pressed', String(place === 'full'));
+        if (box || (place && place !== 'free')) {
+          const half = win.el.querySelector('[data-place="half"]');
+          if (half) half.setAttribute('aria-pressed', String(place === 'left' || place === 'right'));
+          const full = win.el.querySelector('[data-place="full"]');
+          if (full) full.setAttribute('aria-pressed', String(place === 'full'));
+        }
         win.el.hidden = !!item.hidden;
         made.push(win);
       }
     } finally { restoring = false; }
     if (!made.length) return;
-    let frontWin = null;
-    for (const win of made) if (!win.el.hidden) frontWin = win;
+    let z = Z;
+    for (const win of made) win.el.style.zIndex = String(++z);
+    Z = z;
+    const frontWin = made.filter(win => !win.el.hidden).pop();
     if (frontWin) focusWin(frontWin);
     else {
       for (const win of made) win.el.classList.remove('on');
       $('#appname').textContent = '';
     }
-    let z = Z;
-    for (const win of made) win.el.style.zIndex = String(++z);
-    Z = z;
-    if (frontWin) focusWin(frontWin);
     dockMark();
     settled();
   }
@@ -3287,7 +3321,6 @@
     openPlace(target, win, true);
   };
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
-  setTimeout(fromHash, 0);
   addEventListener('hashchange', fromHash);
   /* the window is wider or narrower than its figure was drawn for */
   const fitted = win => { const v = topView(win); if (v && figOf(v)) { v.sig = ''; reread(win); } };
@@ -3305,8 +3338,9 @@
     const form = e.target;
     if (form && form.matches && form.matches('form[action="/logout"]')) forgetWindows();
   }, true);
-  if (document.readyState === 'complete') restoreWindows();
-  else addEventListener('DOMContentLoaded', restoreWindows, { once: true });
+  const start = () => { restoreWindows(); fromHash(); };
+  if (document.readyState === 'complete') start();
+  else addEventListener('DOMContentLoaded', start, { once: true });
   /* the dock: an open app's icon brings its window back */
   $('#dock').addEventListener('click', e => {
     const d = e.target.closest('.di[data-key]');

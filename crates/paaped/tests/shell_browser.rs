@@ -6021,6 +6021,156 @@ fn open_windows_come_back_after_a_reload_and_minimized_stay_in_the_dock() {
     browser.nothing_went_wrong("the windows after a reload");
 }
 
+/// The rules of what comes back: no more than six windows, a place that is
+/// gone skipped in silence, an address that names a place in front, and no
+/// window of another person.
+#[test]
+#[rustfmt::skip]
+fn windows_follow_the_rules_of_a_reload() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(&mut browser, base, &lab.token);
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell"));
+    home(&mut browser);
+    let opens = [
+        "module:apps", "module:media", "module:security", "module:storage",
+        "module:infra", "section:projects", "section:updates",
+    ]
+    .map(|open| serde_json::to_string(open).expect("a string"))
+    .join(",");
+    browser.eval(&format!(
+        "(() => {{ const S = window.paapeosShell; [{opens}].forEach(open => S.open(open, null, null)); }})()"
+    ));
+    browser.wait_for("seven windows", "document.querySelectorAll('#wins>.win').length === 7");
+    browser.wait_for("the windows at rest", AT_REST);
+    browser.call("Page.reload", serde_json::json!({}));
+    home(&mut browser);
+    browser.wait_for("six windows", "document.querySelectorAll('#wins>.win').length === 6");
+    browser.wait_for("the windows at rest", AT_REST);
+    browser.nothing_went_wrong("no more than six windows");
+
+    // A place that is gone from the page is skipped without asking for it.
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell?gone"));
+    home(&mut browser);
+    open_window(&mut browser, "module:apps");
+    browser.wait_for("its window", "document.querySelector('#wins .win .wb .scr')");
+    browser.eval("for (const w of window.paapeosShell.window.W.values()) w.reopen = { open: 'module:gone' }");
+    browser.call("Page.reload", serde_json::json!({}));
+    home(&mut browser);
+    browser.wait_for("no window of a gone place", "!document.querySelector('#wins>.win')");
+    browser.nothing_went_wrong("a place that is gone");
+
+    // The address opens its place in front of what came back.
+    open_window(&mut browser, "module:media");
+    browser.wait_for("its window", "document.querySelector('#wins .win .wb .scr')");
+    browser.leave();
+    browser.open(&format!("{base}/shell?place#settings"));
+    home(&mut browser);
+    browser.wait_for(
+        "the address in front",
+        "document.querySelectorAll('#wins>.win').length === 2 && document.querySelector('#wins>.on .cfg')",
+    );
+    browser.nothing_went_wrong("the address of a place");
+
+    // Another person's windows are not brought back.
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell?ana"));
+    home(&mut browser);
+    open_window(&mut browser, "module:apps");
+    browser.wait_for("her window", "document.querySelector('#wins .win .wb .scr')");
+    sign_in(&mut browser, base, &lab.members[1]);
+    home(&mut browser);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins>.win').length"),
+        0,
+        "another person's window came back"
+    );
+    browser.nothing_went_wrong("another person's window");
+}
+
+/// Transparency reaches every piece of glass: the bar, the dock, the home
+/// cards, a group's panel, All apps and its search; with glass and crystal
+/// the picture behind each is blurred.
+#[test]
+#[rustfmt::skip]
+fn transparency_reaches_every_piece_of_the_shell() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(&mut browser, base, &lab.token);
+    arrange_by_hand(&mut browser, base);
+    clear_windows(&mut browser);
+    browser.open(&format!("{base}/shell"));
+    home(&mut browser);
+    let read = |browser: &mut Browser, selectors: &[&str]| -> (serde_json::Value, serde_json::Value) {
+        let list = selectors.iter().map(|s| serde_json::to_string(s).expect("a selector")).collect::<Vec<_>>().join(",");
+        let sample = format!(
+            "((sels) => sels.map(sel => {{ const el = document.querySelector(sel); \
+             if (!el) return null; const cs = getComputedStyle(el); \
+             return [cs.backgroundColor, cs.backdropFilter]; }}))([{list}])"
+        );
+        let put = |browser: &mut Browser, ga: &str, gw: &str, gd: &str, gb: &str| {
+            browser.eval(&format!(
+                "(() => {{ const r = document.documentElement.style; \
+                 r.setProperty('--ga', '{ga}'); r.setProperty('--gw', '{gw}'); \
+                 r.setProperty('--gd', '{gd}'); r.setProperty('--gb', '{gb}'); \
+                 r.setProperty('--seen', 'saturate(1.8) contrast(0.55) brightness(0.70)'); }})()"
+            ));
+        };
+        put(browser, "1.000", "1.000", "1.000", "8px");
+        let opaque = browser.eval(&sample);
+        put(browser, "0.380", "0.460", "0.200", "38px");
+        let clear = browser.eval(&sample);
+        (opaque, clear)
+    };
+    let check = |selectors: &[&str], opaque: serde_json::Value, clear: serde_json::Value| {
+        for (i, sel) in selectors.iter().enumerate() {
+            assert_ne!(opaque[i][0], clear[i][0], "{sel}: the tint does not change");
+            assert!(
+                clear[i][1].as_str().unwrap_or_default().contains("blur("),
+                "{sel}: no blur behind it in crystal"
+            );
+        }
+    };
+
+    let pieces = ["#bar .pil .gl", "#dock .caps .gl", ".finder .gl", ".group-entry", ".wdg .gl"];
+    let (opaque, clear) = read(&mut browser, &pieces);
+    check(&pieces, opaque, clear);
+
+    browser.click("a group", "#pages [data-group='media'][aria-haspopup='dialog']");
+    browser.wait_for("the group panel", "document.querySelector('#layers .pop .gi')");
+    let pieces = ["#layers .pop"];
+    let (opaque, clear) = read(&mut browser, &pieces);
+    check(&pieces, opaque, clear);
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the panel closed", "!document.querySelector('#layers .pop')");
+
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("the launcher", "document.querySelector('.lpw .gi')");
+    browser.wait_for(
+        "the launcher at rest",
+        "document.querySelector('.lpw').getAnimations().every(one => one.playState === 'finished')",
+    );
+    let pieces = [".lpw", ".lpw .glass-input", ".lpw .shelf"];
+    let (opaque, clear) = read(&mut browser, &pieces);
+    check(&pieces, opaque, clear);
+    browser.eval("for (const p of ['--ga','--gw','--gd','--gb','--seen']) document.documentElement.style.removeProperty(p)");
+    browser.nothing_went_wrong("transparency in the shell");
+}
+
 /// What a wide window holds stands whole in it: the map of the network laid
 /// out for its room, the tabs of the network on the line of the title also
 /// over a page that scrolls, and a page with its first number large beside
