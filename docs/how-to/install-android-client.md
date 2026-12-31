@@ -147,7 +147,8 @@ server does not serve the pages the app shows. Set `shell = true` in
 
 ## Use another server, or sign out
 
-Both are in the shell, in the menu under the paapeOS mark and in Settings, About:
+Both are in the shell, in Settings, About. **Use another server** is also in the
+menu under the paapeOS mark, and **Sign out** in the control centre:
 
 - **Use another server** asks for its address. The phone stays signed in to
   the present one: type its address again to go back to it. While the app

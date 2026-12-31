@@ -367,7 +367,7 @@
     if (id === 'password') { location.href = '/password'; return; }
     if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
-      const form = $('#menu').content.querySelector('form[action="/logout"]');
+      const form = $('#control').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
       return;
     }

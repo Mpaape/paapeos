@@ -6924,7 +6924,7 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
         walk_a_request(&mut home, &mut other, &lab.url, (width, height), phone);
         walk_another_device(&mut home, &mut other, (width, height));
         walk_an_invitation(&mut home, &mut other, (width, height));
-        walk_out_and_back(&mut home, (width, height));
+        walk_out_and_back(&mut home, width);
     }
 }
 
@@ -7257,25 +7257,15 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     );
 }
 
-fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
-    if size.0 < 721 {
-        // A phone's bar has no menu: it is in "All apps", under the system's.
-        home.click("All apps", "#dock [data-sys='launcher']");
-        home.wait_for(
-            "the system's own",
-            "document.querySelector(\".lpw form[action='/logout'] button\")",
-        );
-        // It stands in the grid as the tiles beside it do.
-        let even = home.eval(
-            "(() => { const wide = q => document.querySelector(q).getBoundingClientRect().width; \
-               return Math.abs(wide(\".lpw form[action='/logout'] button\") - wide('.lpw a.gi')) < 1; })()",
-        );
-        assert_eq!(even, true, "Sign out is as wide as a tile");
-        home.click("Sign out", ".lpw form[action='/logout'] button");
-    } else {
-        home.click("the menu", "#b-brand");
-        home.click("Sign out", ".menu form[action='/logout'] button");
-    }
+fn walk_out_and_back(home: &mut Browser, width: u32) {
+    // Signing out is in the control centre, at every size.
+    home.click("the control centre", "#b-control");
+    home.wait_for(
+        "the way out",
+        "document.querySelector(\".cs form[action='/logout'] button\")",
+    );
+    home.shot(&format!("{width}-signing-out"));
+    home.click("Sign out", ".cs form[action='/logout'] button");
     home.wait_for(
         "who signed out here",
         "document.readyState === 'complete' && document.querySelector('h1') \
@@ -7292,7 +7282,7 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
         assert!(shown.contains(said), "{said}: {shown}");
     }
     assert_eq!(sticking_out(home), "");
-    home.shot(&format!("{}-signed-out", size.0));
+    home.shot(&format!("{width}-signed-out"));
     home.click("Sign in", ".acts .button.primary");
     home.wait_for(
         "the home again",

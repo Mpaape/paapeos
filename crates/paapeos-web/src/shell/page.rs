@@ -806,15 +806,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             }
                             @if input.csrf.is_some() {
                                 a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
-                                form method="post" action="/logout" {
-                                    input type="hidden" name="csrf" value=[input.csrf];
-                                    button role="menuitem" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }
-                                    @if input.devices.as_ref().is_some_and(|devices| devices.remembered) {
-                                        button role="menuitem" type="submit" name="forget" value="on" { span { (tx.t("out.sign_out_forget")) } (line("out")) }
-                                    }
-                                }
                             }
-                            @for (path, key, icon) in client_links(input) {
+                            // Signing out is the person's: it is in the control centre.
+                            @for (path, key, icon) in client_links(input).into_iter().filter(|one| one.1 != CLIENT_SIGN_OUT) {
                                 a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
                             }
                         }
@@ -839,29 +833,21 @@ fn password_key(has: bool) -> &'static str {
     }
 }
 
-/// Signing out, as one of the system's in "All apps". Nothing where nobody
-/// holds a session.
-pub(super) fn sign_out(tx: &Tx<'_>, csrf: Option<&str>) -> Html {
-    html! {
-        @if let Some(csrf) = csrf {
-            form method="post" action="/logout" {
-                input type="hidden" name="csrf" value=(csrf);
-                button class="gi" type="submit" { (tile(&icons::Icon::Glyph("sign-out".into()))) span class="nm" { (tx.t("shell.sign_out")) } }
-            }
-        }
-    }
-}
+/// The words of signing a client out.
+pub(super) const CLIENT_SIGN_OUT: &str = "shell.client.sign_out";
 
 /// The links a client with a credential of its own answers itself, in place of
 /// the form that ends a browser's session: signing the device out and using
 /// another server. Nothing is served at their paths, which are those of
 /// `paapeos_desktop::links`, and a browser never sees them.
-fn client_links(input: &PageInput<'_>) -> Vec<(&'static str, &'static str, &'static str)> {
+pub(super) fn client_links(
+    input: &PageInput<'_>,
+) -> Vec<(&'static str, &'static str, &'static str)> {
     if !input.bearer {
         return Vec::new();
     }
     vec![
-        ("/shell/client/sign-out", "shell.client.sign_out", "out"),
+        ("/shell/client/sign-out", CLIENT_SIGN_OUT, "out"),
         ("/shell/client/server", "shell.client.server", "arrow"),
     ]
 }
