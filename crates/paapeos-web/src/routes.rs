@@ -403,6 +403,8 @@ pub fn target_path(target: &Target) -> Option<String> {
             Some(with_query("/files/search", &pairs))
         }
         Target::StudyDeck { deck } => Some(format!("/study/decks/{deck}")),
+        Target::StudyDeckManage { deck } => Some(format!("/study/decks/{deck}/manage")),
+        Target::StudyCard { deck, card } => Some(format!("/study/decks/{deck}/cards/{card}")),
         Target::StudyReview { deck, card: None } => Some(format!("/study/decks/{deck}/review")),
         Target::StudyReview {
             deck,
@@ -983,8 +985,26 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/study/decks/{deck}",
             Page,
-            "One of the caller's study decks: what is due, add a card, remove it (ADR 32)",
+            "One of the caller's study decks: what is due, add a card, its cards and the way to its menu (ADR 32)",
             || get(pages::study_deck),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/study/decks/{deck}/manage",
+            Page,
+            "One of the caller's study decks in its own menu: remove it, asked first (ADR 32)",
+            || get(pages::study_deck_manage),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/study/decks/{deck}/cards/{card}",
+            Page,
+            "One card of the caller's deck: its front and back, change it or remove it (ADR 32)",
+            || get(pages::study_card),
         )
         .with(Access::Act)
         .for_members(),
@@ -2722,6 +2742,15 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Answer one of the caller's cards ({grade}: again, hard, good, easy); SM-2 sets when it comes back",
             || post(study::review),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "PUT",
+            "/api/v1/study/cards/{id}",
+            Api,
+            "Change what one of the caller's cards asks and answers ({front, back}), keeping its schedule",
+            || put(study::update_card),
         )
         .with(Access::Act)
         .for_members(),

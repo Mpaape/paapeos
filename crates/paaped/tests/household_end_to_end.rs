@@ -338,6 +338,15 @@ person = "ana"
     )
     .await;
     assert_eq!(status, 404);
+    let (status, _) = call(
+        &lab,
+        reqwest::Method::PUT,
+        &format!("api/v1/study/cards/{card_id}"),
+        BO_TOKEN,
+        Some(json!({"front": "x", "back": "y"})),
+    )
+    .await;
+    assert_eq!(status, 404);
     // The catalog's actions, as the buttons call them.
     for (action, arguments) in [
         (
@@ -349,6 +358,10 @@ person = "ana"
             json!({"inbox": "ana-matrix", "conversation": FAMILY}),
         ),
         ("study_delete_deck", json!({"deck": deck_id})),
+        (
+            "study_update_card",
+            json!({"card": card_id, "front": "x", "back": "y"}),
+        ),
         ("study_review", json!({"card": card_id, "grade": "easy"})),
     ] {
         let (status, answer) = post_as(

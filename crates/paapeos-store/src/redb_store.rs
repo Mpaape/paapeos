@@ -947,6 +947,20 @@ impl paapeos_core::study::StudyStore for RedbStore {
             .await
     }
 
+    async fn update_card(
+        &self,
+        owner: &str,
+        card: paapeos_core::study::CardId,
+        front: &str,
+        back: &str,
+    ) -> ProviderResult<Option<paapeos_core::study::Card>> {
+        let (owner, front, back) = (owner.to_string(), front.to_string(), back.to_string());
+        self.pool_write(move |tables| {
+            crate::study::update_card(tables, &owner, card, &front, &back)
+        })
+        .await
+    }
+
     async fn reschedule(
         &self,
         owner: &str,

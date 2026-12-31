@@ -84,6 +84,8 @@ pub const MESSAGES_REPLY: &str = "messages_reply";
 pub const STUDY_NEW_DECK: &str = "study_new_deck";
 /// Add a study card.
 pub const STUDY_ADD: &str = "study_add";
+/// Change a study card's sides.
+pub const STUDY_UPDATE_CARD: &str = "study_update_card";
 /// Answer a study card.
 pub const STUDY_REVIEW: &str = "study_review";
 /// Remove a study deck.
@@ -1292,6 +1294,19 @@ pub fn native() -> Vec<ActionSpec> {
                 text("back", 2000, "The answer"),
             ],
             ..Native::own(STUDY_ADD, "Add a card", "Add a card to one of the caller's study decks.")
+        }
+        .spec(),
+        Native {
+            params: vec![
+                number("card", "The card, one of the caller's"),
+                text("front", 2000, "What is asked"),
+                text("back", 2000, "The answer"),
+            ],
+            ..Native::own(
+                STUDY_UPDATE_CARD,
+                "Change a card",
+                "Change what a card of the caller asks and answers, keeping its review schedule and history.",
+            )
         }
         .spec(),
         Native {

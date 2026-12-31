@@ -508,6 +508,14 @@ struct NewCardArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct UpdateCardArguments {
+    card: u64,
+    front: String,
+    back: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReviewArguments {
     card: u64,
     grade: paapeos_core::study::Grade,
@@ -1687,6 +1695,13 @@ impl Service {
                     .add_card(who, DeckId(card.deck), &card.front, &card.back)
                     .await;
                 json_of(&added.map_err(study_error)?)
+            }
+            STUDY_UPDATE_CARD => {
+                let card: UpdateCardArguments = read(&arguments)?;
+                let updated = self
+                    .update_card(who, CardId(card.card), &card.front, &card.back)
+                    .await;
+                json_of(&updated.map_err(study_error)?)
             }
             STUDY_REVIEW => {
                 let answer: ReviewArguments = read(&arguments)?;

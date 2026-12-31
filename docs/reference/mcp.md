@@ -223,6 +223,7 @@ to members.
 | `files_upload_cancel` | Cancel an upload | `source`, `upload`. |
 | `study_new_deck` | Make a study deck | `POST /api/v1/study/decks`: `name`. |
 | `study_add` | Add a card | `POST /api/v1/study/decks/{id}/cards`: `deck`, `front`, `back`. |
+| `study_update_card` | Change a card | `PUT /api/v1/study/cards/{id}`: `card`, `front`, `back`. Keeps its review schedule and history. |
 | `study_delete_deck` | Remove a study deck | `DELETE /api/v1/study/decks/{id}`: `deck`. Its cards go with it. |
 | `study_delete_card` | Remove a card | `DELETE /api/v1/study/cards/{id}`: `card`. |
 | `study_review` | Answer a card | `POST /api/v1/study/cards/{id}/review`: `card`, `grade` (`again`, `hard`, `good`, `easy`). |

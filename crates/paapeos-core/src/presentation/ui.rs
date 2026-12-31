@@ -1022,10 +1022,24 @@ pub enum Target {
         conversation: String,
     },
     /// One of the reader's own study decks: what is due, adding a card,
-    /// removing the deck (ADR 26, 31).
+    /// its cards and the way to the menu that removes it (ADR 26, 31).
     StudyDeck {
         /// The deck.
         deck: u64,
+    },
+    /// The menu of one of the reader's own study decks, away from its
+    /// cards: what removing it takes with it (ADR 26, 31).
+    StudyDeckManage {
+        /// The deck.
+        deck: u64,
+    },
+    /// One of the reader's own study cards: its front and back, editing
+    /// them and removing it (ADR 26, 31).
+    StudyCard {
+        /// The deck.
+        deck: u64,
+        /// The card.
+        card: u64,
     },
     /// Reviewing a deck one card at a time: the first due card's front,
     /// or, with `card`, that card's answer and the grades.
@@ -1231,6 +1245,8 @@ impl Target {
             // A person's own things: the use case shows each only theirs.
             Target::Conversation { .. }
             | Target::StudyDeck { .. }
+            | Target::StudyDeckManage { .. }
+            | Target::StudyCard { .. }
             | Target::StudyReview { .. }
             | Target::Folder { .. }
             | Target::File { .. }
