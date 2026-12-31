@@ -21,7 +21,7 @@ template{display:none}
   /* One figure a screen (ADR 88). Night is --bg, notes --ink2s, now --acc-hi, the person's action --acc.
      Space: 4, 8, 12, 16, 24, 32, 48. */
   --moon:var(--lit,var(--acc));--stop:#ff6b78;
-  --card:linear-gradient(180deg,rgb(var(--edge-l)/.15),rgb(var(--edge-l)/.06));--glass:rgb(var(--surf)/.9);--line:color-mix(in srgb,var(--ink2) 14%,transparent);
+  --card:linear-gradient(180deg,rgb(var(--edge-l)/.15),rgb(var(--edge-l)/.06));--glass:rgb(var(--surf)/var(--gw));--line:color-mix(in srgb,var(--ink2) 14%,transparent);
   --edge:24px;--gap:12px;--ctl:56px;--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));
   --abre:cubic-bezier(.3,.7,.2,1);--folha:cubic-bezier(.2,.8,.2,1);
   --sans:Archivo,"Segoe UI",system-ui,sans-serif;

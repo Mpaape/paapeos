@@ -1,6 +1,6 @@
 //! A click on a service that is stopped: it says so before anything opens.
 
-use super::{ask, home, sign_in, Browser, Lab};
+use super::{ask, clear_windows, home, sign_in, Browser, Lab};
 
 #[test]
 fn a_stopped_service_says_so_before_it_is_opened() {
@@ -16,6 +16,7 @@ fn a_stopped_service_says_so_before_it_is_opened() {
     sign_in(&mut browser, base, &lab.token);
     for (width, height, phone) in [(1440, 900, false), (393, 851, true)] {
         browser.emulate(width, height, phone, true);
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/shell"));
         home(&mut browser);
         // The page has a deadline: what was read before is what it draws.
@@ -23,6 +24,7 @@ fn a_stopped_service_says_so_before_it_is_opened() {
             let read = ask(&mut browser, "GET", &format!("/api/v1/{list}"), "");
             assert!(!read.is_null(), "{width}: the {list}");
         }
+        clear_windows(&mut browser);
         browser.open(&format!("{base}/shell"));
         home(&mut browser);
         browser.eval("window.opened = 0; window.open = () => { window.opened += 1; }");

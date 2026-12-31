@@ -468,6 +468,7 @@
     if (id === 'password') { location.href = '/password'; return; }
     if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
+      if (SHELL.clearWindows) SHELL.clearWindows();
       const form = $('#control').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
       return;
@@ -1001,6 +1002,118 @@
   const os = $('#os');
   const W = new Map();
   let Z = 20, made = 0;
+
+  /* ---------- what is open stays on this browser, for the session that is here; a form with a password or a code is
+     never kept ---------- */
+  const SAVED = 'paapeos.shell.windows';
+  const storeKey = () => S.csrf ? SAVED + '.' + S.csrf : S.bearer ? SAVED : null;
+  let restoring = false, saving = null;
+  const sensitive = win => {
+    const node = win.el;
+    if (!node || node.dataset.secret || node.querySelector('.secret,[data-secret]')) return true;
+    for (const form of node.querySelectorAll('form')) {
+      if (form.querySelector('input[type="password"],input[autocomplete="current-password"],input[autocomplete="new-password"],input[autocomplete="one-time-code"],textarea[autocomplete="one-time-code"]')) return true;
+      for (const field of form.querySelectorAll('input:not([type="hidden"]),textarea,select')) {
+        const label = field.id && node.querySelector(`label[for="${CSS.escape(field.id)}"]`);
+        const words = [field.name, field.id, field.getAttribute('aria-label'), field.getAttribute('autocomplete'), field.getAttribute('placeholder'), label ? label.textContent : ''].filter(Boolean).join(' ').toLowerCase();
+        if (/(password|passwd|senha|contrase\u00f1a|contrasena|one[- ]?time|otp|secret|token|code|c\u00f3digo|codigo|pin|2fa)/.test(words)) return true;
+      }
+    }
+    return false;
+  };
+  function saveWindows() {
+    if (restoring || (S.phone && S.phone())) return;
+    const key = storeKey();
+    if (!key) return;
+    const list = [...W.values()].filter(win => win.reopen && !sensitive(win))
+      .sort((a, b) => (+a.el.style.zIndex || 0) - (+b.el.style.zIndex || 0)).map(win => {
+        const place = win.el.dataset.place || null;
+        const one = { key: win.key, reopen: win.reopen, place, hidden: !!win.el.hidden };
+        if (place === 'free' && win.loose) {
+          const { left, top, width, height } = win.loose;
+          if ([left, top, width, height].every(Number.isFinite)) one.box = { left, top, width, height };
+        }
+        return one;
+      });
+    try {
+      if (list.length) localStorage.setItem(key, JSON.stringify(list));
+      else localStorage.removeItem(key);
+    } catch (e) { }
+  }
+  function queueSave() {
+    if (restoring) return;
+    clearTimeout(saving);
+    saving = setTimeout(saveWindows, 120);
+  }
+  function forgetWindows() {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key === SAVED || (key && key.startsWith(SAVED + '.'))) localStorage.removeItem(key);
+      }
+    } catch (e) { }
+  }
+  S.clearWindows = forgetWindows;
+  function restoreWindows() {
+    if (S.phone && S.phone()) return;
+    const key = storeKey();
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const other = localStorage.key(i);
+        if (other && (other === SAVED || other.startsWith(SAVED + '.')) && other !== key) localStorage.removeItem(other);
+      }
+    } catch (e) { }
+    if (!key) return;
+    let list = null;
+    try { list = JSON.parse(localStorage.getItem(key)); } catch (e) { }
+    if (!Array.isArray(list) || !list.length) return;
+    restoring = true;
+    const made = [];
+    try {
+      for (const item of list) {
+        if (!item || typeof item !== 'object' || typeof item.key !== 'string' || !item.reopen || typeof item.reopen !== 'object') continue;
+        const reopen = item.reopen;
+        if (typeof reopen.open !== 'string' && !(reopen.target && typeof reopen.target === 'object')) continue;
+        const before = new Set(W.keys());
+        try {
+          if (reopen.open === 'section:files') S.openFiles(reopen.files || null, null);
+          else if (typeof reopen.open === 'string') S.open(reopen.open, null, null);
+          else S.go(reopen.target, null);
+        } catch (e) { continue; }
+        const win = W.get(item.key) || [...W.values()].find(w => !before.has(w.key));
+        if (!win) continue;
+        const place = ['left', 'right', 'full', 'free'].includes(item.place) ? item.place : null;
+        if (place === 'free' && item.box && ['left', 'top', 'width', 'height'].every(k => Number.isFinite(item.box[k]))) {
+          win.loose = { left: item.box.left, top: item.box.top, width: item.box.width, height: item.box.height };
+          win.el.dataset.place = 'free';
+          for (const k of ['left', 'top', 'width', 'height']) win.el.style[k] = win.loose[k] + 'px';
+        } else if (place && place !== 'free') {
+          win.el.dataset.place = place;
+          for (const k of ['left', 'top', 'width', 'height']) win.el.style.removeProperty(k);
+        }
+        const half = win.el.querySelector('[data-place="half"]');
+        if (half) half.setAttribute('aria-pressed', String(place === 'left' || place === 'right'));
+        const full = win.el.querySelector('[data-place="full"]');
+        if (full) full.setAttribute('aria-pressed', String(place === 'full'));
+        win.el.hidden = !!item.hidden;
+        made.push(win);
+      }
+    } finally { restoring = false; }
+    if (!made.length) return;
+    let frontWin = null;
+    for (const win of made) if (!win.el.hidden) frontWin = win;
+    if (frontWin) focusWin(frontWin);
+    else {
+      for (const win of made) win.el.classList.remove('on');
+      $('#appname').textContent = '';
+    }
+    let z = Z;
+    for (const win of made) win.el.style.zIndex = String(++z);
+    Z = z;
+    if (frontWin) focusWin(frontWin);
+    dockMark();
+    settled();
+  }
 
   const safeHref = url => typeof url === 'string' && (/^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))) ? url : null;
   const wordOf = health => ({ up: 'up', degraded: 'degraded', down: 'down' }[health] || 'unknown');
@@ -3128,8 +3241,9 @@
   S.openFiles = async (target, from) => {
     const key = 's:files';
     from = clear(key, from);
+    const reopen = { open: 'section:files', files: target ? JSON.parse(JSON.stringify(target)) : null };
     let win = W.get(key);
-    if (win) restore(win); else { win = makeWin(key, S.DATA.files.home, tileOf(null, key), from); quietLine(win, T.loading); }
+    if (win) { win.reopen = reopen; restore(win); } else { win = makeWin(key, S.DATA.files.home, tileOf(null, key), from); win.reopen = reopen; quietLine(win, T.loading); }
     await readFiles();
     if (W.get(key) !== win) return;
     if (S.files) S.files.open(win, target);
@@ -3146,8 +3260,9 @@
     trail.push(placeOf(key));
     if (trail.length > 10) trail.shift();
     let win = W.get(key);
-    if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
+    if (win) { win.reopen = { open }; restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
     win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);
+    win.reopen = { open };
     if (open.startsWith('module:')) loadScreen(win, '/api/v1/ui/' + encodeURIComponent(open.slice(7)));
     else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
@@ -3165,9 +3280,10 @@
     const net = target.kind === 'network', own = net || target.kind === 'app_screen', key = net ? NET : own ? 'app:' + target.app : 'place:' + target.kind;
     from = clear(key, from);
     if (net) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
+    const reopen = { target: JSON.parse(JSON.stringify(target)) };
     let win = W.get(key);
-    if (win) restore(win);
-    else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : signed(key), from);
+    if (win) { win.reopen = reopen; restore(win); }
+    else { win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : signed(key), from); win.reopen = reopen; }
     openPlace(target, win, true);
   };
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
@@ -3177,6 +3293,20 @@
   const fitted = win => { const v = topView(win); if (v && figOf(v)) { v.sig = ''; reread(win); } };
   S.window = { show, screen, paint, closeWin, W, focusWin, makeWin, openPlace, minimize, front, fitted };
   S.dockMark = dockMark;
+  new MutationObserver(all => {
+    for (const m of all) {
+      if (m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && n.matches && n.matches('.win,.mapp'))) { queueSave(); return; }
+      if (m.type === 'attributes' && m.target.nodeType === 1 && m.target.matches && m.target.matches('.win,.mapp')) { queueSave(); return; }
+    }
+  }).observe($('#wins'), { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'data-place'] });
+  addEventListener('pagehide', () => { clearTimeout(saving); saving = null; saveWindows(); });
+  addEventListener('beforeunload', () => { clearTimeout(saving); saving = null; saveWindows(); });
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (form && form.matches && form.matches('form[action="/logout"]')) forgetWindows();
+  }, true);
+  if (document.readyState === 'complete') restoreWindows();
+  else addEventListener('DOMContentLoaded', restoreWindows, { once: true });
   /* the dock: an open app's icon brings its window back */
   $('#dock').addEventListener('click', e => {
     const d = e.target.closest('.di[data-key]');

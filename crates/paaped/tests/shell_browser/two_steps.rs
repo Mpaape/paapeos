@@ -31,6 +31,7 @@ fn types_the_password(browser: &mut Browser) {
 /// Whoever is on the page signs out and is forgotten, then types the name and
 /// the password again.
 fn signs_in_anew(browser: &mut Browser, base: &str) {
+    clear_windows(browser);
     browser.open(&format!("{base}/sessions"));
     browser.click("forgetting", "form[action='/logout'] button[name=forget]");
     browser.wait_for("the sign-in page", "location.pathname === '/login'");
@@ -268,6 +269,7 @@ fn a_second_factor_is_offered_once_turned_on_asked_for_and_turned_off() {
     browser.speak("pt-BR");
     // Remembered, as every way in but the token's asks for.
     sign_in(&mut browser, base, &lab.members[0]);
+    clear_windows(&mut browser);
     browser.open(&format!("{base}/password"));
     write_in(&mut browser, "#password", PASSWORD);
     browser.click("Save", ".acts .button.primary");
@@ -336,6 +338,7 @@ fn walk(browser: &mut Browser, base: &str, size: Size) {
             "document.readyState === 'complete' && !document.querySelector('ul.kept') \
              && document.querySelector('#second-factor-form input[name=step][value=off]')",
         );
+        clear_windows(browser);
         browser.open(&format!("{base}/shell"));
     } else {
         browser.click("Done", "[data-ends]");
@@ -365,6 +368,7 @@ fn walk(browser: &mut Browser, base: &str, size: Size) {
     browser.click("Sign in", ".acts .button.primary");
     browser.wait_for("signed in", "!location.pathname.startsWith('/login')");
 
+    clear_windows(browser);
     browser.open(&format!("{base}/second-factor"));
     size.looks(browser, "on", TITLE, ".acts .button");
     let said = browser.eval("document.querySelector('.zone').innerText");
@@ -456,6 +460,7 @@ fn a_second_factor_turned_on_for_an_application_ends_in_it() {
         size.emulate(&mut browser);
         browser.held = (200, "arrived");
         browser.hold(&["https://cofre.home.example.org/*"]);
+        clear_windows(&mut browser);
         browser.open(&format!(
             "{base}/openid/authorize?response_type=code&client_id=cofre&redirect_uri={VAULT}/back\
              &scope=openid&state=s1&nonce=n1&code_challenge={}&code_challenge_method=S256",
