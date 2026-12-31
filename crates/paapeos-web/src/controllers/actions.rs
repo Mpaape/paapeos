@@ -12,7 +12,8 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::actions::catalog::{
-    EXPOSURE_APPLY, MEDIA_WATCH, PEOPLE_SET, RESTART, STUDY_NEW_DECK,
+    DEVICE_ACCESS_UNDO, DEVICE_REQUEST_DENY, EXPOSURE_APPLY, MEDIA_WATCH, PEOPLE_SET, RESTART,
+    STUDY_NEW_DECK,
 };
 use paapeos_app::actions::{confirmed, CallError, Called, PROOF};
 use paapeos_app::apps::{clean_to, exact_text, sent_values, Filled};
@@ -341,11 +342,21 @@ impl Ran {
 pub(crate) async fn run_command(
     state: &Shared,
     tx: &Texts<'_>,
+    caller: &Caller,
     principal: &Principal,
     command: Command,
     values: Values,
     server: Option<String>,
 ) -> Ran {
+    if let Command::Call {
+        action, arguments, ..
+    } = &command
+    {
+        if action == DEVICE_REQUEST_DENY || action == DEVICE_ACCESS_UNDO {
+            return device_from_notice(state, tx, caller, principal, action, arguments, &command)
+                .await;
+        }
+    }
     if let Some((kind, workload)) = command.restart_target() {
         let (status, tone, key, detail) = restart_notice(state, tx.asker, kind, workload).await;
         return Ran::Screen(status, notice(tx, Module::Infra, tone, key, detail));
@@ -532,6 +543,110 @@ async fn network(
                 Tone::Failed,
                 "action.not_audited",
                 Some(problem.to_string()),
+            ),
+        ),
+    }
+}
+
+/// Runs the two commands of the notices about devices: refusing a request,
+/// and "not me", which ends an approval and leads to the devices.
+async fn device_from_notice(
+    state: &Shared,
+    tx: &Texts<'_>,
+    caller: &Caller,
+    principal: &Principal,
+    action: &str,
+    arguments: &serde_json::Map<String, serde_json::Value>,
+    command: &Command,
+) -> Ran {
+    let then = match command {
+        Command::Call { then, .. } => then.as_deref().cloned(),
+        _ => None,
+    };
+    let prevented = || {
+        Ran::Screen(
+            StatusCode::FORBIDDEN,
+            notice(
+                tx,
+                Module::Overview,
+                Tone::Failed,
+                "action.refused",
+                Some("only a browser session answers a device request".to_string()),
+            ),
+        )
+    };
+    let Some(session) = caller
+        .session
+        .as_deref()
+        .filter(|_| caller.via == Via::Session)
+    else {
+        return prevented();
+    };
+    let id = arguments
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if action == DEVICE_REQUEST_DENY {
+        let named = crate::auth::Named::default();
+        return match state
+            .auth
+            .decide_device(
+                principal,
+                session,
+                id,
+                paapeos_app::device_login::Decision::Deny,
+                named,
+            )
+            .await
+        {
+            Ok(_) => Ran::Done {
+                target: then.unwrap_or(Target::Notifications),
+                message: None,
+                said: None,
+            },
+            Err(paapeos_app::device_login::DeviceLoginError::Refused(
+                paapeos_app::device_login::DeviceError::NotFound,
+            )) => Ran::Screen(
+                StatusCode::NOT_FOUND,
+                notice(tx, Module::Overview, Tone::Empty, "approve.none", None),
+            ),
+            Err(_) => Ran::Screen(
+                StatusCode::SERVICE_UNAVAILABLE,
+                notice(
+                    tx,
+                    Module::Overview,
+                    Tone::Failed,
+                    "device.unavailable",
+                    None,
+                ),
+            ),
+        };
+    }
+    let mut lost = Vec::new();
+    match crate::controllers::device::undo(state, principal, id, &mut lost).await {
+        Ok(_) => Ran::Done {
+            target: then.unwrap_or(Target::Devices),
+            message: None,
+            said: None,
+        },
+        Err(SessionError::FirstDay(day)) => Ran::Screen(
+            StatusCode::FORBIDDEN,
+            notice(
+                tx,
+                Module::Overview,
+                Tone::Failed,
+                "action.call_refused",
+                Some(day.to_string()),
+            ),
+        ),
+        Err(error) => Ran::Screen(
+            StatusCode::SERVICE_UNAVAILABLE,
+            notice(
+                tx,
+                Module::Overview,
+                Tone::Failed,
+                "action.call_failed",
+                Some(error.to_string()),
             ),
         ),
     }
@@ -952,6 +1067,7 @@ pub(crate) async fn form_command(
     match run_command(
         &state,
         &tx,
+        &caller,
         &principal,
         command,
         values,
@@ -1003,6 +1119,7 @@ pub(crate) async fn api_command(
     let ran = run_command(
         &state,
         &tx,
+        &caller,
         &principal,
         request.command,
         request.fields,

@@ -1,13 +1,18 @@
 //! The reader's own notifications, the newest first, and under them what
 //! they choose to be told of (ADR 15, 63).
 
-use super::{duration, Texts};
+use super::Texts;
+use crate::actions::catalog::{DEVICE_ACCESS_UNDO, DEVICE_REQUEST_DENY};
 use crate::comms::describe;
+use crate::device_login::REQUEST_TTL;
+use crate::device_notices::client_of;
 use paapeos_core::apps::AppId;
 use paapeos_core::events::{Event, EventKind, Notification, Topic};
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Choice, Command, Field, FieldKind, Screen, Status, Target, Tone,
+    Action, Block, Card, CardCommand, CardStyle, Choice, Command, Field, FieldKind, Screen, Since,
+    Status, Target, Tone,
 };
 
 /// What is newer than this is listed first, in seconds: the reader's own day
@@ -125,31 +130,114 @@ fn told(event: &EventKind) -> Vec<String> {
     }
 }
 
-fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
-    let status = (!one.read).then(|| {
-        let (health, key) = if needs(&one.event.kind) {
-            (Health::Degraded, "notices.needs")
-        } else {
-            (Health::Up, "notices.new")
-        };
-        Status {
-            health,
-            label: tx.t(key),
+fn from_line(tx: &Texts, from: &str) -> Option<String> {
+    client_of(from)
+        .filter(|address| !address.is_empty())
+        .map(|address| tx.t("notices.from").replace("{from}", address))
+}
+
+/// The network address and who let it in, kept apart from the short notice.
+fn detail(tx: &Texts, event: &EventKind) -> Vec<String> {
+    match event {
+        EventKind::DeviceAsking { from, .. } => from_line(tx, from).into_iter().collect(),
+        EventKind::DeviceAdmitted {
+            by,
+            from,
+            person: None,
+            ..
+        } => {
+            let line = match client_of(from).filter(|address| !address.is_empty()) {
+                Some(address) => tx
+                    .t("device.admitted_detail")
+                    .replace("{by}", by)
+                    .replace("{from}", address),
+                None => tx.t("device.admitted_detail_no_from").replace("{by}", by),
+            };
+            vec![line]
         }
-    });
-    let ago = time::unix(&one.event.at).map(|at| {
-        tx.t("pool.ago")
-            .replace("{time}", &duration(now.saturating_sub(at)))
-    });
+        EventKind::PasswordChanged { from, .. } | EventKind::SecondFactorChanged { from, .. } => {
+            from_line(tx, from).into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// When it happened, written in the reader's own zone by the page.
+fn happened(tx: &Texts, at: &str) -> Option<Since> {
+    let unix = time::unix(at)?;
+    let at = time::rfc3339(unix);
+    let pattern = tx.t("notices.at");
+    let text = pattern.replace("{at}", &format::timestamp(&at));
+    Some(Since { at, pattern, text })
+}
+
+fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
+    let expired = time::unix(&one.event.at).is_none_or(|at| now >= at.saturating_add(REQUEST_TTL));
+    let status = match &one.event.kind {
+        EventKind::DeviceAsking { over: true, .. } => Some(Status {
+            health: Health::Unknown,
+            label: tx.t(if expired {
+                "notices.expired"
+            } else {
+                "notices.ended"
+            }),
+        }),
+        _ if one.read => None,
+        _ => {
+            let (health, key) = if needs(&one.event.kind) {
+                (Health::Degraded, "notices.needs")
+            } else {
+                (Health::Up, "notices.new")
+            };
+            Some(Status {
+                health,
+                label: tx.t(key),
+            })
+        }
+    };
+    let mut lines = told(&one.event.kind);
+    lines.extend(detail(tx, &one.event.kind));
+    let (url, action, command) = match &one.event.kind {
+        EventKind::DeviceAsking {
+            over: false,
+            request: Some(id),
+            ..
+        } => (
+            Some(format!("/device?code={id}")),
+            Some(Action {
+                label: tx.t("approve.yes"),
+                url: format!("/device?code={id}"),
+            }),
+            Some(CardCommand {
+                label: tx.t("approve.no"),
+                command: Command::call(DEVICE_REQUEST_DENY, serde_json::json!({ "id": id }))
+                    .then(Target::Notifications),
+            }),
+        ),
+        EventKind::DeviceAdmitted {
+            approval: Some(id),
+            person: None,
+            ..
+        } => (
+            None,
+            None,
+            Some(CardCommand {
+                label: tx.t("notices.not_me"),
+                command: Command::call(DEVICE_ACCESS_UNDO, serde_json::json!({ "id": id }))
+                    .then(Target::Devices),
+            }),
+        ),
+        _ => (None, None, None),
+    };
     Some(Card {
         title: line(tx, &one.event)?,
-        lines: told(&one.event.kind),
-        subtitle: ago,
+        lines,
         status,
         target: place(tx, &one.event.kind),
-        // Answered on a page of its own, which is no screen of blocks.
-        url: matches!(one.event.kind, EventKind::DeviceAsking { over: false, .. })
-            .then(|| "/device".to_string()),
+        since: happened(tx, &one.event.at),
+        url,
+        action,
+        command,
         ..Card::default()
     })
 }

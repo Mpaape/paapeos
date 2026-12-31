@@ -1010,6 +1010,8 @@ pub enum Target {
         /// The part.
         part: crate::studio::StudioPart,
     },
+    /// The caller's own devices and programs (ADR 12).
+    Devices,
     /// A screen of an installed app (ADR 87): a place of its bar, or the
     /// detail a row of it opens.
     AppScreen {
@@ -1322,8 +1324,10 @@ impl Target {
             | Target::Trust
             // The use case shows an app only to whom it is for (ADR 87).
             | Target::AppScreen { .. }
-            // Each person reads and chooses only their own (ADR 63).
-            | Target::Notifications => crate::model::Audience::Member,
+            // Each person reads and chooses only their own (ADR 63), and
+            // sees the devices of their own token.
+            | Target::Notifications
+            | Target::Devices => crate::model::Audience::Member,
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,

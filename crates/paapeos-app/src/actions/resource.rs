@@ -96,6 +96,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | NOTIFICATIONS_READ
         | NOTIFICATIONS_CHOOSE
         | NOTIFICATIONS_CHOOSE_APP
+        | DEVICE_REQUEST_DENY
+        | DEVICE_ACCESS_UNDO
         | MEDIA_REQUEST_CANCEL => About::Nothing,
         // It may name a service, whose own rule the use case asks by what
         // the caller sees.

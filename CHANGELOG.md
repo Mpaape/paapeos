@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The television's bar follows the person's menu**: its places are in the order they gave them, a module turned off is gone, and a server from before the menu keeps the bar as it was.
 - **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
 - **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
+- `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
+- **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
+- **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
+- **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
 
 ### Fixed
 
@@ -32,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
 - The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
 - **An alert card shows its severity once**, in its coloured state and not also above the title.
+- **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
+- **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
+- **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
+- **The card of the Vault shows the service's name**, not an address broken in the middle.
+- **An agent that does not answer no longer shows a count that says every replica is up**, nor a note under its answer that contradicts it.
 
 ## [0.27.0] - 2026-12-31
 
@@ -66,16 +75,9 @@ the settings and every result.
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
 - **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
 - Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
-- **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
-- **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
-- `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
-- **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
-- **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
-- **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
 
 ### Fixed
 
-- **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
 - **An image is no longer shown as an update when it already runs the same tag and digest**, even when one side writes the digest cut short (the same digest of at least eight hexadecimal characters): it is up to date in the list, the totals, the notices, the API and the command line alike. An item whose vulnerabilities were not checked says "not checked" on its page and in the command line, never "0 vulnerabilities".
 - **Charts with bars below zero** draw them downward from a visible, labelled zero line, in another colour and outlined with a dashed edge so the sign is read without colour; the web page, the visual shell and the command line draw them the same.
 - **Times are shown in the reader's own hour and language** on Media, Monitoring, Infrastructure, Updates, Projects, tasks, the shell and `paapeos`, with the full date on hover or tap; a recent one says how many minutes ago.
@@ -93,11 +95,6 @@ the settings and every result.
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
-- **An alert card shows its severity once**, in its coloured state and not also above the title.
-- **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
-- **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
-- **The card of the Vault shows the service's name**, not an address broken in the middle.
-- **An agent that does not answer no longer shows a count that says every replica is up**, nor a note under its answer that contradicts it.
 
 ## [0.26.0] - 2026-12-30
 

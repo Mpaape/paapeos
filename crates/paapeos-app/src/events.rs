@@ -617,7 +617,9 @@ impl Notifier {
 
     /// The newest `limit` notifications of `user` and how many are unread,
     /// as `subject`, who reads them, may be told now: one delivered before a
-    /// rule hid its service is no longer among them.
+    /// rule hid its service is no longer among them. `waiting` are the access
+    /// requests that still wait at `now`: the others are over and do not
+    /// count as new, and two notices of the same request are one.
     ///
     /// # Errors
     ///
@@ -628,6 +630,8 @@ impl Notifier {
         user: &str,
         unread_only: bool,
         limit: usize,
+        waiting: &[String],
+        now: u64,
     ) -> ProviderResult<(Vec<Notification>, u64)> {
         let all = self
             .store
@@ -638,6 +642,7 @@ impl Notifier {
             .readers
             .keep(&reader, all, |one| &one.event.kind)
             .await?;
+        crate::device_notices::settle(&mut list, waiting, now);
         let unread = list.iter().filter(|one| !one.read).count() as u64;
         if unread_only {
             list.retain(|one| !one.read);

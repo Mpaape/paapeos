@@ -543,7 +543,10 @@ async fn what_was_delivered_or_logged_is_read_by_the_rules_of_now() {
         let (notifier, bo) = (&notifier, &bo);
         async move {
             notifier.set_access(toml::from_str(rules).unwrap());
-            let (list, unread) = notifier.list_for(bo, "bo", false, 10).await.unwrap();
+            let (list, unread) = notifier
+                .list_for(bo, "bo", false, 10, &[], 0)
+                .await
+                .unwrap();
             let mut ids: Vec<u64> = list.iter().map(|one| one.id).collect();
             ids.reverse();
             assert_eq!(unread, ids.len() as u64);
@@ -561,7 +564,7 @@ async fn what_was_delivered_or_logged_is_read_by_the_rules_of_now() {
         [1, 2, 4]
     );
     assert_eq!(read("[apps.finance]\n").await, [1, 4]);
-    let (one, unread) = notifier.list_for(&bo, "bo", true, 1).await.unwrap();
+    let (one, unread) = notifier.list_for(&bo, "bo", true, 1, &[], 0).await.unwrap();
     assert_eq!((one.len(), unread), (1, 2));
 }
 
@@ -577,7 +580,10 @@ async fn told(notifier: &Notifier, name: &str, role: Role) -> (Vec<u64>, Vec<u64
     let who = who(name, role);
     let subject = Subject::person(&who);
     let page = notifier.read(&subject, 0, 100).await.unwrap();
-    let (list, _) = notifier.list_for(&subject, name, false, 100).await.unwrap();
+    let (list, _) = notifier
+        .list_for(&subject, name, false, 100, &[], 0)
+        .await
+        .unwrap();
     let mut notices: Vec<u64> = list.iter().map(|one| one.id).collect();
     notices.reverse();
     (page.events.iter().map(|e| e.seq).collect(), notices)
