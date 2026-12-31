@@ -47,6 +47,9 @@ use std::time::{Duration, Instant};
 /// How long a step may take before the test gives up.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// How many actions the server takes from one person in a minute.
+const ACTIONS: usize = 10;
+
 /// An HTTPS address the lab is shown at: what the browser asks of it is
 /// answered with the lab's pages, headers included.
 const PUBLIC: &str = "https://paapeos.homelab.example";
@@ -188,6 +191,8 @@ struct Browser {
     problems: Vec<String>,
     /// Every request the page made, as `DevTools` describes it.
     requests: Vec<String>,
+    /// When the page asked for each action of the last minute.
+    acted: Vec<Instant>,
     /// The port of the server that answers in the place of [`PUBLIC`].
     behind: u16,
     /// What every other request that is held is answered with.
@@ -244,6 +249,7 @@ impl Browser {
             sent: 0,
             problems: Vec::new(),
             requests: Vec::new(),
+            acted: Vec::new(),
             behind: 0,
             held: (502, ""),
         };
@@ -356,6 +362,11 @@ impl Browser {
                 if url.ends_with("/device/enrol/name") {
                     request["postData"].take();
                     request["postDataEntries"].take();
+                }
+                let path = url_path(request["url"].as_str().unwrap_or_default());
+                let acts = path == "/api/v1/commands" || path.starts_with("/api/v1/apps/");
+                if acts && request["method"] != "GET" {
+                    self.acted.push(Instant::now());
                 }
                 self.requests.push(request.to_string());
             }
@@ -522,6 +533,23 @@ impl Browser {
                 panic!("the page never showed {what} ({condition}): {there:?}");
             }
             std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Waits until the server takes `more` actions of whoever is signed in. It
+    /// counts them by the minute, and the walks of one person after another
+    /// ask for more than that when the computer is fast enough.
+    fn room_for(&mut self, more: usize) {
+        // A second more than a minute: the server heard of each a little later.
+        const COUNTED: Duration = Duration::from_secs(61);
+        // What was asked for since the last answer is read first.
+        self.eval_unless_it_left("1");
+        loop {
+            self.acted.retain(|at| at.elapsed() < COUNTED);
+            if self.acted.len() + more <= ACTIONS {
+                return;
+            }
+            std::thread::sleep(COUNTED.saturating_sub(self.acted[0].elapsed()));
         }
     }
 
@@ -764,9 +792,18 @@ fn asked_of(port: u16, path: &str, form: Option<&str>) -> Option<(Headers, Vec<u
     Some((headers, body))
 }
 
+/// The path of an address, without what comes after it.
+fn url_path(url: &str) -> &str {
+    let after = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = after.find('/').map_or("", |at| &after[at..]);
+    path.split(['?', '#']).next().unwrap_or(path)
+}
+
 /// Waits for the home screen and its script: the page is drawn by the
-/// server, and the script that makes it work fills in the clock.
+/// server, and the script that makes it work fills in the clock. A walk begins
+/// here, with room for the actions it asks for.
 fn home(browser: &mut Browser) {
+    browser.room_for(ACTIONS / 2);
     browser.wait_for(
         "the home screen and its script",
         "document.readyState === 'complete' && document.querySelector('#dock .di') && document.querySelector('#clock').textContent !== ''",
