@@ -480,7 +480,8 @@ impl App {
             return;
         }
         let before = self.bands.clone();
-        let bands = self.framed(std::mem::take(&mut self.bands));
+        let drawn = std::mem::take(&mut self.bands);
+        let bands = self.framed(drawn);
         let lengths = draw::lengths(&bands);
         let in_bar = self.focus.position().filter(|_| self.focus.in_bar());
         let same = in_bar.and_then(|at| draw::same_place(&before, &bands, at.column));
@@ -1463,7 +1464,7 @@ fn signed_in(server: &str, credential: String) {
             .clone()
             .map(|server| (server, app.settings.credential.clone()))
     });
-    if let Some((server, credential)) = refresh {
+    if let Some((server, credential)) = refresh.flatten() {
         menu::refresh(server, credential);
     }
     if returned == Some(true) {
