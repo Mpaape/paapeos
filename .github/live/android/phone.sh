@@ -37,7 +37,7 @@ phone_end() {
 trap phone_end EXIT
 stack() {
   command -v gdb > /dev/null || sudo apt-get install -qy --no-install-recommends gdb > /dev/null
-  gdb -batch -ex 'info threads' -ex 'bt 40' "$(find "$sdk/emulator/qemu" -name 'qemu-system-x86_64-headless')" "$1"
+  gdb -batch -ex 'info threads' -ex 'bt 12' -ex 'x/6i $pc' "$(find "$sdk/emulator/qemu" -name 'qemu-system-x86_64-headless')" "$1"
 }
 
 # ------------------------------------------------------------ the telephone

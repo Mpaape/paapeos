@@ -13,10 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { android: android-36, walk: walk, gpu: swiftshader_indirect, round: 1 }
-          - { android: android-37.2, walk: walk, gpu: swiftshader_indirect, round: 1 }
-          - { android: android-36, walk: starts, gpu: swiftshader_indirect, round: 1 }
-          - { android: android-36, walk: starts, gpu: swiftshader_indirect, round: 2 }
+          - { android: android-36, walk: starts, gpu: swangle, round: 1 }
+          - { android: android-36, walk: starts, gpu: lavapipe, round: 1 }
+          - { android: android-37.2, walk: starts, gpu: swangle, round: 1 }
+          - { android: android-37.2, walk: starts, gpu: swiftshader_indirect, round: 1 }
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
