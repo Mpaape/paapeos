@@ -680,6 +680,37 @@ async fn what_needs_attention_is_told_to_who_reads_its_source() {
     assert_eq!(unread_ids(&notifier, "bo").await, [5, 3]);
 }
 
+/// A certificate says the hosts it is for, and one of them may be the host of
+/// an application that is hidden from the reader of its issuer.
+#[tokio::test]
+async fn a_certificate_is_told_only_to_who_has_nothing_hidden() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 1000, 4).await;
+    let rules = "[services.diary.people]\nana = \"read\"\nbo = \"discover\"\n";
+    let notifier = house(&store, &bus, rules).await;
+    for name in ["ana", "bo"] {
+        let topics = vec![Topic::Attention];
+        notifier.subscribe(name, topics).await.unwrap();
+    }
+    let ended = EventKind::AttentionChanged {
+        key: "certificate-diary".into(),
+        what: paapeos_core::api::AttentionKind::Certificate,
+        severity: Health::Down,
+        title: "web/diary".into(),
+        detail: "diary.example.org · 2026-01-01".into(),
+        module: paapeos_core::model::Module::Security,
+        source: Some("issuer".into()),
+        over: false,
+    };
+    bus.publish(ended).await.unwrap();
+    notifier.catch_up().await.unwrap();
+    assert_eq!(unread_ids(&notifier, "ana").await, [1]);
+    assert!(unread_ids(&notifier, "bo").await.is_empty());
+    let bo = who("bo", Role::Viewer);
+    let page = notifier.read(&Subject::person(&bo), 0, 10).await.unwrap();
+    assert!(page.events.is_empty());
+}
+
 /// ADR 86: who was let in is told, and can be undone, for a day. Devices that
 /// ask meanwhile, each of which is told too, do not push it out.
 #[tokio::test]

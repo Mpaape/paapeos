@@ -26,6 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The button of an invitation, pressed before the page had heard whom the invitation is for, signed you in and left the used invitation in the tab: it is forgotten there now, as it is otherwise.
+- An address of `[forward_auth] asked_at` with a space, a backslash or a control character in it is refused at start, and by `--check`. It could be read in two ways, and the lines for the proxies carry it as it is written.
+- **Breaking (Rust API):** `host` of `paapeos_app::sign_in::SignIn` is an `Option`: there is none for whoever may not open the application.
+
+### Security
+
+- **Whoever may only know that an application is there is no longer told its host.** With `discover` in `[access]`, a viewer read in **Settings > Sign-in for applications** the host of an application of `[forward_auth.apps]`, also in place of a name it did not have, and the paths it lets anybody reach. An application that a cluster publishes at that host, and a link without a rule that leads there, told it too: on the Apps page and the home screen, in `GET /api/v1/apps`, in the command line and in what agents read. So did the ingresses of a cluster, the map, the local records of a DNS filter, the routes and the certificates, in **Network** and **Security**, and the event that a certificate ends, which is now told only to who has nothing hidden.
+- **A member is told nothing of an application of `[forward_auth.apps]` that is an installed app without a rule**, whose sign-in refuses them. What needs attention could name its host.
 
 ## [0.25.0] - 2026-12-30
 

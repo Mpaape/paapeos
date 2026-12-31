@@ -831,7 +831,7 @@ impl<'a> List<'a> {
         for entry in entries.iter().filter(|entry| entry.to_act_on) {
             let origin = Origin {
                 part: part.clone(),
-                apart: &entry.host,
+                apart: entry.host.as_deref().unwrap_or(&entry.id),
                 outage_of: None,
             };
             match (entry.state, &entry.address) {

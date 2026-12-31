@@ -364,6 +364,43 @@ fn a_mistake_is_refused_with_its_key_named() {
     }
 }
 
+/// The lines for the proxies carry it as it is written, so what one reader
+/// would repair and another take for something else is refused.
+#[test]
+fn where_a_proxy_asks_is_one_plain_address() {
+    let asked_at = |address: &str| {
+        let section = ForwardAuth {
+            asked_at: vec![address.to_string()],
+            ..ForwardAuth::default()
+        };
+        section.validate()
+    };
+    for good in [
+        "http://paapeos.internal.example:8080/forward-auth",
+        "https://PAAPEOS.example.org/below/forward-auth",
+        "http://[2001:db8::1]:8080/forward-auth",
+    ] {
+        assert_eq!(asked_at(good), Ok(()), "{good}");
+    }
+    for bad in [
+        "http://paapeos.example.org/a proxy/forward-auth",
+        "http://paapeos.example.org/forward-auth ",
+        " http://paapeos.example.org/forward-auth",
+        "http://paapeos.example.org/\tforward-auth",
+        "http://paapeos.example.org\\forward-auth",
+        "http:paapeos.example.org/forward-auth",
+        "http:///paapeos.example.org/forward-auth",
+        "http://ana@paapeos.example.org/forward-auth",
+        "http://paapeos.example.org/forward-auth?x=1",
+        "http://paapeos.example.org/forward-auth#x",
+        "http://paapeos.example.org/",
+        "ftp://paapeos.example.org/forward-auth",
+    ] {
+        let refused = asked_at(bad).expect_err(bad);
+        assert!(refused.starts_with("forward_auth.asked_at: "), "{refused}");
+    }
+}
+
 #[test]
 fn it_needs_a_sign_in_an_https_address_and_a_proxy() {
     let good = Server {
