@@ -348,6 +348,8 @@
 "storage.backup_late" = "Copia atrasada"
 "storage.open_backup" = "Abrir {name}"
 "monitoring.alerts" = "Necesitan atención"
+"monitoring.need.one" = "necesita atención"
+"monitoring.need.other" = "necesitan atención"
 "monitoring.checks" = "Comprobaciones de salud"
 "monitoring.checks_summary" = "{ok} de {all} comprobaciones de salud en orden."
 "monitoring.day_calm" = "Ninguna falla en las últimas 24 horas."

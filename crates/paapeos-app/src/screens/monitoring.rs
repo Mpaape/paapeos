@@ -9,7 +9,8 @@ use paapeos_core::presentation::figure::{Figure, Span};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardCommand, CardStyle, Cell, Column, Command, Screen, Since, Status, Target, Tone,
+    Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Screen, Since, Status,
+    Target, Tone,
 };
 use paapeos_core::service::{Capability, ServiceInfo};
 use paapeos_core::Section;
@@ -93,11 +94,9 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
         Some(_) => not_known(tx),
         None => tx.status(item.severity),
     };
-    let eyebrow = Some(if item.affects.is_empty() {
-        tx.t(item.kind.text_key())
-    } else {
-        tx.t("attention.cause")
-    });
+    // The title says what kind of thing it is; over it only that others stopped
+    // because of this one.
+    let eyebrow = (!item.affects.is_empty()).then(|| tx.t("attention.cause"));
     let (command, more) = stopping(tx, &item.id, &item.title);
     let title = paapeos_core::attention::text_of(tx.i18n, tx.lang, item);
     if let Some(suggestion) = &item.suggestion {
@@ -325,12 +324,60 @@ fn day_block(tx: &Texts, data: &Monitoring, failures: &[Failure], now: u64) -> O
         slots: Vec::new(),
         spans,
     };
-    let summary = if failures.is_empty() {
+    Some(figure.block(&day_words(tx, failures)))
+}
+
+/// The last day in words: how many failures it had.
+fn day_words(tx: &Texts, failures: &[Failure]) -> String {
+    if failures.is_empty() {
         tx.t("monitoring.day_calm")
     } else {
         tx.count("monitoring.day_failures", failures.len() as u64)
-    };
-    Some(figure.block(&summary))
+    }
+}
+
+/// The answer over the lists: how many things need attention, and without any
+/// how many checks are in order; `None` where nothing was read.
+fn answer(
+    tx: &Texts,
+    data: &Monitoring,
+    day: String,
+    in_order: Option<(usize, usize)>,
+) -> Option<Block> {
+    let many = data.attention.len();
+    if many > 0 {
+        let health = data.attention.iter().map(|item| item.severity);
+        return Some(Block::Hero {
+            eyebrow: day,
+            headline: tx.count("monitoring.need", many as u64),
+            health: health.fold(Health::Degraded, Health::worst),
+            facts: vec![Fact {
+                value: many.to_string(),
+                label: String::new(),
+            }],
+        });
+    }
+    let (ok, all) = in_order.filter(|(_, all)| *all > 0)?;
+    Some(Block::Hero {
+        eyebrow: day,
+        headline: checks_summary(tx, ok, all),
+        health: if ok == all {
+            Health::Up
+        } else {
+            Health::Unknown
+        },
+        facts: vec![Fact {
+            value: ok.to_string(),
+            label: String::new(),
+        }],
+    })
+}
+
+fn checks_summary(tx: &Texts, ok: usize, all: usize) -> String {
+    tx.with(
+        "monitoring.checks_summary",
+        &[("ok", &ok.to_string()), ("all", &all.to_string())],
+    )
 }
 
 /// What failed in the last day, with its start, its end and how long it took.
@@ -505,6 +552,13 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
     }
     failures.sort_by_key(|failure| failure.from);
     let mut blocks: Vec<Block> = day_block(tx, data, &failures, now).into_iter().collect();
+    let in_order = data.checks.ready().map(|checks| {
+        let ok = |check: &&Check| check.healthy && check.old(now).is_none();
+        (checks.iter().filter(ok).count(), checks.len())
+    });
+    // The day is of the checks: without them there is none to speak of.
+    let day = in_order.map_or_else(String::new, |_| day_words(tx, &failures));
+    blocks.extend(answer(tx, data, day, in_order));
     let title = tx.t("monitoring.alerts");
     blocks.push(if data.attention.is_empty() {
         match &data.alerts {
@@ -544,25 +598,16 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
         Section::Failed(error) => blocks.push(tx.failed(title, error)),
         Section::Ready(checks) if checks.is_empty() => blocks.push(tx.empty(title)),
         Section::Ready(checks) => {
-            let ok = checks
-                .iter()
-                .filter(|check| check.healthy && check.old(now).is_none())
-                .count();
-            let text = tx
-                .t("monitoring.checks_summary")
-                .replace("{ok}", &ok.to_string())
-                .replace("{all}", &checks.len().to_string());
-            blocks.push(Block::Notice {
-                title,
-                tone: if ok == checks.len() {
-                    Tone::Good
-                } else {
-                    Tone::Empty
-                },
-                text,
-                detail: None,
-                code: None,
-            });
+            // Where nothing needs attention, this is the answer above.
+            if let (false, Some((ok, all))) = (data.attention.is_empty(), in_order) {
+                blocks.push(Block::Notice {
+                    title,
+                    tone: if ok == all { Tone::Good } else { Tone::Empty },
+                    text: checks_summary(tx, ok, all),
+                    detail: None,
+                    code: None,
+                });
+            }
             if let Some(block) = checks_by_group(tx, checks, now) {
                 blocks.push(block);
             }
@@ -666,6 +711,7 @@ mod tests {
         with_caller(|tx| {
             let card = attention_card(tx, &job);
             assert_eq!(card.title, "Scheduled job backup/night failed");
+            assert_eq!(card.eyebrow, None, "its kind is in the title already");
             assert_eq!(
                 card.status.as_ref().map(|status| status.label.as_str()),
                 Some("Degraded")
@@ -736,7 +782,22 @@ mod tests {
             assert!(cards[0].title.contains("backup/night"));
             let said = serde_json::to_string(&screen.blocks).unwrap();
             assert!(!said.contains("No ar"), "{said}");
-            assert!(said.contains("3 of 3 health checks in order."), "{said}");
+            assert_eq!(said.matches("3 of 3 health checks in order.").count(), 1);
+            // The answer is a number with its words, and the day beside it.
+            let Block::Hero {
+                facts,
+                headline,
+                eyebrow,
+                ..
+            } = &screen.blocks[1]
+            else {
+                panic!("the answer after the day: {:?}", screen.blocks);
+            };
+            assert_eq!(
+                (facts[0].value.as_str(), headline.as_str()),
+                ("1", "needs attention")
+            );
+            assert_eq!(eyebrow, "No failures in the last 24 hours.");
         });
     }
 
@@ -788,6 +849,10 @@ mod tests {
             else {
                 panic!("the day first: {:?}", screen.blocks);
             };
+            // Nothing needs attention: the checks in order are the answer,
+            // said once.
+            let said = serde_json::to_string(&screen.blocks).unwrap();
+            assert_eq!(said.matches("1 of 1 health checks in order.").count(), 1);
             assert_eq!(spans.len(), 1, "{spans:?}");
             assert_eq!(spans[0].name, "wiki");
             assert_eq!(spans[0].from, now - 6000);

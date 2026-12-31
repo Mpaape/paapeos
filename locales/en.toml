@@ -348,6 +348,8 @@
 "storage.backup_late" = "Late copy"
 "storage.open_backup" = "Open {name}"
 "monitoring.alerts" = "Needs attention"
+"monitoring.need.one" = "needs attention"
+"monitoring.need.other" = "need attention"
 "monitoring.checks" = "Health checks"
 "monitoring.checks_summary" = "{ok} of {all} health checks in order."
 "monitoring.day_calm" = "No failures in the last 24 hours."
