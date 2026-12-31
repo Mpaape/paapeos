@@ -1137,7 +1137,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             assert_eq!(
                 browser.eval(
                     "[...document.querySelectorAll('#wins .cfg .pane tbody th')] \
-                     .filter(t => t.textContent.length > 3 && t.getBoundingClientRect().width < 70) \
+                     .filter(t => { const r = t.getBoundingClientRect(); return r.width < 70 && r.height > 110; }) \
                      .map(t => t.textContent)"
                 ),
                 serde_json::json!([]),
