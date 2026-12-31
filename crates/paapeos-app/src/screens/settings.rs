@@ -1568,7 +1568,14 @@ pub fn history(tx: &Texts<'_>, basis: &Basis<'_>, versions: &[Version]) -> Scree
                 health: Health::Up,
                 label: tx.t("settings.current"),
             }),
-            footer: (!what.is_empty()).then_some(number),
+            // The mark of the current one is a dot in a list of news: its
+            // word stands here too.
+            footer: match (what.is_empty(), current) {
+                (true, false) => None,
+                (true, true) => Some(tx.t("settings.current")),
+                (false, false) => Some(number),
+                (false, true) => Some(format!("{number} · {}", tx.t("settings.current"))),
+            },
             since: Some(Since {
                 text: pattern.replace("{at}", &stamp),
                 pattern: pattern.clone(),

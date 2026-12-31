@@ -1602,6 +1602,7 @@
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
+      sinceOf(c),
       first ? meter(first.percent, `${first.label}: ${far}`, first.limit, first.usual) : null,
       ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
       cardPicture(c),
