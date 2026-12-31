@@ -880,10 +880,11 @@ def two_steps(w):
     w.the_persons_page()
     w.reach(w.t("second.title"))
 
-    def the_way_to_the_key():
+    def the_kind_of_application():
+        """Nothing on this telephone takes the key: the client asks Android before anybody presses, and the page says so."""
         nodes = look()
-        if opens := find(nodes, w.t("second.open")):
-            return opens
+        if says := find(nodes, w.t("second.none.lead")):
+            return says
         if begins := find(nodes, w.t("second.offer.now"), kind="Button"):
             tap(begins)
             time.sleep(2)
@@ -894,11 +895,7 @@ def two_steps(w):
             time.sleep(2)
         return None
 
-    until("the page of the authenticator app", the_way_to_the_key, 90)
-    w.picture("two-steps-application")
-    # Nothing on this telephone takes the key: the page says so.
-    tap(until("the button", still(lambda: seen(find(look(), w.t("second.open")))), 20))
-    see(w.t("second.none.lead"))
+    until("the page that says which kind of application is needed", the_kind_of_application, 90)
     w.picture("two-steps-no-application")
     w.reach(w.t("second.app.elsewhere"))
 
