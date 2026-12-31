@@ -331,7 +331,7 @@ impl Service {
     }
 
     async fn read_issuers(&self) -> Certificates {
-        let sources =
+        let mut sources =
             futures::future::join_all(self.providers.issuers.iter().map(|source| async {
                 IssuerSource {
                     id: source.id.clone(),
@@ -340,6 +340,12 @@ impl Service {
                 }
             }))
             .await;
+        for source in &mut sources {
+            if let paapeos_core::Section::Ready(view) = &mut source.view {
+                view.issued
+                    .retain_mut(|issued| self.tells_hosts(&mut issued.hosts));
+            }
+        }
         let mut certificates = Certificates {
             sources,
             ..Certificates::default()
@@ -385,6 +391,9 @@ impl Service {
                     crate::PARALLEL,
                 )
                 .await;
+                for one in &mut served {
+                    one.names.retain(|name| !self.withholds_host(name));
+                }
                 served.sort_by(|a, b| a.address.cmp(&b.address));
                 served
             }
@@ -413,6 +422,12 @@ impl Service {
                 service.unknown.push(Unknown::DeclarationsUnreadable);
             }
         }
+        // What publishes a service may publish others too. The hosts are cut
+        // here, where how far it reaches was already told by all of them.
+        for route in reach.services.iter_mut().flat_map(|one| &mut one.routes) {
+            route.hosts.retain(|host| !self.withholds_host(host));
+            route.may_take.retain(|host| !self.withholds_host(host));
+        }
         // An application open without the sign-in it is to require comes
         // before everything else.
         let mut sign_ins = self.sign_ins().await;
@@ -436,7 +451,7 @@ impl Service {
                 let address = seen.address?;
                 Some(Concern::SignIn {
                     name: seen.name,
-                    host: seen.host,
+                    host: seen.host?,
                     asked: seen.asked,
                     by_route: seen.by_route,
                     direct: seen.direct,

@@ -128,7 +128,7 @@ fn sign_in_row(tx: &Texts<'_>, entry: &SignIn, granted: Option<u64>) -> Card {
     });
     Card {
         title: entry.name.clone(),
-        subtitle: Some(entry.host.clone()),
+        subtitle: entry.host.clone(),
         status: Some(Status {
             health: sign_in_health(entry.state),
             label: state,
@@ -162,7 +162,7 @@ mod tests {
         SignIn {
             id: id.into(),
             name: id.to_uppercase(),
-            host: format!("{id}.home.example.org"),
+            host: Some(format!("{id}.home.example.org")),
             state,
             address: open.then(|| "http://192.0.2.21:8080".to_string()),
             by_route: false,
