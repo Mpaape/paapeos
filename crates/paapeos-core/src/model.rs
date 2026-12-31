@@ -669,6 +669,9 @@ pub struct App {
     /// own address.
     #[serde(default, skip_serializing_if = "crate::whereabouts::Found::is_empty")]
     pub found: crate::whereabouts::Found,
+    /// When it was asked whether it answers, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
 }
 
 /// How the sign-in of one application stands, as far as the server sees it
@@ -1216,6 +1219,9 @@ pub struct Agent {
     pub workload: Option<Workload>,
     /// Whether its workload is ready and its address answers.
     pub health: Health,
+    /// When that was asked, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
 }
 
 /// What one DNS server said about one name.

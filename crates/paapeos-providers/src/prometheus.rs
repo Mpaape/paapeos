@@ -727,7 +727,7 @@ mod tests {
     #[test]
     fn a_disk_read_from_a_file_says_when_the_file_was_written() {
         let of = |name: &str, more: &[(&str, &str)], value: f64| {
-            let labels = [&[("__name__", name), ("instance", "nas")], more].concat();
+            let labels = [&[("__name__", name), ("instance", "nas")][..], more].concat();
             sample(&labels, value)
         };
         let samples = [

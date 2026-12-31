@@ -851,11 +851,13 @@ pub struct Card {
 /// Since when something is so, on a [`Card`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Since {
-    /// When it began, RFC 3339.
+    /// When it began, RFC 3339; a moment to come for what lasts until then.
     pub at: String,
-    /// The same in words, counted when the screen was written, for a front
-    /// end that has no clock to count with: "For 6 h, since 2027-01-01 00:00
-    /// UTC".
+    /// The sentence, with `{time}` for how far that is from now and `{at}`
+    /// for the moment: "For {time}, since {at}".
+    pub pattern: String,
+    /// The sentence as it was when the screen was written, for a front end
+    /// that counts nothing: "For 6 h, since 2027-01-01 00:00 UTC".
     pub text: String,
 }
 
