@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The icon `board` (or `kanban`), a board of tasks with its cards, that an app may name in its [manifest](docs/reference/app-manifest.md) and in its rows: such an app no longer borrows the terminal of the place Code.
+
 ### Changed
 
 - **Security opens at once** from its last reading, with how long ago that was made ("Read 12 min ago, and being read again"), and the new one takes its place when it is there: it asks every service, and took seconds each time. The server makes the first reading by itself, a few seconds after it starts. `GET /api/v1/ui/security` carries the age of such an answer in the header `Age`.

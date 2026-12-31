@@ -111,7 +111,7 @@ template{display:none}
 .ic svg:not(.fg) .a{fill:#fff;opacity:.52}.ic svg:not(.fg) .b{fill:#fff}.ic svg .g{fill:var(--g2)}
 .ic svg:not(.fg) .s{fill:none;stroke:#fff;stroke-width:2;opacity:.6;stroke-linecap:round;stroke-linejoin:round}
 .ic svg .k{fill:none;stroke:#fff;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.g-agents{--g1:#ee7dff;--g2:#9226cc}.g-code{--g1:#6b7394;--g2:#23263a}.g-files{--g1:#5cb0ff;--g2:#1f5fe0}
+.g-agents{--g1:#ee7dff;--g2:#9226cc}.g-board{--g1:#d9dc6e;--g2:#7d7c14}.g-code{--g1:#6b7394;--g2:#23263a}.g-files{--g1:#5cb0ff;--g2:#1f5fe0}
 .g-finance{--g1:#49e08a;--g2:#0e9a55}.g-games{--g1:#ff6f73;--g2:#d21f4a}.g-health{--g1:#ff86a0;--g2:#d82a5a}
 .g-history{--g1:#9fe6c0;--g2:#2a9a78}.g-interface{--g1:#b0a4ff;--g2:#5a48c8}.g-language{--g1:#6fe0a8;--g2:#128a6e}
 .g-library{--g1:#ffb37a;--g2:#c8571e}.g-media{--g1:#a67bff;--g2:#5b2bd8}.g-messages{--g1:#7ef0e0;--g2:#0f9aa0}
