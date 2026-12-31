@@ -1804,6 +1804,34 @@ async fn the_shell_is_told_how_a_list_is_called_and_what_is_wide() {
 }
 
 #[test]
+fn the_search_lists_scheduled_jobs_with_their_last_run_and_state() {
+    let job = paapeos_core::model::ScheduledJob {
+        namespace: "db".into(),
+        name: "db-backup".into(),
+        schedule: "0 3 * * *".into(),
+        suspended: false,
+        active: 0,
+        last_schedule: Some("2026-01-10T03:00:00Z".into()),
+        last_success: Some("2026-01-09T03:01:00Z".into()),
+        last_failure: Some("2026-01-10T03:02:00Z".into()),
+    };
+    let page = page_of_jobs(&[paapeos_core::model::Health::Up; 34], 0, &[job]);
+    let data = page.split_once("id=\"shell-data\">").unwrap().1;
+    let data: Value = serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap();
+    let job = &data["jobs"][0];
+    assert_eq!(job["name"], "db-backup");
+    let said = job["where"].as_str().unwrap();
+    assert!(said.contains("última execução falhou"), "{said}");
+    assert!(said.contains("2026-01-10 03:00 UTC"), "{said}");
+    assert!(job["words"].as_str().unwrap().contains("tarefas agendadas"));
+    let actions = data["actions"].as_array().unwrap();
+    assert!(
+        actions.iter().any(|one| one["id"] == "place:notifications"),
+        "{actions:?}"
+    );
+}
+
+#[test]
 fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
     // A control's corner is the least of 8 and what the theme's corners give,
     // a panel's twice that: 8 and 16 in the approved theme.
@@ -1826,6 +1854,24 @@ fn page_with(
     dials: usize,
     attention: &[paapeos_core::api::Attention],
     overview: Option<&paapeos_core::api::Overview>,
+) -> String {
+    page_of(states, dials, attention, overview, &[])
+}
+
+fn page_of_jobs(
+    states: &[paapeos_core::model::Health],
+    dials: usize,
+    jobs: &[paapeos_core::model::ScheduledJob],
+) -> String {
+    page_of(states, dials, &[], None, jobs)
+}
+
+fn page_of(
+    states: &[paapeos_core::model::Health],
+    dials: usize,
+    attention: &[paapeos_core::api::Attention],
+    overview: Option<&paapeos_core::api::Overview>,
+    jobs: &[paapeos_core::model::ScheduledJob],
 ) -> String {
     use crate::shell::{home, page, Look};
     use paapeos_core::shell::theme::{builtin, Base};
@@ -1903,6 +1949,7 @@ fn page_with(
         health: Some(health),
         attention,
         overview,
+        jobs,
         playing: None,
         theme: &theme,
         moon: true,

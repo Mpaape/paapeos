@@ -259,6 +259,8 @@ fn what_arrives_is_what_was_asked_for_then_the_rest() {
         eta_seconds: Some(3725),
         download_bytes_per_second: Some(2_000_000),
         issue: None,
+        url: Some("https://sonarr.example.org/series/1".into()),
+        picture: Some("/api/v1/media/catalog/sonarr/picture/1?kind=poster&width=320".into()),
     };
     let mut data = nothing();
     data.downloads = vec![source(
@@ -304,14 +306,88 @@ fn what_arrives_is_what_was_asked_for_then_the_rest() {
     assert_eq!(asked.title, "2 on their way");
     assert_eq!(asked.lines[0], "Waiting · Searching");
     assert_eq!(asked.lines[1], "Line 9 · Downloading, 72%");
-    let row = &cards(&blocks)[1];
-    assert_eq!(row.title, "7 downloading");
-    assert_eq!(row.subtitle.as_deref(), Some("1.9 MB/s"));
-    assert!(
-        row.lines[1].contains("some.distro.iso · 50% · 954 MB"),
-        "{:?}",
-        row.lines
+    let (title, queue) = blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Cards {
+                title,
+                style: CardStyle::Row,
+                cards,
+            } if title == "7 downloading" => Some((title.as_str(), cards.as_slice())),
+            _ => None,
+        })
+        .expect("the download queue");
+    assert_eq!(title, "7 downloading");
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue[0].title, "line.9.2027.mkv");
+    assert_eq!(queue[0].value.as_deref(), Some("72%"));
+    assert_eq!(queue[0].meters[0].percent, Some(72.0));
+    assert_eq!(
+        queue[0].image.as_deref(),
+        Some("/api/v1/media/catalog/sonarr/picture/1?kind=poster&width=320")
     );
+    assert!(queue[0].subtitle.as_deref().unwrap().contains("1.9 MB/s"));
+    let action = queue[0].action.as_ref().unwrap();
+    assert_eq!(action.url, "https://sonarr.example.org/series/1");
+    assert_eq!(action.label, "Open in Torrents");
+}
+
+#[test]
+fn stuck_downloads_come_first_with_the_reason_and_the_technical_words_in_details() {
+    let active = Download {
+        title: "Line 9".into(),
+        progress_percent: Some(50.0),
+        state: "downloading".into(),
+        size_bytes: Some(1_000_000_000),
+        eta_seconds: Some(60),
+        download_bytes_per_second: Some(2_000_000),
+        issue: None,
+        url: None,
+        picture: None,
+    };
+    let stuck = Download {
+        title: "Other Series".into(),
+        progress_percent: Some(20.0),
+        state: "stalledDL".into(),
+        size_bytes: Some(1_000_000_000),
+        eta_seconds: None,
+        download_bytes_per_second: Some(0),
+        issue: Some("The download is stalled with no connections".into()),
+        url: None,
+        picture: None,
+    };
+    let mut data = nothing();
+    data.downloads = vec![source(
+        "Sonarr",
+        Section::Ready(Downloads {
+            transfer: None,
+            items: vec![active, stuck],
+            total: 2,
+        }),
+    )];
+    let blocks = drawn(Lang::Pt, &data, &[], None);
+    let (_, queue) = blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Cards {
+                title,
+                style: CardStyle::Row,
+                cards,
+            } if title == "2 baixando" => Some((title.as_str(), cards.as_slice())),
+            _ => None,
+        })
+        .expect("the queue");
+    assert_eq!(queue[0].title, "Other Series");
+    assert_eq!(
+        queue[0].subtitle.as_deref(),
+        Some("O download parou: sem conexões")
+    );
+    assert_eq!(
+        queue[0].lines,
+        ["The download is stalled with no connections"]
+    );
+    assert!(queue[0].status.is_some());
+    assert_eq!(queue[1].title, "Line 9");
 }
 
 #[test]

@@ -281,6 +281,43 @@ fn arriving(tx: &Texts, source: &ModelSource) -> Vec<Block> {
     rows(title, cards).into_iter().collect()
 }
 
+fn issue_words(tx: &Texts, issue: &str) -> String {
+    let issue = issue.to_lowercase();
+    let key = if issue.contains("lease") || issue.contains("renew") {
+        "ml.reason.lease"
+    } else if issue.contains("timeout") || issue.contains("timed out") {
+        "ml.reason.timeout"
+    } else if issue.contains("memory") || issue.contains("oom") {
+        "ml.reason.memory"
+    } else if issue.contains("disk")
+        || issue.contains("space")
+        || issue.contains("storage")
+        || issue.contains("quota")
+    {
+        "ml.reason.storage"
+    } else if issue.contains("not found")
+        || issue.contains("missing")
+        || issue.contains("no such file")
+    {
+        "ml.reason.missing"
+    } else if issue.contains("connect")
+        || issue.contains("unreachable")
+        || issue.contains("network")
+        || issue.contains("resolve")
+    {
+        "ml.reason.unreachable"
+    } else if issue.contains("auth")
+        || issue.contains("denied")
+        || issue.contains("permission")
+        || issue.contains("forbidden")
+    {
+        "ml.reason.auth"
+    } else {
+        "ml.reason.other"
+    };
+    tx.t(key)
+}
+
 fn transfer(tx: &Texts, item: &ModelTransfer) -> Card {
     use ModelTransferState as State;
     let started = item.done_bytes.is_some_and(|done| done > 0);
@@ -292,7 +329,7 @@ fn transfer(tx: &Texts, item: &ModelTransfer) -> Card {
             let state = tx.t(&format!("ml.transfer.{}", item.state.slug()));
             state.to_lowercase()
         }),
-        item.issue.clone(),
+        item.issue.as_deref().map(|issue| issue_words(tx, issue)),
         sizes(tx, done, item.total_bytes),
         item.bytes_per_second.map(|rate| speed(tx, rate)),
         item.eta_seconds.map(|eta| tx.lasting(eta)),
@@ -302,10 +339,12 @@ fn transfer(tx: &Texts, item: &ModelTransfer) -> Card {
     let running = item.state == State::Running;
     let percent = item.progress_percent().filter(|_| started || running);
     let health = item.state.health();
+    let mut lines: Vec<String> = item.file.iter().cloned().collect();
+    lines.extend(item.issue.clone());
     Card {
         title: short(&item.model).to_string(),
         subtitle: Some(said.join(" · ")),
-        lines: item.file.iter().cloned().collect(),
+        lines,
         value: percent.map(format::percent),
         mark: match item.state {
             State::Running => Some(Mark::Active),
@@ -531,6 +570,7 @@ mod tests {
         assert_eq!(all[0].meters[0].percent, Some(25.0));
         assert_eq!(all[0].mark, Some(Mark::Active));
         assert_eq!(all[0].lines, ["part-2.gguf"]);
+        assert_eq!(all[1].lines, ["part-9.gguf", "lease expired"]);
         assert_eq!(
             all[0].subtitle.as_deref(),
             Some("250 B de 1000 B · 1,9 MB/s · 4 min")
@@ -543,7 +583,7 @@ mod tests {
             .subtitle
             .as_deref()
             .unwrap()
-            .contains("lease expired"));
+            .contains("O processo que executava a tarefa parou de responder"));
         assert_eq!(all[1].status.as_ref().map(|s| s.health), Some(Health::Down));
         assert_eq!(all[2].mark, Some(Mark::Done));
         assert!(all[2]

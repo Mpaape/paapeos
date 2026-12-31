@@ -227,7 +227,7 @@ Every route the server answers, with its access rule. `--json`: `/api/v1/routes`
 
 ### `paapeos version`
 
-The server's name and version, and this command's. `--json`: `/api/v1/version` with a `client` field added.
+The server's name and version, and this command's. When this command is older than the server it says so and how to update; the terminal interface shows the same warning. `--json`: `/api/v1/version` with a `client` field added.
 
 ### `paapeos schema`
 

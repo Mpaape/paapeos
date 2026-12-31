@@ -1277,13 +1277,16 @@ fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
 }
 
 fn arr(entry: &ServiceEntry, cx: &Build<'_>, flavour: Flavour) -> Result<Plug, String> {
-    let arr = Arc::new(Arr::new(
-        cx.client.clone(),
-        flavour,
-        url(entry),
-        entry.name.as_deref(),
-        required_token(entry)?,
-    ));
+    let arr = Arc::new(
+        Arr::new(
+            cx.client.clone(),
+            flavour,
+            url(entry),
+            entry.name.as_deref(),
+            required_token(entry)?,
+        )
+        .with_source_id(&entry.id),
+    );
     Ok(Plug {
         downloads: Some(arr.clone()),
         wanted: Some(arr),

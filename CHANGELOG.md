@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The dock names each icon on a telephone and All apps shows long names whole**, with no ellipsis; the icons of a computer name themselves at once on hover.
 - **Window controls, Back, the bell, the tabs of the network and of a machine's measures and "Start reviewing" have a target of at least 44 by 44 pixels**, and on a telephone the text of a button takes the touch.
 - **The state of the system says what stopped and since when**, with what stopped first and items of one kind counted on one line; the ring, the home, the state panel, the network's Alerts tab, the command line and the television all read the same attention list.
+- **Downloads are drawn as a queue**: one row per series or film with its cover, progress bar, speed and time left, stuck downloads first with the reason in words, and a button to open it in the program that owns it.
+- **The shell search finds backup jobs and notices**: scheduled jobs show their last run and state in the result itself, the notices screen is searchable, and "delivery notice" leads to Communications.
+- **Updates and About show the same server version**, an update item says what changes in one sentence and keeps the image reference in Details, and `paapeos` warns how to update when the command is older than the server.
 
 ### Fixed
 
@@ -49,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A service whose address is not a page for people opens its page in paapeOS**: each adapter says whether its address is a page, so an API or metrics endpoint is never offered as a door.
 - **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
 - **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.
+- **Models, Storage and Updates explain their errors and internal names in the reader's language**, keeping technical words in Details: a lost worker lease or a stalled download is a sentence, volumes and claims in storage have readable states and no `pvc-` names, and an update's image reference is behind Details.
 
 ## [0.28.0] - 2026-12-31
 

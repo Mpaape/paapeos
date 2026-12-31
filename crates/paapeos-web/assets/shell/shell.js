@@ -361,6 +361,7 @@
       out.push({ kind: 'machine', key: 'machine:' + m.name, name: m.name, words: T.kind_machine, el: infra.el, where: infra.name, value, limit });
     }
     if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
+    for (const j of DATA.jobs || []) out.push({ kind: 'job', key: 'job:' + (j.namespace || '') + '/' + j.name, name: j.name, words: j.words || T.kind_job, el: infra && infra.el, where: j.where });
     /* a group that holds the place of its name is told by it, and the others in it by their own */
     const told = b => { const own = document.getElementById('group-' + b.dataset.group); return !!own && [...own.content.querySelectorAll('.gi')].some(a => a.dataset.name === b.querySelector('.nm').textContent); };
     $$('#pages [data-group]').filter(b => !told(b)).forEach(b => {
@@ -461,7 +462,7 @@
         const pick = loose => pool.map(e => [score(e, words, loose), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
         let found = pick(false);
         if (!found.length) found = pick(true);
-        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action'], [T.settings, 'setting']].map(([t, k]) => [t, k, found.filter(e => e.kind === k)]);
+        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_job, 'job'], [T.kind_group, 'group'], [T.kind_action, 'action'], [T.settings, 'setting']].map(([t, k]) => [t, k, found.filter(e => e.kind === k)]);
       }
       for (const [title, kind, list] of groups) {
         if (!list.length) continue;
@@ -518,7 +519,8 @@
   function run(entry, from) {
     remember(entry.key);
     closeLayer(false);
-    if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
+    if (entry.kind === 'job' && !entry.el) { location.href = '/infra'; return; }
+    if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool' || entry.kind === 'job') activate(entry.el, from);
     else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
     else if (entry.kind === 'setting') openSetting(entry, from);
     else action(entry.id, from);

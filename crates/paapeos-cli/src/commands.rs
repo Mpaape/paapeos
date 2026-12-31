@@ -1029,7 +1029,10 @@ async fn version(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
                 .map_or_else(|| error.to_string(), |said| said.line);
             ctx.lines(&[Line::of(clean(&said), Role::Warn)])
         }
-        Ok(()) => Ok(()),
+        Ok(()) => match crate::outdated_notice(ctx.texts, &server.version) {
+            Some(notice) => ctx.lines(&[Line::of(clean(&notice), Role::Warn)]),
+            None => Ok(()),
+        },
     }
 }
 
