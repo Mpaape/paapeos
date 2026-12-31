@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
 - **The card of the Vault shows the service's name**, not an address broken in the middle.
 - **An agent that does not answer no longer shows a count that says every replica is up**, nor a note under its answer that contradicts it.
+- **The Vault appears once in "All apps" and in the search**: its module and its service are one place, called as the module and with the service's logo.
+- **An agent's card leads to its workload's detail in paapeOS**, never to its health-check address: every card has the same action, and the address is asked only to measure its state.
+- **A service whose address is not a page for people opens its page in paapeOS**: each adapter says whether its address is a page, so an API or metrics endpoint is never offered as a door.
 
 ## [0.28.0] - 2026-12-31
 
@@ -60,14 +63,6 @@ telephone before a release.
 - The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
 - The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
 - **An alert card shows its severity once**, in its coloured state and not also above the title.
-- **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
-- **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
-- **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
-- **The card of the Vault shows the service's name**, not an address broken in the middle.
-- **An agent that does not answer no longer shows a count that says every replica is up**, nor a note under its answer that contradicts it.
-- **The Vault appears once in "All apps" and in the search**: its module and its service are one place, called as the module and with the service's logo.
-- **An agent's card leads to its workload's detail in paapeOS**, never to its health-check address: every card has the same action, and the address is asked only to measure its state.
-- **A service whose address is not a page for people opens its page in paapeOS**: each adapter says whether its address is a page, so an API or metrics endpoint is never offered as a door.
 
 ## [0.27.0] - 2026-12-31
 
