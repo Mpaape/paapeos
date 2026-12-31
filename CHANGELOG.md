@@ -16,8 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The menu is in few groups, by what a person comes to do**, where it had a shelf of every day and a long one of the system: Media, Files, Personal, Work, Network and security, System. Each place is there once. The program that plays the libraries and the ones that obtain what is missing stand beside the media, with the word of what each does, and are no longer in the folder of the tools as well. The dock and the home of a phone have the places of every day in the order of the menu, and the order does not depend on what answers or is stopped. The entries that led to each shelf are gone.
 - **The terminal interface and `paapeos sections` follow the person's menu**: the tabs are in its order, the list of the search says the group of each, a module turned off is in neither, and `paapeos sections` lists the menu after the sections. With a server from before the menu they are as they were.
-### Changed
-
 - **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 
 ## [0.26.0] - 2026-12-30
