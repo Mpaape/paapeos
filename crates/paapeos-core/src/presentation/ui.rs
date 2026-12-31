@@ -1150,6 +1150,25 @@ pub enum Target {
         /// The project, `service/owner/name`.
         project: String,
     },
+    /// Packages and images (ADR 91): every repository, or one of them, or
+    /// one thing it holds with its versions.
+    Packages {
+        /// The repository, by its service id; every one when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repository: Option<String>,
+        /// One thing of it, as `kind:name`, such as `image:lab/site`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+    },
+    /// How a device uses a repository of packages (ADR 91): the exact lines,
+    /// for each system.
+    PackageWays {
+        /// The repository, by its service id.
+        repository: String,
+        /// The thing the lines name, as `kind:name`; none when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+    },
     /// Films and series (ADR 64): what the reader was watching, then a row
     /// for each library of the media sources they browse.
     MediaHome,

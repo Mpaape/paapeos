@@ -1,11 +1,13 @@
 //! The port: what a repository answers, and what it takes.
 
+use super::contents::WARN_PERCENT;
 use super::contents::{Contents, Part};
 use super::name::{PackageKind, PackageRef};
 use super::ways::Way;
 use crate::ports::{Pieces, ProviderError, ProviderResult};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 
 /// What a repository can do for one kind. A screen offers what this says
 /// and nothing else.
@@ -96,6 +98,24 @@ pub struct Quota {
     pub used_bytes: u64,
 }
 
+/// What the settings say of the room of a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The most it may take, in bytes; `None` when nobody said.
+    pub limit_bytes: Option<u64>,
+    /// From which percent of its limit it asks for attention.
+    pub warn_percent: u8,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            limit_bytes: None,
+            warn_percent: WARN_PERCENT,
+        }
+    }
+}
+
 /// A transfer of one part to a repository that has begun: what is needed to
 /// go on with it, also after a restart.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +192,17 @@ pub trait PackageRepository: Send + Sync {
         None
     }
 
+    /// The addresses its name resolves to, as this server sees them; empty
+    /// when it does not resolve.
+    async fn resolved(&self) -> Vec<IpAddr> {
+        Vec::new()
+    }
+
+    /// What the settings say of its room.
+    fn limits(&self) -> Limits {
+        Limits::default()
+    }
+
     /// What it can do, one entry for each kind it keeps.
     ///
     /// # Errors
@@ -206,17 +237,22 @@ pub trait PackageRepository: Send + Sync {
 
     /// The bytes of one part of `package`, from the byte `from`. When the
     /// place does not serve from the middle, the adapter reads and drops
-    /// what comes before.
+    /// what comes before. Only a copy asks for them: an adapter that does
+    /// not implement it cannot be copied from.
     ///
     /// # Errors
     ///
     /// When it cannot be read, or is not there.
     async fn open(
         &self,
-        package: &PackageRef,
-        part: &Part,
-        from: u64,
-    ) -> ProviderResult<Box<dyn Pieces>>;
+        _package: &PackageRef,
+        _part: &Part,
+        _from: u64,
+    ) -> ProviderResult<Box<dyn Pieces>> {
+        Err(ProviderError::Unsupported(
+            "nothing is copied from this repository".into(),
+        ))
+    }
 
     /// How a device of each system uses what it keeps of `kind`; with
     /// `package`, the lines name it.

@@ -35,13 +35,26 @@ pub use contents::{Contents, FamilyRoom, Kept, Part, PartRole, Room, WARN_PERCEN
 pub use copy::{plan, CopyJob, CopyRefusal, CopyState, Plan, Progress, KEEP_EVERY, WAITS};
 pub use name::{Family, PackageKind, PackageRef, PackageRefError};
 pub use repository::{
-    Begun, Deletion, Held, Lists, Offer, PackageRepository, Page, Quota, Sent, Upload, Watcher,
+    Begun, Deletion, Held, Limits, Lists, Offer, PackageRepository, Page, Quota, Sent, Upload,
+    Watcher,
 };
 pub use sum::{Sum, SumError, Summing};
 pub use uses::{may_delete, DeleteRefusal, Falls, ImageUse, Known, Uses};
-pub use view::{CopyView, PackageView, Packages, Place, RepositoryView, VersionView};
+pub use view::{
+    listed, CopyView, KindWays, Largest, PackageView, Packages, Place, RepositoryContents,
+    RepositoryView, RepositoryWays, VersionView, LARGEST_MAX,
+};
 pub use ways::{plain, Step, StepKind, Way, TOKEN_HERE, USER_HERE};
 
 /// How often every repository is read, in seconds, besides after an action
 /// and when somebody asks.
 pub const READ_EVERY: u64 = 6 * 60 * 60;
+
+/// After how long a repository that did not answer is asked again, in
+/// seconds.
+pub const ASK_AGAIN: u64 = 15 * 60;
+
+/// How many versions of one repository are read. What is past them is said to
+/// be there, and is neither listed nor measured: a public feed may hold
+/// hundreds of thousands.
+pub const VERSIONS_MAX: usize = 5_000;
