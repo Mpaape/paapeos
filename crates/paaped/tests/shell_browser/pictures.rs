@@ -14,6 +14,13 @@ const COVERED: &str = "(all => all.length >= 2 && all.every(c => { \
         && words && getComputedStyle(words).visibility === 'visible'; \
     }))([...document.querySelectorAll('#wins .fig .cover')])";
 
+/// How many covers say the name of a title that stands beside them or under
+/// them as well.
+const TWICE: &str = "[...document.querySelectorAll('#wins .ci.lost')].filter(cover => { \
+    const name = cover.innerText.trim(), title = cover.closest('.card')?.querySelector('.ct'); \
+    return name && title && title.getBoundingClientRect().width > 2 && title.innerText.trim() === name; \
+    }).length";
+
 /// Opens Media and goes to its covers, which a phone has under the figure: the
 /// browser asks for a picture when somebody comes near it.
 fn go_to_the_covers(browser: &mut Browser, base: &str) {
@@ -104,6 +111,33 @@ fn a_picture_that_does_not_come_is_a_cover_with_its_name() {
              return new Promise(done => setTimeout(done, 2500)); })()",
         );
         browser.wait_for("the covers after another reading", COVERED);
+        // A cover says the name of its title only where nothing else does.
+        // On the page of a title the still has its name under it.
+        assert_eq!(browser.eval(TWICE), 0, "{size}: a name is read twice");
+        browser.click("a title", "#wins button.card:has(.ci)");
+        browser.wait_for(
+            "the still without its picture",
+            "document.querySelector('#wins .c-still .ci.lost')",
+        );
+        assert_eq!(
+            browser.eval(TWICE),
+            0,
+            "{size}: a name is read twice on the page of a title"
+        );
+        let sign =
+            "getComputedStyle(document.querySelector('#wins .c-still .ci.lost svg')).display";
+        assert_ne!(browser.eval(sign), "none", "{size}: the still has no sign");
+        if phone {
+            // The title of the window ends before the time of its reading.
+            let gap = browser.eval(
+                "document.querySelector('#wins .on>.foot').getBoundingClientRect().left \
+                 - document.querySelector('#wins .on .tb .tt').getBoundingClientRect().right",
+            );
+            assert!(
+                gap.as_f64().is_some_and(|gap| gap >= 4.0),
+                "{size}: the title runs into the time of the reading: {gap}"
+            );
+        }
         browser.hold(&[]);
         browser.only_this_went_wrong("pictures refused", "picture");
     }
