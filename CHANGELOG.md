@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An image is no longer shown as an update when it already runs the same tag and digest**, even when one side writes the digest cut short (the same digest of at least eight hexadecimal characters): it is up to date in the list, the totals, the notices, the API and the command line alike. An item whose vulnerabilities were not checked says "not checked" on its page and in the command line, never "0 vulnerabilities".
+
 ## [0.26.0] - 2026-12-30
 
 The network map draws what paapeOS measures by itself. The Escape key always
