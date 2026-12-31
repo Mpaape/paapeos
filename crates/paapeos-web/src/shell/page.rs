@@ -715,7 +715,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     });
     texts.insert("requests".into(), requests.into_iter().collect());
     // The group each notice is read and cleared in, by its event's name.
-    let grouped = |group: &str| json!({ "group": group, "name": tx.t(&format!("notices.group.{group}")) });
+    let grouped =
+        |group: &str| json!({ "group": group, "name": tx.t(&format!("notices.group.{group}")) });
     let mut groups: serde_json::Map<String, serde_json::Value> =
         paapeos_core::events::NOTICE_GROUP_OF
             .iter()
