@@ -20,7 +20,7 @@
 //! - **Time** ([`Apps::tick`]) checks the health of each app that offers it
 //!   and reads the events of each app that declares them.
 //!
-//! Everything an app sends is untrusted data: see [`screen_blocks`].
+//! Everything an app sends is untrusted data: see [`screen_answer`].
 
 mod acts;
 mod files;
@@ -36,8 +36,9 @@ pub use files::{AppPicture, FileFor, FILES_AT_A_TIME, PICTURE_MAX, PIECE_MAX};
 pub use forms::{exact_text, sent_values, Filled};
 pub use notices::{AppChoice, PersonalNotices, PERSONAL_NOTICES_MAX};
 pub use sanitize::{
-    clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
-    COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
+    clean, clean_to, screen_answer, Reader, ScreenRead, Unreadable, BLOCKS_MAX, BUTTONS_MAX,
+    CARDS_MAX, COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX,
+    TEXT_MAX_BYTES, TITLE_MAX,
 };
 
 use crate::access::Visible;
@@ -270,7 +271,7 @@ type WidgetKey = (
     Option<Reach>,
 );
 /// Widgets' answers, each with when it expires.
-type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
+type Answers = HashMap<WidgetKey, (Instant, ScreenRead)>;
 
 /// An app to install from an index (ADR 59). Its manifest was checked
 /// against the index's entry; nothing is granted to it.
@@ -1737,15 +1738,15 @@ impl Apps {
             })
     }
 
-    /// The cleaned blocks of one widget, about `item` when it is one of a
-    /// list, reused for its `refresh_seconds` by who asked for them.
-    async fn widget_blocks(
+    /// The cleaned title and blocks of one widget, about `item` when it is
+    /// one of a list, reused for its `refresh_seconds` by who asked for them.
+    async fn widget_answer(
         &self,
         record: &AppRecord,
         widget: &Widget,
         item: Option<&str>,
         tx: &Texts<'_>,
-    ) -> Result<Vec<Block>, AppError> {
+    ) -> Result<ScreenRead, AppError> {
         let asked_for = AskedFor::of(tx);
         let key = (
             record.app.id().clone(),
@@ -1755,9 +1756,9 @@ impl Apps {
             asked_for.clone(),
             self.visible.app(record.app.id().as_str()),
         );
-        if let Some((until, blocks)) = lock(&self.screens).get(&key) {
+        if let Some((until, answer)) = lock(&self.screens).get(&key) {
             if *until > Instant::now() {
-                return Ok(blocks.clone());
+                return Ok(answer.clone());
             }
         }
 
@@ -1787,25 +1788,29 @@ impl Apps {
             may_run: &may_run,
             own_screen: widget.placement == Placement::Screen,
         };
-        let blocks =
-            screen_blocks(&bytes, &widget.blocks, &reader).map_err(|Unreadable(message)| {
+        let read =
+            screen_answer(&bytes, &widget.blocks, &reader).map_err(|Unreadable(message)| {
                 AppError::refused(
                     AppRefusalKind::Unreachable,
                     format!("{}: {message}", record.app.id()),
                 )
             })?;
-        let blocks: Vec<Block> = if widget.placement == Placement::Overview {
-            blocks.into_iter().take(1).collect()
+        let blocks = if widget.placement == Placement::Overview {
+            read.blocks.into_iter().take(1).collect()
         } else {
-            blocks
+            read.blocks
+        };
+        let answer = ScreenRead {
+            title: read.title,
+            blocks,
         };
         let until = Instant::now() + Duration::from_secs(u64::from(widget.refresh()));
         let mut screens = lock(&self.screens);
         if screens.len() > 1024 {
             screens.clear();
         }
-        screens.insert(key, (until, blocks.clone()));
-        Ok(blocks)
+        screens.insert(key, (until, answer.clone()));
+        Ok(answer)
     }
 
     fn module_of(&self, section: &str) -> Module {
@@ -1940,7 +1945,8 @@ impl Apps {
             ));
         };
         let item = item.and_then(paapeos_core::apps::item);
-        let mut blocks = self.widget_blocks(&record, widget, item, tx).await?;
+        let answer = self.widget_answer(&record, widget, item, tx).await?;
+        let mut blocks = answer.blocks;
         if widget.placement == Placement::Screen {
             blocks.insert(0, self.places(&record, widget, tx.lang.code()));
         }
@@ -1949,10 +1955,12 @@ impl Apps {
         }
         Ok(Screen {
             module: self.module_of(record.app.manifest.app.section.as_str()),
-            title: widget
-                .titles
-                .pick(&widget.title, tx.lang.code())
-                .to_string(),
+            title: answer.title.unwrap_or_else(|| {
+                widget
+                    .titles
+                    .pick(&widget.title, tx.lang.code())
+                    .to_string()
+            }),
             blocks,
         })
     }
@@ -2179,8 +2187,8 @@ impl Apps {
                 .filter(|widget| widget.placement == Placement::Section)
             {
                 // On the heap: every screen of a module holds this one.
-                match Box::pin(self.widget_blocks(record, widget, None, tx)).await {
-                    Ok(found) => blocks.extend(found),
+                match Box::pin(self.widget_answer(record, widget, None, tx)).await {
+                    Ok(found) => blocks.extend(found.blocks),
                     Err(error) => blocks.push(Block::Notice {
                         title: widget.titles.pick(&widget.title, lang).to_string(),
                         tone: Tone::Failed,

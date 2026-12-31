@@ -18,7 +18,9 @@
 //!
 //! Whose screen it is, the app never says: the frame of a place is the
 //! core's, and one an app sends is dropped. Under that frame its tables and
-//! forms keep the titles it gave them. Nor does it say which figure its
+//! forms keep the titles it gave them. A screen may give its own title,
+//! cleaned as other texts and cut to the length of a widget's manifest title;
+//! without one, the manifest's stands. Nor does it say which figure its
 //! screen has: the core reads one from the pieces (ADR 88), and a figure an
 //! app sends is dropped too.
 
@@ -31,6 +33,7 @@ use paapeos_core::model::time;
 use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::days::Days;
 pub use paapeos_core::presentation::format::clean_to;
+use paapeos_core::presentation::format::shortened;
 use paapeos_core::presentation::icons::{icon_name, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Column, Command, DaySeries,
@@ -45,6 +48,9 @@ pub const SCREEN_MAX_BYTES: usize = 256 * 1024;
 pub const CARDS_MAX: usize = 64;
 /// The most bytes of one text.
 pub const TEXT_MAX_BYTES: usize = 2048;
+/// The most characters of a screen's own title, the limit of a widget's
+/// title in the manifest.
+pub const TITLE_MAX: usize = 120;
 /// The most facts of a hero, lines or meters of a card, tags of a cell.
 pub const SMALL_LIST_MAX: usize = 16;
 /// The most points of a trend.
@@ -776,34 +782,51 @@ fn block(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable(pub String);
 
-/// The blocks of an app's screen answer, cleaned and limited, keeping only
-/// the `allowed` types, and only the buttons and the forms `reader` may send.
-/// A block that cannot be read is replaced by a notice saying so. A
-/// chart without a summary has one written in the reader's language. The mark
-/// of the main button (ADR 87) is kept once, with the form directly after it.
+/// What an app answered for one screen: its own title, when it gave one,
+/// cleaned and limited, and its blocks, also cleaned and limited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenRead {
+    /// The title the app gave, or `None` to use the widget's manifest title.
+    pub title: Option<String>,
+    /// The blocks, top to bottom.
+    pub blocks: Vec<Block>,
+}
+
+/// The title and blocks of an app's screen answer, cleaned and limited,
+/// keeping only the `allowed` block types, and only the buttons and the forms
+/// `reader` may send. The title is cleaned as other texts and cut to
+/// [`TITLE_MAX`] characters; a missing or blank one is `None`. A block that
+/// cannot be read is replaced by a notice saying so. A chart without a
+/// summary has one written in the reader's language. The mark of the main
+/// button (ADR 87) is kept once, with the form directly after it.
 ///
 /// # Errors
 ///
 /// [`Unreadable`] when the answer is larger than [`SCREEN_MAX_BYTES`] or is
 /// not a JSON object with a list of blocks.
-pub fn screen_blocks(
+pub fn screen_answer(
     bytes: &[u8],
     allowed: &[BlockKind],
     reader: &Reader<'_>,
-) -> Result<Vec<Block>, Unreadable> {
+) -> Result<ScreenRead, Unreadable> {
     if bytes.len() > SCREEN_MAX_BYTES {
         return Err(Unreadable(format!(
             "the answer is larger than {SCREEN_MAX_BYTES} bytes"
         )));
     }
     let not_a_screen = |why: &str| Unreadable(format!("the answer is not a screen: {why}"));
-    // Only `blocks` is read: the module, the title and anything else an app
+    // Only `blocks` and `title` are read: the module and anything else an app
     // sends are the core's to set.
     let value: Value =
         serde_json::from_slice(bytes).map_err(|error| not_a_screen(&error.to_string()))?;
     let Value::Object(mut object) = value else {
         return Err(not_a_screen("not a JSON object"));
     };
+    let title = object
+        .remove("title")
+        .and_then(|value| value.as_str().map(str::to_string))
+        .map(|text| shortened(&clean(&text), TITLE_MAX))
+        .filter(|title| !title.is_empty());
     let Some(Value::Array(incoming)) = object.remove("blocks") else {
         return Err(not_a_screen("no list of blocks"));
     };
@@ -833,7 +856,7 @@ pub fn screen_blocks(
             }),
         }
     }
-    Ok(blocks)
+    Ok(ScreenRead { title, blocks })
 }
 
 #[cfg(test)]
@@ -856,11 +879,11 @@ mod tests {
 
     /// What a reader reads of an app, granted nothing unless `may` says who
     /// may run an action.
-    fn sanitized_by(
+    fn read_by(
         bytes: &[u8],
         allowed: &[BlockKind],
         may: &dyn Fn(&ActionDeclaration) -> bool,
-    ) -> Result<Vec<Block>, Unreadable> {
+    ) -> Result<ScreenRead, Unreadable> {
         let i18n = I18n::load().unwrap();
         let manifest = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
         let manifest = Manifest::from_toml(manifest).unwrap();
@@ -893,7 +916,15 @@ mod tests {
             may_run: may,
             own_screen: false,
         };
-        screen_blocks(bytes, allowed, &reader)
+        screen_answer(bytes, allowed, &reader)
+    }
+
+    fn sanitized_by(
+        bytes: &[u8],
+        allowed: &[BlockKind],
+        may: &dyn Fn(&ActionDeclaration) -> bool,
+    ) -> Result<Vec<Block>, Unreadable> {
+        read_by(bytes, allowed, may).map(|read| read.blocks)
     }
 
     /// What anybody reads of an app that was granted nothing.
@@ -918,6 +949,33 @@ mod tests {
         assert_eq!(blocks.len(), 1);
         assert!(matches!(blocks[0], Block::Notice { .. }));
         assert_eq!(read(screen, &ALL).len(), 2);
+    }
+
+    #[test]
+    fn a_screen_may_give_its_own_title() {
+        let title_of = |value: Value| {
+            let bytes = serde_json::to_vec(&value).unwrap();
+            read_by(&bytes, &ALL, &|_| false).unwrap().title
+        };
+        assert_eq!(title_of(json!({"blocks": []})), None);
+        assert_eq!(
+            title_of(json!({"title": "  Add account  ", "blocks": []})),
+            Some("Add account".into())
+        );
+        assert_eq!(
+            title_of(json!({"title": "a\u{0007}b\u{202E}c", "blocks": []})),
+            Some("a b c".into())
+        );
+        assert_eq!(title_of(json!({"title": " \u{0007} ", "blocks": []})), None);
+        assert_eq!(title_of(json!({"title": 3, "blocks": []})), None);
+        let long = "é".repeat(150);
+        let title = title_of(json!({"title": long, "blocks": []})).unwrap();
+        assert_eq!(title.chars().count(), TITLE_MAX);
+        assert!(title.ends_with('…'));
+        assert_eq!(
+            title_of(json!({"module": "vault", "title": "Mine", "blocks": []})),
+            Some("Mine".into())
+        );
     }
 
     #[test]

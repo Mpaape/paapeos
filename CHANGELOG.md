@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Screens can hold a live countdown** (`countdown` block, also offered by the app kit): an app gives the moment it ends as RFC 3339 and how long it lasts, and the page, the shell, the television and the command count by their own clock; at the end it says so in words and offers the action, with a sound or vibration only after a touch, and with reduced motion only the figures change.
+- **An app's screen may give its own title** (`ScreenAnswer::title` in the app kit, `"title"` in the screen answer): it replaces the widget's manifest title on the page, the shell, the command and the television, cleaned and cut to 120 characters; without it the manifest title stands, and older servers ignore it.
+
 ### Fixed
 
 - **A service's screen on the Android client has a native bar above the page, 44 dp high, with Back to paapeOS and Close**, outside the page, so it never covers the page's own header and the page cannot remove it; Android's Back goes back through the service's own pages before returning to paapeOS.

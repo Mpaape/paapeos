@@ -36,6 +36,19 @@ and drops anything that is neither data nor a button or a form of your own
 actions (other commands, links that are not `http` or `https`), so send data,
 not markup.
 
+A detail may also carry `"title"`, in place of the widget's title in the
+manifest:
+
+```json
+{"title": "Add account", "blocks": [
+  {"type": "notice", "title": "", "tone": "good",
+   "text": "Ready to add the account.", "detail": null, "code": null}
+]}
+```
+
+paapeOS cleans it as other texts and cuts it to 120 characters; without it, the
+manifest's title stands. An older paapeOS ignores the field.
+
 ```json
 {"blocks": [
   {"type": "notice", "title": "", "tone": "good",

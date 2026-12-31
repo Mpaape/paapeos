@@ -408,7 +408,7 @@ impl Apps {
             .filter(|((of, _, _, lang, who, rule), _)| {
                 of.as_str() == app && lang == tx.lang.code() && *who == reader && *rule == ruled
             })
-            .flat_map(|(_, (_, blocks))| blocks)
+            .flat_map(|(_, (_, answer))| &answer.blocks)
             .filter(|block| sends(block, command))
             .max_by_key(|block| match block {
                 Block::Form { title, .. } => title.len(),
@@ -433,8 +433,12 @@ impl Apps {
                 continue;
             }
             // One that does not answer is not asked for its other screens.
-            let blocks = self.widget_blocks(record, widget, None, tx).await.ok()?;
-            if let Some(form) = blocks.into_iter().find(|block| sends(block, command)) {
+            let answer = self.widget_answer(record, widget, None, tx).await.ok()?;
+            if let Some(form) = answer
+                .blocks
+                .into_iter()
+                .find(|block| sends(block, command))
+            {
                 return Some(form);
             }
         }

@@ -378,7 +378,7 @@ devices of one person share it, and nobody else does.
 |---|---|---|
 | `GET /.well-known/paapeos/manifest` | always | The manifest as JSON: the same keys as the TOML file. |
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
-| `GET /paapeos/v1/screens/{screen}[?item={item}]` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). `item` is [which thing of a list](#places) it is about; answer without one too. Anything else in the object (`module`, `title`) is ignored. |
+| `GET /paapeos/v1/screens/{screen}[?item={item}]` | `overview`, `screen` | `{"title"?, "blocks": [...]}`: [screen blocks](blocks.md). `title` is optional: the title of this screen, in place of the widget's manifest title, cleaned and cut to 120 characters; without it the manifest's title stands, and an older paapeOS ignores it. `item` is [which thing of a list](#places) it is about; answer without one too. Anything else in the object (`module`) is ignored. |
 | `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message", "param"?}`; `param` is [the parameter a failure is about](#forms). Carry out one `request_id` at most once; [two presses have two](#buttons). |
 | `POST /paapeos/v1/files/{action}/{param}` | `actions` | A file a person sends for a `photo` or a `file`, [before the action](#bytes); the bytes are the body. Answer `{"file": "<your name for it>"}`. |
 | `GET /paapeos/v1/pictures/{id}` | `overview`, `screen` | The bytes of [a picture a card names](#bytes). |
@@ -389,8 +389,10 @@ devices of one person share it, and nobody else does.
 
 Everything is untrusted data:
 
-- **Screens.** Each block is read on its own; one that cannot be read
-  becomes a notice. Only the widget's declared block types are kept, at most
+- **Screens.** An optional `title` is cleaned as other texts and cut to 120
+  characters; without one the widget's manifest title stands. Each block is
+  read on its own; one that cannot be read becomes a notice. Only the widget's
+  declared block types are kept, at most
   32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
   columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
   points, 4 series of 360 points per chart (and 32 bytes of its unit), 92 days

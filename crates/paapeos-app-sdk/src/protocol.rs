@@ -98,6 +98,11 @@ impl Caller {
 /// The answer to `GET /paapeos/v1/screens/{screen}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScreenAnswer {
+    /// The screen's own title, in place of the widget's manifest title; the
+    /// core cleans it and keeps at most 120 characters. Older servers ignore
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// The blocks, top to bottom. The core keeps only the types the widget
     /// declares, and drops anything that is neither data nor a
     /// [`button`](crate::button()) the reader may press.
@@ -108,7 +113,18 @@ impl ScreenAnswer {
     /// A screen of `blocks`.
     #[must_use]
     pub fn new(blocks: Vec<Block>) -> ScreenAnswer {
-        ScreenAnswer { blocks }
+        ScreenAnswer {
+            title: None,
+            blocks,
+        }
+    }
+
+    /// The same screen, with a title of its own in place of the widget's
+    /// manifest title.
+    #[must_use]
+    pub fn title(mut self, title: impl Into<String>) -> ScreenAnswer {
+        self.title = Some(title.into());
+        self
     }
 }
 
@@ -387,6 +403,18 @@ mod tests {
 
     #[test]
     fn answers_are_written_as_the_core_reads_them() {
+        let answer = ScreenAnswer::new(Vec::new());
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            json!({ "blocks": [] })
+        );
+        let answer = ScreenAnswer::new(Vec::new()).title("Add account");
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            json!({ "title": "Add account", "blocks": [] })
+        );
+        let back: ScreenAnswer = serde_json::from_value(json!({ "blocks": [] })).unwrap();
+        assert_eq!(back, ScreenAnswer::new(Vec::new()));
         let answer = ActionAnswer::succeeded("Saved.");
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
