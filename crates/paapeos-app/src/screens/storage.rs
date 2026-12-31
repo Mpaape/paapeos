@@ -142,10 +142,15 @@ fn shown<'a, 'b>(rooms: &'b [Room<'a>]) -> Vec<&'b Room<'a>> {
 /// line of the disk, unless they grow or a pool of its machine is not well.
 /// One whose report is old is not known to be in order.
 fn state(disk: &Disk, rooms: &[Room], now: u64) -> Health {
-    match disk.health() {
+    let health = match disk.health() {
         Health::Up if disk.old(now).is_some() => Health::Unknown,
         Health::Up if by_its_pool(disk, rooms) => Health::Degraded,
         health => health,
+    };
+    if disk.temperature_high() {
+        health.worst(Health::Degraded)
+    } else {
+        health
     }
 }
 
@@ -233,20 +238,27 @@ fn worst(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Option<(String
     let disk = |health| {
         let one = disks
             .iter()
-            .find(|disk| state(disk, rooms, now) == health)?;
+            .filter(|disk| state(disk, rooms, now) == health)
+            .min_by_key(|disk| !disk.temperature_high())?;
         let key = match health {
+            Health::Down if one.temperature_failed() => "storage.disk_hot",
             Health::Down => "storage.disk_failed",
+            _ if one.temperature_high() => "storage.disk_hot",
             _ if one.reallocated_sectors.unwrap_or(0) > 0 => "storage.disk_worn",
             _ if one.pending_grew() => "storage.disk_pending",
             _ => "storage.disk_pool",
         };
         let number = |count: Option<u64>| count.unwrap_or(0).to_string();
+        let temperature = one
+            .temperature_celsius
+            .map_or_else(String::new, |celsius| format!("{celsius:.0}"));
         let text = tx
             .t(key)
             .replace("{count}", &number(one.pending_sectors))
             .replace("{before}", &number(one.pending_before))
             .replace("{disk}", &disk_name(tx, one))
-            .replace("{machine}", &one.machine);
+            .replace("{machine}", &one.machine)
+            .replace("{temp}", &temperature);
         // A verdict of an old report says so.
         let text = match one.old(now) {
             Some(age) => format!("{text}. {}", read_ago(tx.i18n, tx.lang, age)),
@@ -395,12 +407,14 @@ fn disk_rows(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Vec<Card> 
                 &other.model,
                 other.capacity_bytes,
                 state(other, rooms, now),
+                heat(other),
                 sectors(other),
             ) == (
                 &disk.machine,
                 &disk.model,
                 disk.capacity_bytes,
                 state(disk, rooms, now),
+                heat(disk),
                 sectors(disk),
             )
         };
@@ -417,6 +431,19 @@ fn disk_rows(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Vec<Card> 
 fn sectors(disk: &Disk) -> (u64, u64) {
     let (replaced, pending) = (disk.reallocated_sectors, disk.pending_sectors);
     (replaced.unwrap_or(0), pending.unwrap_or(0))
+}
+
+/// How hot a disk is: normal, marked, asking for attention or failed.
+fn heat(disk: &Disk) -> u8 {
+    if disk.temperature_failed() {
+        3
+    } else if disk.temperature_needs_attention() {
+        2
+    } else if disk.temperature_high() {
+        1
+    } else {
+        0
+    }
 }
 
 /// What the sectors of `disk` are, in words: how many it replaced, and how
@@ -463,6 +490,7 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
         .iter()
         .filter_map(|disk| disk.temperature_celsius)
         .max_by(f64::total_cmp);
+    let hot = group.iter().any(Disk::temperature_high);
     let hours = group.iter().filter_map(|disk| disk.power_on_hours).max();
     let mut says = vec![first.machine.clone()];
     match health {
@@ -470,7 +498,9 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
         Health::Unknown if first.old(now).is_none() => {
             says.push(tx.count("storage.no_state", count));
         }
-        Health::Down => says.push(tx.t("storage.smart_failed")),
+        Health::Down if first.smart_passed == Some(false) => {
+            says.push(tx.t("storage.smart_failed"));
+        }
         _ => {}
     }
     // Disks that say the same number each have it.
@@ -481,14 +511,19 @@ fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
         let hours = hours.to_string();
         tx.t("storage.on_for").replace("{hours}", &hours)
     }));
-    let label = tx.t(match health {
-        Health::Unknown => "figure.no_reading",
-        _ => "figure.attention",
-    });
+    let label = if hot {
+        tx.t("storage.hot")
+    } else {
+        tx.t(match health {
+            Health::Unknown => "figure.no_reading",
+            _ => "figure.attention",
+        })
+    };
     Card {
         title,
         subtitle: Some(says.join(" · ")),
-        value: (health == Health::Up && sectors(first).1 == 0).then(|| tx.t("storage.in_order")),
+        value: (health == Health::Up && !hot && sectors(first).1 == 0)
+            .then(|| tx.t("storage.in_order")),
         status: said(health, label),
         // Which they are, one step behind.
         lines: group

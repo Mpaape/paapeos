@@ -105,7 +105,7 @@ Machines and filesystems from `node_exporter`, current interface throughput, and
 | Backups | `kube_cronjob_status_last_successful_time` (`kube-state-metrics`), when it is there: the last successful run of each backup CronJob |
 | Without them | No pool or disk metric: the Storage screen leaves those blocks out |
 
-A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated sectors (degraded), appear under "needs attention" on the overview. Pending sectors, which the disk could not read once and will try again, are said on the line of the disk with since when they are that many; they need attention only while their number grew within the last day, or on a machine whose pool is not `online`.
+A pool that is not `online` and a disk whose SMART check failed (down), or that has reallocated sectors (degraded), appear under "needs attention" on the overview. A disk above 50 °C is marked on the Storage screen, above 55 °C it needs attention, and above 60 °C it is a failure. Pending sectors, which the disk could not read once and will try again, are said on the line of the disk with since when they are that many; they need attention only while their number grew within the last day, or on a machine whose pool is not `online`.
 
 ## truenas
 

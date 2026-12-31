@@ -8,6 +8,9 @@
 //! `_ms`); sizes are whole bytes in `u64`, percentages are `f64` from 0 to
 //! 100. Timestamps are RFC 3339 text, as the providers give them.
 
+use crate::presentation::ui::{
+    DISK_TEMPERATURE_ATTENTION, DISK_TEMPERATURE_FAILURE, DISK_TEMPERATURE_MARK,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -888,19 +891,49 @@ pub struct Disk {
 pub const DISK_REPORT_STANDS: u64 = 2 * 3600;
 
 impl Disk {
-    /// Down when SMART failed, degraded when it passed but sectors were
-    /// reallocated or more of them are pending than before, up when it passed,
-    /// unknown otherwise. A count of pending sectors that stands still is no
-    /// failure: it is said of the disk, and nothing more.
+    /// Down when SMART failed or its temperature is above the failure limit,
+    /// degraded when it passed but sectors were reallocated, more of them are
+    /// pending than before or its temperature asks for attention, up when it
+    /// passed, unknown otherwise. A count of pending sectors that stands still
+    /// is no failure: it is said of the disk, and nothing more.
     #[must_use]
     pub fn health(&self) -> Health {
         let worn = self.reallocated_sectors.unwrap_or(0) > 0 || self.pending_grew();
-        match self.smart_passed {
+        let smart = match self.smart_passed {
             Some(false) => Health::Down,
             Some(true) if worn => Health::Degraded,
             Some(true) => Health::Up,
             None => Health::Unknown,
-        }
+        };
+        let heat = if self.temperature_failed() {
+            Health::Down
+        } else if self.temperature_needs_attention() {
+            Health::Degraded
+        } else {
+            Health::Up
+        };
+        smart.worst(heat)
+    }
+
+    /// Whether its temperature is above the marking limit.
+    #[must_use]
+    pub fn temperature_high(&self) -> bool {
+        self.temperature_celsius
+            .is_some_and(|celsius| celsius > DISK_TEMPERATURE_MARK)
+    }
+
+    /// Whether its temperature asks for attention.
+    #[must_use]
+    pub fn temperature_needs_attention(&self) -> bool {
+        self.temperature_celsius
+            .is_some_and(|celsius| celsius > DISK_TEMPERATURE_ATTENTION)
+    }
+
+    /// Whether its temperature is above the failure limit.
+    #[must_use]
+    pub fn temperature_failed(&self) -> bool {
+        self.temperature_celsius
+            .is_some_and(|celsius| celsius > DISK_TEMPERATURE_FAILURE)
     }
 
     /// Whether more sectors are pending than before, within the last day.
@@ -2503,6 +2536,25 @@ mod tests {
             ..disk.clone()
         };
         assert_eq!(worn.health(), Health::Degraded);
+        let hot = |celsius| Disk {
+            temperature_celsius: Some(celsius),
+            ..disk.clone()
+        };
+        assert_eq!(hot(50.0).health(), Health::Up);
+        assert!(hot(50.5).temperature_high());
+        assert_eq!(hot(50.5).health(), Health::Up, "marked on the screen only");
+        assert_eq!(hot(55.0).health(), Health::Up);
+        assert!(hot(55.5).temperature_needs_attention());
+        assert_eq!(hot(55.5).health(), Health::Degraded);
+        assert_eq!(hot(60.0).health(), Health::Degraded);
+        assert!(hot(60.5).temperature_failed());
+        assert_eq!(hot(60.5).health(), Health::Down);
+        let unread = Disk {
+            smart_passed: None,
+            temperature_celsius: Some(56.0),
+            ..disk.clone()
+        };
+        assert_eq!(unread.health(), Health::Degraded);
         let failed = Disk {
             smart_passed: Some(false),
             ..disk
