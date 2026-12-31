@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Code is one place with two tabs**, Projects and Repositories, with a filter over the whole list. The projects and the code host have no icon of their own any more; their addresses stay.
+- **Devices that look the same are one row**, the idle ones are signed out together after a question, and the notice of a new access has the button "It was not me".
 - `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
 - **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
 - **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
