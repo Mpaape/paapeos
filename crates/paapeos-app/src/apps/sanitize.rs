@@ -140,6 +140,16 @@ fn own_place(target: &Target, reader: &Reader<'_>) -> Option<Target> {
     Some(place)
 }
 
+/// What became of a call of one of an app's own actions on its screen.
+pub(super) enum OwnCall<'a> {
+    /// The reader may run it, and the core's call is kept.
+    Ready(&'a ActionDeclaration, Command),
+    /// The manifest declares the action, but the app was not granted it.
+    NeedsGrant(&'a ActionDeclaration),
+    /// Undeclared, malformed, or not this reader's to run.
+    Dropped,
+}
+
 /// `command` as the core sends it, when the app may name it on this screen:
 /// a call of one of its own declared actions, that this reader may run, with
 /// arguments that match their declaration. With it, that declaration, for the
@@ -147,14 +157,19 @@ fn own_place(target: &Target, reader: &Reader<'_>) -> Option<Target> {
 /// danger the declaration's; where to go afterwards is kept when it is a
 /// screen of the app. A question that names what a form still asks for is
 /// the one made of the label: the values are in the form, above it.
-pub(super) fn own_call<'a>(
+pub(super) fn own_call_state<'a>(
     command: &Command,
     which: Given,
     reader: &Reader<'a>,
-) -> Option<(&'a ActionDeclaration, Command)> {
-    let (declared, arguments) = reader.app.manifest.own_call(command, which).ok()?;
+) -> OwnCall<'a> {
+    let Ok((declared, arguments)) = reader.app.manifest.own_call(command, which) else {
+        return OwnCall::Dropped;
+    };
+    if !reader.app.grants.may_run(declared.id.as_str()) {
+        return OwnCall::NeedsGrant(declared);
+    }
     if !(reader.may_run)(declared) {
-        return None;
+        return OwnCall::Dropped;
     }
     let confirm = asks(declared, &reader.app.grants).map(|question| {
         let mut text = question.text(reader.tx);
@@ -165,7 +180,7 @@ pub(super) fn own_call<'a>(
         format!("{}: {question}", reader.name())
     });
     let Command::Call { action, then, .. } = command else {
-        return None;
+        return OwnCall::Dropped;
     };
     let call = Command::Call {
         action: action.clone(),
@@ -177,7 +192,19 @@ pub(super) fn own_call<'a>(
             .and_then(|target| own_place(target, reader))
             .map(Box::new),
     };
-    Some((declared, call))
+    OwnCall::Ready(declared, call)
+}
+
+/// The same, when it is ready to send.
+pub(super) fn own_call<'a>(
+    command: &Command,
+    which: Given,
+    reader: &Reader<'a>,
+) -> Option<(&'a ActionDeclaration, Command)> {
+    match own_call_state(command, which, reader) {
+        OwnCall::Ready(declared, call) => Some((declared, call)),
+        OwnCall::NeedsGrant(_) | OwnCall::Dropped => None,
+    }
 }
 
 /// Whether `question` names a parameter of `declared` that is not `given`.
@@ -241,26 +268,62 @@ pub(super) fn label_of(declared: &ActionDeclaration, reader: &Reader<'_>) -> Str
     declared.labels.pick(&declared.label, lang).to_string()
 }
 
-/// A button of the app, with the label its manifest declares; `None` when the
-/// core drops it. `buttons` counts the ones the screen kept, for tables and
-/// cards alike.
-fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Option<CardCommand> {
-    if *buttons >= BUTTONS_MAX {
-        return None;
+/// The sentence shown where a form or button of `declared` was dropped for
+/// want of a grant.
+pub(super) fn waits_for_grant(declared: &ActionDeclaration, reader: &Reader<'_>) -> String {
+    let action = clean(&label_of(declared, reader));
+    reader
+        .tx
+        .t("apps.action_waits")
+        .replace("{action}", &action)
+}
+
+/// The notice in place of a form dropped for want of a grant.
+fn waiting_notice(declared: &ActionDeclaration, reader: &Reader<'_>) -> Block {
+    Block::Notice {
+        title: String::new(),
+        tone: Tone::NotConfigured,
+        text: waits_for_grant(declared, reader),
+        detail: None,
+        code: None,
     }
-    let (declared, command) = own_call(command, Given::All, reader)?;
-    *buttons += 1;
-    Some(CardCommand {
-        label: label_of(declared, reader),
-        command,
-    })
+}
+
+/// What became of a button of the app.
+enum Buttoned {
+    /// Kept with the label its manifest declares.
+    Ready(CardCommand),
+    /// Dropped because the app was not granted its action.
+    NeedsGrant(String),
+    /// Dropped for another reason.
+    Dropped,
+}
+
+/// A button of the app, with the label its manifest declares. `buttons`
+/// counts the ones the screen kept, for tables and cards alike.
+fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Buttoned {
+    if *buttons >= BUTTONS_MAX {
+        return Buttoned::Dropped;
+    }
+    match own_call_state(command, Given::All, reader) {
+        OwnCall::Ready(declared, command) => {
+            *buttons += 1;
+            Buttoned::Ready(CardCommand {
+                label: label_of(declared, reader),
+                command,
+            })
+        }
+        OwnCall::NeedsGrant(declared) => Buttoned::NeedsGrant(waits_for_grant(declared, reader)),
+        OwnCall::Dropped => Buttoned::Dropped,
+    }
 }
 
 fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
     match cell {
         Cell::Command { command, .. } => match button(&command, reader, buttons) {
-            Some(CardCommand { label, command }) => Cell::Command { label, command },
-            None => Cell::Empty,
+            Buttoned::Ready(CardCommand { label, command }) => Cell::Command { label, command },
+            Buttoned::NeedsGrant(text) => Cell::Warning { text },
+            Buttoned::Dropped => Cell::Empty,
         },
         Cell::Text { text } => Cell::Text { text: clean(&text) },
         Cell::Code { text } => Cell::Code { text: clean(&text) },
@@ -344,25 +407,48 @@ fn picture(sent: Option<&Picture>, reader: &Reader<'_>, pictures: &mut usize) ->
 
 fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize, buttons: &mut usize) -> Card {
     let picture = picture(card.picture.as_ref(), reader, pictures);
-    let command = card
-        .command
-        .as_ref()
-        .and_then(|asked| button(&asked.command, reader, buttons));
+    let mut waiting = Vec::new();
+    let command =
+        card.command
+            .as_ref()
+            .and_then(|asked| match button(&asked.command, reader, buttons) {
+                Buttoned::Ready(done) => Some(done),
+                Buttoned::NeedsGrant(text) => {
+                    waiting.push(text);
+                    None
+                }
+                Buttoned::Dropped => None,
+            });
     let more = card
         .more
         .iter()
-        .filter_map(|asked| button(&asked.command, reader, buttons))
+        .filter_map(|asked| match button(&asked.command, reader, buttons) {
+            Buttoned::Ready(done) => Some(done),
+            Buttoned::NeedsGrant(text) => {
+                waiting.push(text);
+                None
+            }
+            Buttoned::Dropped => None,
+        })
         .collect();
+    let mut lines: Vec<String> = card
+        .lines
+        .iter()
+        .take(SMALL_LIST_MAX)
+        .map(|l| clean(l))
+        .collect();
+    for text in waiting {
+        if lines.len() < SMALL_LIST_MAX {
+            lines.push(text);
+        } else if let Some(last) = lines.last_mut() {
+            *last = text;
+        }
+    }
     Card {
         title: clean(&card.title),
         eyebrow: card.eyebrow.as_deref().map(clean),
         subtitle: card.subtitle.as_deref().map(clean),
-        lines: card
-            .lines
-            .iter()
-            .take(SMALL_LIST_MAX)
-            .map(|l| clean(l))
-            .collect(),
+        lines,
         status: card.status.map(|status| Status {
             health: status.health,
             label: clean(&status.label),
@@ -554,7 +640,13 @@ fn block(
             };
             let form = match &command {
                 Command::Open { target } if main => forms::opens(target, reader)?,
-                _ => forms::form(&sent, reader)?,
+                _ => match forms::form(&sent, reader) {
+                    Ok(form) => form,
+                    Err(forms::Refused::NeedsGrant(declared)) => {
+                        return Some(waiting_notice(declared, reader));
+                    }
+                    Err(forms::Refused::Dropped) => return None,
+                },
             };
             kept.forms += 1;
             form
@@ -729,10 +821,12 @@ mod tests {
     ) -> Result<Vec<Block>, Unreadable> {
         let i18n = I18n::load().unwrap();
         let manifest = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
+        let manifest = Manifest::from_toml(manifest).unwrap();
         let app = InstalledApp {
-            manifest: Manifest::from_toml(manifest).unwrap(),
+            grants: Grants::all(&manifest),
+            manifest,
             state: AppState::Enabled,
-            grants: Grants::default(),
+            ungranted: Vec::new(),
             endpoint: None,
             service: None,
             installed_at: 0,

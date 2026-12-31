@@ -64,7 +64,7 @@ use paapeos_core::ports::{
 };
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, PlaceLink, Screen, Status, Tone,
+    Block, Card, CardStyle, Cell, Column, Command, PlaceLink, Screen, Status, Tone,
 };
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::service::{AdapterInfo, Capability};
@@ -1086,6 +1086,7 @@ impl Apps {
         self.requested(actor, actions::INSTALL, &target).await?;
         let now = self.clock.now_unix();
         let secret = new_secret().map_err(AppError::Unavailable)?;
+        let ungranted = placed.grants.ungranted(&manifest);
         let record = AppRecord {
             app: InstalledApp {
                 manifest,
@@ -1095,6 +1096,7 @@ impl Apps {
                     AppState::Enabled
                 },
                 grants: placed.grants,
+                ungranted,
                 endpoint: placed.endpoint,
                 service: placed.service,
                 installed_by: actor.name.clone(),
@@ -1304,6 +1306,7 @@ impl Apps {
         // left ungranted: nobody may be looking (ADR 59).
         let by_itself = asked.is_none();
         let grants = asked.unwrap_or_else(|| old.grants.kept_for(&old.manifest, &manifest));
+        let ungranted = grants.ungranted(&manifest);
         let fallen: Vec<&str> = old
             .grants
             .actions
@@ -1329,6 +1332,7 @@ impl Apps {
         let mut record = current.clone();
         record.app.manifest = manifest;
         record.app.grants = grants;
+        record.app.ungranted = ungranted.clone();
         if origin.is_some() {
             record.app.origin = origin;
         }
@@ -1370,6 +1374,20 @@ impl Apps {
             })
             .await;
         }
+        if from != to && !ungranted.is_empty() {
+            if let Some(private) = &self.private {
+                if let Err(error) = private
+                    .ungranted(&record.app, &ungranted, self.clock.now_unix())
+                    .await
+                {
+                    tracing::warn!(
+                        app = %record.app.id(),
+                        %error,
+                        "the operators could not be told of the actions left without permission"
+                    );
+                }
+            }
+        }
         Ok(record.app)
     }
 
@@ -1407,8 +1425,10 @@ impl Apps {
                 .await);
         }
         self.requested(actor, actions::UPDATE, &target).await?;
+        let ungranted = grants.ungranted(&current.app.manifest);
         let mut record = current.clone();
         record.app.grants = grants;
+        record.app.ungranted = ungranted;
         record.app.updated_at = self.clock.now_unix();
         record.app.revision += 1;
         let written = self
@@ -1802,6 +1822,58 @@ impl Apps {
         }
     }
 
+    /// The actions of `record` waiting for an operator's permission, listed
+    /// with one button that grants them all after one question.
+    fn waiting_actions(&self, record: &AppRecord, tx: &Texts<'_>) -> Option<Block> {
+        let ungranted = record.app.grants.ungranted(&record.app.manifest);
+        if ungranted.is_empty() || !tx.caller.is_some_and(|caller| caller.role.may_act()) {
+            return None;
+        }
+        let lang = tx.lang.code();
+        let labels: Vec<String> = ungranted
+            .iter()
+            .filter_map(|id| {
+                record
+                    .app
+                    .manifest
+                    .action(id.as_str())
+                    .map(|action| format!("{} ({id})", action.labels.pick(&action.label, lang)))
+            })
+            .collect();
+        let ids: Vec<&str> = ungranted.iter().map(LocalId::as_str).collect();
+        let ids = ids.join(", ");
+        let info = &record.app.manifest.app;
+        let name = info.names.pick(&info.name, lang);
+        let mut grants = record.app.grants.clone();
+        grants.actions = record
+            .app
+            .manifest
+            .actions
+            .iter()
+            .map(|action| action.id.clone())
+            .collect();
+        let confirm = tx
+            .t("apps.ungranted.confirm")
+            .replace("{app}", name)
+            .replace("{actions}", &ids);
+        let command = Command::call(
+            "app_update",
+            serde_json::json!({ "id": record.app.id().as_str(), "grants": grants }),
+        )
+        .confirmed(confirm);
+        Some(Block::Form {
+            title: tx.t("apps.ungranted.title"),
+            note: Some(
+                tx.t("apps.ungranted.list")
+                    .replace("{actions}", &labels.join(", ")),
+            ),
+            command,
+            fields: Vec::new(),
+            submit: tx.t("apps.ungranted.grant"),
+            error: None,
+        })
+    }
+
     /// The screen `target` names, of an app the reader sees (ADR 87). To
     /// anybody else, of an app that is not there and of a widget that is no
     /// screen of its own, the answer is one and the same (ADR 22).
@@ -1853,6 +1925,9 @@ impl Apps {
         let mut blocks = self.widget_blocks(&record, widget, item, tx).await?;
         if widget.placement == Placement::Screen {
             blocks.insert(0, self.places(&record, widget, tx.lang.code()));
+        }
+        if let Some(block) = self.waiting_actions(&record, tx) {
+            blocks.push(block);
         }
         Ok(Screen {
             module: self.module_of(record.app.manifest.app.section.as_str()),

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The Names block checks every ingress route host on every DNS server**, lists what differs or is missing first, and folds the equal names into one counted line.
 - **Disks above 50 °C are marked on Storage with their temperature in words and colour**, above 55 °C they need attention and above 60 °C they are a failure.
+- **An updated app tells which actions lost their grant or never had one**: the update answer carries their ids, the command prints them with the exact line that grants them, the app's screen lists them with one button that grants them after one question, and operators get one notice.
+- **A form or button of an app dropped for want of a grant says in its place that the action waits for the permission of the administrator.**
 
 ## [0.29.0] - 2026-12-31
 

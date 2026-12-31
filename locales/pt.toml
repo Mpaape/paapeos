@@ -1927,6 +1927,13 @@
 "apps.ask_label" = 'Executar "{label}"?'
 "apps.widget_failed" = "Não foi possível carregar o widget deste aplicativo."
 "apps.block_broken" = "O aplicativo enviou um bloco que não pôde ser lido."
+"apps.action_waits" = 'A ação "{action}" aguarda a permissão do administrador.'
+"apps.ungranted.title" = "Ações aguardando permissão"
+"apps.ungranted.list" = "Estas ações aguardam a permissão do administrador: {actions}."
+"apps.ungranted.grant" = "Conceder"
+"apps.ungranted.confirm" = "Conceder estas ações a {app}? {actions}"
+"apps.ungranted.notice" = "{app}: ações aguardando permissão: {actions}"
+"apps.ungranted.notice_text" = "{app}: estas ações aguardam a permissão do administrador: {actions}."
 
 # ADR 87, places
 "apps.places" = "Telas de {app}"
@@ -2023,6 +2030,8 @@
 "cli.app.at" = "Instalado"
 "cli.app.installed" = "{id} instalado. O segredo dele, mostrado só agora; entregue-o ao aplicativo: {secret}"
 "cli.app.updated" = "{id} está na {version}."
+"cli.app.ungranted" = "Ações sem permissão: {actions}."
+"cli.app.grant_them" = "Conceda-as com: {command}"
 "cli.app.for_members" = "para todos os usuários"
 "cli.app.asks" = "{id} pede:"
 "cli.app.asks_for" = "{id} pede isto. Até você responder ele fica instalado mas desativado, e nada é concedido:"

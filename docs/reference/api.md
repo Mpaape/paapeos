@@ -1938,7 +1938,12 @@ narrow what an app may do, even when it is down or no longer fits the
 installation. With `{}` it reads an HTTP app's manifest again (or takes
 `manifest` for the others): a newer version replaces the installed one and
 keeps only the grants the new manifest still asks for unchanged; an older
-version, or a changed manifest under the same version, is refused.
+version, or a changed manifest under the same version, is refused. The answer
+names in `ungranted` the ids of the declared actions left without a grant,
+whether their grant was lost or they never had one; the app's screen lists
+them for an operator with one button that grants them, and operators receive
+one notice. A form or button dropped for want of a grant says that the action
+waits for the permission of the administrator.
 
 **Refusals** are `{"error", "kind", "message", "field"}`:
 

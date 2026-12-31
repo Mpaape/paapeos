@@ -248,6 +248,21 @@ async fn anything_that_is_not_the_apps_own_declared_action_is_dropped() {
 }
 
 #[tokio::test]
+async fn a_button_dropped_for_want_of_a_grant_says_the_action_waits() {
+    let w = installed("finance", &["mark_paid"]).await;
+    let boss = Asker::person(operator());
+    lock(&w.apps.screens).clear();
+    w.app
+        .json(BILLS, table("Due", vec![own("water", json!({}))]));
+    let blocks = bills(&w.apps, &w.tx_for(&boss)).await;
+    let Block::Table { rows, .. } = &blocks[0] else {
+        panic!("a table: {blocks:?}")
+    };
+    let waits = "The action \"Water the plants\" waits for the permission of the administrator.";
+    assert_eq!(rows[0][1], Cell::Warning { text: waits.into() });
+}
+
+#[tokio::test]
 async fn a_cards_command_keeps_only_what_may_run_and_the_card_stays() {
     let w = installed("finance", &["water"]).await;
     let kid = Asker::person(member());

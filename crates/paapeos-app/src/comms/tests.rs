@@ -892,6 +892,7 @@ fn finance(notify: bool) -> AppRecord {
                 notify,
                 ..Grants::default()
             },
+            ungranted: Vec::new(),
             endpoint: Some("http://192.0.2.40:8080".into()),
             service: None,
             installed_by: "owner".into(),
