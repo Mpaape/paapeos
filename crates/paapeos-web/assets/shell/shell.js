@@ -530,7 +530,9 @@
     if (id === 'theme-dark' || id === 'theme-light') return setTheme(id === 'theme-dark' ? 'dark' : 'light');
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
     if (id === 'classic') { location.href = '/overview'; return; }
-    if (id === 'password') { location.href = '/password'; return; }
+    if (id === 'devices') { if (SHELL.openDevices) SHELL.openDevices(from); else location.href = '/sessions'; return; }
+    if (id === 'approve') { if (SHELL.approve) SHELL.approve(from); else location.href = '/device'; return; }
+    if (id === 'password') { if (SHELL.openPassword) SHELL.openPassword(from); else location.href = '/password'; return; }
     if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
       if (SHELL.clearWindows) SHELL.clearWindows();
@@ -614,6 +616,8 @@
     const open = el.dataset.open || '';
     if (open === 'none') return; // a name and a state alone
     remember(el.dataset.key);
+    if (open === 'devices') { if (SHELL.openDevices) SHELL.openDevices(from || el); else location.href = el.getAttribute('href'); return; }
+    if (open === 'approve') { if (SHELL.approve) SHELL.approve(from || el); else location.href = el.getAttribute('href'); return; }
     if (open === 'page') { location.href = el.getAttribute('href'); return; }
     if (open === 'url') {
       if (el.dataset.stopped !== undefined) { openStopped(el, from); return; }
@@ -1099,7 +1103,7 @@
   const left = (history.state && history.state.load !== load && history.state.shell) || 0;
   if (left) { moving = true; history.go(-left); }
 
-  Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures, grid });
+  Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, action, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures, grid });
   /* the home's groups are one grid: a card, or an arrow straight into its section. */
   const homeGrid = grid($('#pages'), () => $$('#pages .group-entry > .hi'), { also: () => $$('#pages .open-section') });
   SHELL.syncGrids = () => homeGrid.sync();
@@ -2826,7 +2830,7 @@
       if (v && v.ask === ask) v.here = JSON.stringify(target);
     }
     if (target.kind === 'notifications') S.seen();
-    if (target.kind === 'devices') { location.assign('/sessions'); return; }
+    if (target.kind === 'devices') { if (S.openDevices) S.openDevices(win && win.el); else location.assign('/sessions'); return; }
   }
 
   /* A screen of an app opens in the window of that app. A place of its bar
@@ -3508,7 +3512,7 @@
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
-    if (target.kind === 'devices') { location.assign('/sessions'); return; }
+    if (target.kind === 'devices') { if (S.openDevices) S.openDevices(from); else location.assign('/sessions'); return; }
     if (FILED.test(target.kind)) { S.openFiles(target, from); return; }
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
     if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
@@ -3674,6 +3678,8 @@
       if (name === 'appearance') sync(root);
     };
     root.querySelectorAll('.sb[data-cat]').forEach(b => b.addEventListener('click', () => showPane(b.dataset.cat)));
+    const accountPane = panes.get('account');
+    if (accountPane) accountPane.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => S.action(b.dataset.act, b)));
     // The server's settings: each part is a place it draws, in this window.
     root.querySelectorAll('.sb[data-place]').forEach(b => b.addEventListener('click', () => {
       current(b);
@@ -4489,4 +4495,162 @@
     /* what of `approvals` and `invitations` the bell offers to take back */
     waiting: () => (now ? { approvals: now.approvals, invitations: now.invitations } : { approvals: [], invitations: [] }),
   });
+})();
+
+/* ---------- the account's own places, in windows of the shell: devices, approving one and the
+   password (ADR 89, 90). Their rules stay on the server; the windows only ask and show ---------- */
+(() => {
+  const S = window.paapeosShell;
+  if (!S || !S.window) return;
+  const { h, api, $, T } = S, W = S.window.W;
+  const tile = icon => h('span', { class: 'ic sys g-interface' }, S.actionIcon(icon));
+  const when = iso => {
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? String(iso || '') : at.toLocaleString(S.DATA.lang, { dateStyle: 'medium', timeStyle: 'short' });
+  };
+  const deviceName = one => {
+    const device = String(one.device || '').trim();
+    if (one.kind === 'device') {
+      const program = device.split(' \u00b7 ')[0].trim();
+      return program || device || one.name || T.sessions_unknown;
+    }
+    return device || T.sessions_unknown;
+  };
+  S.openDevices = from => {
+    const key = 'sys:devices';
+    let win = W.get(key);
+    if (win) { S.window.focusWin(win); return; }
+    win = S.window.makeWin(key, T.sessions_title, tile('phone'), from);
+    const scr = h('div', { class: 'scr' }, h('section', { class: 'blk' }, h('p', { class: 'lead' }, T.sessions_lead), h('p', { class: 'note' }, T.loading)));
+    S.window.show(win, T.sessions_title, scr, true);
+    const load = async () => {
+      const r = await api('GET', '/api/v1/sessions').catch(() => null);
+      if (!W.has(key)) return;
+      const next = h('div', { class: 'scr' });
+      const section = h('section', { class: 'blk' }, h('p', { class: 'lead' }, T.sessions_lead));
+      next.append(section);
+      if (!r || !r.ok || !r.body) {
+        section.append(h('p', { class: 'note', role: 'alert' }, T.failed));
+      } else {
+        const list = r.body.sessions || {};
+        if (list.state === 'not_configured') section.append(h('p', { class: 'note' }, T.sessions_no_store));
+        else if (list.state !== 'ready') section.append(h('p', { class: 'note', role: 'alert' }, T.failed));
+        else {
+          const sessions = list.data || [];
+          if (!sessions.length) section.append(h('p', { class: 'note' }, T.sessions_none));
+          const rows = h('div', { class: 'rows' });
+          for (const one of sessions) {
+            const title = deviceName(one);
+            const info = h('span', { class: 'nm' },
+              h('b', {}, title),
+              h('small', {}, `${one.name}${one.current ? ' \u00b7 ' + T.sessions_this : ''}`),
+              h('small', {}, `${T.sessions_who}: ${one.name} \u00b7 ${T.sessions_last_used}: ${when(one.last_used_at)} \u00b7 ${T.sessions_expires}: ${when(one.expires_at)}`));
+            const acts = h('span', { class: 'acts' });
+            if (one.current) {
+              const out = h('button', { class: 'btn', type: 'button' }, T.sign_out || 'Sign out');
+              out.addEventListener('click', () => S.action('sign-out', out));
+              acts.append(out);
+            } else {
+              const revoke = h('button', { class: 'btn', type: 'button' }, T.sessions_revoke);
+              revoke.addEventListener('click', async () => {
+                revoke.disabled = true;
+                const answer = await api('DELETE', '/api/v1/sessions/' + encodeURIComponent(one.id)).catch(() => null);
+                if (!answer || !answer.ok) {
+                  revoke.disabled = false;
+                  S.toast((answer && answer.body && answer.body.error) || T.sessions_revoke_failed);
+                  return;
+                }
+                load();
+              });
+              acts.append(revoke);
+            }
+            rows.append(h('div', { class: 'rw' }, info, acts));
+          }
+          section.append(rows);
+        }
+      }
+      S.window.show(win, T.sessions_title, next, true);
+    };
+    load();
+  };
+  S.openPassword = from => {
+    const key = 'sys:password';
+    let win = W.get(key);
+    if (win) { S.window.focusWin(win); return; }
+    const has = !!S.DATA.password;
+    const title = has ? T.password_change : T.password_create;
+    win = S.window.makeWin(key, title, tile('shield'), from);
+    const current = has ? h('div', { class: 'fl' }, h('label', { for: 'pw-current' }, T.password_current), h('input', { id: 'pw-current', name: 'current', type: 'password', autocomplete: 'current-password' })) : null;
+    const fresh = h('div', { class: 'fl' }, h('label', { for: 'pw-new' }, T.password_new_rule), h('input', { id: 'pw-new', name: 'password', type: 'password', autocomplete: 'new-password', required: true }));
+    const err = h('p', { class: 'problem', role: 'alert', hidden: true });
+    const save = h('button', { class: 'btn acc', type: 'submit' }, T.save);
+    const cancel = h('button', { class: 'btn', type: 'button' }, T.cancel);
+    cancel.addEventListener('click', () => S.window.closeWin(win));
+    const form = h('form', { class: 'frm', novalidate: true }, current, fresh, err, h('div', { class: 'acts' }, save, cancel));
+    const scr = h('div', { class: 'scr' }, h('section', { class: 'blk' }, form));
+    S.window.show(win, title, scr, true);
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
+      const body = new URLSearchParams();
+      body.set('csrf', S.csrf || '');
+      body.set('next', '/shell');
+      if (current) body.set('current', current.querySelector('input').value);
+      body.set('password', fresh.querySelector('input').value);
+      save.disabled = true;
+      const answer = await fetch('/password', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'text/html' }, credentials: 'same-origin', body }).catch(() => null);
+      save.disabled = false;
+      if (!answer) { err.hidden = false; err.textContent = T.password_unavailable; return; }
+      const text = await answer.text().catch(() => '');
+      let at = '/password';
+      try { at = new URL(answer.url, location.href).pathname; } catch (_) { }
+      if (answer.ok && at !== '/password') {
+        S.DATA.password = true;
+        S.window.closeWin(win, true);
+        S.toast(has ? T.password_changed : T.password_created);
+        return;
+      }
+      let said = T.password_unavailable;
+      try {
+        const doc = new DOMParser().parseFromString(text, 'text/html');
+        const problem = doc.querySelector('.problem span, .problem');
+        if (problem && problem.textContent.trim()) said = problem.textContent.trim();
+      } catch (_) { }
+      err.hidden = false;
+      err.textContent = said;
+    });
+    if (current) current.querySelector('input').focus({ preventScroll: true });
+    else fresh.querySelector('input').focus({ preventScroll: true });
+  };
+  S.approve = async from => {
+    const key = 'sys:approve';
+    let win = W.get(key);
+    if (win) { S.window.focusWin(win); return; }
+    win = S.window.makeWin(key, T.ask_title, tile('shield'), from);
+    const waiting = h('div', { class: 'scr' }, h('section', { class: 'blk' }, h('p', { class: 'note' }, T.loading)));
+    S.window.show(win, T.ask_title, waiting, true);
+    if (S.look) await S.look();
+    const r = await api('GET', '/api/v1/device/requests').catch(() => null);
+    if (!W.has(key)) return;
+    const scr = h('div', { class: 'scr' });
+    const section = h('section', { class: 'blk' });
+    scr.append(section);
+    if (!r || !r.ok || !r.body) {
+      section.append(h('p', { class: 'note', role: 'alert' }, T.failed));
+    } else {
+      const list = r.body.requests || [];
+      if (!list.length) section.append(h('p', { class: 'note' }, T.no_asks));
+      else {
+        const rows = h('div', { class: 'rows' });
+        for (const one of list) {
+          const info = h('span', { class: 'nm' }, h('b', {}, one.whom || ''), h('small', {}, one.meta || ''), h('small', {}, one.access || ''));
+          const yes = h('button', { class: 'btn acc', type: 'button' }, T.approve);
+          yes.addEventListener('click', () => { S.window.closeWin(win); if (S.answer) S.answer(one.id); });
+          rows.append(h('div', { class: 'rw' }, info, h('span', { class: 'acts' }, yes)));
+        }
+        section.append(rows);
+      }
+    }
+    S.window.show(win, T.ask_title, scr, true);
+  };
 })();

@@ -165,6 +165,15 @@ fn concern_row(tx: &Texts<'_>, view: &View, concern: &Concern) -> Vec<Cell> {
             ),
             Cell::text(tx.t("security.fix.issued")),
         ],
+        Concern::Open { host, service, .. } => vec![
+            Cell::text(host.clone()),
+            Cell::text(
+                tx.t("security.finding.open_address")
+                    .replace("{host}", host)
+                    .replace("{service}", service),
+            ),
+            Cell::text(tx.t("security.fix.open_address")),
+        ],
         _ => vec![Cell::Empty, Cell::Empty, Cell::Empty],
     }
 }
@@ -1143,6 +1152,7 @@ mod tests {
             reach,
             certificates,
             inside: Vec::new(),
+            open: Vec::new(),
         }
     }
 
@@ -1334,6 +1344,38 @@ mod tests {
                 let shown = serde_json::to_string(&overview(tx, &seen)).unwrap();
                 assert!(!shown.contains("being read again"), "{shown}");
             }
+        });
+    }
+
+    #[test]
+    fn a_public_address_without_a_service_is_counted_and_names_who_serves_it() {
+        use paapeos_core::exposure::reach::OpenRoute;
+        use paapeos_core::presentation::figure::Extent;
+        with(Lang::En, None, |tx| {
+            let mut seen = view(vec![]);
+            let route = OpenRoute {
+                host: "site.example.org".into(),
+                service: "site".into(),
+                route: "edge/site".into(),
+                via: "proxy".into(),
+                declared: false,
+            };
+            seen.concerns.push(Concern::Open {
+                host: route.host.clone(),
+                service: route.service.clone(),
+                via: route.via.clone(),
+            });
+            seen.open.push(route);
+            let screen = overview(tx, &seen);
+            assert_eq!(number(&screen), "1 to look at");
+            let rows = under(&screen, "1 to look at");
+            assert_eq!(rows[0].title, "site.example.org");
+            let said = rows[0].subtitle.as_deref().unwrap_or_default();
+            assert!(said.contains("site"), "{said}");
+            let dots = dots(&screen);
+            assert_eq!(dots[0].name, "site.example.org");
+            assert_eq!(dots[0].reach, Extent::Outside);
+            assert!(!dots[0].declared);
         });
     }
 

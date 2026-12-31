@@ -11,7 +11,7 @@ use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
     Block, Card, CardCommand, CardStyle, Cell, Column, Command, Screen, Since, Status, Tone,
 };
-use paapeos_core::service::Capability;
+use paapeos_core::service::{Capability, ServiceInfo};
 use paapeos_core::Section;
 
 /// The hours a thing may be said to be stopped for, besides until it is back.
@@ -255,9 +255,72 @@ fn check_tables(tx: &Texts, title: &str, checks: &[Check]) -> Vec<Block> {
     grouped(checks).into_iter().map(table).collect()
 }
 
+/// Which data of the monitoring a program gives, by its capabilities and
+/// never by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    /// Firing alerts.
+    Alerts,
+    /// Health checks.
+    Checks,
+    /// Measures and their graphs.
+    Metrics,
+}
+
+fn gives(service: &ServiceInfo) -> Option<Gives> {
+    if service.capabilities.contains(&Capability::Alerts) {
+        Some(Gives::Alerts)
+    } else if service.capabilities.contains(&Capability::Checks) {
+        Some(Gives::Checks)
+    } else if service.capabilities.contains(&Capability::Bandwidth)
+        || service.modules.contains(&Module::Monitoring)
+    {
+        Some(Gives::Metrics)
+    } else {
+        None
+    }
+}
+
+/// The programs of `gives` with a page of their own, as a discrete table
+/// under the data they give.
+fn program_links(
+    tx: &Texts,
+    title: String,
+    key: &str,
+    kind: Gives,
+    services: &[ServiceInfo],
+) -> Option<Block> {
+    let rows: Vec<Vec<Cell>> = services
+        .iter()
+        .filter(|service| gives(service) == Some(kind))
+        .filter_map(|service| {
+            let url = service.url.as_deref()?.trim();
+            if url.is_empty() {
+                return None;
+            }
+            Some(vec![Cell::Link {
+                text: tx.t(key).replace("{name}", &service.name),
+                url: url.to_string(),
+            }])
+        })
+        .collect();
+    (!rows.is_empty()).then(|| Block::Table {
+        title,
+        note: None,
+        columns: vec![Column::text(String::new())],
+        rows,
+    })
+}
+
 /// The monitoring screen: firing alerts, those nobody knows of any more, what
 /// was stopped on purpose, and health checks.
 pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
+    monitoring_with(tx, data, &[])
+}
+
+/// The same, with the programs of the registry that give what each block
+/// shows, as links beside it.
+pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) -> Screen {
     let alerts = tx.section(
         tx.t("monitoring.alerts"),
         &data.alerts,
@@ -279,6 +342,15 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
         },
     );
     let mut blocks = vec![alerts];
+    if let Some(link) = program_links(
+        tx,
+        String::new(),
+        "monitoring.open_alerts",
+        Gives::Alerts,
+        services,
+    ) {
+        blocks.push(link);
+    }
     if !data.not_known.is_empty() {
         let lost = data.not_known.iter();
         blocks.push(Block::Cards {
@@ -296,6 +368,24 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
         Section::Failed(error) => blocks.push(tx.failed(title, error)),
         Section::Ready(checks) if checks.is_empty() => blocks.push(tx.empty(title)),
         Section::Ready(checks) => blocks.extend(check_tables(tx, &title, checks)),
+    }
+    if let Some(link) = program_links(
+        tx,
+        String::new(),
+        "monitoring.open_checks",
+        Gives::Checks,
+        services,
+    ) {
+        blocks.push(link);
+    }
+    if let Some(link) = program_links(
+        tx,
+        tx.t("monitoring.metrics"),
+        "monitoring.open_metrics",
+        Gives::Metrics,
+        services,
+    ) {
+        blocks.push(link);
     }
     blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Monitoring, blocks)
@@ -381,6 +471,85 @@ mod tests {
                 known_until: time::rfc3339(time::now_unix()),
             };
             assert_eq!(lost_card(tx, &lost).eyebrow, None);
+        });
+    }
+
+    #[test]
+    fn the_programs_are_links_of_what_each_gives_not_names() {
+        let service =
+            |name: &str, capabilities: Vec<Capability>, modules: Vec<Module>, url: &str| {
+                ServiceInfo {
+                    id: name.to_lowercase(),
+                    name: name.into(),
+                    adapter: "test".into(),
+                    capabilities,
+                    modules,
+                    url: Some(url.into()),
+                    url_is_page: true,
+                    runs_on: None,
+                    place: None,
+                    health_url: None,
+                }
+            };
+        let services = vec![
+            service(
+                "Alerts",
+                vec![Capability::Alerts],
+                vec![Module::Monitoring],
+                "https://alerts.example.org",
+            ),
+            service(
+                "Checks",
+                vec![Capability::Checks],
+                vec![Module::Monitoring],
+                "https://checks.example.org",
+            ),
+            service(
+                "Metrics",
+                vec![Capability::Machines, Capability::Bandwidth],
+                vec![Module::Infra, Module::Networking],
+                "https://metrics.example.org",
+            ),
+            service(
+                "Graphs",
+                vec![],
+                vec![Module::Monitoring],
+                "https://graphs.example.org",
+            ),
+        ];
+        let data = Monitoring {
+            alerts: Section::Ready(Vec::new()),
+            checks: Section::NotConfigured,
+            sources: Vec::new(),
+            not_known: Vec::new(),
+            on_purpose: Vec::new(),
+            read: None,
+        };
+        with_caller(|tx| {
+            let screen = monitoring_with(tx, &data, &services);
+            let mut links = Vec::new();
+            for block in &screen.blocks {
+                if let Block::Table { rows, .. } = block {
+                    for row in rows {
+                        for cell in row {
+                            if let Cell::Link { text, url } = cell {
+                                links.push((text.clone(), url.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            for (text, url) in [
+                ("View in Alerts", "https://alerts.example.org"),
+                ("History in Checks", "https://checks.example.org"),
+                ("Graphs in Metrics", "https://metrics.example.org"),
+                ("Graphs in Graphs", "https://graphs.example.org"),
+            ] {
+                assert!(
+                    links.contains(&(text.to_string(), url.to_string())),
+                    "{text} {url}: {links:?}"
+                );
+            }
         });
     }
 }

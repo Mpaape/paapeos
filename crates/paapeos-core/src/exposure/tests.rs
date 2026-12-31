@@ -54,6 +54,60 @@ fn probe(url: &str) -> PageProbe {
     }
 }
 
+fn public_route(name: &str, host: &str) -> Route {
+    Route {
+        kind: RouteKind::Tunnel,
+        public: Some(true),
+        ..route(name, host)
+    }
+}
+
+#[test]
+fn a_public_route_to_no_service_is_open_and_only_declared_for_the_internet() {
+    let house = house();
+    let seen = observed(
+        vec![
+            public_route("tunnel/docs", "docs.example.org"),
+            public_route("tunnel/graphs", "graphs.example.org"),
+        ],
+        vec![],
+    );
+    let declared = Declaration {
+        service: "graphs.example.org".into(),
+        reach: Reach::Internet,
+        by: "owner".into(),
+        at: NOW - 10,
+        reason: String::new(),
+        until: None,
+    };
+    let open = open_routes(
+        &house,
+        &[subject("wiki", "https://wiki.home.example.org")],
+        &[declared],
+        &seen,
+        NOW,
+    );
+    assert_eq!(open.len(), 2);
+    assert_eq!(open[0].host, "docs.example.org");
+    assert!(!open[0].declared);
+    assert_eq!(open[0].service, "tunnel/docs");
+    assert_eq!(open[1].host, "graphs.example.org");
+    assert!(open[1].declared);
+    // A route to a registered service is not an address apart.
+    let seen = observed(
+        vec![public_route("tunnel/wiki", "wiki.home.example.org")],
+        vec![],
+    );
+    let open = open_routes(
+        &house,
+        &[subject("wiki", "https://wiki.home.example.org")],
+        &[],
+        &seen,
+        NOW,
+    );
+    assert!(open.is_empty());
+}
+
 fn observed(routes: Vec<Route>, probes: Vec<(&str, PageProbe)>) -> Observations {
     Observations {
         route_sources: 1,

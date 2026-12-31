@@ -61,6 +61,10 @@ pub(crate) enum Open {
     Settings,
     /// A page of this site outside the shell, in this same tab.
     Page(&'static str),
+    /// The person's devices, in a window of the shell.
+    Devices,
+    /// Approving a device, in a window of the shell.
+    Approve,
     /// The first screen of an installed app's own, in a window (ADR 87).
     AppScreen {
         /// The app's id.
@@ -822,19 +826,19 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     });
     // On a phone the system menu is not on the bar: whoever approves a new
     // device or takes one off finds them here, whatever their role.
-    for (key, name, icon, page, words) in [
+    for (key, name, icon, open, words) in [
         (
             "sys:devices",
             src.own_names.2,
             "interface",
-            "/sessions",
+            Open::Devices,
             "devices sessions sign out dispositivos sesiones sessões",
         ),
         (
             "sys:approve",
             src.own_names.3,
             "security",
-            "/device",
+            Open::Approve,
             "approve code sign in device aprobar aprovar código dispositivo",
         ),
     ] {
@@ -844,7 +848,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             icon: icons::Icon::Glyph(icon.into()),
             section: None,
             health: None,
-            open: Open::Page(page),
+            open,
             words: vec![words.into()],
             stand: Stand::Within(src.own_names.1.to_string()),
         });

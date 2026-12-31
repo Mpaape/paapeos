@@ -239,6 +239,8 @@ template{display:none}
 .hl{display:flex;align-items:flex-start;gap:8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
 .hl svg{flex:none;width:20px;height:20px;margin-top:1px}.hl b{flex:1;min-width:0;overflow-wrap:anywhere}
 .menu{position:absolute;top:46px;left:8px;min-width:240px;padding:6px;border-radius:calc(18px*var(--r,1));animation:drop .18s var(--ease)}
+.menu .mgrp+.mgrp{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.menu .mh{padding:4px 12px 2px;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2s)}
 .menu [role="menuitem"]{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:44px;padding:0 12px;border-radius:calc(10px*var(--r,1));font-size:14px}
 .menu [role="menuitem"]:hover,.menu [role="menuitem"]:focus-visible{background:var(--sel)}
 .menu svg{width:15px;height:15px}

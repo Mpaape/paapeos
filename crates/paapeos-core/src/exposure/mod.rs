@@ -445,6 +445,16 @@ pub enum Concern {
         /// How it stands.
         state: certs::IssuedState,
     },
+    /// A public address that leads to no service of the registry and was not
+    /// declared for the internet.
+    Open {
+        /// The public host.
+        host: String,
+        /// What serves it.
+        service: String,
+        /// What carries it: `proxy`, `tunnel` or `route`.
+        via: String,
+    },
 }
 
 /// Everything the Security screen shows.
@@ -465,6 +475,10 @@ pub struct View {
     /// network was seen to reach it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inside: Vec<InsideOnly>,
+    /// The public addresses found on routes and tunnels that lead to no
+    /// service of the registry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<reach::OpenRoute>,
 }
 
 /// An application that is to ask for this server's sign-in, and an address of

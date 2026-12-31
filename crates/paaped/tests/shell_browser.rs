@@ -8367,7 +8367,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     let leads = other.eval(
         "JSON.parse(document.querySelector('#shell-data').textContent).actions \
            .filter(a => a.id === 'password').map(a => a.name).join() + ' / ' \
-         + (document.querySelector('#menu').content.querySelector('a[href=\"/password\"]')?.textContent || '')",
+         + (document.querySelector('#menu').content.querySelector('[data-act=\"password\"]')?.textContent || '')",
     );
     assert_eq!(leads, "Criar senha / Criar senha");
     home.wait_for(
