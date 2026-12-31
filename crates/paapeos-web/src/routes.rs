@@ -2194,6 +2194,15 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/apps/requests",
+            Api,
+            "The installed apps' requests that wait for the caller: the app, what is asked, since when, and where it opens; a program's credential reads none",
+            || get(apps::requests),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/apps/self/capabilities/{capability}",
             Api,
             "An app reads back a capability it was granted, with its own secret",

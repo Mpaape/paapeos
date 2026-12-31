@@ -1102,6 +1102,9 @@ pub(crate) async fn shell_page(
         .filter(|(who, _)| state.auth.may_choose_password(who, caller.first_day))
         .and_then(|(who, _)| state.auth.has_password(&who.name));
     let two_steps = state.auth.two_steps_of(&caller).await;
+    let asker = caller.asker();
+    let request_texts = state.texts_as(lang, &asker);
+    let app_requests = state.service.app_requests(&request_texts).await;
     let markup = page::render(&page::PageInput {
         devices,
         password,
@@ -1112,6 +1115,7 @@ pub(crate) async fn shell_page(
         home: &built,
         health,
         attention,
+        app_requests: &app_requests,
         overview: overview.as_ref().filter(|_| lab),
         jobs: &jobs,
         playing: playing.as_ref(),

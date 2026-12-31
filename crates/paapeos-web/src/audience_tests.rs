@@ -128,6 +128,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     // asks what a button of the app asks.
     ("GET", "/api/v1/apps/installed/{id}/pictures/{picture}"),
     ("GET", "/api/v1/apps/search"),
+    // A person's own requests from installed apps: each sees only theirs.
+    ("GET", "/api/v1/apps/requests"),
     // A person's own notifications (ADR 44): where a member is told of a
     // device let in as them.
     ("GET", "/api/v1/notifications"),

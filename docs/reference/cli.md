@@ -463,7 +463,11 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
 - `paapeos tasks artifacts <id> [GENERATION/NAME] [--out FILE]`: the files the task's attempts left ([ADR 29](../adr/0029-studio.md)), with their size and SHA-256; with a file, saves it (to its own name here, or `--out`).
 - `paapeos tasks cancel <id> [--yes]`: cancels it; one that runs stops when its machine confirms. `paapeos tasks retry <id> [--yes]` runs again a task that waits for an operator, knowing that its last attempt may have done its work. Both ask `[y/N]` first; `--json` prints the task.
 
-### `paapeos app [list|show|install|update|remove|enable|disable|screen|run|search]`
+### `paapeos requests`
+
+The requests of installed apps that wait for you: the app, what it asks and since when, and where it opens in the app. Nothing is approved here. `paapeos app requests` is the same. `--json` prints `GET /api/v1/apps/requests`.
+
+### `paapeos app [list|show|requests|install|update|remove|enable|disable|screen|run|search]`
 
 Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)). Installing is off unless the server's configuration turns it on (`[app_platform] enabled = true`). Reading needs a viewer token; everything that changes an app, or runs one of its actions, needs an operator token, and the server audits it. A first walk through: [install your first app](../tutorials/install-an-app.md).
 

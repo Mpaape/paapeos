@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **App requests**: an unresolved event declared with `attention = true` waits in a panel on the overview, in the shell and in `paapeos requests` — the app, what it asks, since when, and a button that opens it in the app; nothing is approved from the panel, and a program's credential reads none. Also `GET /api/v1/apps/requests`.
+
 ## [0.29.0] - 2026-12-31
 
 The packages and the container images a house keeps are in one place, and the

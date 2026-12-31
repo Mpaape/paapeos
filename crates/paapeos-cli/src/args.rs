@@ -162,6 +162,8 @@ pub enum Command {
     Status,
     /// Every web app, with whether it answers.
     Apps,
+    /// Requests of installed apps that wait for you.
+    Requests,
     /// Machines, cluster nodes, workloads and scheduled jobs.
     #[command(name = "machines", alias = "infra")]
     Infra,
@@ -1163,6 +1165,8 @@ pub enum AppCommand {
         /// The app's id.
         id: String,
     },
+    /// Requests of installed apps that wait for you.
+    Requests,
     /// Install an app: one served over HTTP from its address, a link or
     /// native app from its manifest file. Nothing is granted unless named,
     /// or asked about with --grant-all (operator; audited). Prints the app's

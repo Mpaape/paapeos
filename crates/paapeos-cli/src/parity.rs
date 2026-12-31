@@ -883,6 +883,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/api/v1/apps/requests",
+        "requests",
+        Tui::Module("overview"),
+    ),
+    entry(
+        "GET",
         "/api/v1/apps/self/capabilities/{capability}",
         "--",
         Tui::Gap(APP_SECRET),

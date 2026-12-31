@@ -26,6 +26,7 @@ mod acts;
 mod files;
 mod forms;
 mod notices;
+mod requests;
 mod sanitize;
 #[cfg(test)]
 mod tests;
@@ -60,7 +61,7 @@ use paapeos_core::events::EventKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Module, Principal, Role};
 use paapeos_core::people::{person_key, Asker, Own};
 use paapeos_core::ports::{
-    AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
+    AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError, StateStore,
 };
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{
@@ -207,6 +208,10 @@ pub struct Apps {
     seen_only: bool,
     /// Files and pictures on their way.
     passing: files::Passing,
+    /// Unresolved app events declared with `attention`, waiting for people.
+    requests: Arc<tokio::sync::Mutex<requests::RequestsData>>,
+    /// Where those requests are kept, when the server has a state store.
+    state: Option<Arc<dyn StateStore>>,
 }
 
 /// Who a widget's answer was made for, as far as the app was told.
@@ -326,6 +331,8 @@ impl Apps {
             salt: Arc::default(),
             seen_only: false,
             passing: files::Passing::default(),
+            requests: Arc::new(tokio::sync::Mutex::new(requests::RequestsData::default())),
+            state: None,
         }
     }
 
@@ -365,6 +372,14 @@ impl Apps {
     #[must_use]
     pub fn with_personal_notices(mut self, notices: PersonalNotices) -> Apps {
         self.private = Some(Arc::new(notices));
+        self
+    }
+
+    /// Keeps the requests that wait for people in `state`, so they outlive a
+    /// restart of the server.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Apps {
+        self.state = Some(state);
         self
     }
 
@@ -1491,6 +1506,9 @@ impl Apps {
         match removed {
             Ok(true) => {
                 self.forget(current.app.id());
+                if let Err(error) = self.forget_requests(current.app.id()).await {
+                    tracing::warn!(app = %current.app.id(), %error, "the requests of a removed app are still kept");
+                }
                 if let Some(private) = &self.private {
                     if let Err(error) = private.forget(current.app.id()).await {
                         tracing::warn!(app = %current.app.id(), %error, "who chose the notices of a removed app is still kept");
@@ -2544,6 +2562,10 @@ impl Apps {
             self.change(id, |app| app.events_cursor.clone_from(&page.next))
                 .await?;
         }
+        let now = self.clock.now_unix();
+        if let Err(error) = self.remember_requests(&record, &page.attention, now).await {
+            tracing::warn!(app = %id, %error, "the requests of an app were not kept");
+        }
         for event in page.events {
             self.publish(event).await;
         }
@@ -2816,11 +2838,13 @@ struct AppEvents {
     next: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct AppEventIn {
     id: LocalId,
     key: String,
     text: String,
+    #[serde(default)]
+    at: Option<String>,
     #[serde(default)]
     url: Option<String>,
     #[serde(default)]
@@ -2847,6 +2871,9 @@ struct EventsRead {
     events: Vec<EventKind>,
     /// Those for one person, as they came.
     personal: Vec<AppEventIn>,
+    /// Those whose declaration says an unresolved event needs attention, as
+    /// they came: the requests that wait for people.
+    attention: Vec<AppEventIn>,
     /// The cursor to ask with next.
     next: Option<String>,
 }
@@ -2869,10 +2896,14 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
         .take(EVENTS_PER_CALL)
         .filter_map(|value| serde_json::from_value::<AppEventIn>(value).ok())
         .partition(|event| event.person.is_some());
+    let mut attention: Vec<AppEventIn> = Vec::new();
     let events: Vec<EventKind> = events
         .into_iter()
         .filter_map(|event| {
             let declared = app.manifest.event(event.id.as_str())?;
+            if declared.attention {
+                attention.push(event.clone());
+            }
             Some(EventKind::AppEvent {
                 app: app.id().clone(),
                 event: event.id,
@@ -2884,6 +2915,15 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
             })
         })
         .collect();
+    for event in &personal {
+        if app
+            .manifest
+            .event(event.id.as_str())
+            .is_some_and(|declared| declared.attention)
+        {
+            attention.push(event.clone());
+        }
+    }
     // Events come with a cursor that moves past them; without one, the same
     // page would be read, and published, again every minute.
     let some = !events.is_empty() || !personal.is_empty();
@@ -2893,6 +2933,7 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
     Some(EventsRead {
         events,
         personal,
+        attention,
         next: next.or_else(|| app.events_cursor.clone()),
     })
 }

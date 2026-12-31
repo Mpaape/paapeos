@@ -374,7 +374,7 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
-`GET /api/v1/notifications`, `POST /api/v1/notifications/read`,
+`GET /api/v1/apps/requests`, `GET /api/v1/notifications`, `POST /api/v1/notifications/read`,
 `/api/v1/notifications/subscriptions` (`GET`, `PUT`), `GET /notifications`,
 `POST /api/v1/ui/open`, `POST /api/v1/commands` and `POST /mcp`; their use
 cases show a member only the sections, apps, screens and tools whose
@@ -673,6 +673,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/apps/installed/{id}/pictures/{picture}` | api | read | A picture an app shows in a card, asked of the app for the person who looks and kept nowhere: JPEG, PNG or WebP of at most 2 MiB, by its bytes; 404 otherwise |
 | `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or a viewer when the app declares it for members (a member runs it with `/api/v1/actions/{id}`); audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
+| `GET` | `/api/v1/apps/requests` | api | act | The installed apps' requests that wait for the caller: the app, what is asked, since when, and where it opens; a program's credential reads none |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
 | `GET` | `/api/v1/events` | api | read | A page of the event log (after, limit) |
 | `GET` | `/api/v1/events/stream` | api | read | The events as they happen, as server-sent events (Last-Event-ID or after) |
@@ -1939,6 +1940,12 @@ installation. With `{}` it reads an HTTP app's manifest again (or takes
 `manifest` for the others): a newer version replaces the installed one and
 keeps only the grants the new manifest still asks for unchanged; an older
 version, or a changed manifest under the same version, is refused.
+
+**Requests.** `GET /api/v1/apps/requests` lists, for the person who asks, the
+installed apps' unresolved events declared with `attention = true` that wait
+for them: the app's name, what is asked, since when, and where it opens in the
+app. A program's credential reads none. The overview's screen and the shell
+show the same requests in a panel, and `paapeos requests` lists them.
 
 **Refusals** are `{"error", "kind", "message", "field"}`:
 

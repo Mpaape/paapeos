@@ -7,8 +7,8 @@
 
 use crate::{decode, Client, ClientError};
 use paapeos_core::api::apps::{
-    ActionDone, ActionRequest, AppDetail, AppList, InstallRequest, Installed, MarkRead, Marked,
-    NotificationList, SearchResults, Sections, Subscriptions, UpdateRequest,
+    ActionDone, ActionRequest, AppDetail, AppList, AppRequestList, InstallRequest, Installed,
+    MarkRead, Marked, NotificationList, SearchResults, Sections, Subscriptions, UpdateRequest,
 };
 use paapeos_core::apps::InstalledApp;
 use paapeos_core::events::{EventPage, Topic};
@@ -203,6 +203,16 @@ impl Client {
     pub async fn search_apps(&self, query: &str) -> Result<SearchResults, ClientError> {
         self.get(&format!("api/v1/apps/search?q={}", encode(query)))
             .await
+    }
+
+    /// `GET /api/v1/apps/requests`: the installed apps' requests waiting for
+    /// the caller.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn app_requests(&self) -> Result<AppRequestList, ClientError> {
+        self.get("api/v1/apps/requests").await
     }
 
     /// `GET /api/v1/events?after=&limit=`: a page of the event log.
