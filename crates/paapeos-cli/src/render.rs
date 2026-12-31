@@ -683,11 +683,94 @@ fn fit(points: &[Option<f64>], times: usize, room: usize, range: (f64, f64)) -> 
         .collect()
 }
 
+/// Bars with values below zero: rows above and below a labelled zero line,
+/// those below hatched and in the bad role, so colour is not the only sign.
+#[allow(clippy::cast_precision_loss)]
+fn bars_around_zero(
+    heights: &[Option<f64>],
+    range: (f64, f64),
+    label: &str,
+    label_width: usize,
+    unit: &str,
+    out: &mut Vec<Line>,
+) {
+    const ROWS: usize = 4;
+    let rows = ROWS as f64;
+    let shown = heights.len();
+    let prefix = |with_label: bool| {
+        if with_label {
+            format!("  {}  ", pad(label, label_width, false))
+        } else {
+            " ".repeat(label_width + 4)
+        }
+    };
+    let zero_at = height(0.0, range);
+    // Above zero, top row first.
+    if range.1 > 0.0 {
+        let span = (1.0 - zero_at).max(f64::EPSILON);
+        for row in 0..ROWS {
+            let mut line = Line::default();
+            line.spans.push(Span::new(prefix(row == 0), Role::Muted));
+            for point in heights {
+                let filled = point
+                    .filter(|value| value.is_finite())
+                    .is_some_and(|value| {
+                        let part = ((value - zero_at) / span).clamp(0.0, 1.0);
+                        part * rows > (ROWS - 1 - row) as f64
+                    });
+                line.spans.push(Span::new(
+                    if filled { "█" } else { " " },
+                    if filled { Role::Accent } else { Role::Plain },
+                ));
+            }
+            out.push(line);
+        }
+    }
+    // The zero line, with its value.
+    let mut zero_line = Line::default();
+    zero_line
+        .spans
+        .push(Span::new(prefix(range.1 <= 0.0), Role::Muted));
+    zero_line
+        .spans
+        .push(Span::new("─".repeat(shown), Role::Muted));
+    let zero = if unit.is_empty() {
+        "0".to_string()
+    } else {
+        format!("0 {}", clean(unit))
+    };
+    zero_line
+        .spans
+        .push(Span::new(format!(" {zero}"), Role::Plain));
+    out.push(zero_line);
+    // Below zero, starting under the line.
+    let span = zero_at.max(f64::EPSILON);
+    for row in 0..ROWS {
+        let mut line = Line::default();
+        line.spans.push(Span::new(prefix(false), Role::Muted));
+        for point in heights {
+            let filled = point
+                .filter(|value| value.is_finite())
+                .is_some_and(|value| {
+                    let part = ((zero_at - value) / span).clamp(0.0, 1.0);
+                    part * rows > row as f64
+                });
+            line.spans.push(Span::new(
+                if filled { "▒" } else { " " },
+                if filled { Role::Bad } else { Role::Plain },
+            ));
+        }
+        out.push(line);
+    }
+}
+
 /// A chart in a terminal `columns` wide: its numbers in words, then a line
-/// for each series, all on one scale.
+/// for each series, all on one scale; bars with values below zero are drawn
+/// in rows around a labelled zero line.
 fn chart(
     title: &str,
     note: Option<&str>,
+    unit: &str,
     style: ChartStyle,
     series: &[Series],
     summary: &str,
@@ -715,7 +798,19 @@ fn chart(
     let label_width = labels.iter().map(|l| width(l)).max().unwrap_or(0);
     // The indent, the gap, and the border and marker of the full screen.
     let room = columns.saturating_sub(label_width + 8).clamp(8, CHART_MAX);
+    let below = style == ChartStyle::Bars && range.0 < 0.0;
     for (label, one) in labels.iter().zip(series) {
+        if below {
+            bars_around_zero(
+                &fit(&one.points, times, room, range),
+                range,
+                label,
+                label_width,
+                unit,
+                out,
+            );
+            continue;
+        }
         out.push(Line {
             spans: vec![
                 Span::new(
@@ -1095,6 +1190,7 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
             Block::Chart {
                 title,
                 note,
+                unit,
                 style,
                 series,
                 summary,
@@ -1103,6 +1199,7 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
             } => chart(
                 title,
                 note.as_deref(),
+                unit,
                 *style,
                 series,
                 summary,
@@ -1535,6 +1632,49 @@ pub(crate) mod tests {
             Paint { color: false }.lines(&blocks_in(&[few], 80)),
             "A note\nNow 5.\n    ▁█ ▅\n"
         );
+    }
+
+    #[test]
+    fn bars_below_zero_go_down_with_another_role_and_fill() {
+        let chart = Block::Chart {
+            title: String::new(),
+            note: Some("A note".into()),
+            unit: "€".into(),
+            style: ChartStyle::Bars,
+            start: 0,
+            step: 60,
+            series: vec![Series {
+                label: String::new(),
+                points: vec![Some(-2.0), Some(3.0)],
+                ..Series::default()
+            }],
+            summary: "Now 3.".into(),
+            axis: None,
+            range: None,
+            named: Vec::new(),
+        };
+        let lines = blocks_in(std::slice::from_ref(&chart), 80);
+        assert_eq!(
+            Paint { color: false }.lines(&lines),
+            "A note\nNow 3.\n     █\n     █\n     █\n     █\n    ── 0 €\n    ▒\n    ▒\n    ▒\n    ▒\n"
+        );
+        assert!(lines[2]
+            .spans
+            .iter()
+            .any(|span| span.text == "█" && span.role == Role::Accent));
+        assert!(lines[6].plain().contains("0 €"));
+        assert!(lines[7]
+            .spans
+            .iter()
+            .any(|span| span.text == "▒" && span.role == Role::Bad));
+        // All below zero: the zero line is still there, with no bars above.
+        let mut down = chart;
+        if let Block::Chart { series, .. } = &mut down {
+            series[0].points = vec![Some(-2.0), Some(-1.0)];
+        }
+        let text = Paint { color: false }.lines(&blocks_in(&[down], 80));
+        assert!(text.contains("\n    ── 0 €\n"), "{text}");
+        assert!(!text.contains('█'), "{text}");
     }
 
     fn sample() -> Screen {

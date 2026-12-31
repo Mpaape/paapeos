@@ -936,22 +936,28 @@
     const bottom = Math.min(low, 0), top = Math.max(high, 0);
     return bottom < top ? [bottom, top] : [0, 1];
   }
-  function plotPath(points, index, count, times, style, [bottom, top]) {
-    const y = v => 100 - Math.max(0, Math.min(1, (v / 2 - bottom / 2) / (top / 2 - bottom / 2) || 0)) * 100;
-    const slot = 300 / Math.max(1, times);
+  function plotPath(points, times, y) {
     let d = '', run = 0;
     points.forEach((v, at) => {
       if (!Number.isFinite(v)) { run = 0; return; }
-      if (style === 'bars') {
-        const bar = slot * 0.8 / count, x = slot * (at + 0.1) + bar * index, base = y(0).toFixed(2);
-        d += `M${x.toFixed(2)} ${base}V${y(v).toFixed(2)}h${bar.toFixed(2)}V${base}Z`;
-        return;
-      }
       const x = times > 1 ? at * 300 / (times - 1) : 150;
       d += `${run ? 'L' : 'M'}${x.toFixed(2)} ${y(v).toFixed(2)}`;
       /* a value alone between two holes is a dot */
       if (!run && !Number.isFinite(points[at + 1])) d += 'h0';
       run += 1;
+    });
+    return d;
+  }
+  function barPath(points, index, count, times, y, base, side) {
+    const slot = 300 / Math.max(1, times);
+    const zero = y(0) - base;
+    let d = '';
+    points.forEach((v, at) => {
+      if (!Number.isFinite(v)) return;
+      if (side === 'up' && v < 0) return;
+      if (side === 'down' && v >= 0) return;
+      const bar = slot * 0.8 / count, x = slot * (at + 0.1) + bar * index;
+      d += `M${x.toFixed(2)} ${zero.toFixed(2)}V${(y(v) - base).toFixed(2)}h${bar.toFixed(2)}V${zero.toFixed(2)}Z`;
     });
     return d;
   }
@@ -962,23 +968,44 @@
     return h('div', { class: 'chart-times' + (each ? ' each' : '') + (each && times > 7 ? ' many' : '') }, names.map(name => h('span', {}, name)));
   }
   function plot(b) {
-    const series = b.series || [], range = scale(series, b.style);
+    const series = b.series || [], range = scale(series, b.style), bars = b.style === 'bars';
     if (!range) return null;
     const times = Math.max(...series.map(s => (s.points || []).length));
     const value = v => (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(S.DATA.lang, { maximumFractionDigits: Math.abs(v) < 1 ? 2 : 1, useGrouping: false }) + (b.unit ? ' ' + b.unit : '');
     const time = at => { const d = new Date((b.start + at * b.step) * 1000); return isNaN(d) ? '' : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; };
+    const y = v => { const [bottom, top] = range; return 100 - Math.max(0, Math.min(1, (v / 2 - bottom / 2) / (top / 2 - bottom / 2) || 0)) * 100; };
     const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    for (const [k, v] of Object.entries({ viewBox: '0 0 300 100', preserveAspectRatio: 'none', class: b.style === 'bars' ? 'plot bars' : 'plot', role: 'img', 'aria-label': b.summary })) svg.setAttribute(k, v);
-    series.forEach((s, i) => {
-      const path = document.createElementNS(ns, 'path');
-      path.setAttribute('class', 'ser' + i);
-      path.setAttribute('d', plotPath(s.points || [], i, series.length, times, b.style, range));
-      svg.append(path);
-    });
-    return h('figure', { class: 'chart' },
+    const part = (cls, height, label, d) => {
+      const svg = document.createElementNS(ns, 'svg');
+      const attrs = { viewBox: `0 0 300 ${height}`, height: `${height}%`, preserveAspectRatio: 'none', class: cls };
+      if (label) { attrs.role = 'img'; attrs['aria-label'] = label; } else attrs['aria-hidden'] = 'true';
+      for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+      series.forEach((s, i) => {
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('class', 'ser' + i);
+        path.setAttribute('d', d(s.points || [], i));
+        svg.append(path);
+      });
+      return svg;
+    };
+    const mixed = bars && range[0] < 0 && range[1] > 0;
+    const downOnly = bars && range[1] <= 0 && range[0] < 0;
+    let area;
+    if (mixed) {
+      const zero = y(0);
+      const up = part('plot bars', zero.toFixed(2), b.summary, (points, i) => barPath(points, i, series.length, times, y, 0, 'up'));
+      const down = part('plot bars down', (100 - zero).toFixed(2), null, (points, i) => barPath(points, i, series.length, times, y, zero, 'down'));
+      area = h('div', { class: 'plot-area mixed' }, up, h('div', { class: 'plot-zero' }, h('span', {}, value(0))), down);
+    } else {
+      const cls = bars ? (downOnly ? 'plot bars down' : 'plot bars') : 'plot';
+      const one = part(cls, '100', b.summary, (points, i) => bars
+        ? barPath(points, i, series.length, times, y, 0, 'all')
+        : plotPath(points, times, y));
+      area = h('div', { class: bars && downOnly ? 'plot-area down' : 'plot-area' }, one);
+    }
+    return h('figure', { class: 'chart' + (bars ? ' bars' : '') },
       series.length > 1 ? h('ul', { class: 'chart-key' }, series.map((s, i) => h('li', { class: 'ser' + i }, h('span', {}, s.label)))) : null,
-      h('span', {}, value(range[1])), svg, h('span', {}, value(range[0])),
+      h('span', {}, value(range[1])), area, h('span', {}, value(range[0])),
       chartTimes(b, times, [time(0), time(Math.max(0, times - 1))]));
   }
   function cell(c, ctx, subject) {

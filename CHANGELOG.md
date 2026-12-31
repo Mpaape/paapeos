@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings > History** writes each moment in the reader's words, names what changed instead of leaving internal keys, and asks for confirmation with the list of what going back undoes.
 - Every section of Settings has an icon of its own, and the account shows the person's initial.
 - Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
+### Fixed
+
+- **Charts with bars below zero** draw them downward from a visible, labelled zero line, in another colour and outlined with a dashed edge so the sign is read without colour; the web page, the visual shell and the command line draw them the same.
 
 ## [0.26.0] - 2026-12-30
 

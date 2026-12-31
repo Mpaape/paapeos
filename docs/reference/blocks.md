@@ -466,11 +466,15 @@ length is what is read.
 
 A front end always shows the summary, and draws no picture without it.
 
+Bars go up or down from zero: those below zero have another colour and an
+outlined, dashed fill, so the sign is read without colour. When values lie on
+both sides of zero, a visible line at zero carries its value as a label.
+
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time in UTC; then the summary. No script. |
+| Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time in UTC; then the summary. Bars with values on both sides of zero are split into two SVG parts meeting at a labelled zero line. No script. |
 | Visual shell | The same drawing as SVG nodes, the full width of the window and 150 pixels high. |
-| Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. `--json` prints the block as it is. |
+| Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. Bars with values below zero are drawn in rows around a labelled zero line, those below with a hatched fill and the bad role. `--json` prints the block as it is. |
 
 ### `places`
 
