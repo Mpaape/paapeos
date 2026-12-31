@@ -6411,9 +6411,12 @@ fn transparency_reaches_every_piece_of_the_shell() {
     let check = |selectors: &[&str], opaque: serde_json::Value, clear: serde_json::Value| {
         for (i, sel) in selectors.iter().enumerate() {
             assert_ne!(opaque[i][0], clear[i][0], "{sel}: the tint does not change");
+            // Its own blur, or the lens that has the blur in it: the shell
+            // gives a piece its lens a moment after it is drawn.
+            let behind = clear[i][1].as_str().unwrap_or_default();
             assert!(
-                clear[i][1].as_str().unwrap_or_default().contains("blur("),
-                "{sel}: no blur behind it in crystal"
+                behind.contains("blur(") || behind.contains("#lens-"),
+                "{sel}: no blur behind it in crystal: {behind}"
             );
         }
     };
