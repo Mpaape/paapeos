@@ -338,13 +338,29 @@ def key(name):
     shell(f"input keyevent {name}")
 
 
+def upright():
+    return "mCurrentRotation=ROTATION_0" in shell("dumpsys window displays")
+
+
+def screen():
+    """How wide and how tall the screen is now, as it is held."""
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
+    return (width, height) if upright() else (height, width)
+
+
 def swipe(x0, y0, x1, y1, milliseconds):
-    """A flick."""
-    shell(f"input swipe {x0} {y0} {x1} {y1} {milliseconds}")
+    """A flick, between two places told as parts of the screen."""
+    width, height = screen()
+    shell(f"input swipe {x0 * width:.0f} {y0 * height:.0f} {x1 * width:.0f} {y1 * height:.0f} {milliseconds}")
 
 
 def drag(x0, y0, x1, y1, steps=8):
-    """A finger that goes and is lifted. Each step is sent by itself: the launcher misses most of what `swipe` sends."""
+    """A finger that goes and is lifted, between two places told as parts of the screen.
+
+    Each step is sent by itself: the launcher misses most of what `swipe` sends.
+    """
+    width, height = screen()
+    x0, y0, x1, y1 = round(x0 * width), round(y0 * height), round(x1 * width), round(y1 * height)
     along = [(x0 + (x1 - x0) * n // steps, y0 + (y1 - y0) * n // steps) for n in range(steps + 1)]
     moves = [("DOWN", along[0]), *(("MOVE", point) for point in along[1:]), ("UP", along[-1])]
     shell("; ".join(f"input motionevent {kind} {x} {y}" for kind, (x, y) in moves))
@@ -508,8 +524,7 @@ class Walk:
         """On the launcher's first page once it was used, else in the list that a finger draws up."""
         found = next((n for n in look() if n.package == LAUNCHER and n.kind == "TextView" and n.says("paapeOS")), None)
         if not found:
-            width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
-            drag(width // 2, height * 7 // 10, width // 2, height // 8)
+            drag(0.5, 0.7, 0.5, 0.12)
             time.sleep(1)
         return found
 
@@ -558,8 +573,8 @@ class Walk:
             beside = find(nodes, self.t("shell.appearance"), kind="Button")
             if not own and beside:
                 # The first of a row that goes sideways.
-                height = (beside.top + beside.bottom) // 2
-                drag(300, height, 900, height)
+                height = (beside.top + beside.bottom) / 2 / screen()[1]
+                drag(0.28, height, 0.83, height)
             return own
 
         tap(until("the person's own page in the settings", still(person), 45))
@@ -571,7 +586,7 @@ class Walk:
             nodes = look()
             node = seen(find(nodes, *texts))
             if not node and nodes:
-                swipe(540, 1700, 540, 900, 400)
+                swipe(0.5, 0.73, 0.5, 0.38, 400)
                 time.sleep(1)
             return node
 
@@ -586,13 +601,8 @@ class Walk:
 
     def back(self):
         """The gesture of going back, from the left edge."""
-        height = 1200 if self.upright() else 500
-        drag(1, height, 700, height, steps=5)
+        drag(0.001, 0.5, 0.65, 0.5, steps=5)
         time.sleep(1)
-
-    @staticmethod
-    def upright():
-        return "mCurrentRotation=ROTATION_0" in shell("dumpsys window displays")
 
     def type_password(self, person, password, press=True):
         """The name and the password, with the button in sight at each. A password is not read back."""
@@ -814,7 +824,7 @@ def early(w):
 
 @step("the gesture of the home")
 def going_home(w):
-    swipe(540, 2338, 540, 1100, 120)
+    swipe(0.5, 0.999, 0.5, 0.47, 120)
     until("the launcher", lambda: front() == LAUNCHER, 20)
     w.open_from_the_launcher()
     w.home(20)
@@ -823,11 +833,11 @@ def going_home(w):
 @step("turned on its side")
 def turned(w):
     shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
-    until("the telephone on its side", lambda: not w.upright(), 20)
+    until("the telephone on its side", lambda: not upright(), 20)
     w.home(20)
     w.picture("on-its-side")
     shell("settings put system user_rotation 0")
-    until("the telephone upright", w.upright, 20)
+    until("the telephone upright", upright, 20)
     w.home(20)
 
 
@@ -899,7 +909,7 @@ def two_steps(w):
         """Further down than the key."""
         field = seen(next(iter(fields(look())), None))
         if not field and not keyboard():
-            swipe(540, 1700, 540, 1100, 400)
+            swipe(0.5, 0.73, 0.5, 0.47, 400)
             time.sleep(1)
         return field
 

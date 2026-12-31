@@ -58,16 +58,18 @@ phone_install() {
   "$sdkmanager" --sdk_root="$sdk" --install emulator platform-tools 'platforms;android-36' 'build-tools;36.0.0' "$image" < <(yes)
   mkdir -p "$ANDROID_AVD_HOME"
   echo no | "$(dirname "$sdkmanager")/avdmanager" create avd --force -n phone -k "$image"
+  # To a page it is as large as one of 1080x2340: 393 by 851. Without a graphics
+  # card each picture is drawn by the processor, and this is less than half.
   cat >> "$ANDROID_AVD_HOME/phone.avd/config.ini" <<CONF
-hw.lcd.width=1080
-hw.lcd.height=2340
-hw.lcd.density=440
+hw.lcd.width=720
+hw.lcd.height=1560
+hw.lcd.density=293
 hw.keyboard=no
 hw.mainKeys=no
 hw.ramSize=4096
 hw.cpu.ncore=4
 disk.dataPartition.size=4096M
-skin.name=1080x2340
+skin.name=720x1560
 CONF
 }
 sudo chmod 666 /dev/kvm
@@ -262,6 +264,10 @@ telephone_is_ready() {
   live_until 180 "the telephone in Portuguese" booted
   # A camera in the screen, as telephones have: the upper bar is as tall as it.
   adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
+  # The delay of touch and hold, which a person sets among the settings: where
+  # a picture takes most of a second, the lift of a finger is read late, and a
+  # touch on a button came to select its text.
+  adb shell settings put secure long_press_timeout 3000
   adb push "$LIVE_DIR/eyes.jar" /data/local/tmp/eyes.jar
   # A telephone that was just started spends minutes on what nobody opens here.
   for application in apps.messaging googlequicksearchbox youtube apps.youtube.music apps.photos apps.maps apps.docs gm as as.oss; do
