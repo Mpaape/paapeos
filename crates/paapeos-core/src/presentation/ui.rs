@@ -255,6 +255,14 @@ pub enum Block {
     Unknown,
 }
 
+/// From how much of its processor in use a machine asks for attention, in
+/// percent: what every screen and the command give a meter as its limit.
+pub const PROCESSOR_LIMIT: f64 = 90.0;
+/// The same of its memory.
+pub const MEMORY_LIMIT: f64 = 85.0;
+/// The same of a disk.
+pub const DISK_LIMIT: f64 = 90.0;
+
 /// How a [`Block::Chart`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -465,7 +473,8 @@ pub enum Cell {
         percent: f64,
         /// What the bar measures, for people who cannot see it.
         label: String,
-        /// The percent from which it asks for attention (ADR 88).
+        /// The percent from which it asks for attention (ADR 88); absent for
+        /// progress, which never asks for attention.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<f64>,
         /// Where it usually is: two percents, the lower first (ADR 88).
@@ -926,7 +935,8 @@ pub struct Meter {
     pub label: String,
     /// From 0 to 100; `None` when the provider did not say.
     pub percent: Option<f64>,
-    /// The percent from which it asks for attention (ADR 88).
+    /// The percent from which it asks for attention (ADR 88); absent for
+    /// progress, which never asks for attention.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<f64>,
     /// Where it usually is: two percents, the lower first (ADR 88).

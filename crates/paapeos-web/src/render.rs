@@ -281,7 +281,7 @@ fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Html {
             a href=(url) rel="noopener noreferrer" { (text) }
         },
         Cell::Status { health, label } => status_pill(*health, label),
-        Cell::Meter { percent, .. } => usage_bar(cx, Some(*percent)),
+        Cell::Meter { percent, limit, .. } => usage_bar(cx, Some(*percent), *limit),
         Cell::Tags { tags } => html! {
             span class="tags" {
                 @for tag in tags { span class="tag" { (tag) } }
@@ -433,7 +433,9 @@ fn poster(card: &Card) -> Html {
 }
 
 fn panel(cx: &Ctx, card: &Card) -> Html {
-    panel_with(cx, card, false, |item| meter(cx, &item.label, item.percent))
+    panel_with(cx, card, false, |item| {
+        meter(cx, &item.label, item.percent, item.limit)
+    })
 }
 
 /// A row (ADR 87): its mark by name before its title, and its value at the
@@ -2117,7 +2119,7 @@ mod tests {
                         Cell::Meter {
                             percent: 91.0,
                             label: "Use".to_string(),
-                            limit: None,
+                            limit: Some(90.0),
                             usual: None,
                         },
                     ]],
@@ -2131,6 +2133,20 @@ mod tests {
             html.contains("high"),
             "the band is written, not only coloured"
         );
+    }
+
+    #[test]
+    fn a_progress_meter_never_names_or_colours_an_alarm() {
+        let progress = Cell::Meter {
+            percent: 100.0,
+            label: "Progress".to_string(),
+            limit: None,
+            usual: None,
+        };
+        let html = with_cx(None, |cx| cell(cx, &progress, None)).into_string();
+        assert!(!html.contains("high") && !html.contains("medium"), "{html}");
+        assert!(!html.contains("band"), "{html}");
+        assert!(html.contains("100%"), "{html}");
     }
 
     #[test]

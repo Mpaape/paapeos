@@ -13,7 +13,7 @@ use paapeos_core::presentation::figure::{
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Meter, Screen,
+    self, Action, Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Meter, Screen,
     Status, Target, Tone,
 };
 use paapeos_core::service::Capability;
@@ -30,19 +30,19 @@ struct Kind {
 }
 
 /// From where the room of a disk asks for attention, here and in the storage.
-pub(super) const DISK_LIMIT: f64 = 90.0;
+pub(super) const DISK_LIMIT: f64 = ui::DISK_LIMIT;
 
 const KINDS: [Kind; 3] = [
     Kind {
         id: "processor",
         text: "figure.processor",
-        limit: 90.0,
+        limit: ui::PROCESSOR_LIMIT,
         kept: Measure::Processor,
     },
     Kind {
         id: "memory",
         text: "figure.memory",
-        limit: 85.0,
+        limit: ui::MEMORY_LIMIT,
         kept: Measure::Memory,
     },
     Kind {
@@ -830,6 +830,7 @@ fn card(
         meters: vec![Meter {
             label: tx.t(KINDS[MEMORY].text),
             percent: Some(service.share * 100.0),
+            limit: Some(KINDS[MEMORY].limit),
             ..Meter::default()
         }],
         value: Some(value),
