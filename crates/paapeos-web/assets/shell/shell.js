@@ -2515,6 +2515,8 @@
     /* one shown from its last reading is being read again on the server: the new one is asked for soon */
     const win = front(), v = win && topView(win), every = win && (win.soon > Date.now() || (v && v.old)) ? OFTEN : EVERY;
     if (v && Date.now() - (v.tried || v.at) >= every) reread(win, every);
+    /* so is one that stands behind another window: it says that it is being read again, and must not go on saying it */
+    for (const other of W.values()) { const o = topView(other); if (other !== win && o && o.old && Date.now() - (o.tried || o.at) >= OFTEN) reread(other, OFTEN); }
   }, OFTEN);
   document.addEventListener('visibilitychange', () => { const win = front(); if (win && document.visibilityState === 'visible') came(win); });
   /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */

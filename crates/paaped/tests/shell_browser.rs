@@ -33,6 +33,8 @@ mod passages;
 mod pictures;
 #[path = "support/provider.rs"]
 mod provider;
+#[path = "shell_browser/readings.rs"]
+mod readings;
 #[path = "support/test_dir.rs"]
 mod test_dir;
 #[path = "shell_browser/two_steps.rs"]
