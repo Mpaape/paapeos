@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use support::house::hidden;
-use support::{free_port, toml_string, TempDir};
+use support::port::Port;
+use support::{toml_string, TempDir};
 
 /// The operator of a server that has one.
 const TOKEN: &str = support::OPERATOR_TOKEN;
@@ -28,6 +29,7 @@ struct Server {
     dir: TempDir,
     config: PathBuf,
     url: String,
+    _port: Port,
 }
 
 impl Drop for Server {
@@ -42,12 +44,13 @@ impl Server {
     /// reverse proxy is on this machine, so a test says where a browser is.
     async fn start(tag: &str, more: &str) -> Server {
         let dir = TempDir::new(tag);
-        let port = free_port();
+        let port = Port::free();
         let config = dir.path().join("config.toml");
         let state = toml_string(&dir.path().join("state.redb").display().to_string());
-        let url = format!("http://127.0.0.1:{port}");
+        let authority = port.authority();
+        let url = format!("http://{authority}");
         let text = format!(
-            "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"{url}\"\ntrusted_proxies = [\"127.0.0.1/32\"]\n\n\
+            "[server]\nlisten = \"{authority}\"\npublic_url = \"{url}\"\ntrusted_proxies = [\"127.0.0.1/32\"]\n\n\
              [state]\npath = {state}\n\n[updates]\nkeep_clients = false\n\n[auth]\nmode = \"token\"\n{more}\n"
         );
         std::fs::write(&config, text).unwrap();
@@ -66,6 +69,7 @@ impl Server {
             dir,
             config,
             url,
+            _port: port,
         };
         let deadline = Instant::now() + Duration::from_secs(60);
         while reqwest::get(format!("{}/healthz", server.url))

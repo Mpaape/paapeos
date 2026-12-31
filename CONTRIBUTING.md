@@ -141,6 +141,11 @@ And check that:
   end-to-end test).
 - **Nothing is made up.** paapeOS shows what services report. Do not add
   default or placeholder values to make a screen look complete.
+- **A port is one test's until it is over**: a server of the test itself listens
+  on port 0 and says which it got. A program whose address is written before it
+  starts takes a `Port` (`crates/paaped/tests/support/port.rs`), held for as
+  long as the test; never one the system gave and the test let go. Where nothing
+  must answer is `127.0.0.1:1`.
 - **Nothing personal.** Examples and tests use made-up names
   (`homelab.example`, `example.internal`) and documentation addresses
   (`10.0.0.x`, `192.0.2.x`), never a real network, person or secret.

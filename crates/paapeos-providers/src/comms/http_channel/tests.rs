@@ -258,11 +258,9 @@ async fn hostile_targets_cannot_hold_or_flood() {
     let outcome = send(&local(&dir, &format!("http://{address}/x")), "user:ana").await;
     assert_eq!(reason(&outcome), ("deferred", Some(Reason::Interrupted)));
     assert!(started.elapsed() < Duration::from_secs(4));
-    // Nobody listening: unreachable, nothing went.
-    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = closed.local_addr().unwrap();
-    drop(closed);
-    let outcome = send(&local(&dir, &format!("http://{address}/x")), "user:ana").await;
+    // Nobody listening: unreachable, nothing went. Not on a port just freed,
+    // which may be another test's next.
+    let outcome = send(&local(&dir, "http://127.0.0.1:1/x"), "user:ana").await;
     assert_eq!(reason(&outcome), ("deferred", Some(Reason::Unreachable)));
 }
 

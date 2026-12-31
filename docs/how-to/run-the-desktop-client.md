@@ -226,7 +226,7 @@ vault: type its address again to go back to it.
 
 ## Sign this device out
 
-**Sign out of this device**, in the same two places, asks once, revokes the
+**Sign out of this device**, in the control centre and in Settings, About, asks once, revokes the
 credential on the server, forgets it here and shows the first screen. If the
 server cannot be told, the window says so: revoke the device under
 **Devices** from another one.

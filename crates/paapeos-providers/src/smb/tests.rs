@@ -48,13 +48,10 @@ async fn a_server_that_is_not_there_did_not_answer() {
     let dir = dir.path().join("d");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("password"), "not-a-real-password").unwrap();
-    // A port nothing listens on, on this machine.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    // Nothing listens there: a port just freed may be another test's next.
     let smb = Smb::new(
         SmbSettings::from_url(
-            &format!("smb://127.0.0.1:{port}/s"),
+            "smb://127.0.0.1:1/s",
             "ana",
             "",
             dir.join("password"),
