@@ -282,10 +282,10 @@ template{display:none}
 #os.mobile .tw.state{overflow:visible;-webkit-mask-image:none;mask-image:none}
 #os.mobile .tw.state table.state,#os.mobile .tw.state tbody{display:block;width:100%}
 #os.mobile .tw.state thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#os.mobile .tw.state tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
+#os.mobile .tw.state tr{display:grid;grid-template-columns:minmax(38%,1fr) minmax(0,auto);column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
 #os.mobile .tw.state tr>:is(th,td){box-shadow:none;padding:0;min-width:0;overflow-wrap:anywhere}
 #os.mobile .tw.state th{grid-column:1;grid-row:1;font-size:15px;font-weight:700;line-height:1.35}
-#os.mobile .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:55%;text-align:right;white-space:normal}
+#os.mobile .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:100%;text-align:right;white-space:normal}
 #os.mobile .tw.state td.st .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #os.mobile .tw.state td:not(.st){grid-column:1/-1;display:grid;grid-template-columns:minmax(96px,38%) minmax(0,1fr);gap:12px;align-items:center;padding-top:6px;margin-top:6px;box-shadow:inset 0 1px 0 var(--fill);text-align:left;white-space:normal;overflow-wrap:anywhere}
 #os.mobile .tw.state td:not(.st)::before{content:attr(data-label);color:var(--ink2s);font-size:13px;font-weight:650}
@@ -298,10 +298,10 @@ template{display:none}
   #os .tw.state{overflow:visible;-webkit-mask-image:none;mask-image:none}
   #os .tw.state table.state,#os .tw.state tbody{display:block;width:100%}
   #os .tw.state thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  #os .tw.state tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
+  #os .tw.state tr{display:grid;grid-template-columns:minmax(38%,1fr) minmax(0,auto);column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
   #os .tw.state tr>:is(th,td){box-shadow:none;padding:0;min-width:0;overflow-wrap:anywhere}
   #os .tw.state th{grid-column:1;grid-row:1;font-size:15px;font-weight:700;line-height:1.35}
-  #os .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:55%;text-align:right;white-space:normal}
+  #os .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:100%;text-align:right;white-space:normal}
   #os .tw.state td.st .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
   #os .tw.state td:not(.st){grid-column:1/-1;display:grid;grid-template-columns:minmax(96px,38%) minmax(0,1fr);gap:12px;align-items:center;padding-top:6px;margin-top:6px;box-shadow:inset 0 1px 0 var(--fill);text-align:left;white-space:normal;overflow-wrap:anywhere}
   #os .tw.state td:not(.st)::before{content:attr(data-label);color:var(--ink2s);font-size:13px;font-weight:650}
@@ -315,10 +315,10 @@ template{display:none}
   .tw.state{overflow:visible;-webkit-mask-image:none;mask-image:none}
   .tw.state table.state,.tw.state tbody{display:block;width:100%}
   .tw.state thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  .tw.state tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
+  .tw.state tr{display:grid;grid-template-columns:minmax(38%,1fr) minmax(0,auto);column-gap:12px;align-items:start;padding:12px 0;box-shadow:inset 0 -1px 0 var(--fill2)}
   .tw.state tr>:is(th,td){box-shadow:none;padding:0;min-width:0;overflow-wrap:anywhere}
   .tw.state th{grid-column:1;grid-row:1;font-size:15px;font-weight:700;line-height:1.35}
-  .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:55%;text-align:right;white-space:normal}
+  .tw.state td.st{grid-column:2;grid-row:1;justify-self:end;max-width:100%;text-align:right;white-space:normal}
   .tw.state td.st .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
   .tw.state td:not(.st){grid-column:1/-1;display:grid;grid-template-columns:minmax(96px,38%) minmax(0,1fr);gap:12px;align-items:center;padding-top:6px;margin-top:6px;box-shadow:inset 0 1px 0 var(--fill);text-align:left;white-space:normal;overflow-wrap:anywhere}
   .tw.state td:not(.st)::before{content:attr(data-label);color:var(--ink2s);font-size:13px;font-weight:650}

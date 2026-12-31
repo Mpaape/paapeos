@@ -1149,6 +1149,18 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
                 serde_json::json!(["page", true, true, true]),
                 "{size}: Settings > {part} on a phone"
             );
+            // The name of a row is read in words, not a letter a line.
+            assert_eq!(
+                browser.eval(
+                    "[...document.querySelectorAll('#wins .cfg .pane tbody th')] \
+                     .filter(t => { const r = document.createRange(); r.selectNodeContents(t); \
+                       const lines = new Set([...r.getClientRects()].filter(b => b.width).map(b => Math.round(b.top))).size; \
+                       return lines > 3 && t.textContent.length < lines * 3; }) \
+                     .map(t => t.textContent)"
+                ),
+                serde_json::json!([]),
+                "{size}: the names of the rows of {part}"
+            );
         } else {
             let marked = format!(
                 "(() => {{ const c = document.querySelector('#wins .cfg'); \
@@ -1160,6 +1172,15 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
                 browser.eval(&marked),
                 serde_json::json!(["page", true, 13, true]),
                 "{size}: the menu of Settings beside {part}"
+            );
+            assert_eq!(
+                browser.eval(
+                    "(() => { const mark = document.querySelector('#wins .on .tb').firstElementChild.getBoundingClientRect(); \
+                     const first = document.querySelector('#wins .cfg .side .sdh').getBoundingClientRect(); \
+                     return first.top >= mark.bottom || first.left >= mark.right; })()"
+                ),
+                true,
+                "{size}: the mark of the window covers no menu in {part}"
             );
         }
         shot(browser, &format!("6-settings-{part}"));
