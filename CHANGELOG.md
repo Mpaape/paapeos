@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Packages and images in one place** ([ADR 91](docs/adr/0091-packages-and-images.md), [adapters](docs/reference/adapters.md#repositories-of-packages)): the container images and the packages for Linux and Windows that you keep, on your network or in a cloud, with how much room they take and what takes it. A layer that several images share is counted once, and a repository can have a limit. It opens each repository, each thing with its versions and what runs it, and the exact lines to use it on a device with Docker, Podman, APT, DNF, Zypper, Chocolatey or .NET. It is read only: copying and deleting are not in this version.
+- **Three sources for it**: the packages of an owner on a Forgejo or Gitea server (`options.packages` of the `forgejo` service), any container registry (`oci`) and any NuGet feed (`nuget`). They are read in the background every six hours, or with the action `packages_read`; one that does not answer keeps what was last read, and says so. Also `GET /api/v1/packages`, `paapeos packages` and the MCP tool `packages`.
+- **Rust API**: `paapeos_core::packages` has the port `PackageRepository`, with the rules of copying and deleting that a later version will use.
+
+### Changed
+
+- `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
+- **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
+- **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
+- **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
+
+### Fixed
+
+- **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
+- **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
+- **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
+- **The card of the Vault shows the service's name**, not an address broken in the middle.
+- **An agent that does not answer no longer shows a count that says every replica is up**, nor a note under its answer that contradicts it.
+
 ## [0.28.0] - 2026-12-31
 
 An app's row is completed by tapping its circle, and its forms ask only what
@@ -16,9 +37,6 @@ telephone before a release.
 
 ### Added
 
-- **Packages and images in one place** ([ADR 91](docs/adr/0091-packages-and-images.md), [adapters](docs/reference/adapters.md#repositories-of-packages)): the container images and the packages for Linux and Windows that you keep, on your network or in a cloud, with how much room they take and what takes it. A layer that several images share is counted once, and a repository can have a limit. It opens each repository, each thing with its versions and what runs it, and the exact lines to use it on a device with Docker, Podman, APT, DNF, Zypper, Chocolatey or .NET. It is read only: copying and deleting are not in this version.
-- **Three sources for it**: the packages of an owner on a Forgejo or Gitea server (`options.packages` of the `forgejo` service), any container registry (`oci`) and any NuGet feed (`nuget`). They are read in the background every six hours, or with the action `packages_read`; one that does not answer keeps what was last read, and says so. Also `GET /api/v1/packages`, `paapeos packages` and the MCP tool `packages`.
-- **Rust API**: `paapeos_core::packages` has the port `PackageRepository`, with the rules of copying and deleting that a later version will use.
 - **A form of an app asks only for what applies, and takes several of a few choices** ([reference](docs/reference/app-manifest.md#actions), [ADR 65](docs/adr/0065-what-an-apps-screen-may-hold.md#forms)): a parameter may say `when` it is asked for, by the choice made in another one, and its field is shown only then; the type `many` takes several of its `choices`, which the app receives as one text such as `"mon,wed,fri"`. Such an app declares `paapeos = ">=0.28.0"`; the server announces `app_field_when` and `app_field_many`.
 
 ### Changed
@@ -28,10 +46,6 @@ telephone before a release.
 - **The television's bar follows the person's menu**: its places are in the order they gave them, a module turned off is gone, and a server from before the menu keeps the bar as it was.
 - **An app's row completes its action by tapping its circle**: a card of style `row` with a `todo` or `done` mark and a granted command shows the button on the round mark, named by the command's label and at least 44 pixels to touch, on the page, the shell, a phone and the terminal; a refused action is dropped and the card stays, as in tables.
 - **A card with more than one command keeps the first as a small button and puts the others in one menu** on the page and in the shell; the command and the terminal interface list every choice.
-- `paapeos files get` (also `download`) accepts several places or a folder and saves each file, one at a time.
-- **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
-- **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
-- **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
 
 ### Fixed
 
@@ -44,11 +58,6 @@ telephone before a release.
 - The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two, nor do the pages of signing in over the keyboard of a small telephone.
 - The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
 - **An alert card shows its severity once**, in its coloured state and not also above the title.
-- **A phone's Files window shows the section's applications after the folders**, and a tap opens them as from the column on a computer.
-- **Open windows come back after a reload of the shell**, in the same place and size, with the minimized ones still in the dock; a form with a password or a code is not kept.
-- **Transparency changes All apps, its search, the group panel, the home cards, the bar and the dock**, with the wallpaper blurred behind them in Glass and Crystal.
-- **The card of the Vault shows the service's name**, not an address broken in the middle.
-- **An agent that does not answer no longer shows a count that says every replica is up**, nor a note under its answer that contradicts it.
 
 ## [0.27.0] - 2026-12-31
 
