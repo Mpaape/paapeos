@@ -13,6 +13,7 @@ use paapeos_core::packages::{
 use paapeos_core::presentation::figure::{Figure, Part};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Card, Command, Mark, Meter, Screen, Target, Tone};
+use paapeos_core::section::{Failure, FailureKind};
 use paapeos_core::service::Capability;
 use serde_json::json;
 
@@ -75,6 +76,20 @@ fn read_ago(tx: &Texts, read: Option<u64>, now: u64) -> Option<String> {
     Some(tx.with("packages.read_ago", &[("time", &ago)]))
 }
 
+/// "NAS does not answer", or that it could not be read when it did answer.
+fn silence(tx: &Texts, name: &str, failure: &Failure) -> String {
+    let answered = matches!(
+        failure.kind,
+        FailureKind::Unauthorized | FailureKind::NotFound | FailureKind::Invalid
+    );
+    let key = if answered {
+        "packages.unreadable"
+    } else {
+        "place.off"
+    };
+    tx.with(key, &[("name", name)])
+}
+
 /// The button that reads again, for whoever may.
 fn again(tx: &Texts, repository: Option<&str>) -> Vec<Block> {
     if !tx.caller.is_some_and(|caller| caller.role.may_act()) {
@@ -117,6 +132,7 @@ fn described(tx: &Texts, one: &RepositoryView) -> String {
 fn repository_row(tx: &Texts, one: &RepositoryView) -> Card {
     if let (None, Some(failure)) = (one.read, &one.failure) {
         return Card {
+            title: silence(tx, &one.name, failure),
             target: Some(place(Some(&one.id), None)),
             ..tx.silent_row(&one.name, failure)
         };
@@ -252,12 +268,12 @@ fn unread(tx: &Texts, all: &[RepositoryView]) -> Vec<Block> {
         blocks.extend(again(tx, None));
         return blocks;
     };
-    let headline = tx.with("place.off", &[("name", &one.name)]);
+    let headline = silence(tx, &one.name, failure);
     let mut blocks = tx.silent(bare, (headline, None), failure, None);
     // Said once: the first is the sentence, the others are rows.
     let others = all.iter().filter(|other| other.id != one.id);
     let others = others.map(|one| repository_row(tx, one)).collect();
-    blocks.extend(rows(String::new(), others));
+    blocks.extend(rows(tx.t("packages.others"), others));
     blocks
 }
 
@@ -269,10 +285,12 @@ fn answer(
     things: u64,
     now: u64,
 ) -> Answer {
-    let silent = all.iter().find(|one| one.failure.is_some());
+    let silent = all
+        .iter()
+        .find_map(|one| Some((one, one.failure.as_ref()?)));
     let full = read.iter().find(|one| one.nearly_full);
-    let (sentence, health) = if let Some(one) = silent {
-        (tx.with("place.off", &[("name", &one.name)]), Health::Down)
+    let (sentence, health) = if let Some((one, failure)) = silent {
+        (silence(tx, &one.name, failure), Health::Down)
     } else if let Some(one) = full {
         let percent = one.room.percent().unwrap_or(100).to_string();
         let said = [("name", one.name.as_str()), ("percent", percent.as_str())];
@@ -364,8 +382,7 @@ pub fn repository(tx: &Texts, held: &RepositoryContents) -> Screen {
 /// Where a repository is, and what of it is not shown.
 fn address(tx: &Texts, one: &RepositoryView) -> Option<Block> {
     let mut cards = vec![Card {
-        title: tx.t("packages.address"),
-        subtitle: Some(one.address.clone()),
+        title: one.address.clone(),
         ..Card::default()
     }];
     let without = [
@@ -376,7 +393,7 @@ fn address(tx: &Texts, one: &RepositoryView) -> Option<Block> {
         title,
         ..Card::default()
     }));
-    rows(tx.t("packages.about"), cards)
+    rows(tx.t("packages.address"), cards)
 }
 
 /// One thing of a repository: its versions, and what runs each.
@@ -433,10 +450,11 @@ pub fn package(tx: &Texts, held: &RepositoryContents, package: &str) -> Option<S
     ];
     blocks.extend(on_a_device(tx, &one.id, Some(package.to_string())));
     let title = tx.count("packages.versions", found.versions.len() as u64);
+    let now = time::now_unix();
     let list = found
         .versions
         .iter()
-        .map(|version| version_row(tx, version));
+        .map(|version| version_row(tx, version, now));
     blocks.extend(rows(title, list.collect()));
     Some(screen(found.name.clone(), blocks))
 }
@@ -450,9 +468,13 @@ fn called(version: &VersionView) -> &str {
     }
 }
 
-fn version_row(tx: &Texts, version: &VersionView) -> Card {
+fn version_row(tx: &Texts, version: &VersionView, now: u64) -> Card {
     let used = !version.used_by.is_empty();
-    let sent = version.sent_at.as_deref().map(format::timestamp);
+    let sent = version.sent_at.as_deref();
+    let sent = sent.map(|at| match time::unix(at) {
+        Some(at) => tx.with("time.ago", &[("time", &tx.lasting(now.saturating_sub(at)))]),
+        None => format::timestamp(at),
+    });
     let says = [
         used.then(|| tx.t("packages.in_use")),
         sent,
@@ -486,8 +508,9 @@ pub fn ways(tx: &Texts, ways: &RepositoryWays) -> Screen {
     let mut blocks = Vec::new();
     for kind in &ways.kinds {
         for way in &kind.ways {
-            let family = tx.t(&format!("packages.kind.{}", kind.kind.slug()));
-            let mut title = format!("{} \u{b7} {family}", way.system);
+            // Both are said once a system.
+            let mut title = way.system.clone();
+            let mut fill = Some(tx.t("packages.to_fill"));
             if way.steps.is_empty() {
                 blocks.push(notice(title, tx.t("packages.no_steps"), None, None));
                 continue;
@@ -504,7 +527,7 @@ pub fn ways(tx: &Texts, ways: &RepositoryWays) -> Screen {
                 };
                 let file = step.file.as_ref();
                 let file = file.map(|file| tx.with("packages.in_file", &[("file", file)]));
-                let fill = step.to_fill().then(|| tx.t("packages.to_fill"));
+                let fill = if step.to_fill() { fill.take() } else { None };
                 let detail: Vec<String> = file.into_iter().chain(fill).collect();
                 let detail = (!detail.is_empty()).then(|| detail.join(" "));
                 let code = step.text.trim_end().to_string();

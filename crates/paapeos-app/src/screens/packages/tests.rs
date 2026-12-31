@@ -163,6 +163,10 @@ fn what_asks_for_attention_is_the_sentence() {
     assert_eq!(sentence, "NAS does not answer");
     assert!(detail.starts_with("What is shown is of the last reading."));
 
+    // One that answered is not said to be silent.
+    packages.repositories[0].failure = Some(Failure::new(FailureKind::NotFound, "404"));
+    assert_eq!(read(&packages).1, "NAS could not be read");
+
     // Never read: no number is made up.
     let mut gone = view("nas", 0);
     gone.read = None;
@@ -228,7 +232,8 @@ fn a_thing_says_its_versions_and_what_runs_them() {
     let rows = rows.expect("the versions");
     assert_eq!(rows[0].title, "1.1", "the last sent first");
     assert_eq!(rows[0].mark, Some(Mark::Active));
-    assert!(rows[0].subtitle.as_ref().unwrap().contains("in use"));
+    let says = rows[0].subtitle.as_ref().unwrap();
+    assert!(says.contains("in use") && says.contains("ago"), "{says}");
     assert_eq!(rows[1].mark, None);
     let gone = with(Role::Viewer, Lang::En, |tx| {
         package(tx, &held, "image:lab/x")
@@ -256,6 +261,7 @@ fn a_line_is_given_whole_with_its_file() {
                         source,
                     ),
                     Step::run(StepKind::SignIn, "login <user>"),
+                    Step::run(StepKind::Get, "get --user <user> tool"),
                 ],
             }],
         }],
@@ -270,7 +276,7 @@ fn a_line_is_given_whole_with_its_file() {
     else {
         panic!("{:?}", blocks[0])
     };
-    assert_eq!(title, "Debian, Ubuntu \u{b7} Debian package");
+    assert_eq!(title, "Debian, Ubuntu");
     assert_eq!(code.as_deref(), Some(source));
     assert!(detail
         .as_ref()
@@ -281,6 +287,10 @@ fn a_line_is_given_whole_with_its_file() {
     };
     assert_eq!(title, "", "a system is named once");
     assert!(detail.as_ref().unwrap().contains('<'));
-    assert!(matches!(&blocks[2], Block::Cards { cards, .. }
+    let Block::Notice { detail, .. } = &blocks[2] else {
+        panic!("{:?}", blocks[2])
+    };
+    assert_eq!(*detail, None, "what to fill in is said once");
+    assert!(matches!(&blocks[3], Block::Cards { cards, .. }
         if cards[0].target == Some(Target::Trust)));
 }
