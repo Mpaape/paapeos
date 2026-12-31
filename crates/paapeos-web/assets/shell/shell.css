@@ -294,7 +294,7 @@ template{display:none}
 #os.mobile .tw.state td:not(.st) .btn{justify-self:start}
 #os.mobile .tw.state td:not(.st) .tags{flex-wrap:wrap}
 #os.mobile .tw.state td:not(.st) .tag{white-space:normal;overflow-wrap:anywhere}
-@media (max-width:720px){
+@media (max-width:720px),(max-height:499px){
   #os .tw.state{overflow:visible;-webkit-mask-image:none;mask-image:none}
   #os .tw.state table.state,#os .tw.state tbody{display:block;width:100%}
   #os .tw.state thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

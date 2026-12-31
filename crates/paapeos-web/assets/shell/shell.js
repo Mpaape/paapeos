@@ -17,8 +17,8 @@
   if (!bearer && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   }
-  const mqPhone = matchMedia('(max-width: 720px)');
-  const mqShort = matchMedia('(max-width: 720px) and (max-height: 700px)');
+  const mqPhone = matchMedia('(max-width: 720px), (max-height: 499px)');
+  const mqShort = matchMedia('(max-width: 720px) and (max-height: 700px), (max-height: 499px)');
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = () => os.classList.contains('mobile');
