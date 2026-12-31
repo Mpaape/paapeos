@@ -1583,8 +1583,9 @@
       svg.append(hole); box.replaceChildren(svg); done(); land();
       return box;
     }
-    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : section ? { section } : { module });
+    const { app, screen, item, machine, measure, tab, repository } = target || {}, of = new URLSearchParams(machine ? { machine } : repository ? { repository } : app ? { app, screen } : tab ? { network: tab } : section ? { section } : { module });
     if (item) of.set('item', item);
+    if (repository && target.package) of.set('package', target.package);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
     const roomed = wide && b.figure.kind === 'map';

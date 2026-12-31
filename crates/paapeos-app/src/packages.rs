@@ -344,6 +344,7 @@ impl Service {
             name: repository.name.clone(),
             address: port.address(),
             place: self.reading(repository).await.and_then(|one| one.place),
+            package: named,
             kinds: all,
         })
     }

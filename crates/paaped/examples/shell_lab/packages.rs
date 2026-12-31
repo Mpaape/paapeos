@@ -195,7 +195,7 @@ pub(super) fn registry(asked: &Asked) -> Option<Reply> {
         "schemaVersion": 2,
         "mediaType": "application/vnd.oci.image.manifest.v1+json",
         "config": { "mediaType": "application/vnd.oci.image.config.v1+json",
-            "digest": format!("sha256:{}", digits(found.3[0].0.wrapping_add(1))), "size": 7_023 },
+            "digest": format!("sha256:{}", digits(found.3[0].0.wrapping_add(0x80))), "size": 7_023 },
         "layers": layers,
     })))
 }

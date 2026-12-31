@@ -664,6 +664,9 @@ pub(crate) struct FigureQuery {
     machine: Option<String>,
     measure: Option<String>,
     network: Option<NetworkTab>,
+    /// One repository of packages (ADR 91), and one thing of it.
+    repository: Option<String>,
+    package: Option<String>,
     /// A section of the system, such as the updates.
     section: Option<String>,
     #[serde(default)]
@@ -693,6 +696,12 @@ impl FigureQuery {
         if let Some(tab) = self.network {
             return Some(Target::Network { tab });
         }
+        if self.repository.is_some() {
+            return Some(Target::Packages {
+                repository: self.repository,
+                package: self.package,
+            });
+        }
         match (self.module, self.app, self.screen, self.machine) {
             (Some(module), None, None, None) => Some(Target::Module {
                 module: Module::from_slug(&module)?,
@@ -712,7 +721,7 @@ impl FigureQuery {
 }
 
 /// `GET /shell/figure?module=`, `?section=`, `?app=&screen=&item=`,
-/// `?network=` or `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
+/// `?network=`, `?repository=&package=` or `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
 /// shown in (`&w=&h=`): the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
 /// screen is. With `?home=ring`, the ring of their home.

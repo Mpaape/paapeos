@@ -232,6 +232,7 @@ fn a_line_is_given_whole_with_its_file() {
         name: "NAS".into(),
         address: "https://nas.example.org".into(),
         place: Some(Place::Network),
+        package: None,
         kinds: vec![KindWays {
             kind: PackageKind::Deb,
             ways: vec![Way {

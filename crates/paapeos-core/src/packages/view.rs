@@ -188,6 +188,9 @@ pub struct RepositoryWays {
     /// Where it is; `None` while its name does not resolve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
+    /// The version the lines name, when they are of one thing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<PackageRef>,
     /// The ways, for each kind it keeps.
     pub kinds: Vec<KindWays>,
 }

@@ -509,12 +509,15 @@ pub fn ways(tx: &Texts, ways: &RepositoryWays) -> Screen {
         let trust = Card {
             title: tx.t("security.trust_open"),
             subtitle: Some(tx.t("packages.trust_note")),
+            icon: Some("security".into()),
             target: Some(Target::Trust),
             ..Card::default()
         };
         blocks.extend(rows(tx.t("packages.certificate"), vec![trust]));
     }
-    let title = tx.with("packages.use_title", &[("name", &ways.name)]);
+    let named = ways.package.as_ref().map(|package| short(package.name()));
+    let name = named.unwrap_or(&ways.name);
+    let title = tx.with("packages.use_title", &[("name", name)]);
     screen(title, blocks)
 }
 
