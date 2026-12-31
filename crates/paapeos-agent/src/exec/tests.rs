@@ -1038,13 +1038,16 @@ mod windows_tree {
     #[tokio::test]
     async fn a_leader_that_exits_ends_the_attempt_and_takes_its_orphan() {
         let dir = TempDir::new("orphan");
-        let begun = Instant::now();
-        let ended = run(&dir.0, &linger("child"), Duration::from_secs(90)).await;
+        let ended = run(&dir.0, &linger("child"), Duration::from_secs(240)).await;
         assert!(
             matches!(ended, Ended::Exited { success: true, .. }),
             "{ended:?}"
         );
-        assert!(begun.elapsed() < Duration::from_secs(60));
+        // The orphan stays two minutes. From when it was there, not from the
+        // start: a busy computer may need a minute to begin a PowerShell.
+        let written = std::fs::metadata(dir.0.join("child")).and_then(|file| file.modified());
+        let since = written.unwrap().elapsed().unwrap_or_default();
+        assert!(since < Duration::from_secs(100), "{since:?}");
         assert!(!tree::alive(pid(&dir.0, "child").expect("the child's id")));
     }
 
