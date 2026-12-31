@@ -5,9 +5,9 @@
 
 use super::machines::DISK_LIMIT;
 use super::states::{rows, said, Answer};
-use super::{robustness_health, source_failures, Texts};
+use super::{read_ago, robustness_health, source_failures, Texts};
 use paapeos_core::api::Storage;
-use paapeos_core::model::{Disk, Filesystem, Health, Module, Pool, Volume, VolumeClaim};
+use paapeos_core::model::{time, Disk, Filesystem, Health, Module, Pool, Volume, VolumeClaim};
 use paapeos_core::presentation::figure::{self, Device, DeviceGroup, Figure, Stored, POOLS_MAX};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::TextKey;
@@ -135,8 +135,27 @@ fn shown<'a, 'b>(rooms: &'b [Room<'a>]) -> Vec<&'b Room<'a>> {
     marked
 }
 
+/// How a disk is, beside its pool: sectors that wait to be read again are a
+/// line of the disk, unless they grow or a pool of its machine is not well.
+/// One whose report is old is not known to be in order.
+fn state(disk: &Disk, rooms: &[Room], now: u64) -> Health {
+    match disk.health() {
+        Health::Up if disk.old(now).is_some() => Health::Unknown,
+        Health::Up if by_its_pool(disk, rooms) => Health::Degraded,
+        health => health,
+    }
+}
+
+fn by_its_pool(disk: &Disk, rooms: &[Room]) -> bool {
+    let unwell = |room: &Room| matches!(room.state, Health::Down | Health::Degraded);
+    disk.pending_sectors.unwrap_or(0) > 0
+        && rooms
+            .iter()
+            .any(|room| room.pool && room.machine == disk.machine && unwell(room))
+}
+
 /// The figure: the rooms that are [shown], and the disks by machine.
-fn drawn(tx: &Texts, rooms: &[Room], disks: &[Disk]) -> Figure {
+fn drawn(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Figure {
     let pools = shown(rooms)
         .into_iter()
         .map(|room| {
@@ -167,7 +186,7 @@ fn drawn(tx: &Texts, rooms: &[Room], disks: &[Disk]) -> Figure {
     let mut devices: Vec<DeviceGroup> = Vec::new();
     for disk in disks {
         let device = Device {
-            state: Some(disk.health()).filter(|health| *health != Health::Up),
+            state: Some(state(disk, rooms, now)).filter(|health| *health != Health::Up),
             life: None,
         };
         match devices.iter_mut().find(|one| one.machine == disk.machine) {
@@ -207,17 +226,29 @@ fn disk_name(tx: &Texts, disk: &Disk) -> String {
 }
 
 /// The worst that is so, as the sentence of the screen, and how bad it is.
-fn worst(tx: &Texts, rooms: &[Room], disks: &[Disk]) -> Option<(String, Health)> {
+fn worst(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Option<(String, Health)> {
     let disk = |health| {
-        let one = disks.iter().find(|disk| disk.health() == health)?;
+        let one = disks
+            .iter()
+            .find(|disk| state(disk, rooms, now) == health)?;
         let key = match health {
             Health::Down => "storage.disk_failed",
-            _ => "storage.disk_worn",
+            _ if one.reallocated_sectors.unwrap_or(0) > 0 => "storage.disk_worn",
+            _ if one.pending_grew() => "storage.disk_pending",
+            _ => "storage.disk_pool",
         };
+        let number = |count: Option<u64>| count.unwrap_or(0).to_string();
         let text = tx
             .t(key)
+            .replace("{count}", &number(one.pending_sectors))
+            .replace("{before}", &number(one.pending_before))
             .replace("{disk}", &disk_name(tx, one))
             .replace("{machine}", &one.machine);
+        // A verdict of an old report says so.
+        let text = match one.old(now) {
+            Some(age) => format!("{text}. {}", read_ago(tx.i18n, tx.lang, age)),
+            None => text,
+        };
         Some((text, health))
     };
     let pool = |health| {
@@ -253,7 +284,7 @@ fn free_of(tx: &Texts, key: &str, (size, free): (u64, u64)) -> String {
 
 /// The room of the first one, the worst that is so, and which disks say
 /// nothing.
-fn answer(tx: &Texts, rooms: &[Room], disks: &[Disk]) -> Answer {
+fn answer(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Answer {
     let known = |room: &&Room| room.size.is_some();
     let pool = rooms.iter().filter(|room| room.pool).find(known);
     let main = pool.or_else(|| largest(rooms));
@@ -282,7 +313,7 @@ fn answer(tx: &Texts, rooms: &[Room], disks: &[Disk]) -> Answer {
                 .replace("{machine}", &disk.machine)
         });
     let detail: Vec<String> = holds.into_iter().chain(quiet).collect();
-    let (sentence, health) = worst(tx, rooms, disks).unwrap_or_else(|| {
+    let (sentence, health) = worst(tx, rooms, disks, now).unwrap_or_else(|| {
         let used = main.and_then(|room| Some((room.called(), room.percent()?)));
         let text = used.map_or_else(
             || tx.t("figure.no_reading"),
@@ -352,7 +383,7 @@ fn disk_of(room: &Room) -> Target {
 }
 
 /// A row for the disks of one machine that are the same and say the same.
-fn disk_rows(tx: &Texts, disks: &[Disk]) -> Vec<Card> {
+fn disk_rows(tx: &Texts, rooms: &[Room], disks: &[Disk], now: u64) -> Vec<Card> {
     let mut groups: Vec<Vec<&Disk>> = Vec::new();
     for disk in disks {
         let alike = |other: &Disk| {
@@ -360,12 +391,14 @@ fn disk_rows(tx: &Texts, disks: &[Disk]) -> Vec<Card> {
                 &other.machine,
                 &other.model,
                 other.capacity_bytes,
-                other.health(),
+                state(other, rooms, now),
+                sectors(other),
             ) == (
                 &disk.machine,
                 &disk.model,
                 disk.capacity_bytes,
-                disk.health(),
+                state(disk, rooms, now),
+                sectors(disk),
             )
         };
         match groups.iter_mut().find(|group| alike(group[0])) {
@@ -373,12 +406,49 @@ fn disk_rows(tx: &Texts, disks: &[Disk]) -> Vec<Card> {
             None => groups.push(vec![disk]),
         }
     }
-    groups.iter().map(|group| disk_row(tx, group)).collect()
+    let row = |group: &Vec<&Disk>| disk_row(tx, group, state(group[0], rooms, now), now);
+    groups.iter().map(row).collect()
 }
 
-fn disk_row(tx: &Texts, group: &[&Disk]) -> Card {
+/// The sectors a disk replaced, and those it could not read.
+fn sectors(disk: &Disk) -> (u64, u64) {
+    let (replaced, pending) = (disk.reallocated_sectors, disk.pending_sectors);
+    (replaced.unwrap_or(0), pending.unwrap_or(0))
+}
+
+/// What the sectors of `disk` are, in words: how many it replaced, and how
+/// many wait to be read again, with since when they are that many.
+fn sectors_said(tx: &Texts, disk: &Disk, now: u64) -> Vec<String> {
+    let (replaced, pending) = sectors(disk);
+    let mut says = Vec::new();
+    if replaced > 0 {
+        says.push(tx.count("storage.replaced", replaced));
+    }
+    if pending > 0 {
+        let waits = tx.count("storage.pending", pending);
+        let since = disk.pending_since.as_deref().and_then(time::unix);
+        let still = since.map(|since| now.saturating_sub(since));
+        let more = match (disk.pending_before, still) {
+            (Some(before), _) if disk.pending_grew() => Some(
+                tx.t("storage.pending_grew")
+                    .replace("{before}", &before.to_string()),
+            ),
+            (_, Some(still)) if still >= 3600 => Some(
+                tx.t("storage.pending_still")
+                    .replace("{time}", &tx.lasting(still)),
+            ),
+            _ => None,
+        };
+        says.push(match more {
+            Some(more) => format!("{waits}, {more}"),
+            None => waits,
+        });
+    }
+    says
+}
+
+fn disk_row(tx: &Texts, group: &[&Disk], health: Health, now: u64) -> Card {
     let (first, count) = (group[0], group.len() as u64);
-    let health = first.health();
     let title = match first.capacity_bytes {
         Some(size) if count > 1 => tx
             .count("storage.disks_of", count)
@@ -391,19 +461,18 @@ fn disk_row(tx: &Texts, group: &[&Disk]) -> Card {
         .filter_map(|disk| disk.temperature_celsius)
         .max_by(f64::total_cmp);
     let hours = group.iter().filter_map(|disk| disk.power_on_hours).max();
-    let sectors: u64 = group
-        .iter()
-        .map(|disk| disk.reallocated_sectors.unwrap_or(0) + disk.pending_sectors.unwrap_or(0))
-        .sum();
     let mut says = vec![first.machine.clone()];
     match health {
-        Health::Unknown => says.push(tx.count("storage.no_state", count)),
+        // One with an old report says how old it is, under this.
+        Health::Unknown if first.old(now).is_none() => {
+            says.push(tx.count("storage.no_state", count));
+        }
         Health::Down => says.push(tx.t("storage.smart_failed")),
         _ => {}
     }
-    if sectors > 0 {
-        says.push(format!("{}: {sectors}", tx.t("storage.bad_sectors")));
-    }
+    // Disks that say the same number each have it.
+    says.extend(sectors_said(tx, first, now));
+    says.extend(first.old(now).map(|age| read_ago(tx.i18n, tx.lang, age)));
     says.extend(hottest.map(|celsius| format!("{celsius:.0} °C")));
     says.extend(hours.map(|hours| {
         let hours = hours.to_string();
@@ -416,7 +485,7 @@ fn disk_row(tx: &Texts, group: &[&Disk]) -> Card {
     Card {
         title,
         subtitle: Some(says.join(" · ")),
-        value: (health == Health::Up).then(|| tx.t("storage.in_order")),
+        value: (health == Health::Up && sectors(first).1 == 0).then(|| tx.t("storage.in_order")),
         status: said(health, label),
         // Which they are, one step behind.
         lines: group
@@ -491,14 +560,18 @@ fn ready<T>(data: &Section<Vec<T>>) -> &[T] {
 pub fn storage(tx: &Texts, data: &Storage) -> Screen {
     let (filesystems, disks) = (ready(&data.filesystems), ready(&data.disks));
     let rooms = all_rooms(ready(&data.pools), filesystems);
+    let now = time::now_unix();
     let nothing = || Figure::Store {
         pools: Vec::new(),
         devices: Vec::new(),
     };
     let mut blocks = if !(rooms.is_empty() && disks.is_empty()) {
-        let answer = answer(tx, &rooms, disks);
+        let answer = answer(tx, &rooms, disks, now);
         let summary = in_words(tx, &rooms, disks);
-        let mut blocks = vec![drawn(tx, &rooms, disks).block(&summary), answer.block()];
+        let mut blocks = vec![
+            drawn(tx, &rooms, disks, now).block(&summary),
+            answer.block(),
+        ];
         if let Some(room) = rooms.iter().find(|room| !room.pool && room.full()) {
             let open = tx.t("storage.open_machine").replace("{name}", room.machine);
             blocks.extend(tx.goes(open, disk_of(room)));
@@ -519,7 +592,7 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
     let cards = rooms.iter().map(|room| room_row(tx, room)).collect();
     blocks.extend(rows(volumes, cards));
     let count = tx.count("figure.disks", disks.len() as u64);
-    blocks.extend(rows(count, disk_rows(tx, disks)));
+    blocks.extend(rows(count, disk_rows(tx, &rooms, disks, now)));
     let cards = cluster_rows(tx, ready(&data.claims), ready(&data.volumes));
     blocks.extend(rows(tx.t("storage.cluster"), cards));
 
