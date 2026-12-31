@@ -722,6 +722,7 @@ impl Inventory for KeptPrograms {
                     index: kept.index,
                     address: kept.address,
                 },
+                product: None,
             });
         }
         Ok(items)

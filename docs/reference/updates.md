@@ -34,6 +34,13 @@ person updates it, and never the container this server runs in) or
 `ordered_start` (a StatefulSet whose `podManagementPolicy` is not
 `Parallel`: never updated by paapeOS).
 
+Items of one product are shown as one row and counted once: a Helm release
+or chart, else a common label of the workload (`app.kubernetes.io/part-of`,
+`app.kubernetes.io/instance`, `app.kubernetes.io/name`, `k8s-app`, `app`),
+else the namespace and registry owner; an item alone is a product of its
+own. Tapping a product shows its pieces, where the technical item references
+are.
+
 The agent asks the package manager what it would update, without root and
 changing nothing: `apt-get -s dist-upgrade` on Debian and Ubuntu, where an
 update from a security archive counts as a security one, and `apk version` on
