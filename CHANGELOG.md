@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The Android application goes on from the offer of two-step verification.** Both of its answers, **Turn on now** and **Later**, came to a page of Android that said the page was not available, and two-step verification could not be turned on from the application. This was so from 0.24.0 to 0.26.0.
 - **Back leaves the home at once after a page that is not of the shell**, such as the one that signs a device out. Each window that was open before it asked for one more Back, which did nothing.
+- The page of the Android application on a certificate that the telephone does not know no longer cuts the hour of its picture in two.
+- The search on the home no longer names a key of the keyboard, "Ctrl K", on a telephone held on its side or a tablet.
 
 ## [0.26.0] - 2026-12-30
 

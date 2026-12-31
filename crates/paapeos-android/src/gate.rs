@@ -27,9 +27,11 @@ const TYPE_AT: &str = "/assets/archivo.woff2";
 /// shared with the desktop client, which are plain headings, paragraphs and
 /// buttons (`.shared`). Only the picture goes on behind the telephone's upper
 /// bar: the panel, which stands at the lower edge, ends below it however long
-/// the page is.
+/// the page is. A page of steps reaches so high that it would cut the hour in
+/// two: there the picture has none.
 const MORE: &str = "\
 .gate{padding-top:48px}\
+@media (max-width:899px){body:has(.shared ol) .sky p{display:none}}\
 .gate .offer{position:static;display:flex;margin:8px 24px auto}\
 @media (max-width:379px){.gate .offer b{font-size:15px;letter-spacing:-.01em}}\
 @media (min-width:900px){.gate .offer{width:432px;margin:0 0 24px}}\
