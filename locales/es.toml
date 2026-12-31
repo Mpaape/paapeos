@@ -83,7 +83,7 @@
 "shell.tools_close" = "Cerrar la carpeta"
 "shell.keys.choose" = "elegir"
 "shell.keys.open" = "abrir"
-"shell.keys.type" = "escriba para buscar"
+"shell.keys.type" = "letra para saltar"
 "shell.keys.close" = "cerrar"
 "shell.no_data_since" = "Sin datos desde las {time}"
 "shell.is_stopped" = "Está detenido."

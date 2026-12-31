@@ -83,7 +83,7 @@
 "shell.tools_close" = "Close the folder"
 "shell.keys.choose" = "choose"
 "shell.keys.open" = "open"
-"shell.keys.type" = "type to search"
+"shell.keys.type" = "letter to jump"
 "shell.keys.close" = "close"
 "shell.no_data_since" = "No data since {time}"
 "shell.is_stopped" = "It is stopped."

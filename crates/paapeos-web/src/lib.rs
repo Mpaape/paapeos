@@ -741,9 +741,16 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
 /// whoever reads it.
 async fn remember_page(State(state): State<Shared>, request: Request, next: Next) -> Response {
     let caller = request.extensions().get::<Caller>().cloned();
-    let look = match &caller {
-        Some(caller) => shell::look_of(&state, caller).await,
-        None => shell::look_of(&state, &Caller::nobody(state.auth.mode())).await,
+    let (look, menu) = match &caller {
+        Some(caller) => {
+            let (prefs, _) = shell::prefs_of(&state, caller).await;
+            let look = shell::Look::of(&prefs, shell::server_theme(&state));
+            (look, prefs.arrangement.menu.clone())
+        }
+        None => (
+            shell::look_of(&state, &Caller::nobody(state.auth.mode())).await,
+            Default::default(),
+        ),
     };
     let asked = views::Asked::of(
         request
@@ -751,7 +758,7 @@ async fn remember_page(State(state): State<Shared>, request: Request, next: Next
             .path_and_query()
             .map_or("/", |path| path.as_str()),
     );
-    let drawn = views::ASKED.scope(asked, next.run(request));
+    let drawn = views::ASKED.scope(asked, views::MENU.scope(menu, next.run(request)));
     views::LOOK.scope(look, drawn).await
 }
 

@@ -209,6 +209,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "package" | "box" => "packages",
         "goal" | "goals" => "target",
         "kanban" => "board",
+        "play" | "titles" | "film" | "films" | "movie" | "movies" => "play",
         other => other,
     };
     let inside = match canonical {
@@ -354,6 +355,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "requests" => {
             r#"<rect class="a" x="3" y="5" width="18" height="14" rx="3"/><path class="k" d="M12 8v7M9 12.4l3 3 3-3"/>"#
         }
+        "play" => {
+            r#"<circle class="a" cx="12" cy="12" r="9"/><path class="b" d="M10 8.2v7.6a.5.5 0 0 0 .76.43l5.9-3.8a.5.5 0 0 0 0-.86l-5.9-3.8A.5.5 0 0 0 10 8.2z"/>"#
+        }
         "search" => {
             r#"<path class="k" d="M10.6 4.6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.2 15.2l4.6 4.6"/>"#
         }
@@ -372,6 +376,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
     };
     let canonical: &'static str = match canonical {
         "media" | "requests" => "media",
+        "play" => "play",
         "code" => "code",
         "agents" => "agents",
         "infra" => "infra",
@@ -757,6 +762,8 @@ mod tests {
         // Drawn apart from the media whose colours it has.
         let requests = tile(&Icon::Glyph("requests".into())).into_string();
         assert!(requests.contains(glyph("requests").1));
+        assert_eq!(glyph("titles").0, "play");
+        assert_ne!(glyph("play").1, glyph("media").1);
         // A known program has a plate of its own, and none is a bare square.
         for (stem, _) in LOGOS {
             assert!(style.contains(&format!(".t-{stem}{{--g1:")), "{stem}");

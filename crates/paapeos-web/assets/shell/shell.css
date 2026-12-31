@@ -122,7 +122,7 @@ template{display:none}
 .g-updates{--g1:#55ecc0;--g2:#0a9a78}.g-vault{--g1:#ffe066;--g2:#d6920a}
 .g-infra{--g1:#a7b4c0;--g2:#5a6672}.g-monitoring{--g1:#ffcb5c;--g2:#d9820a}.g-networking{--g1:#6fc0ff;--g2:#2560d0}.g-services{--g1:#6cc7ff;--g2:#2a86d8}
 .g-overview{--g1:#6fdab0;--g2:#14866a}.g-smart-home{--g1:#ffb36b;--g2:#d96a0a}.g-news{--g1:#ff9e7a;--g2:#c2452f}.g-studio{--g1:#ff9ad5;--g2:#c2378f}
-.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}.g-app,.g-neutral,.g-group{--g1:#9aa7b3;--g2:#5a6672}
+.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}.g-play{--g1:#b98cff;--g2:#6b3be0}.g-app,.g-neutral,.g-group{--g1:#9aa7b3;--g2:#5a6672}
 /* the two controls of the dock are clear glass, in the ink of what they stand on */
 .ic:is(.g-launcher,.g-search) svg{width:58%;height:58%;filter:none}
 .ic:is(.g-launcher,.g-search){background:linear-gradient(180deg,rgb(255 255 255/.24),rgb(255 255 255/.07))}
