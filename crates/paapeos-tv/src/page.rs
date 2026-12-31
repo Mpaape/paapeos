@@ -16,6 +16,8 @@ use paapeos_core::presentation::ui::{
 /// A screen as the television draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
+    /// The screen's own title, in place of the place's name.
+    pub title: String,
     /// What it shows, top to bottom.
     pub parts: Vec<Part>,
 }
@@ -299,11 +301,13 @@ impl Page {
     ///     }],
     /// };
     /// let page = Page::from_screen(&screen);
+    /// assert_eq!(page.title, "Games");
     /// assert!(matches!(&page.parts[0], Part::Row(row) if row.items[0].title == "Saturday"));
     /// ```
     #[must_use]
     pub fn from_screen(screen: &Screen) -> Page {
         Page {
+            title: screen.title.clone(),
             parts: screen.blocks.iter().filter_map(part).collect(),
         }
     }
@@ -449,6 +453,7 @@ mod tests {
              "text": "No library.", "detail": "in the file", "code": "[[services]]"},
             {"type": "future_block", "anything": 1},
         ])));
+        assert_eq!(page.title, "Games");
         assert_eq!(page.parts.len(), 2);
         assert!(matches!(
             &page.parts[0],
