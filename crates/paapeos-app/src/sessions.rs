@@ -1814,8 +1814,9 @@ mod tests {
             let opened = lab.sessions.open(new(id, secret, phone(), true), at).await;
             opened.unwrap();
         }
-        let ended = lab.sessions.revoke_idle(&phone(), Some("asks"), 8 * DAY);
-        assert_eq!(ended.await.unwrap(), 1);
+        let by = phone();
+        let ended = lab.sessions.revoke_idle(&by, Some("asks"), 8 * DAY).await;
+        assert_eq!(ended.unwrap(), 1);
         let left = lab.sessions.list(&phone(), 8 * DAY).await.unwrap();
         let left: Vec<&str> = left.iter().map(|record| record.id.as_str()).collect();
         assert_eq!(left, ["used", "asks"]);
