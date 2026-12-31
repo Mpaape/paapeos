@@ -216,8 +216,9 @@ a.poster:hover, a.poster:focus-visible { transform: translateY(-3px); box-shadow
 .posters.slide { grid-auto-columns: 150px; }
 .slide .poster.has-art { aspect-ratio: 2 / 3; }
 .slide .card-art { aspect-ratio: 16 / 9; }
+.feature { max-width: 720px; margin-inline: auto; }
 .feature .card-art { max-height: min(46vh, 380px); aspect-ratio: 16 / 9; }
-.feature h3 { font-size: var(--fs-xl); }
+.feature h3 { font-size: var(--fs-2xl); line-height: 1.2; }
 .card-art { width: 100%; max-height: 200px; object-fit: cover; border-radius: var(--r-lg); }
 /* Cards one under another, a small picture at the side (requests, ADR 64). */
 .grid.rows { grid-template-columns: minmax(0, 1fr); }
@@ -588,6 +589,20 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   .form { padding: var(--sp-4); }
   .form-actions .button { width: 100%; }
   .log { max-height: 70vh; padding: var(--sp-3); }
+}
+
+/* A row of choices, such as the four grades of a card: one row of buttons on
+   every width, never wider than the page. */
+.choices thead { display: none; }
+.choices { table-layout: fixed; }
+.choices .button { width: 100%; white-space: normal; text-align: center; line-height: 1.2; }
+@media (max-width: 640px) {
+  table.stack.choices { display: block; }
+  table.stack.choices tbody { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
+  table.stack.choices tr { display: contents; }
+  table.stack.choices th, table.stack.choices td { display: block; padding: 0; border: 0; min-width: 0; }
+  table.stack.choices form.inline { display: flex; width: 100%; }
+  table.stack.choices .button { min-height: 56px; padding: 6px 4px; font-size: var(--fs-xs); }
 }
 
 /* Less motion: no transitions, no animation. The server also stops the

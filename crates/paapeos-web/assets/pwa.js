@@ -25,6 +25,8 @@
 //    address and enables the copy button. The token is never sent.
 // 5. On the page shown while the server does not answer, asks it again every
 //    few seconds and then loads the address asked for.
+// 6. On a page reviewing a study deck, space shows the answer and 1 to 4
+//    grade the card, while no field has the focus.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -393,4 +395,72 @@ if ("serviceWorker" in navigator) {
       });
   }
   window.setTimeout(ask, 3000);
+})();
+
+(function () {
+  // A study review: space shows the answer and 1 to 4 grade the card, while
+  // no field has the focus.
+  if (!/^\/study\/decks\/[^/]+\/review\/?$/.test(window.location.pathname)) {
+    return;
+  }
+  var grades = { "1": "again", "2": "hard", "3": "good", "4": "easy" };
+
+  function editing() {
+    var field = document.activeElement;
+    return !!field && (/^(input|textarea|select)$/i.test(field.tagName || "") || !!field.isContentEditable);
+  }
+
+  function gradeButton(grade) {
+    var inputs = document.querySelectorAll('input[name="command"]');
+    for (var at = 0; at < inputs.length; at++) {
+      var command;
+      try {
+        command = JSON.parse(inputs[at].value);
+      } catch (error) {
+        continue;
+      }
+      if (command && command.action === "call" && command.id === "study_review" &&
+          command.arguments && command.arguments.grade === grade) {
+        var form = inputs[at].form || inputs[at].closest("form");
+        var button = form ? form.querySelector('button[type="submit"]') : null;
+        if (button) {
+          return button;
+        }
+      }
+    }
+    return null;
+  }
+
+  function showAnswer() {
+    var links = document.querySelectorAll('a[href*="/review?card="]');
+    for (var at = 0; at < links.length; at++) {
+      if (links[at].closest("main")) {
+        return links[at];
+      }
+    }
+    return null;
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (editing() || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    var grade = grades[event.key];
+    if (grade) {
+      var button = gradeButton(grade);
+      if (button) {
+        event.preventDefault();
+        button.click();
+      }
+      return;
+    }
+    if (event.key !== " " && event.key !== "Spacebar") {
+      return;
+    }
+    var link = showAnswer();
+    if (link) {
+      event.preventDefault();
+      link.click();
+    }
+  });
 })();

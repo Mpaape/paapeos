@@ -1003,15 +1003,16 @@
     const linked = S.phone() && ctx && ctx.key?.startsWith('app:') && b.rows?.length &&
       b.rows.every(row => row.length === 4 && row[0]?.type === 'link' &&
         row[1]?.type === 'text' && row[2]?.type === 'text' && row[3]?.type === 'command');
+    const choices = b.rows?.length && b.rows.every(row => row.length && row.every(c => c && c.type === 'command'));
     const t = h('table', {});
-    t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
+    if (!choices) t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
     const body = h('tbody');
     for (const row of b.rows || []) {
       const subject = cellText(row[0]);
       body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
     }
     t.append(body);
-    const box = h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
+    const box = h('div', { class: linked ? 'tw linked-results' : choices ? 'tw btns' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
     /* whether columns are hidden past its edge, which fades then */
     const more = () => box.classList.toggle('more', box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
     box.addEventListener('scroll', more, { passive: true });
@@ -1202,15 +1203,16 @@
     return b.cards.map(c => {
       const act = c.command && c.command.command, href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
       const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
-      const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act && !link;
-      return drawnRow({
-        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under: c.subtitle, tight: true, target: c.target, open: alone && goes,
+      const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act;
+      const under = [c.subtitle, c.footer].filter(Boolean).join(' · ') || null;
+      const row = drawnRow({
+        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under, tight: true, target: c.target, open: alone && goes,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
         rest: [covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
-          link && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
           !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
           act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win)))].filter(Boolean),
       }, win);
+      return link ? h('div', { class: 'cw' }, row, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label)) : row;
     });
   }
   /* a block of the list: its things as drawn rows; what has none, as anywhere */
@@ -2975,6 +2977,22 @@
     if (at && at !== document.body && !win.el.contains(at)) return;
     goBack(win);
   };
+  /* Study: space shows the answer and 1 to 4 grade the card, while no field has the focus. */
+  document.addEventListener('keydown', e => {
+    const at = document.activeElement;
+    if (e.ctrlKey || e.metaKey || e.altKey || S.layered() || (at && (/^(input|textarea|select)$/i.test(at.tagName || '') || at.isContentEditable))) return;
+    const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on')).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+    if (!win) return;
+    const node = win.box ? win.box.body : topView(win) ? topView(win).node : win.body;
+    const click = b => { if (b) { e.preventDefault(); b.click(); return true; } return false; };
+    const by = { '1': 'again', '2': 'hard', '3': 'good', '4': 'easy' }[e.key];
+    const find = match => [...node.querySelectorAll('button')].find(b => {
+      let c; try { c = JSON.parse(b.what || 'null'); } catch (_) { return false; }
+      return c && match(c);
+    });
+    if (by) return void click(find(c => c.action === 'call' && c.id === 'study_review' && c.arguments && c.arguments.grade === by));
+    if (e.key === ' ' || e.key === 'Spacebar') click(find(c => c.action === 'open' && c.target && c.target.kind === 'study_review' && c.target.card != null));
+  });
 })();
 
 /* ---------- Settings: Appearance and the theme editor ----------

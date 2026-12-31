@@ -485,7 +485,7 @@ fn panel_with(
             }
             @if let Some(footer) = &card.footer { p class="card-foot" { (footer) } }
             @if let Some(action) = &card.action {
-                p { a class="button" href=(action.url) rel="noopener noreferrer" { (action.label) } }
+                p { a class="button small" href=(action.url) rel="noopener noreferrer" { (action.label) } }
             }
             @if let Some(asked) = &card.command {
                 div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
@@ -589,28 +589,34 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             note,
             columns,
             rows,
-        } => html! {
-            section class="shelf" {
-                (heading(title))
-                @if let Some(note) = note { p class="note" { (note) } }
-                div class="table-wrap" {
-                    table class="stack" {
-                        thead { tr {
-                            @for column in columns {
-                                th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
-                            }
-                        } }
-                        tbody {
-                            @for row in rows {
-                                tr {
-                                    @for (index, item) in row.iter().enumerate() {
-                                        @let label = columns.get(index).map(|column| column.label.as_str());
-                                        @let subject = row.first().and_then(cell_text);
-                                        @if index == 0 {
-                                            th scope="row" { (cell(cx, item, None)) }
-                                        } @else {
-                                            td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))]
-                                                data-label=[label] { (cell(cx, item, subject)) }
+        } => {
+            let choices = !rows.is_empty()
+                && rows.iter().all(|row| {
+                    !row.is_empty() && row.iter().all(|cell| matches!(cell, Cell::Command { .. }))
+                });
+            html! {
+                section class="shelf" {
+                    (heading(title))
+                    @if let Some(note) = note { p class="note" { (note) } }
+                    div class="table-wrap" {
+                        table class=(if choices { "stack choices" } else { "stack" }) {
+                            thead { tr {
+                                @for column in columns {
+                                    th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
+                                }
+                            } }
+                            tbody {
+                                @for row in rows {
+                                    tr {
+                                        @for (index, item) in row.iter().enumerate() {
+                                            @let label = columns.get(index).map(|column| column.label.as_str());
+                                            @let subject = row.first().and_then(cell_text);
+                                            @if index == 0 {
+                                                th scope="row" { (cell(cx, item, None)) }
+                                            } @else {
+                                                td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))]
+                                                    data-label=[label] { (cell(cx, item, subject)) }
+                                            }
                                         }
                                     }
                                 }
@@ -619,7 +625,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     }
                 }
             }
-        },
+        }
         Block::Cards {
             title,
             style,
@@ -1133,7 +1139,7 @@ fn form(
         // With nothing to fill in it is a link.
         if let (true, None, Some(path)) = (fields.is_empty(), error, target_path(target)) {
             return html! {
-                section class="shelf" { (heading(title)) a class="button" href=(path) { (submit) } }
+                section class="shelf" { (heading(title)) a class="button primary" href=(path) { (submit) } }
             };
         }
         return search_form(cx, title, note, target, fields, submit, error);
