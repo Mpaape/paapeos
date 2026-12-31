@@ -129,9 +129,11 @@ Little information per screen, more one layer at a time:
 - **The state in sentences** opens from the ring, or from the indicator of the
   bar: a check in a neutral ring when all is well, an amber triangle with `!`
   when something needs attention, `×` on a dark disc when something stopped, a
-  dashed grey ring when nothing is known. Three sentences at first, what
-  stopped before the rest, each with the hour it began when you were told of it,
-  and each leading to where to look; then how many more. When the server stops
+  dashed grey ring when nothing is known. On the home the indicator shows in
+  words how many need attention and opens the same list with one tap. Three
+  sentences at first, what stopped before the rest, each saying what it is and
+  since when, with items of one kind counted on one line, and each leading to
+  where to look; then how many more. When the server stops
   answering, the shell says "No data since HH:MM", and the whole ring is grey.
 - **The notices** are five at first, a panel at the right. Under each, a line of
   the last 24 hours ends now: a red line from when something stopped until now,

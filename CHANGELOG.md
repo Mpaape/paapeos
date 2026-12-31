@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Files downloads a folder or several chosen files as one zip** ([ADR 93](docs/adr/0093-writing-files.md)): the selection bar's **Download** sends the chosen paths, and the server builds the zip while it sends it, without storing it on disk, and refuses it before the first byte beyond the limits of files and bytes.
 - **A screen less than 500 pixels high uses the phone's shell**: an open window fills the screen, the way back stays at the foot and the dock stays behind it.
 - **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
+- **The state of the system says what stopped and since when**, with what stopped first and items of one kind counted on one line; the ring, the home, the state panel, the network's Alerts tab, the command line and the television all read the same attention list.
 
 ### Fixed
 
@@ -38,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Vault appears once in "All apps" and in the search**: its module and its service are one place, called as the module and with the service's logo.
 - **An agent's card leads to its workload's detail in paapeOS**, never to its health-check address: every card has the same action, and the address is asked only to measure its state.
 - **A service whose address is not a page for people opens its page in paapeOS**: each adapter says whether its address is a page, so an API or metrics endpoint is never offered as a door.
+- **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
+- **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.
 
 ## [0.28.0] - 2026-12-31
 

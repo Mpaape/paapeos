@@ -1,11 +1,9 @@
 //! What needs attention and since when, counted here from the start that each
 //! source gives: the monitoring screen, and the cards of the overview.
 
-use super::{grouped, source_failures, Texts};
-use crate::{Attention, AttentionKind, Monitoring};
-use paapeos_core::model::{
-    service_state, time, Alert, Check, Health, LostAlert, Module, OnPurpose, ServiceFacts,
-};
+use super::Texts;
+use crate::{Attention, Monitoring};
+use paapeos_core::model::{time, Health, Module, OnPurpose};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
@@ -96,10 +94,11 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
         tx.t("attention.cause")
     });
     let (command, more) = stopping(tx, &item.id, &item.title);
+    let title = paapeos_core::attention::text_of(tx.i18n, tx.lang, item);
     if let Some(suggestion) = &item.suggestion {
         return Card {
             eyebrow,
-            title: item.title.clone(),
+            title,
             lines: [
                 Some(tx.t(suggestion.reason.text_key())),
                 Some(tx.t(suggestion.action.text_key())),
@@ -121,11 +120,7 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
     let detail = Some(item.detail.clone()).filter(|detail| !detail.is_empty());
     Card {
         eyebrow,
-        title: if item.kind == AttentionKind::Provider {
-            tx.t(item.module.text_key())
-        } else {
-            item.title.clone()
-        },
+        title,
         lines: detail
             .into_iter()
             .chain(symptoms(item))
@@ -137,62 +132,6 @@ pub(super) fn attention_card(tx: &Texts, item: &Attention) -> Card {
         since,
         command,
         more,
-        ..Card::default()
-    }
-}
-
-/// What an alert says, under what it is about.
-fn lines(tx: &Texts, alert: &Alert) -> Vec<String> {
-    let mut lines = Vec::new();
-    match &alert.wrote {
-        // Its words cannot be told without the time they were written at.
-        Some(wrote) if alert.summary.is_empty() => {
-            lines.push(tx.t("monitoring.wrote").replace("{text}", wrote));
-        }
-        _ if !alert.summary.is_empty() => lines.push(alert.summary.clone()),
-        _ => {}
-    }
-    if alert
-        .about
-        .as_ref()
-        .is_some_and(|about| *about != alert.name)
-    {
-        lines.push(tx.t("monitoring.rule").replace("{name}", &alert.name));
-    }
-    lines
-}
-
-fn title(alert: &Alert) -> String {
-    alert.about.clone().unwrap_or_else(|| alert.name.clone())
-}
-
-fn alert_card(tx: &Texts, alert: &Alert) -> Card {
-    let severity = tx.known("severity", &alert.severity);
-    let (command, more) = stopping(tx, &alert.id, &title(alert));
-    Card {
-        title: title(alert),
-        lines: lines(tx, alert),
-        since: since(tx, "attention.since", &alert.since),
-        status: Some(Status {
-            health: if alert.severity == "critical" {
-                Health::Down
-            } else {
-                Health::Degraded
-            },
-            label: severity,
-        }),
-        command,
-        more,
-        ..Card::default()
-    }
-}
-
-fn lost_card(tx: &Texts, lost: &LostAlert) -> Card {
-    Card {
-        title: title(&lost.alert),
-        lines: lines(tx, &lost.alert),
-        since: since(tx, "attention.not_known_since", &lost.known_until),
-        status: Some(not_known(tx)),
         ..Card::default()
     }
 }
@@ -223,57 +162,6 @@ pub(super) fn on_purpose(tx: &Texts, marks: &[OnPurpose]) -> Option<Block> {
         style: CardStyle::Panel,
         cards: marks.iter().map(|mark| purpose_card(tx, mark)).collect(),
     })
-}
-
-/// How a check is: one that has not run for more than its period is not
-/// known.
-fn check_cell(tx: &Texts, check: &Check, now: u64) -> Cell {
-    let state = service_state(ServiceFacts {
-        reading: None,
-        check: Some(check),
-        workload: None,
-        now,
-    });
-    match (state.health, state.since) {
-        (Health::Unknown, Some(age)) => Cell::Status {
-            health: Health::Unknown,
-            label: tx
-                .t("monitoring.not_known_for")
-                .replace("{time}", &tx.lasting(age)),
-        },
-        (health, _) => tx.status_cell(health),
-    }
-}
-
-fn check_tables(tx: &Texts, title: &str, checks: &[Check]) -> Vec<Block> {
-    let now = time::now_unix();
-    let table = |(group, members): (&str, Vec<&Check>)| Block::Table {
-        title: if group.is_empty() {
-            title.to_string()
-        } else {
-            format!("{title} · {group}")
-        },
-        note: None,
-        columns: vec![
-            Column::text(tx.t("infra.name")),
-            Column::number(tx.t("monitoring.response")),
-            Column::text(tx.t("infra.state")),
-        ],
-        rows: members
-            .into_iter()
-            .map(|check| {
-                vec![
-                    Cell::text(check.name.as_str()),
-                    match check.response_ms {
-                        Some(ms) => Cell::text(format!("{ms} ms")),
-                        None => Cell::Empty,
-                    },
-                    check_cell(tx, check, now),
-                ]
-            })
-            .collect(),
-    };
-    grouped(checks).into_iter().map(table).collect()
 }
 
 /// Which data of the monitoring a program gives, by its capabilities and
@@ -342,27 +230,24 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
 /// The same, with the programs of the registry that give what each block
 /// shows, as links beside it.
 pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) -> Screen {
-    let alerts = tx.section(
-        tx.t("monitoring.alerts"),
-        &data.alerts,
-        tx.hint_for(Capability::Alerts),
-        |title, alerts| {
-            if alerts.is_empty() {
-                // With a source away, that none fires is not known.
-                return if data.not_known.is_empty() {
-                    tx.note(title, Tone::Good, "monitoring.no_alerts")
-                } else {
-                    tx.note(title, Tone::Empty, "monitoring.no_alerts_known")
-                };
-            }
-            Block::Cards {
-                title,
-                style: CardStyle::Alert,
-                cards: alerts.iter().map(|alert| alert_card(tx, alert)).collect(),
-            }
-        },
-    );
-    let mut blocks = vec![alerts];
+    let title = tx.t("monitoring.alerts");
+    let mut blocks = vec![if data.attention.is_empty() {
+        match &data.alerts {
+            Section::NotConfigured => tx.not_configured(title, tx.hint_for(Capability::Alerts)),
+            Section::Failed(error) => tx.failed(title, error),
+            Section::Ready(_) => tx.note(title, Tone::Good, "overview.all_good"),
+        }
+    } else {
+        Block::Cards {
+            title,
+            style: CardStyle::Alert,
+            cards: data
+                .attention
+                .iter()
+                .map(|item| attention_card(tx, item))
+                .collect(),
+        }
+    }];
     if let Some(link) = program_links(
         tx,
         String::new(),
@@ -372,14 +257,6 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
     ) {
         blocks.push(link);
     }
-    if !data.not_known.is_empty() {
-        let lost = data.not_known.iter();
-        blocks.push(Block::Cards {
-            title: tx.t("monitoring.not_known"),
-            style: CardStyle::Alert,
-            cards: lost.map(|lost| lost_card(tx, lost)).collect(),
-        });
-    }
     blocks.extend(on_purpose(tx, &data.on_purpose));
     let title = tx.t("monitoring.checks");
     match &data.checks {
@@ -388,7 +265,28 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
         }
         Section::Failed(error) => blocks.push(tx.failed(title, error)),
         Section::Ready(checks) if checks.is_empty() => blocks.push(tx.empty(title)),
-        Section::Ready(checks) => blocks.extend(check_tables(tx, &title, checks)),
+        Section::Ready(checks) => {
+            let now = time::now_unix();
+            let ok = checks
+                .iter()
+                .filter(|check| check.healthy && check.old(now).is_none())
+                .count();
+            let text = tx
+                .t("monitoring.checks_summary")
+                .replace("{ok}", &ok.to_string())
+                .replace("{all}", &checks.len().to_string());
+            blocks.push(Block::Notice {
+                title,
+                tone: if ok == checks.len() {
+                    Tone::Good
+                } else {
+                    Tone::Empty
+                },
+                text,
+                detail: None,
+                code: None,
+            });
+        }
     }
     if let Some(link) = program_links(
         tx,
@@ -408,7 +306,6 @@ pub fn monitoring_with(tx: &Texts, data: &Monitoring, services: &[ServiceInfo]) 
     ) {
         blocks.push(link);
     }
-    blocks.extend(source_failures(tx, &data.sources));
     let again = Target::Network {
         tab: paapeos_core::shell::launcher::NetworkTab::Alerts,
     };
@@ -450,7 +347,9 @@ pub(crate) fn say_age(tx: &Texts, screen: &mut Screen, age: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::model::{Principal, Role};
+    use paapeos_core::api::AttentionKind;
+    use paapeos_core::model::{Check, Principal, Role};
+    use paapeos_core::presentation::ui::Cell;
 
     fn with_caller<T>(run: impl FnOnce(&Texts) -> T) -> T {
         let i18n = I18n::load().unwrap();
@@ -469,33 +368,95 @@ mod tests {
     }
 
     #[test]
-    fn an_alert_card_shows_its_severity_once_and_keeps_its_other_choices_apart() {
-        let alert = Alert {
-            name: "Disk".into(),
-            severity: "critical".into(),
-            summary: "full".into(),
-            since: time::rfc3339(time::now_unix()),
-            id: "alert-1".into(),
-            ..Alert::default()
+    fn an_attention_card_says_what_it_is_and_keeps_its_other_choices_apart() {
+        let job = Attention {
+            kind: AttentionKind::Job,
+            severity: Health::Degraded,
+            title: "backup/night".into(),
+            detail: "last run failed".into(),
+            module: Module::Infra,
+            suggestion: None,
+            source: Some("cluster".into()),
+            id: "job-1".into(),
+            since: Some(time::rfc3339(time::now_unix())),
+            known_until: None,
+            told_by: Vec::new(),
+            affects: Vec::new(),
+            symptoms: Vec::new(),
         };
         with_caller(|tx| {
-            let card = alert_card(tx, &alert);
-            assert_eq!(card.eyebrow, None);
+            let card = attention_card(tx, &job);
+            assert_eq!(card.title, "Scheduled job backup/night failed");
             assert_eq!(
                 card.status.as_ref().map(|status| status.label.as_str()),
-                Some("Critical")
+                Some("Degraded")
             );
             let first = card.command.as_ref().expect("the first choice");
             assert_eq!(first.label, "Stopped on purpose");
             let more: Vec<_> = card.more.iter().map(|one| one.label.as_str()).collect();
             assert_eq!(more, ["Stopped for 1 hour", "Stopped for 1 day"]);
 
-            let lost = LostAlert {
-                alert: alert.clone(),
-                source: "alerts".into(),
-                known_until: time::rfc3339(time::now_unix()),
-            };
-            assert_eq!(lost_card(tx, &lost).eyebrow, None);
+            let mut lost = job;
+            lost.known_until = Some(time::rfc3339(time::now_unix()));
+            let card = attention_card(tx, &lost);
+            assert_eq!(
+                card.status.as_ref().map(|status| status.label.as_str()),
+                Some("Not known")
+            );
+        });
+    }
+
+    #[test]
+    fn the_alerts_tab_lists_what_needs_attention_and_counts_checks_in_order() {
+        let now = time::now_unix();
+        let job = Attention {
+            kind: AttentionKind::Job,
+            severity: Health::Degraded,
+            title: "backup/night".into(),
+            detail: "last run failed".into(),
+            module: Module::Infra,
+            suggestion: None,
+            source: Some("cluster".into()),
+            id: "job-1".into(),
+            since: Some(time::rfc3339(now)),
+            known_until: None,
+            told_by: Vec::new(),
+            affects: Vec::new(),
+            symptoms: Vec::new(),
+        };
+        let check = |name: &str| Check {
+            group: "apps".into(),
+            name: name.into(),
+            healthy: true,
+            response_ms: Some(1),
+            checked_at: Some(time::rfc3339(now)),
+            every_seconds: Some(60),
+        };
+        let data = Monitoring {
+            attention: vec![job],
+            alerts: Section::Ready(Vec::new()),
+            checks: Section::Ready(vec![check("one"), check("two"), check("three")]),
+            sources: Vec::new(),
+            not_known: Vec::new(),
+            on_purpose: Vec::new(),
+            read: None,
+        };
+        with_caller(|tx| {
+            let screen = monitoring_with(tx, &data, &[]);
+            let cards: Vec<_> = screen
+                .blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Cards { cards, .. } => Some(cards),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            assert_eq!(cards.len(), 1, "{:?}", screen.blocks);
+            assert!(cards[0].title.contains("backup/night"));
+            let said = serde_json::to_string(&screen.blocks).unwrap();
+            assert!(!said.contains("No ar"), "{said}");
+            assert!(said.contains("3 of 3 health checks in order."), "{said}");
         });
     }
 
@@ -543,6 +504,7 @@ mod tests {
             ),
         ];
         let data = Monitoring {
+            attention: Vec::new(),
             alerts: Section::Ready(Vec::new()),
             checks: Section::NotConfigured,
             sources: Vec::new(),

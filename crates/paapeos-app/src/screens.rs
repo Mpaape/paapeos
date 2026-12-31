@@ -1662,6 +1662,7 @@ mod tests {
                 monitoring(
                     tx,
                     &Monitoring {
+                        attention: Vec::new(),
                         alerts: Section::NotConfigured,
                         checks: Section::NotConfigured,
                         sources: Vec::new(),

@@ -72,7 +72,7 @@
 #os.mobile .bt{height:44px;min-width:44px;justify-content:center}
 #os.mobile .isl{max-width:42vw;height:30px;border-radius:15px}
 /* with no ring the state is on the bar when it asks for somebody */
-#os.mobile:is([data-health="up"],[data-health="unknown"]) #bar:not(:has(~#wins>.mapp)) #b-health{display:none}
+#os.mobile:is([data-health="up"],[data-health="unknown"]) #bar:not(:has(~#wins>.mapp)) #b-health:not(.with-text){display:none}
 
 /* ---------- the dock ---------- */
 #dock{position:absolute;z-index:30;left:50%;bottom:10px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;max-width:calc(100% - 20px)}

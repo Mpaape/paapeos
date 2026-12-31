@@ -1,6 +1,6 @@
 //! The home screen: the title to go on with, presented large, and the
 //! shelves of what the media servers hold.
-use super::{follow, games, media, net, sign_out, this_tv, tr, with};
+use super::{attention, follow, games, media, net, sign_out, this_tv, tr, with};
 use crate::catalog::{self, Home};
 use crate::draw::Band;
 
@@ -52,9 +52,11 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
         draw(shown, bands.clone(), None);
     }
     let offered = (follow::offered(), games::offered());
+    let needed = attention::home_row(shown, server, credential).await;
     let asked = follow::home_row(shown, server, credential).await;
     let (played, playing) = games::home_rows(shown, server, credential).await;
     if returning
+        || needed.is_some()
         || asked.is_some()
         || played.is_some()
         || playing.is_some()
@@ -64,7 +66,7 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
         bands.extend(playing);
         // What goes on, watched or played, then what was asked for.
         let at = catalog::after_begun(&bands);
-        let came: Vec<Band> = played.into_iter().chain(asked).collect();
+        let came: Vec<Band> = needed.into_iter().chain(played).chain(asked).collect();
         let rows = came.len();
         bands.splice(at..at, came);
         draw(shown, bands, (!returning).then_some((at, rows)));
@@ -124,8 +126,12 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
     if bands.is_empty() {
         bands.push(catalog::nothing_to_watch(refused, tr()));
     }
+    let needed = attention::home_row(shown, server, credential).await;
     let asked = follow::home_row(shown, server, credential).await;
     let (played, playing) = games::home_rows(shown, server, credential).await;
+    if let Some(row) = needed {
+        bands.insert(0, row);
+    }
     bands.extend(played.into_iter().chain(asked).chain(playing));
     with(|app| {
         if app.shown == shown {

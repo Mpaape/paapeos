@@ -1890,6 +1890,7 @@ impl Service {
             .iter()
             .fold(Health::Up, |worst, item| worst.worst(item.severity));
         let mut monitoring = Monitoring {
+            attention: attention.clone(),
             alerts: joined_alerts,
             checks: joined_checks.clone(),
             sources: watched,
@@ -4647,7 +4648,10 @@ mod tests {
 
     #[tokio::test]
     async fn failing_jobs_and_storage_need_attention() {
-        let overview = lab().overview().await;
+        let service = lab();
+        let overview = service.overview().await;
+        let monitoring = service.monitoring().await;
+        assert_eq!(monitoring.attention.len(), overview.attention.len());
         let titles: Vec<(AttentionKind, &str, Health)> = overview
             .attention
             .iter()
@@ -4659,6 +4663,10 @@ mod tests {
         assert!(titles.contains(&(AttentionKind::Storage, "nas · tank", Health::Degraded)));
         assert!(titles.contains(&(AttentionKind::Storage, "nas · sdb", Health::Down)));
         assert_eq!(overview.health, Health::Down);
+        assert!(monitoring
+            .attention
+            .iter()
+            .any(|item| item.kind == AttentionKind::Job && item.title == "db/backup"));
     }
 
     #[tokio::test]

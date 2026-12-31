@@ -51,8 +51,14 @@ template{display:none}
 /* the server does not answer: nothing on it is a present state */
 #os.quiet #ring .l{stroke:#b4bfe6;stroke-width:1.5;stroke-dasharray:3 4}
 #os.quiet #ring .desenho>path:not(.l,[stroke-dasharray]){display:none}
-/* the ring is the state of the home; over a window the bar says it */
-#os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health{display:none}
+/* the ring is the state of the home; over a window the bar says it, and on the home the count beside it when something needs a person */
+#os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health:not(.with-text){display:none}
+#os #b-health.with-text{width:auto;padding:0 10px 0 6px;display:flex;align-items:center;gap:5px}
+#os #b-health .bh-t{font-size:12.5px;font-weight:650;white-space:nowrap}
+#os.mobile #b-health.with-text{padding:0 8px;gap:4px}
+#bar:has(~#wins>.mapp) #b-health .bh-t,#bar:has(~#wins>.win:not([hidden])) #b-health .bh-t{display:none}
+#bar:has(~#wins>.mapp) #b-health.with-text,#bar:has(~#wins>.win:not([hidden])) #b-health.with-text{width:32px;padding:0}
+#os.mobile #bar:has(~#wins>.mapp) #b-health.with-text{width:44px;padding:0}
 #dials{position:absolute}
 .hg{width:18px;height:18px}
 .hg .ho{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
@@ -236,8 +242,9 @@ template{display:none}
 .day24 .d-degraded{top:4.5px;height:7px;background:repeating-linear-gradient(45deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}
 .day24 .d-unknown{top:7px;height:2px;background:repeating-linear-gradient(90deg,var(--ink2s) 0 5px,transparent 5px 9px)}
 .day24 u{position:absolute;right:-1px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--acc-hi)}
-.hl{display:flex;align-items:flex-start;gap:8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
+.hl{display:flex;flex-wrap:wrap;align-items:flex-start;gap:0 8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
 .hl svg{flex:none;width:20px;height:20px;margin-top:1px}.hl b{flex:1;min-width:0;overflow-wrap:anywhere}
+.hl time{margin-left:auto;font-weight:400}
 .menu{position:absolute;top:46px;left:8px;min-width:240px;padding:6px;border-radius:calc(18px*var(--r,1));animation:drop .18s var(--ease)}
 .menu .mgrp+.mgrp{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
 .menu .mh{padding:4px 12px 2px;font-size:11px;line-height:16px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2s)}

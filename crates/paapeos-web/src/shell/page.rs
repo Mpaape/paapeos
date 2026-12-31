@@ -12,7 +12,7 @@ use super::glasses::{self, Playing};
 use super::home::{Home, Item, Open, Stand, TOOLS};
 use super::icons::{self, line, tile, tile_of};
 use super::launcher;
-use super::state::{sentences, state_of};
+use super::state::{ring_states, sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::{Attention, Overview};
@@ -127,6 +127,14 @@ pub(super) struct Tx<'a> {
 impl<'a> Tx<'a> {
     pub(super) fn new(i18n: &'a I18n, lang: Lang) -> Tx<'a> {
         Tx { i18n, lang }
+    }
+
+    pub(super) fn i18n(&self) -> &'a I18n {
+        self.i18n
+    }
+
+    pub(super) fn lang(&self) -> Lang {
+        self.lang
     }
 }
 
@@ -427,6 +435,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("restarting", "shell.restarting"),
         ("is_stopped", "shell.is_stopped"),
         ("stopped_when", "shell.stopped_when"),
+        ("since_when", "attention.since_when"),
+        ("when_unknown", "attention.when_unknown"),
         ("open_anyway", "shell.open_anyway"),
         ("signed_out", "failure.sign_in.title"),
         ("sign_in", "auth.sign_in"),
@@ -785,6 +795,13 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     let glasses = glasses::all(&tx, home, input.overview, input.playing);
     let hint = tx.t("shell.first_hint");
     let watched = home.watched();
+    let states = ring_states(&watched, input.attention, input.overview.is_some());
+    let needs = input.attention.len();
+    let needs_text = (needs > 0).then(|| tx.count("figure.state_attention", needs));
+    let health_label = match &needs_text {
+        Some(text) => format!("{health_label}, {text}"),
+        None => health_label,
+    };
     html! {
         (DOCTYPE)
         html lang=(input.lang.code()) {
@@ -814,9 +831,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             body {
                 div id="os" class="desktop" data-motion=(motion) data-health=(health) data-moon[input.moon] data-home=(if pages.is_empty() { "glasses" } else { "groups" }) {
                     div id="wall" aria-hidden="true" {}
-                    (bar(&tx, input, health, &health_label, input.playing))
+                    (bar(&tx, input, health, &health_label, input.playing, needs_text.as_deref()))
                     div id="offline" role="status" hidden {}
-                    (Html::from_already_escaped(ring(&watched, &state_of(input.i18n, input.lang, &watched))))
+                    (Html::from_already_escaped(ring(&states, &state_of(input.i18n, input.lang, &states))))
                     main id="workspace" aria-label=(tx.t("shell.home")) {
                         h1 class="wordmark" { "paape" span { "OS" } }
                         button class="finder v" data-sys="search" data-ask=(tx.t("shell.search_placeholder")) aria-haspopup="dialog" {

@@ -30,6 +30,7 @@ pub(super) fn bar(
     health: &str,
     label: &str,
     on: Option<&Playing>,
+    needs: Option<&str>,
 ) -> Html {
     html! {
         header id="bar" aria-label=(tx.t("shell.bar")) {
@@ -48,7 +49,11 @@ pub(super) fn bar(
                 // The dock has the search at hand: this one is only the sign
                 // the script draws with.
                 button class="bb" id="b-search" hidden aria-label=(tx.t("shell.search")) aria-keyshortcuts="Control+K Meta+K /" { (line("search")) }
-                button class="bb" id="b-health" aria-label=(label) aria-haspopup="dialog" { (icons::health(health)) }
+                button id="b-health" class={ "bb" @if needs.is_some() { " with-text" } }
+                    aria-label=(label) aria-haspopup="dialog" {
+                    (icons::health(health))
+                    @if let Some(text) = needs { span class="bh-t" { (text) } }
+                }
                 button class="bb" id="b-control" aria-label=(tx.t("shell.control")) aria-haspopup="dialog" aria-expanded="false" { (line("sliders")) }
                 @if input.centre {
                     button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }
