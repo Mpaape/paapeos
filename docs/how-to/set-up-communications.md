@@ -108,8 +108,8 @@ channel reached by a route that sends at once is sent at once.
 ## Change the routes without a restart
 
 **Settings, Communications** lists the routes by number. Add one with the
-form, open a number to change it, or remove it; "Test, change nothing"
-checks first. A change applies to the next message, is written down in
+form, open a number to change it, or remove it; "Test" checks first. A
+change applies to the next message, is written down in
 Settings, History, which also brings the earlier one back, and leaves the
 configuration file as it is. From the terminal:
 

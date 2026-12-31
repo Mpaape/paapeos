@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The window of the network on a computer drew its tabs twice once a tab was read again.
 - Whoever was sent an alert by a route for alerts only was never sent that it was over.
 - The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
+### Changed
+
+- **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
 
 ## [0.26.0] - 2026-12-30
 

@@ -238,7 +238,7 @@ pub fn comms(tx: &Texts<'_>, basis: &Basis<'_>, settings: Option<&CommsSettings>
             note: None,
             command: call(SETTINGS_ROUTE, basis.current.version, json!({})),
             fields: fields(tx, settings, None),
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.save"),
             error: None,
         });
     }
@@ -266,7 +266,7 @@ pub fn comms_route(
             note: Some(tx.t("settings.comms.change_note")),
             command: call(SETTINGS_ROUTE, version, json!({ "index": number })),
             fields: fields(tx, settings, Some(route)),
-            submit: tx.t("settings.go"),
+            submit: tx.t("shell.save"),
             error: None,
         });
         blocks.push(Block::Table {
