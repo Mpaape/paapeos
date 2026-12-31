@@ -698,6 +698,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/api/v1/shell/menu` | api | read | The caller's menu: the places they are shown, in groups by what a person does, as they arranged them (ADR 92) |
 | `GET` | `/api/v1/shell/prefs` | api | read | The caller's own shell preferences: theme, own themes, arrangement (ADR 27) |
 | `PUT` | `/api/v1/shell/prefs` | api | act | Replace the caller's shell preferences, read strictly by the core |
 | `GET` | `/api/v1/shell/themes` | api | read | The built-in shell themes, accents and wallpapers |

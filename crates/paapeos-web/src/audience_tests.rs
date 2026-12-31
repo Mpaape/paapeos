@@ -138,6 +138,7 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     // sees in it only what is in their audience.
     ("GET", "/api/v1/shell/prefs"),
     ("PUT", "/api/v1/shell/prefs"),
+    ("GET", "/api/v1/shell/menu"),
     ("GET", "/api/v1/shell/themes"),
     ("POST", "/api/v1/shell/themes/check"),
     ("POST", "/api/v1/ui/open"),

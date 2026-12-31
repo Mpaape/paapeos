@@ -206,6 +206,22 @@ pub(crate) async fn get_prefs(
     }
 }
 
+/// `GET /api/v1/shell/menu`: the caller's menu (ADR 92): the places they are
+/// shown, in few groups, as they arranged them. Every front end draws this.
+pub(crate) async fn get_menu(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    let read = read_home(&state, &caller, lang).await;
+    let name = |area: paapeos_core::shell::launcher::Area| {
+        let key = format!("shell.area.{area}");
+        state.i18n.t(lang, &key).to_string()
+    };
+    Json(home::menu::view(&read.home.menu, name)).into_response()
+}
+
 /// `PUT /api/v1/shell/prefs`: replaces the caller's preferences with the
 /// document sent, read by the core as untrusted.
 pub(crate) async fn put_prefs(

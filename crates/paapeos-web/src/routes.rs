@@ -2140,6 +2140,14 @@ fn core_catalog() -> Vec<Route> {
         )
         .for_members(),
         route(
+            "GET",
+            "/api/v1/shell/menu",
+            Api,
+            "The caller's menu: the places they are shown, in groups by what a person does, as they arranged them (ADR 92)",
+            || get(shell::get_menu),
+        )
+        .for_members(),
+        route(
             "PUT",
             "/api/v1/shell/prefs",
             Api,

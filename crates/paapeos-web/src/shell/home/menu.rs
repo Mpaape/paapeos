@@ -10,7 +10,10 @@
 
 use super::{is_service, Item, Open, Sources, Stand, TOOLS};
 use paapeos_core::model::Module;
-use paapeos_core::shell::launcher::{area_of_capability, area_of_section, rank, Area, Does, Shelf};
+use paapeos_core::shell::launcher::{
+    area_of_capability, area_of_section, rank, Area, Does, NetworkTab, Shelf,
+};
+use paapeos_core::shell::menu::{Entry, MenuGroup, MenuPlace, MenuView};
 use paapeos_core::shell::prefs::{Menu as Kept, ALWAYS_ON};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,54 +134,38 @@ pub(super) fn arrange(
 ) -> (Vec<Part>, Vec<bool>) {
     let all = candidates(items, every_day, gone_to);
     let off = |item: &Item| item.key != ALWAYS_ON && kept.is_off(&item.key);
-    // The groups in the person's order, then the others in the system's.
-    let mut areas: Vec<Area> = Vec::new();
-    let named = kept
-        .groups
-        .iter()
-        .filter_map(|slug| slug.parse::<Area>().ok());
-    for area in named.chain(Area::ALL) {
-        if !areas.contains(&area) {
-            areas.push(area);
-        }
-    }
-    let mut parts: Vec<Part> = areas
-        .into_iter()
-        .map(|area| Part {
-            area,
-            slots: Vec::new(),
-        })
-        .collect();
-    for i in &all {
+    // The rule is the core's, the same for every front end.
+    let entries = all.iter().map(|i| {
         let item = &items[*i];
         let does = gone_to.get(&item.key).copied();
-        let moved = kept.places.get(&item.key);
-        let moved = moved.and_then(|slug| slug.parse::<Area>().ok());
-        let by_nature = || match does {
+        let area = match does {
             Some(_) => Area::Media,
             None => area_of(item, src),
         };
-        let area = moved.unwrap_or_else(by_nature);
-        let Some(part) = parts.iter_mut().find(|part| part.area == area) else {
-            continue;
-        };
-        part.slots.push(Slot {
-            item: item.clone(),
-            does,
-            on: !off(item),
-        });
-    }
-    for part in &mut parts {
-        if let Some(order) = kept.order.get(part.area.slug()) {
-            // The sort is stable: what the person did not name keeps the
-            // order of the system, after what they named.
-            part.slots.sort_by_key(|slot| {
-                let at = order.iter().position(|key| *key == slot.item.key);
-                at.unwrap_or(usize::MAX)
-            });
+        Entry {
+            key: item.key.clone(),
+            area,
+            what: (item.clone(), does),
         }
-    }
-    parts.retain(|part| !part.slots.is_empty());
+    });
+    let arranged = paapeos_core::shell::menu::arrange(entries.collect(), kept);
+    let parts: Vec<Part> = arranged
+        .into_iter()
+        .map(|part| {
+            let slots = part.slots.into_iter().map(|slot| {
+                let (item, does) = slot.what;
+                Slot {
+                    item,
+                    does,
+                    on: slot.on,
+                }
+            });
+            Part {
+                area: part.area,
+                slots: slots.collect(),
+            }
+        })
+        .collect();
     // What is turned off takes its parts with it: what stands within it by
     // its name, what is the same thing under another key, and, for the
     // folder, the tools.
@@ -220,4 +207,47 @@ pub(super) fn ranks(parts: &[Part]) -> BTreeMap<String, usize> {
         .enumerate()
         .map(|(at, slot)| (slot.item.key.clone(), at))
         .collect()
+}
+
+/// The modules and the sections `item` stands for, by slug: each part of the
+/// network for the network, and none for a program.
+fn stands_for(item: &Item) -> Vec<String> {
+    let one = |slug: &str| vec![slug.to_string()];
+    if item.key == super::NETWORK {
+        let parts = NetworkTab::ALL.into_iter().filter_map(NetworkTab::module);
+        return parts.map(|module| module.slug().to_string()).collect();
+    }
+    if item.key == TOOLS {
+        return one(Module::Services.slug());
+    }
+    if item.key == ALWAYS_ON {
+        return one("settings");
+    }
+    if item.key.starts_with("svc:") || item.key.starts_with("web:") {
+        return Vec::new();
+    }
+    match (&item.open, item.section.as_deref()) {
+        (Open::Module(module), _) => one(module.slug()),
+        (_, Some(section)) => one(section),
+        (_, None) => Vec::new(),
+    }
+}
+
+/// The menu as the API serves it, with each group named by `name`.
+pub(crate) fn view(parts: &[Part], name: impl Fn(Area) -> String) -> MenuView {
+    let place = |slot: &Slot| MenuPlace {
+        key: slot.item.key.clone(),
+        name: slot.item.name.clone(),
+        on: slot.on,
+        does: slot.does.map(|does| does.slug().to_string()),
+        stands_for: stands_for(&slot.item),
+    };
+    let group = |part: &Part| MenuGroup {
+        id: part.area.slug().to_string(),
+        name: name(part.area),
+        places: part.slots.iter().map(place).collect(),
+    };
+    MenuView {
+        groups: parts.iter().map(group).collect(),
+    }
 }

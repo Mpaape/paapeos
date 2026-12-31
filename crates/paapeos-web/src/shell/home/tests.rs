@@ -1522,18 +1522,20 @@ fn the_programs_a_person_goes_to_stand_beside_the_media() {
 
 #[test]
 fn a_person_orders_the_menu_and_moves_a_place_to_another_group() {
-    let mut arrangement = Arrangement::default();
-    arrangement.menu.groups = vec!["work".into(), "of-a-newer-server".into()];
-    arrangement
-        .menu
-        .places
-        .insert("m:vault".into(), "personal".into());
-    arrangement
-        .menu
-        .places
-        .insert("m:storage".into(), "nowhere".into());
-    let order = vec!["m:pool".into(), "m:gone".into(), "m:code".into()];
-    arrangement.menu.order.insert("work".into(), order);
+    let order: Vec<String> = vec!["m:pool".into(), "m:gone".into(), "m:code".into()];
+    let places = [("m:vault", "personal"), ("m:storage", "nowhere")];
+    let kept = paapeos_core::shell::prefs::Menu {
+        groups: vec!["work".into(), "of-a-newer-server".into()],
+        places: places
+            .map(|(key, group)| (key.to_string(), group.to_string()))
+            .into(),
+        order: [("work".to_string(), order)].into(),
+        off: Vec::new(),
+    };
+    let mut arrangement = Arrangement {
+        menu: kept,
+        ..Arrangement::default()
+    };
     let built = home(&[], &[], &arrangement);
     assert_eq!(
         menu_of(&built),
