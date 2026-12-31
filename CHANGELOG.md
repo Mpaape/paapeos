@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pages at a computer's size use the whole window**: a screen with a figure puts its answer beside the drawing and its lists at the right, and a list without column headings, as in Settings, shows each row as a card across the width, with no empty heading.
 - **Workloads and their logs open in a shell window** as places of paapeOS, with the way back at the same scroll, instead of a new tab.
 - **Certificates in the search and in the services lead to Settings, Certificates**, where certificate sources show whether their issuers are ready instead of standing in the tools as an icon.
+- **Downloads are drawn as a queue**: one row per series or film with its cover, progress bar, speed and time left, stuck downloads first with the reason in words, and a button to open it in the program that owns it.
+- **The shell search finds backup jobs and notices**: scheduled jobs show their last run and state in the result itself, the notices screen is searchable, and "delivery notice" leads to Communications.
+- **Updates and About show the same server version**, an update item says what changes in one sentence and keeps the image reference in Details, and `paapeos` warns how to update when the command is older than the server.
 
 ### Fixed
 
@@ -42,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Vault appears once in "All apps" and in the search**: its module and its service are one place, called as the module and with the service's logo.
 - **An agent's card leads to its workload's detail in paapeOS**, never to its health-check address: every card has the same action, and the address is asked only to measure its state.
 - **A service whose address is not a page for people opens its page in paapeOS**: each adapter says whether its address is a page, so an API or metrics endpoint is never offered as a door.
+- **Models, Storage and Updates explain their errors and internal names in the reader's language**, keeping technical words in Details: a lost worker lease or a stalled download is a sentence, volumes and claims in storage have readable states and no `pvc-` names, and an update's image reference is behind Details.
 
 ## [0.28.0] - 2026-12-31
 

@@ -46,16 +46,20 @@ pub async fn read(client: &Client, texts: &Texts) -> Result<(App, Screen), CliEr
     let mut app = App::new(texts.clone(), client.base().to_string(), first);
     app.motion = false;
     app.zone = jiff::tz::TimeZone::system();
-    let (screen, sections, menu) = tokio::join!(
+    let (screen, sections, menu, version) = tokio::join!(
         client.screen(Module::Overview),
         super::sections(client, texts.lang()),
-        client.menu()
+        client.menu(),
+        client.version()
     );
     let screen = screen?;
     app.update(Msg::Sections(sections));
     // The person's menu orders what is told; a server from before it does not.
     if let Ok(menu) = menu {
         app.update(Msg::Menu(menu));
+    }
+    if let Ok(version) = version {
+        app.update(Msg::Version(Ok(version)));
     }
     let turns = Turns::default();
     let mut tasks = JoinSet::new();
@@ -102,7 +106,12 @@ pub fn drawing(app: &App, theme: &Theme, (columns, rows): (u16, u16)) -> Option<
     };
     let data = super::view::read_overview(app);
     let (rows, _) = overview::draw(&mut pen, &data, area, None, true, look);
-    Some(bytes(&buffer, rows + 1))
+    let mut out = bytes(&buffer, rows + 1);
+    if let Some(notice) = &app.outdated {
+        out.push_str(notice);
+        out.push('\n');
+    }
+    Some(out)
 }
 
 /// The first `rows` of a buffer as text with its colours.
@@ -125,8 +134,17 @@ pub(super) fn bytes(buffer: &Buffer, rows: u16) -> String {
 /// What the command prints: the drawing, or the lines of the overview's own
 /// screen, already read, when nothing can be drawn.
 fn printed(app: &App, screen: &Screen, theme: &Theme, size: (u16, u16), paint: Paint) -> String {
-    drawing(app, theme, size)
-        .unwrap_or_else(|| paint.lines(&crate::render::screen_said(screen, &app.texts)))
+    drawing(app, theme, size).unwrap_or_else(|| {
+        let mut out = paint.lines(&crate::render::screen_said(screen, &app.texts));
+        if let Some(notice) = &app.outdated {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(notice);
+            out.push('\n');
+        }
+        out
+    })
 }
 
 /// The whole command: the drawing, or the lines of the screen when nothing

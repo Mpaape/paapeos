@@ -749,6 +749,17 @@ async fn the_projects_index_tells_the_servers_own_version() {
     let project = &updates.overview().await.unwrap().indexes[0];
     assert!(matches!(project.trust, Some(Trust::Signed { .. })));
     assert_eq!(project.entries[0].installed.as_deref(), Some("0.13.0"));
+    // The server was updated: the last scan shows the version it runs now.
+    let next = house.at("0.14.0");
+    let project = &next.overview().await.unwrap().indexes[0];
+    assert_eq!(project.entries[0].installed.as_deref(), Some("0.14.0"));
+    let item: ItemRef = "paapeos:paapeos/server/paaped".parse().unwrap();
+    assert_eq!(
+        next.item(&item).await.unwrap().installed.installed,
+        Installed::Paapeos {
+            version: "0.14.0".into()
+        }
+    );
     // Only apps and programs are announced.
     assert!(house.told().await.is_empty());
 }

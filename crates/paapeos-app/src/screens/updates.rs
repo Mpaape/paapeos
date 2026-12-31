@@ -652,6 +652,26 @@ fn run_state(tx: &Texts<'_>, state: RunState) -> Cell {
     }
 }
 
+/// What changes in this item, in one sentence.
+fn change_sentence(tx: &Texts<'_>, status: &ItemStatus) -> String {
+    let Some(candidate) = status
+        .candidate
+        .as_ref()
+        .filter(|_| !status.candidate_is_same())
+    else {
+        return tx.t("updates.headline.item_up_to_date");
+    };
+    if matches!(&status.installed.installed, Installed::Packages(_)) {
+        return tx
+            .t("updates.change.packages")
+            .replace("{to}", &candidate.version);
+    }
+    let key = format!("updates.change.{}", candidate.class.as_str());
+    let from = plain(&current(status)).to_string();
+    let to = plain(&candidate.version).to_string();
+    tx.t(&key).replace("{from}", &from).replace("{to}", &to)
+}
+
 /// One item in detail (`POST /api/v1/ui/open` with an updates item), with
 /// what can be done to it when the reader `acts` on it.
 #[must_use]
@@ -791,30 +811,9 @@ pub fn item_with_product(
         });
     }
     let mut changes = vec![vec![
-        Cell::text(tx.t("updates.col.now")),
-        Cell::code(match &status.installed.installed {
-            Installed::Image { image, .. } => image.to_string(),
-            _ => current(status),
-        }),
+        Cell::text(tx.t("updates.col.what")),
+        Cell::text(change_sentence(tx, status)),
     ]];
-    if let Some(c) = candidate {
-        if !c.target.is_empty() {
-            changes.push(vec![
-                Cell::text(tx.t("updates.col.next")),
-                Cell::code(c.target.clone()),
-            ]);
-        }
-        changes.push(vec![
-            Cell::text(tx.t("updates.col.class")),
-            Cell::text(tx.t(&format!("updates.class.{}", c.class.as_str()))),
-        ]);
-        if let Some(beyond) = &c.beyond {
-            changes.push(vec![
-                Cell::text(tx.t("updates.col.beyond")),
-                Cell::code(beyond.clone()),
-            ]);
-        }
-    }
     if let Installed::Packages(report) = &status.installed.installed {
         if report.reboot_required {
             changes.push(vec![
@@ -851,6 +850,40 @@ pub fn item_with_product(
             Column::text(tx.t("updates.col.value")),
         ],
         rows: changes,
+    });
+    let mut details = vec![vec![
+        Cell::text(tx.t("updates.col.now")),
+        Cell::code(match &status.installed.installed {
+            Installed::Image { image, .. } => image.to_string(),
+            _ => current(status),
+        }),
+    ]];
+    if let Some(c) = candidate {
+        if !c.target.is_empty() {
+            details.push(vec![
+                Cell::text(tx.t("updates.col.next")),
+                Cell::code(c.target.clone()),
+            ]);
+        }
+        details.push(vec![
+            Cell::text(tx.t("updates.col.class")),
+            Cell::text(tx.t(&format!("updates.class.{}", c.class.as_str()))),
+        ]);
+        if let Some(beyond) = &c.beyond {
+            details.push(vec![
+                Cell::text(tx.t("updates.col.beyond")),
+                Cell::code(beyond.clone()),
+            ]);
+        }
+    }
+    blocks.push(Block::Table {
+        title: tx.t("updates.details"),
+        note: None,
+        columns: vec![
+            Column::text(tx.t("updates.col.what")),
+            Column::text(tx.t("updates.col.value")),
+        ],
+        rows: details,
     });
     match (&status.coverage, status.advisories.is_empty()) {
         (Coverage::Checked { scope, .. }, true) => blocks.push(Block::Notice {
@@ -1585,5 +1618,57 @@ mod tests {
             Block::Hero { headline, facts, health: Health::Down, .. }
                 if facts.is_empty() && headline == "As atualizações pararam"
         )));
+    }
+
+    #[test]
+    fn an_item_says_what_changes_and_keeps_the_image_in_details() {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::Pt,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let one = image_status("proxy", "example.org/proxy:1.2.3", "1.2.4");
+        let screen = item(&tx, &Ok(one), &[], false, false);
+        let table = |title: &str| {
+            screen.blocks.iter().find_map(|block| {
+                if let Block::Table {
+                    title: name, rows, ..
+                } = block
+                {
+                    (name == title).then(|| rows.clone())
+                } else {
+                    None
+                }
+            })
+        };
+        let changes = table("O que muda").unwrap();
+        let Some(Cell::Text { text }) = changes.first().and_then(|row| row.get(1)) else {
+            panic!("{changes:?}");
+        };
+        assert_eq!(text.as_str(), "Correção: 1.2.3 → 1.2.4.");
+        let details = format!("{:?}", table("Detalhes").unwrap());
+        assert!(details.contains("image:"), "{details}");
+        assert!(details.contains("9f4f96a3"), "{details}");
+        assert!(!format!("{changes:?}").contains("9f4f96a3"));
+    }
+
+    fn image_status(name: &str, from: &str, to: &str) -> ItemStatus {
+        let mut status = app(name, Fit::Fits);
+        let digest = format!("sha256:9f4f96a3{}", "0".repeat(56));
+        status.installed.item = format!("image:cluster/edge/{name}").parse().unwrap();
+        status.installed.installed = Installed::Image {
+            image: format!("{from}@{digest}").parse().unwrap(),
+            running: None,
+        };
+        if let Some(candidate) = &mut status.candidate {
+            candidate.class = ChangeClass::Patch;
+            candidate.version = to.into();
+            candidate.target = format!("{to}@{digest}");
+        }
+        status
     }
 }

@@ -10,10 +10,12 @@ use super::Texts;
 use crate::Media;
 use paapeos_core::media_catalog::{HomeShelfKind, MediaHome, Title, TitleKind};
 use paapeos_core::media_requests::{Followed, Progress};
-use paapeos_core::model::{Health, Module, Playback};
+use paapeos_core::model::{Download, Health, Module, Playback};
 use paapeos_core::presentation::figure::{Arriving, Figure, ARRIVING_MAX};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Fact, Mark, Screen, Status, Target};
+use paapeos_core::presentation::ui::{
+    Action, Block, Card, CardStyle, Fact, Mark, Meter, Screen, Status, Target,
+};
 use paapeos_core::section::Failure;
 use paapeos_core::service::Capability;
 
@@ -349,7 +351,13 @@ fn told(tx: &Texts, shown: &Shown, servers: bool) -> Vec<Block> {
     let mut cards: Vec<Card> = Vec::new();
     cards.extend(libraries(tx, shown));
     cards.extend(underway(tx, shown));
-    cards.extend(downloads(tx, media));
+    if let Some(row) = rows(String::new(), cards) {
+        blocks.push(row);
+    }
+    if let Some(queue) = downloads(tx, media) {
+        blocks.push(queue);
+    }
+    let mut cards: Vec<Card> = Vec::new();
     cards.extend(missing(tx, media));
     cards.extend(asked(tx, media));
     cards.extend(indexers(tx, media));
@@ -441,50 +449,100 @@ fn libraries(tx: &Texts, shown: &Shown) -> Option<Card> {
     })
 }
 
-/// How many download, and behind the row each of them, with what is wrong.
-fn downloads(tx: &Texts, media: &Media) -> Option<Card> {
+/// How many are arriving, one row for each series or film, the stuck first.
+fn downloads(tx: &Texts, media: &Media) -> Option<Block> {
     let all: Vec<_> = media
         .downloads
         .iter()
-        .filter_map(|source| source.data.ready())
+        .filter_map(|source| source.data.ready().map(|data| (source.name.as_str(), data)))
         .collect();
-    let items: Vec<_> = all.iter().flat_map(|downloads| &downloads.items).collect();
-    let total: u64 = all.iter().map(|downloads| downloads.total).sum();
+    let mut items: Vec<(&str, &Download)> = all
+        .iter()
+        .flat_map(|(source, downloads)| downloads.items.iter().map(move |item| (*source, item)))
+        .collect();
+    let total: u64 = all.iter().map(|(_, downloads)| downloads.total).sum();
     let total = total.max(items.len() as u64);
     if total == 0 {
         return None;
     }
-    let line = |item: &&paapeos_core::model::Download| {
-        let said = [
-            Some(item.title.clone()),
-            item.progress_percent.map(format::percent),
-            item.size_bytes.map(|size| format::bytes(tx.lang, size)),
-            item.download_bytes_per_second
-                .map(|rate| super::speed(tx, rate)),
-            item.eta_seconds.map(|eta| tx.lasting(eta)),
-            item.issue.clone(),
-        ];
-        said.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-    };
-    let rate: u64 = all
+    items.sort_by_key(|(_, item)| item.issue.is_none());
+    let cards = items
         .iter()
-        .filter_map(|downloads| downloads.transfer)
-        .map(|transfer| transfer.download_bytes_per_second)
-        .sum();
-    let wrong = items.iter().filter(|item| item.issue.is_some()).count() as u64;
-    let said = [
-        (rate > 0).then(|| super::speed(tx, rate)),
-        (wrong > 0).then(|| tx.count("media.with_issue", wrong)),
-    ];
-    let said: Vec<String> = said.into_iter().flatten().collect();
-    Some(Card {
+        .take(LINES)
+        .copied()
+        .map(|(source, item)| download(tx, source, item))
+        .collect();
+    Some(Block::Cards {
         title: tx.count("media.downloading", total),
-        subtitle: (!said.is_empty()).then(|| said.join(" · ")),
-        lines: items.iter().take(LINES).map(line).collect(),
-        mark: (wrong == 0).then_some(Mark::Active),
-        status: (wrong > 0).then(|| attention(tx)),
-        ..Card::default()
+        style: CardStyle::Row,
+        cards,
     })
+}
+
+/// What is wrong with one download, in words.
+fn download_reason(tx: &Texts, issue: &str, state: &str) -> String {
+    let issue = issue.to_lowercase();
+    let state = state.to_lowercase();
+    let key = if issue.contains("stalled") {
+        "media.reason.stalled"
+    } else if issue.contains("import") || issue.contains("eligible") || state.contains("import") {
+        "media.reason.import"
+    } else if issue.contains("missing") {
+        "media.reason.missing_files"
+    } else if issue.contains("fail") || issue.contains("error") || issue.contains("client") {
+        "media.reason.failed"
+    } else {
+        "media.reason.other"
+    };
+    tx.t(key)
+}
+
+fn download(tx: &Texts, source: &str, item: &Download) -> Card {
+    let reason = item
+        .issue
+        .as_deref()
+        .map(|issue| download_reason(tx, issue, &item.state));
+    let speed = item
+        .download_bytes_per_second
+        .map(|rate| super::speed(tx, rate));
+    let left = item.eta_seconds.map(|eta| tx.lasting(eta));
+    let subtitle = match &reason {
+        Some(reason) => Some(reason.clone()),
+        None => {
+            let said: Vec<String> = [speed, left].into_iter().flatten().collect();
+            (!said.is_empty()).then(|| said.join(" · "))
+        }
+    };
+    let action = item
+        .url
+        .as_ref()
+        .filter(|_| !source.is_empty())
+        .map(|url| Action {
+            label: tx.t("media.open_in").replace("{program}", source),
+            url: url.clone(),
+            target: None,
+        });
+    Card {
+        title: item.title.clone(),
+        subtitle,
+        image: item.picture.clone(),
+        value: item.progress_percent.map(format::percent),
+        mark: item.issue.is_none().then_some(Mark::Active),
+        status: item.issue.is_some().then(|| attention(tx)),
+        meters: item
+            .progress_percent
+            .map(|percent| Meter {
+                label: tx.t("media.progress"),
+                percent: Some(percent),
+                ..Meter::default()
+            })
+            .into_iter()
+            .collect(),
+        lines: item.issue.clone().into_iter().collect(),
+        url: item.url.clone(),
+        action,
+        ..Card::default()
+    }
 }
 
 fn attention(tx: &Texts) -> Status {

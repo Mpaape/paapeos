@@ -1078,6 +1078,18 @@ pub(crate) async fn shell_page(
         ),
     };
     let services: &[paapeos_core::service::ServiceStatus] = if lab { &services } else { &[] };
+    let jobs = if lab {
+        let deadline = state.server.deadline();
+        match tokio::time::timeout(deadline, state.service.infra()).await {
+            Ok(infra) => match infra.jobs {
+                paapeos_core::Section::Ready(jobs) => jobs.scheduled,
+                _ => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
     let devices = devices_of(&state, &caller, &headers).await;
     // As the Devices page offers it: to a person, from a session of their own.
     let password = caller
@@ -1096,6 +1108,7 @@ pub(crate) async fn shell_page(
         health,
         attention,
         overview: overview.as_ref().filter(|_| lab),
+        jobs: &jobs,
         playing: playing.as_ref(),
         moon: theme::has_moon(&theme),
         theme: &theme,

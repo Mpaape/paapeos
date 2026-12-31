@@ -105,6 +105,19 @@ impl Texts {
     }
 }
 
+/// What to tell when this command is older than `server`, with how to update.
+pub(crate) fn outdated_notice(texts: &Texts, server: &str) -> Option<String> {
+    let own = env!("CARGO_PKG_VERSION");
+    let own: paapeos_core::apps::Version = own.parse().ok()?;
+    let theirs: paapeos_core::apps::Version = server.parse().ok()?;
+    (own < theirs).then(|| {
+        texts.fill(
+            "cli.connect.older",
+            &[("own", env!("CARGO_PKG_VERSION")), ("server", server)],
+        )
+    })
+}
+
 /// Why a command did not finish.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -216,6 +229,15 @@ impl From<std::io::Error> for CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_command_says_how_to_update() {
+        let texts = Texts::new(Lang::En);
+        let notice = outdated_notice(&texts, "9.0.0").unwrap();
+        assert!(notice.contains("older than the server"), "{notice}");
+        assert!(notice.contains("apt upgrade paapeos"), "{notice}");
+        assert!(outdated_notice(&texts, "0.0.1").is_none());
+    }
 
     #[test]
     fn texts_fill_their_placeholders() {

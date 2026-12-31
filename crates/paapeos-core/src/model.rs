@@ -1155,6 +1155,13 @@ pub struct Download {
     pub download_bytes_per_second: Option<u64>,
     /// What the source says is wrong with it, when something is.
     pub issue: Option<String>,
+    /// Where a person opens it in the source's own application, when the
+    /// source knows an address for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Where paapeOS serves a cover of it, when the source has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 impl Download {
