@@ -62,10 +62,8 @@ impl Views {
             return (self.state.clone(), self.whole.clone());
         };
         let caller = request.extensions().get::<Caller>();
-        let reads_security = caller.is_some_and(|caller| {
-            let who = caller.principal.as_ref();
-            self.state.service.shows(Module::Security, who)
-        });
+        let who = caller.and_then(|caller| caller.principal.as_ref());
+        let reads_security = who.is_some() && self.state.service.shows(Module::Security, who);
         let mut cut = self
             .cut
             .lock()
@@ -88,8 +86,13 @@ impl Views {
         if reads_security {
             // A view begins with nothing read, and this reading takes seconds:
             // it is made behind the first page, not in front of its own place.
-            let service = state.service.clone();
-            tokio::spawn(async move { service.security().await });
+            // One that settings replaced before it began reads nothing.
+            let service = Arc::downgrade(&state.service);
+            tokio::spawn(async move {
+                if let Some(service) = service.upgrade() {
+                    service.security().await;
+                }
+            });
         }
         let view = (state.clone(), routes_over(state));
         cut.insert(visible, view.clone());
