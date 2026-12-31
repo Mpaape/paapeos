@@ -519,6 +519,7 @@ mod tests {
                 }),
             }],
             builtin_speedtest: BuiltinSpeedTest::default(),
+            read: None,
         };
         with(Lang::En, |tx| {
             let screen = screen(tx, &data);

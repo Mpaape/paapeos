@@ -11,6 +11,7 @@ use paapeos_core::presentation::ui::{
 };
 use paapeos_core::updates::index::{EntryKind, Fit, Offer, Offers, PROJECT};
 use paapeos_core::updates::policy::When;
+use paapeos_core::updates::products::products;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{
     EntryView, IndexView, ItemStatus, Overview, Refusal, Scan, SourceOutcome,
@@ -25,8 +26,13 @@ pub(crate) use place::updates_blocks_by;
 /// What to write to turn updates on, read-only.
 pub const TURN_ON: &str = "[updates]\nenabled = true\n\n[updates.sources]\nregistries = true\nimage_contents = true\nosv = true\nkev = true\nepss = true";
 
+/// A moment in the one form the server sends to its front ends.
+pub(super) fn when(unix: u64) -> String {
+    format::timestamp(&time::rfc3339(unix))
+}
+
 fn day_and_time(unix: u64) -> (String, String) {
-    let text = time::rfc3339(unix);
+    let text = when(unix);
     (text[..10].to_string(), text[11..16].to_string())
 }
 
@@ -67,10 +73,7 @@ pub fn current(status: &ItemStatus) -> String {
 fn when_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
     match (status.decision.when, status.next) {
         (When::Tonight | When::Window, Some(next)) => {
-            let (day, at) = day_and_time(next);
-            tx.t("updates.when.at")
-                .replace("{date}", &day)
-                .replace("{time}", &at)
+            tx.t("updates.when.at").replace("{when}", &when(next))
         }
         (When::Manual, _) => tx.t("updates.when.manual"),
         (When::Held, _) => tx.t("updates.when.held"),
@@ -216,12 +219,7 @@ fn index_blocks(tx: &Texts<'_>, overview: &Overview) -> Vec<Block> {
                 signed_by(tx, index),
                 Cell::text(index.looked_at.map_or_else(
                     || tx.t("updates.indexes.never"),
-                    |at| {
-                        let (day, at) = day_and_time(at);
-                        tx.t("updates.when.at")
-                            .replace("{date}", &day)
-                            .replace("{time}", &at)
-                    },
+                    |at| tx.t("updates.when.at").replace("{when}", &when(at)),
                 )),
                 match (&index.error, &index.trust) {
                     (Some(error), _) => Cell::Warning {
@@ -563,14 +561,14 @@ fn kept_table(tx: &Texts<'_>, kept: &[Offer], acting: bool) -> Block {
 
 fn schedule_form(tx: &Texts<'_>, overview: &Overview) -> Block {
     let weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-    let (window_day, window_time) = overview
+    let window = overview.window.map(|(start, _)| when(start));
+    let window_time = overview
         .window
-        .map(|(start, _)| day_and_time(start))
+        .map(|(start, _)| day_and_time(start).1)
         .unwrap_or_default();
     let note = tx
         .t("updates.schedule_note")
-        .replace("{date}", &window_day)
-        .replace("{time}", &window_time);
+        .replace("{when}", window.as_deref().unwrap_or_default());
     let number = |name: &str, label: &str, min: u64, max: u64, value: &str| Field {
         value: value.to_string(),
         ..Field::new(
@@ -664,6 +662,20 @@ pub fn item(
     apply: bool,
     acts: bool,
 ) -> Screen {
+    item_with_product(tx, status, &[], runs, apply, acts)
+}
+
+/// One item in detail, with the other pieces of its product, when it has
+/// more than one.
+#[must_use]
+pub fn item_with_product(
+    tx: &Texts<'_>,
+    status: &Result<ItemStatus, Refusal>,
+    product: &[ItemStatus],
+    runs: &[Run],
+    apply: bool,
+    acts: bool,
+) -> Screen {
     let item_title = tx.t("updates.item");
     let status = match status {
         Ok(status) => status,
@@ -682,10 +694,27 @@ pub fn item(
         }
     };
     let name = status.installed.item.to_string();
-    let candidate = status.candidate.as_ref();
+    let grouped = if product.len() > 1 {
+        products(product.iter()).into_iter().next()
+    } else {
+        None
+    };
+    let screen_title = grouped.as_ref().map_or_else(
+        || status.installed.item.name.clone(),
+        |group| place::product_title(tx, group),
+    );
+    let candidate = status
+        .candidate
+        .as_ref()
+        .filter(|_| !status.candidate_is_same());
     let headline = match candidate {
         Some(c) => format!("{} → {}", current(status), c.version),
         None => tx.t("updates.headline.item_up_to_date"),
+    };
+    let advisories = if status.coverage.checked() || !status.advisories.is_empty() {
+        status.advisories.len().to_string()
+    } else {
+        tx.t("updates.coverage.not_checked").to_string()
     };
     let mut blocks = vec![Block::Hero {
         eyebrow: name.clone(),
@@ -703,7 +732,7 @@ pub fn item(
                 label: why_text(tx, status),
             },
             Fact {
-                value: status.advisories.len().to_string(),
+                value: advisories,
                 label: tx.t("updates.fact.advisories"),
             },
             Fact {
@@ -719,6 +748,46 @@ pub fn item(
             text: tx.t("updates.newer_unknown"),
             detail: None,
             code: Some(error.clone()),
+        });
+    }
+    if product.len() > 1 {
+        let rows = product
+            .iter()
+            .map(|one| {
+                let item = &one.installed.item;
+                let next = one
+                    .candidate
+                    .as_ref()
+                    .filter(|_| !one.candidate_is_same())
+                    .map(|candidate| candidate.version.clone())
+                    .unwrap_or_default();
+                vec![
+                    Cell::Open {
+                        text: item.to_string(),
+                        target: Target::UpdatesItem {
+                            item: item.to_string(),
+                        },
+                    },
+                    Cell::code(current(one)),
+                    if next.is_empty() {
+                        Cell::Empty
+                    } else {
+                        Cell::code(next)
+                    },
+                    Cell::text(when_text(tx, one)),
+                ]
+            })
+            .collect();
+        blocks.push(Block::Table {
+            title: tx.t("updates.pieces"),
+            note: None,
+            columns: vec![
+                Column::text(tx.t("updates.col.item")),
+                Column::text(tx.t("updates.col.now")),
+                Column::text(tx.t("updates.col.next")),
+                Column::text(tx.t("updates.col.state")),
+            ],
+            rows,
         });
     }
     let mut changes = vec![vec![
@@ -954,7 +1023,7 @@ pub fn item(
                 .take(20)
                 .map(|run| {
                     vec![
-                        Cell::text(time::rfc3339(run.started)[..16].replace('T', " ")),
+                        Cell::text(format::timestamp(&time::rfc3339(run.started))),
                         Cell::code(run.version.clone()),
                         run_state(tx, run.state),
                         match (&run.proposal, &run.detail) {
@@ -972,7 +1041,7 @@ pub fn item(
     }
     Screen {
         module: Module::Infra,
-        title: status.installed.item.name.clone(),
+        title: screen_title,
         blocks,
     }
 }
@@ -1006,6 +1075,7 @@ mod tests {
                 },
                 traits: Traits::default(),
                 health: None,
+                product: None,
             },
             candidate: Some(Candidate {
                 class: ChangeClass::Minor,
@@ -1118,6 +1188,19 @@ mod tests {
             asker: &paapeos_core::people::NOBODY,
         };
         serde_json::to_string(&super::item(&tx, &Ok(status), &[], true, false)).unwrap()
+    }
+
+    #[test]
+    fn an_item_not_checked_does_not_say_zero_vulnerabilities() {
+        let mut status = app("notes", Fit::Fits);
+        status.candidate = None;
+        status.coverage = Coverage::NotChecked;
+        let page = page(status);
+        assert!(page.contains("\"value\":\"Not checked\""), "{page}");
+        assert!(
+            !page.contains("\"value\":\"0\",\"label\":\"vulnerabilities\""),
+            "{page}"
+        );
     }
 
     #[test]
@@ -1253,7 +1336,7 @@ mod tests {
             ..Overview::default()
         };
         let lists = cards(overview);
-        assert_eq!(lists[0].0, "4 to update");
+        assert_eq!(lists[0].0, "3 to update");
         let row = |at: usize| {
             let card = &lists[0].1[at];
             (card.title.as_str(), card.subtitle.as_deref().unwrap())
@@ -1266,6 +1349,124 @@ mod tests {
         assert_eq!(lists[0].1.len(), 3);
         assert_eq!(lists[1].0, "1 up to date");
         assert!(!format!("{lists:?}").contains("7c7c"));
+    }
+
+    fn in_product(
+        mut status: ItemStatus,
+        hint: paapeos_core::updates::products::ProductHint,
+    ) -> ItemStatus {
+        status.installed.product = Some(hint);
+        status
+    }
+
+    #[test]
+    fn longhorn_cert_manager_and_grafana_are_one_product_each_and_the_top_counts_them() {
+        use paapeos_core::updates::products::{ProductHint, ProductLabel};
+        let release = |name: &str| ProductHint {
+            release: Some(name.into()),
+            ..ProductHint::default()
+        };
+        let label = |name: &str| ProductHint {
+            label: Some(ProductLabel {
+                key: "app.kubernetes.io/part-of".into(),
+                value: name.into(),
+            }),
+            ..ProductHint::default()
+        };
+        let mut items = Vec::new();
+        for at in 0..10 {
+            let from = if at == 0 { "1.7.1" } else { "1.7.2" };
+            let mut one = image(
+                "longhorn-system",
+                &format!("longhorn-part-{at}"),
+                &format!("ghcr.io/longhornio/longhorn-part:{}", from),
+                "1.7.3",
+            );
+            one = in_product(one, release("longhorn"));
+            items.push(one);
+        }
+        for name in ["controller", "webhook", "cainjector"] {
+            let one = image(
+                "cert-manager",
+                name,
+                &format!("quay.io/jetstack/cert-manager-{name}:v1.16.2"),
+                "v1.17.0",
+            );
+            items.push(in_product(one, release("cert-manager")));
+        }
+        for name in ["grafana", "sidecar", "renderer"] {
+            let one = image(
+                "monitoring",
+                name,
+                &format!("docker.io/grafana/{name}:11.0.0"),
+                "11.1.0",
+            );
+            items.push(in_product(one, label("grafana")));
+        }
+        let overview = Overview {
+            enabled: true,
+            apply: true,
+            scan: Some(Scan {
+                items,
+                ..Scan::default()
+            }),
+            ..Overview::default()
+        };
+        let lists = cards(overview.clone());
+        assert_eq!(lists[0].0, "3 to update");
+        let titles: Vec<&str> = lists[0].1.iter().map(|card| card.title.as_str()).collect();
+        assert_eq!(titles, ["longhorn", "cert-manager", "grafana"]);
+        assert_eq!(lists[0].1.len(), 3);
+        for card in &lists[0].1 {
+            assert!(card.lines.is_empty(), "{:?}", card.lines);
+            let subtitle = card.subtitle.as_deref().unwrap_or_default();
+            assert!(subtitle.contains('\u{2192}'), "{subtitle}");
+            assert!(subtitle.contains("part"), "{subtitle}");
+        }
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let blocks = updates_blocks(&tx, &Ok(overview.clone()));
+        let Some(Block::Figure { figure, .. }) = blocks.first() else {
+            panic!("a figure");
+        };
+        let paapeos_core::presentation::figure::Figure::Phase {
+            total,
+            behind,
+            urgent,
+            ..
+        } = figure
+        else {
+            panic!("a phase");
+        };
+        assert_eq!((*total, *behind, *urgent), (3, 3, 0));
+        let Some(Block::Hero { facts, .. }) = blocks.get(1) else {
+            panic!("an answer");
+        };
+        assert_eq!(facts[0].value, "3");
+        assert_eq!(facts[0].label, "of 3");
+        // Tapping a product shows its pieces.
+        let pieces: Vec<ItemStatus> = overview
+            .scan
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .filter(|one| one.installed.item.scope == "longhorn-system")
+            .cloned()
+            .collect();
+        let detail =
+            super::item_with_product(&tx, &Ok(pieces[0].clone()), &pieces, &[], true, false);
+        assert_eq!(detail.title, "longhorn");
+        let page = serde_json::to_string(&detail).unwrap();
+        assert!(page.contains("Pieces"));
+        assert!(page.contains("image:cluster/longhorn-system/longhorn-part-0"));
     }
 
     #[test]

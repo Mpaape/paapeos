@@ -7,6 +7,7 @@ use crate::render::{self, Line, Role};
 use crate::text::clean;
 use crate::CliError;
 use paapeos_client::Client;
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::Target;
 use serde_json::{json, Map, Value};
 use std::io::{IsTerminal, Write};
@@ -123,7 +124,7 @@ pub(crate) async fn run(
                         format!(
                             "{}  {}  {}  {} → {}  {}",
                             run.id,
-                            &paapeos_core::model::time::rfc3339(run.started)[..16],
+                            format::timestamp(&paapeos_core::model::time::rfc3339(run.started,)),
                             run.state.as_str(),
                             run.item,
                             clean(&run.version),

@@ -244,6 +244,14 @@ impl Milestone {
             total: open.saturating_add(done),
         })
     }
+
+    /// Whether every issue of it is done, even when it is still open on the
+    /// host. A milestone with no issues or without its counts is not complete.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        self.progress()
+            .is_some_and(|progress| progress.total > 0 && progress.done == progress.total)
+    }
 }
 
 /// An issue as the host lists it.
@@ -443,7 +451,8 @@ pub struct Project {
 /// The few numbers of a project's one line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
-    /// The current milestone's title, when there is an open one.
+    /// The current milestone's title, when there is an open one that is not
+    /// complete.
     pub milestone: Option<String>,
     /// How far the current milestone is, when the host gave its counts.
     pub progress: Option<Progress>,
@@ -541,12 +550,19 @@ impl Project {
         }
     }
 
-    /// The current milestone: the first open one of the roadmap.
+    /// The current milestone: the first open one of the roadmap that still
+    /// has issues to do.
     #[must_use]
     pub fn current(&self) -> Option<&Milestone> {
         self.roadmap
             .iter()
-            .find(|milestone| milestone.state == ItemState::Open)
+            .find(|milestone| milestone.state == ItemState::Open && !milestone.complete())
+    }
+
+    /// Its newest published release, when it has one.
+    #[must_use]
+    pub fn latest_release(&self) -> Option<&Release> {
+        self.releases.first()
     }
 
     /// The issues waiting for the owner.

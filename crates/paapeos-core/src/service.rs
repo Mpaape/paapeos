@@ -347,6 +347,13 @@ pub struct ServiceStatus {
     /// own address.
     #[serde(default, skip_serializing_if = "Found::is_empty")]
     pub found: Found,
+    /// When it was asked, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
+    /// Whether an operator said it was stopped on purpose: that it does not
+    /// answer is then no alarm.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_purpose: bool,
 }
 
 /// Whether an adapter reads the service's `token_file`.

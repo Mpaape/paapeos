@@ -2,7 +2,7 @@
 
 use crate::http::{base, bearer, json, text};
 use async_trait::async_trait;
-use paapeos_core::model::Check;
+use paapeos_core::model::{time, Check};
 use paapeos_core::ports::{CheckProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
@@ -50,7 +50,13 @@ pub fn parse_checks(body: &Value) -> ProviderResult<Vec<Check>> {
         .iter()
         .filter_map(|item| {
             let name = text(item, "/name")?;
-            let latest = item.get("results").and_then(Value::as_array)?.last()?;
+            let results = item.get("results").and_then(Value::as_array)?;
+            let latest = results.last()?;
+            let ran = |result: &Value| time::unix(&text(result, "/timestamp")?);
+            // The runs are at the interval of the endpoint, which the answer
+            // does not tell.
+            let before = results.len().checked_sub(2).and_then(|at| results.get(at));
+            let every = before.and_then(ran).zip(ran(latest));
             Some(Check {
                 group: text(item, "/group").unwrap_or_default(),
                 name,
@@ -63,6 +69,9 @@ pub fn parse_checks(body: &Value) -> ProviderResult<Vec<Check>> {
                     .and_then(Value::as_u64)
                     .map(|nanoseconds| nanoseconds / 1_000_000),
                 checked_at: text(latest, "/timestamp"),
+                every_seconds: every
+                    .map(|(before, last)| last.saturating_sub(before))
+                    .filter(|every| *every > 0),
             })
         })
         .collect();
@@ -96,5 +105,6 @@ mod tests {
             checks[0].checked_at.as_deref(),
             Some("2026-01-01T00:01:00Z")
         );
+        assert_eq!(checks[0].every_seconds, Some(60));
     }
 }

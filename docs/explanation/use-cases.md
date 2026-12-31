@@ -45,7 +45,7 @@ fills them. A module shows data only when a provider supplies it.
 
 ## Infrastructure: "What is running, and where?"
 
-- **Shows:** each machine with CPU, memory and free space on its root filesystem; cluster nodes with readiness, roles and version; workloads (daemon sets included) with ready and desired replicas; scheduled jobs and their failed runs.
+- **Shows:** each machine with CPU, memory and free space on its root filesystem; cluster nodes with readiness, roles and version; workloads (daemon sets included) with ready and desired replicas, failed cluster parts first, owner apps grouped by name with each app's workloads together, and the other cluster parts in one counted group; scheduled jobs and their failed runs.
 - **Acts:** an operator may restart a workload of a namespace the owner allowed; every attempt is audited.
 - **A machine that stops reporting** stays listed for a day, marked down, instead of disappearing.
 

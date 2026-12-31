@@ -552,6 +552,7 @@ async fn serve(
             stores.notifications.clone(),
             Some(stores.apps.clone()),
         )
+        .with_memory(stores.state.clone())
         .with_roster(auth.roster_handle()),
     );
     // Before anything is delivered (ADR 49).

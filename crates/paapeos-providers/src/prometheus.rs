@@ -8,7 +8,7 @@
 
 use crate::http::{base, bearer, json};
 use async_trait::async_trait;
-use paapeos_core::model::{Bandwidth, BandwidthInterface, Disk, Filesystem, Machine, Pool};
+use paapeos_core::model::{time, Bandwidth, BandwidthInterface, Disk, Filesystem, Machine, Pool};
 use paapeos_core::ports::{BandwidthProvider, MachineProvider, ProviderError, ProviderResult};
 use reqwest::Client;
 use serde_json::Value;
@@ -29,7 +29,7 @@ const ROOT_SIZE: &str = r#"max by (instance) (node_filesystem_size_bytes{mountpo
 const POOLS: &str =
     r#"{__name__=~"node_zfs_zpool_state|zfs_pool_health|zfs_pool_size_bytes|zfs_pool_free_bytes"}"#;
 /// SMART metrics from `smartctl_exporter` or the `smartmon` text-file collector.
-const DISKS: &str = r#"{__name__=~"smartctl_device|smartctl_device_smart_status|smartctl_device_temperature|smartctl_device_capacity_bytes|smartctl_device_power_on_seconds|smartmon_device_info|smartmon_device_smart_healthy|smartmon_temperature_celsius_raw_value|smartmon_reallocated_sector_ct_raw_value|smartmon_current_pending_sector_raw_value|smartmon_power_on_hours_raw_value"} or smartctl_device_attribute{attribute_value_type="raw",attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector"}"#;
+const DISKS: &str = r#"{__name__=~"smartctl_device|smartctl_device_smart_status|smartctl_device_temperature|smartctl_device_capacity_bytes|smartctl_device_power_on_seconds|smartmon_device_info|smartmon_device_smart_healthy|smartmon_temperature_celsius_raw_value|smartmon_reallocated_sector_ct_raw_value|smartmon_current_pending_sector_raw_value|smartmon_power_on_hours_raw_value"} or smartctl_device_attribute{attribute_value_type="raw",attribute_name=~"Reallocated_Sector_Ct|Current_Pending_Sector"} or node_textfile_mtime_seconds{file=~".*smart.*"}"#;
 const FS_FILTER: &str = r#"{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nsfs|autofs|fuse.*|nfs.*|vfat|efivarfs",mountpoint!~"/var/lib/(kubelet|docker|containers|rancher)/.*|/run/.*|/boot.*"}"#;
 const BANDWIDTH_RECEIVE: &str = r#"rate(node_network_receive_bytes_total{device!="lo"}[5m])"#;
 const BANDWIDTH_TRANSMIT: &str = r#"rate(node_network_transmit_bytes_total{device!="lo"}[5m])"#;
@@ -297,8 +297,16 @@ pub fn build_pools(names: &[Sample], samples: &[Sample]) -> Vec<Pool> {
 }
 
 /// One disk per machine and device, from either SMART exporter.
+///
+/// The `smartmon` collector writes a file that `node_exporter` serves for as
+/// long as it is there: a disk of it says when that file was written.
 pub fn build_disks(names: &[Sample], samples: &[Sample]) -> Vec<Disk> {
     let mut disks: BTreeMap<(String, String), Disk> = BTreeMap::new();
+    let written: HashMap<&str, u64> = samples
+        .iter()
+        .filter(|sample| sample.label("__name__") == "node_textfile_mtime_seconds")
+        .filter_map(|sample| Some((sample.label("instance"), whole_bytes(sample.value)?)))
+        .collect();
     for sample in samples {
         let instance = sample.label("instance");
         let device = match sample.label("device") {
@@ -321,7 +329,11 @@ pub fn build_disks(names: &[Sample], samples: &[Sample]) -> Vec<Disk> {
                 reallocated_sectors: None,
                 pending_sectors: None,
                 power_on_hours: None,
+                ..Disk::default()
             });
+        if sample.label("__name__").starts_with("smartmon_") {
+            disk.read_at = written.get(instance).map(|at| time::rfc3339(*at));
+        }
         let model = |label: &str| {
             Some(sample.label(label).to_string()).filter(|m| !m.is_empty() && m != "unknown")
         };
@@ -709,6 +721,39 @@ mod tests {
         assert_eq!(sdb.reallocated_sectors, Some(8));
         assert_eq!(sdb.pending_sectors, Some(0));
         assert_eq!(sdb.health(), Health::Degraded);
+    }
+
+    /// A file that nobody writes any more is served all the same.
+    #[test]
+    fn a_disk_read_from_a_file_says_when_the_file_was_written() {
+        let of = |name: &str, more: &[(&str, &str)], value: f64| {
+            let labels = [&[("__name__", name), ("instance", "nas")][..], more].concat();
+            sample(&labels, value)
+        };
+        let samples = [
+            of(
+                "smartmon_device_smart_healthy",
+                &[("disk", "/dev/sda")],
+                1.0,
+            ),
+            of(
+                "smartmon_current_pending_sector_raw_value",
+                &[("disk", "/dev/sda")],
+                16.0,
+            ),
+            of("smartctl_device_smart_status", &[("device", "sdb")], 1.0),
+            of(
+                "node_textfile_mtime_seconds",
+                &[("file", "/textfile/smartmon.prom")],
+                1_798_761_600.0,
+            ),
+        ];
+        let disks = build_disks(&[], &samples);
+        assert_eq!(disks.len(), 2, "the file is no disk");
+        assert_eq!(disks[0].read_at.as_deref(), Some("2027-01-01T00:00:00Z"));
+        assert_eq!(disks[0].pending_sectors, Some(16));
+        assert_eq!(disks[1].read_at, None);
+        assert_eq!(disks[0].old(1_798_761_600 + 86_400), Some(86_400));
     }
 
     #[test]

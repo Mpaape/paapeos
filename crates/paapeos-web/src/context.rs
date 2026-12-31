@@ -6,10 +6,11 @@ use crate::routes::{self, Kind};
 use paapeos_app::pool::Pool;
 use paapeos_app::Snapshot;
 use paapeos_core::config::HostEntry;
+use paapeos_core::cron;
 use paapeos_core::media_requests::{Followed, Following, Progress, Reason};
-use paapeos_core::model::{DnsOutcome, Health, SpeedTestResult};
+use paapeos_core::model::{time, DnsOutcome, Health, SpeedTestResult};
 use paapeos_core::presentation::format;
-use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::is_hidden_format;
 use paapeos_core::Section;
 
@@ -51,6 +52,15 @@ fn byte_rate(value: Option<u64>) -> String {
         || "unknown".to_string(),
         |v| format!("{}/s", format::bytes(LANG, v)),
     )
+}
+
+fn schedule_words(text: &str) -> String {
+    static TEXTS: std::sync::OnceLock<Option<I18n>> = std::sync::OnceLock::new();
+    let parsed = cron::parse(text);
+    match TEXTS.get_or_init(|| I18n::load().ok()) {
+        Some(texts) => parsed.words(texts, LANG),
+        None => text.to_string(),
+    }
 }
 
 fn speedtest_result(result: &SpeedTestResult) -> String {
@@ -196,21 +206,82 @@ fn route_list() -> String {
     out
 }
 
+/// How long `seconds` are, for an agent.
+fn lasting(seconds: u64) -> String {
+    match seconds {
+        0..=119 => format!("{seconds} s"),
+        120..=7199 => format!("{} min", seconds / 60),
+        7200..=172_799 => format!("{} h", seconds / 3600),
+        _ => format!("{} days", seconds / 86_400),
+    }
+}
+
+/// Since when something is so, counted at `now`; empty when nobody said.
+fn since(at: Option<&str>, now: u64) -> String {
+    let unix = at.and_then(time::unix);
+    unix.map_or_else(String::new, |unix| {
+        let lasts = lasting(now.saturating_sub(unix));
+        format!(", for {lasts}, since {}", time::rfc3339(unix))
+    })
+}
+
+/// When each module was read. One that is older than its period is not to be
+/// taken as of now.
+fn readings(out: &mut Live, snapshot: &Snapshot, now: u64) {
+    out.heading("When this was read");
+    let all = [
+        ("overview", &snapshot.overview.read),
+        ("infra", &snapshot.infra.read),
+        ("storage", &snapshot.storage.read),
+        ("network", &snapshot.network.read),
+        ("networking", &snapshot.networking.read),
+        ("monitoring", &snapshot.monitoring.read),
+        ("media", &snapshot.media.read),
+        ("code", &snapshot.code.read),
+        ("vault", &snapshot.vault.read),
+    ];
+    for (module, read) in all {
+        let Some(read) = read else {
+            continue;
+        };
+        let old = read.old(now).map_or_else(String::new, |age| {
+            format!(", OLD: {} ago, not known to be so now", lasting(age))
+        });
+        out.line(format!("- {module}: {}{old}", read.at));
+    }
+}
+
 /// Every module of the snapshot, as lines of the live state.
 pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following>) {
+    let now = time::now_unix();
+    readings(out, snapshot, now);
     out.heading("Needs attention");
     out.line(format!("Overall: {}.", snapshot.overview.health.slug()));
     if snapshot.overview.attention.is_empty() {
         out.line("Nothing needs attention.");
     }
     for item in &snapshot.overview.attention {
+        let when = match &item.known_until {
+            Some(at) => format!(
+                ", NOT KNOWN{}: its source does not answer",
+                since(Some(at), now)
+            ),
+            None => since(item.since.as_deref(), now),
+        };
         out.line(format!(
-            "- [{}] {:?}: {} ({}), see /api/v1/{}",
+            "- [{}] {:?}: {} ({}){when}, see /api/v1/{}",
             item.severity.slug(),
             item.kind,
             item.title,
             item.detail,
             item.module.slug()
+        ));
+    }
+    for mark in &snapshot.overview.on_purpose {
+        let until = mark.until.as_deref().unwrap_or("it is back");
+        out.line(format!(
+            "- Stopped on purpose, no alarm: {} (by {}, until {until})",
+            mark.title, mark.by
         ));
     }
 
@@ -316,7 +387,7 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following
                 "- {}/{} ({}): {}, last success {}",
                 job.namespace,
                 job.name,
-                job.schedule,
+                schedule_words(&job.schedule),
                 if job.suspended {
                     "suspended"
                 } else {
@@ -488,23 +559,43 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following
             }
             for alert in alerts {
                 out.line(format!(
-                    "- [{}] {}: {} (since {})",
-                    alert.severity, alert.name, alert.summary, alert.since
+                    "- [{}] {}, {}: {}{}",
+                    alert.severity,
+                    alert.about.as_deref().unwrap_or("about nothing known"),
+                    alert.name,
+                    alert.summary,
+                    since(Some(&alert.since), now)
                 ));
             }
         },
     );
+    for lost in &snapshot.monitoring.not_known {
+        out.line(format!(
+            "- NOT KNOWN{}: {} of {}, whose source does not answer",
+            since(Some(&lost.known_until), now),
+            lost.alert.name,
+            lost.source
+        ));
+    }
     section(
         out,
         "Health checks",
         &snapshot.monitoring.checks,
         |out, checks| {
-            let failing: Vec<_> = checks.iter().filter(|c| !c.healthy).collect();
+            let (old, lately): (Vec<_>, Vec<_>) = checks.iter().partition(|c| c.old(now).is_some());
+            let failing: Vec<_> = lately.iter().filter(|c| !c.healthy).collect();
             out.line(format!(
                 "{} of {} passing.",
-                checks.len() - failing.len(),
+                lately.len() - failing.len(),
                 checks.len()
             ));
+            for check in old {
+                let ran = since(check.checked_at.as_deref(), now);
+                out.line(format!(
+                    "- NOT KNOWN{ran}: {} / {}",
+                    check.group, check.name
+                ));
+            }
             for check in failing {
                 out.line(format!("- FAILING: {} / {}", check.group, check.name));
             }
@@ -539,8 +630,16 @@ pub fn modules(out: &mut Live, snapshot: &Snapshot, following: Option<&Following
     );
     section(out, "Disks", &snapshot.storage.disks, |out, disks| {
         for disk in disks {
+            let pending = disk.pending_sectors.filter(|count| *count > 0);
+            let pending = pending.map_or_else(String::new, |count| {
+                let still = since(disk.pending_since.as_deref(), now);
+                format!(", {count} sectors waiting to be read again{still}")
+            });
+            let old = disk.old(now).map_or_else(String::new, |age| {
+                format!(", OLD: reported {} ago", lasting(age))
+            });
             out.line(format!(
-                "- {} {} ({}): SMART {}",
+                "- {} {} ({}): SMART {}{pending}{old}",
                 disk.machine,
                 disk.device,
                 disk.model.as_deref().unwrap_or("unknown model"),
@@ -1028,5 +1127,11 @@ mod tests {
         live.line("x".repeat(LINE_MAX + 1));
         assert_eq!(live.0.chars().count(), LINE_MAX + 2);
         assert!(live.0.ends_with("…\n"));
+    }
+
+    #[test]
+    fn a_schedule_is_put_in_words_and_unknown_ones_stay_raw() {
+        assert_eq!(schedule_words("23 4 * * *"), "Every day at 04:23");
+        assert_eq!(schedule_words("0 3 * * 1-5"), "0 3 * * 1-5");
     }
 }

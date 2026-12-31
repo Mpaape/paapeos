@@ -12,6 +12,7 @@ use paapeos_client::Client;
 use paapeos_core::api::commands::CommandAnswer;
 use paapeos_core::comms::{DeliveryId, Message, MessageKind, Outcome, Priority, Recipient};
 use paapeos_core::model::time;
+use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Cell, Command, Target};
 use paapeos_core::settings::SettingsPart;
 use serde_json::json;
@@ -113,7 +114,7 @@ pub(crate) async fn run(
                     let summary = entry.summary.as_ref();
                     vec![
                         Cell::text(delivery.id.to_string()),
-                        Cell::text(time::rfc3339(delivery.updated_at)),
+                        Cell::text(format::timestamp(&time::rfc3339(delivery.updated_at))),
                         Cell::text(&delivery.channel),
                         Cell::text(clean(&delivery.address)),
                         Cell::text(delivery.state.slug()),

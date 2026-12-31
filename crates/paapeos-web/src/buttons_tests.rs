@@ -147,6 +147,18 @@ async fn decks(router: &Router, token: &str) -> Value {
     serde_json::from_str(&answer.body).unwrap_or(Value::Null)
 }
 
+async fn deck_cards(router: &Router, token: &str, deck: u64) -> Value {
+    let answer = call(
+        router,
+        "GET",
+        &format!("/api/v1/study/decks/{deck}/cards"),
+        &[("authorization", &format!("Bearer {token}"))],
+        "",
+    )
+    .await;
+    serde_json::from_str(&answer.body).unwrap_or(Value::Null)
+}
+
 #[tokio::test]
 async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     let (router, _store) = lab();
@@ -278,8 +290,9 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     assert_eq!(pressed["target"]["kind"], "study_review");
     assert_eq!(decks(&router, ANA).await["decks"][0]["due"], 0);
 
-    // Removing asks first: the page carries the question.
-    let page = call(
+    // Removing a deck is in a menu of its own: the list carries no such
+    // button, and the menu asks first.
+    let deck_page = call(
         &router,
         "GET",
         &format!("/study/decks/{deck}"),
@@ -287,14 +300,121 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
         "",
     )
     .await;
+    assert_eq!(deck_page.status, StatusCode::OK, "{}", deck_page.body);
+    assert!(
+        !deck_page.body.contains("study_delete_deck")
+            && !deck_page.body.contains("cannot be undone"),
+        "{}",
+        deck_page.body
+    );
+    assert!(
+        deck_page
+            .body
+            .contains(&format!("/study/decks/{deck}/manage")),
+        "{}",
+        deck_page.body
+    );
+    let page = call(
+        &router,
+        "GET",
+        &format!("/study/decks/{deck}/manage"),
+        &[("cookie", cookie.as_str())],
+        "",
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("cannot be undone"), "{}", page.body);
+    assert!(page.body.contains("study_delete_deck"), "{}", page.body);
     // A call that names no place knows the page it is on.
     assert!(
-        page.body
-            .contains(&format!("name=\"_back\" value=\"/study/decks/{deck}\"")),
+        page.body.contains(&format!(
+            "name=\"_back\" value=\"/study/decks/{deck}/manage\""
+        )),
         "{}",
         page.body
     );
+
+    // A card opens on its front and back, changes without losing its
+    // schedule, and removes itself after asking.
+    let before = deck_cards(&router, ANA, deck).await;
+    let card_id = before[0]["id"].as_u64().expect("a card");
+    let schedule = before[0]["schedule"].clone();
+    let card_page = call(
+        &router,
+        "GET",
+        &format!("/study/decks/{deck}/cards/{card_id}"),
+        &[("cookie", cookie.as_str())],
+        "",
+    )
+    .await;
+    assert_eq!(card_page.status, StatusCode::OK, "{}", card_page.body);
+    assert!(
+        card_page.body.contains("robin")
+            && card_page.body.contains("a small bird")
+            && card_page.body.contains("Edit")
+            && card_page.body.contains("Remove"),
+        "{}",
+        card_page.body
+    );
+    assert!(
+        card_page.body.contains("study_update_card")
+            && card_page.body.contains("study_delete_card")
+            && card_page.body.contains("Remove this card?"),
+        "{}",
+        card_page.body
+    );
+    let update =
+        Command::call("study_update_card", json!({ "card": card_id })).then(Target::StudyCard {
+            deck,
+            card: card_id,
+        });
+    let changed = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &with,
+        &form(
+            &update,
+            &csrf,
+            &[("front", "robin!"), ("back", "a red bird")],
+        ),
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::SEE_OTHER, "{}", changed.body);
+    assert_eq!(
+        changed.location,
+        format!("/study/decks/{deck}/cards/{card_id}?said=done")
+    );
+    let after = deck_cards(&router, ANA, deck).await;
+    assert_eq!(after[0]["front"], json!("robin!"));
+    assert_eq!(after[0]["back"], json!("a red bird"));
+    assert_eq!(after[0]["schedule"], schedule);
+    let remove_card = Command::call("study_delete_card", json!({ "card": card_id }))
+        .confirmed("Remove?")
+        .then(Target::StudyDeck { deck });
+    let deleted_card = call(
+        &router,
+        "POST",
+        "/actions/command",
+        &with,
+        &form(&remove_card, &csrf, &[]),
+    )
+    .await;
+    assert_eq!(
+        deleted_card.status,
+        StatusCode::SEE_OTHER,
+        "{}",
+        deleted_card.body
+    );
+    assert_eq!(
+        deleted_card.location,
+        format!("/study/decks/{deck}?said=done")
+    );
+    assert!(deck_cards(&router, ANA, deck)
+        .await
+        .as_array()
+        .unwrap()
+        .is_empty());
 
     // bo's button on ana's deck does nothing to it.
     let (bo_cookie, bo_csrf) = session(&router, BO).await;

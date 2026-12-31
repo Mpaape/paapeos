@@ -121,11 +121,13 @@ one line per project, such as `0.12: 3 of 8 done, 1 waiting for you`. Open a
 project for the rest.
 
 - **The line** counts the issues of the current milestone: the open
-  milestone due first, or the lowest version when none has a date. Give
-  your milestones a due date to choose. Pull requests in the milestone are
-  not counted, and an issue closed as "not planned" is not done, so the
-  number can differ from the one on the host's own milestone page. A
-  project with no open milestone shows how many issues are open.
+  milestone due first that still has issues to do, or the lowest version
+  when none has a date. Give your milestones a due date to choose. A
+  milestone with everything done says "Completed" and is not current, even
+  if the host keeps it open. Pull requests in the milestone are not counted,
+  and an issue closed as "not planned" is not done, so the number can differ
+  from the one on the host's own milestone page. With no current milestone,
+  the line names the newest published release and what is in progress.
 - **In progress** means an open pull request says it closes the issue
   (`Closes #12` in its description) or a branch is named for it: the
   number then a word of its title, as the host names the branch it makes

@@ -8,6 +8,7 @@ use paapeos_core::comms::{Message, MessageKind, Priority, Recipient};
 use paapeos_core::model::time;
 use paapeos_core::updates::index::Fit;
 use paapeos_core::updates::policy::{When, Why};
+use paapeos_core::updates::products::products;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::slots;
 use paapeos_core::updates::view::{ItemStatus, Scan};
@@ -197,7 +198,10 @@ impl Updates {
     /// The subject and the text of the notice of an app's or a program's
     /// newer version.
     fn notice(&self, status: &ItemStatus) -> Option<(String, String)> {
-        let candidate = status.candidate.as_ref()?;
+        let candidate = status
+            .candidate
+            .as_ref()
+            .filter(|_| !status.candidate_is_same())?;
         let (what, version) = match &status.installed.installed {
             Installed::App { version, .. } => ("new_app", version),
             Installed::Program { version, .. } => ("new_program", version),
@@ -317,16 +321,17 @@ impl Updates {
             .ok()
             .flatten()
             .map(|scan| {
-                scan.items
-                    .iter()
-                    .filter(|s| s.candidate.is_some() && s.decision.when == When::Manual)
-                    .map(|s| {
-                        format!(
-                            "- {}: {} ({})",
-                            s.installed.item,
-                            s.candidate.as_ref().map_or("", |c| c.version.as_str()),
-                            self.why(s)
-                        )
+                products(scan.items.iter())
+                    .into_iter()
+                    .filter_map(|product| {
+                        let one = product.items.iter().copied().find(|s| {
+                            s.candidate.is_some()
+                                && !s.candidate_is_same()
+                                && s.decision.when == When::Manual
+                        })?;
+                        let name = product.title_or(|s| s.installed.item.name.clone());
+                        let version = one.candidate.as_ref().map_or("", |c| c.version.as_str());
+                        Some(format!("- {name}: {version} ({})", self.why(one)))
                     })
                     .collect()
             })

@@ -18,11 +18,14 @@
 //! - [`packages`] reads the package databases a system or an image keeps.
 //! - [`index`] is the file that says which apps and programs exist, and at
 //!   which version (ADR 59).
+//! - [`products`] groups the items one installation updates together, so a
+//!   product is one row and one decision.
 
 pub mod index;
 pub mod packages;
 pub mod policy;
 pub mod ports;
+pub mod products;
 pub mod run;
 pub mod settings;
 pub mod slots;
@@ -375,20 +378,23 @@ impl ImageRef {
     }
 
     /// Whether `a` and `b` name the same image, however each is written
-    /// (`nginx:1.25` is `docker.io/library/nginx:1.25`); texts that are not
-    /// image references are compared as they are.
+    /// (`nginx:1.25` is `docker.io/library/nginx:1.25`); references whose
+    /// digests are the same but one is cut short are the same too (see
+    /// [`same_reference`]); texts that are not image references are compared
+    /// as they are.
     ///
     /// ```
     /// use paapeos_core::updates::ImageRef;
     ///
     /// assert!(ImageRef::same("nginx:1.25", "docker.io/library/nginx:1.25"));
     /// assert!(!ImageRef::same("nginx:1.25", "nginx:1.26"));
+    /// assert!(ImageRef::same("latest@31757ca2", "latest@31757ca295c4"));
     /// ```
     #[must_use]
     pub fn same(a: &str, b: &str) -> bool {
         match (a.parse::<ImageRef>(), b.parse::<ImageRef>()) {
             (Ok(a), Ok(b)) => a == b,
-            _ => a == b,
+            _ => a == b || same_reference(a, b),
         }
     }
 
@@ -408,6 +414,75 @@ pub fn is_digest(text: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
+}
+
+/// Splits a reference into its repository, tag and optional digest. A bare
+/// word is read as a tag (`latest@31757ca2`), and an optional `sha256:` is
+/// kept out of the returned digest.
+fn reference_parts(text: &str) -> (&str, &str, Option<&str>) {
+    let (named, digest) = match text.split_once('@') {
+        Some((named, digest)) => (named, Some(digest)),
+        None => (text, None),
+    };
+    let slash = named.rfind('/');
+    let after = slash.map_or(0, |index| index + 1);
+    let (repository, tag) = match named[after..].rfind(':') {
+        Some(index) => {
+            let colon = after + index;
+            (&named[..colon], &named[colon + 1..])
+        }
+        None if slash.is_some() => (named, "latest"),
+        None => ("", named),
+    };
+    (repository, tag, digest)
+}
+
+fn digest_hex(text: &str) -> Option<String> {
+    let hex = text.strip_prefix("sha256:").unwrap_or(text);
+    (!hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hex.to_ascii_lowercase())
+}
+
+/// Whether two image references are the same: their tags (and repositories,
+/// when both write one) are equal, and either neither has a digest, or both
+/// have one where the shorter is a beginning of the longer with at least
+/// eight hexadecimal characters. A digest may omit `sha256:`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::updates::same_reference;
+///
+/// assert!(same_reference("latest@31757ca2", "latest@31757ca295c4"));
+/// assert!(same_reference("latest@31757ca295c4", "latest@sha256:31757ca2"));
+/// assert!(!same_reference("latest@31757ca", "latest@31757ca295c4"));
+/// assert!(!same_reference("latest@31757ca2", "stable@31757ca2"));
+/// ```
+#[must_use]
+pub fn same_reference(a: &str, b: &str) -> bool {
+    let (a_repository, a_tag, a_digest) = reference_parts(a);
+    let (b_repository, b_tag, b_digest) = reference_parts(b);
+    if a_tag != b_tag {
+        return false;
+    }
+    if !a_repository.is_empty() && !b_repository.is_empty() && a_repository != b_repository {
+        return false;
+    }
+    match (a_digest, b_digest) {
+        (None, None) => true,
+        (Some(a), Some(b)) => match (digest_hex(a), digest_hex(b)) {
+            (Some(a), Some(b)) => {
+                let (shorter, longer) = if a.len() <= b.len() {
+                    (a.as_str(), b.as_str())
+                } else {
+                    (b.as_str(), a.as_str())
+                };
+                shorter.len() >= 8 && longer.starts_with(shorter)
+            }
+            _ => a == b,
+        },
+        _ => false,
+    }
 }
 
 fn is_tag(text: &str) -> bool {
@@ -627,6 +702,10 @@ pub struct InstalledItem {
     /// How it is doing, when the source says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<ItemHealth>,
+    /// What the source knows of the product it belongs to, when it can tell:
+    /// a Helm release or chart, or a label shared by its workloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product: Option<products::ProductHint>,
 }
 
 /// How bad an advisory is.
@@ -795,5 +874,54 @@ impl Coverage {
     #[must_use]
     pub fn checked(&self) -> bool {
         matches!(self, Coverage::Checked { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_reference;
+
+    #[test]
+    fn the_same_reference_is_the_same() {
+        assert!(same_reference("latest@31757ca295c4", "latest@31757ca295c4"));
+        assert!(same_reference(
+            "latest@sha256:31757ca295c4",
+            "latest@31757ca295c4"
+        ));
+    }
+
+    #[test]
+    fn one_digest_beginning_the_other_is_the_same_either_way() {
+        assert!(same_reference("latest@31757ca2", "latest@31757ca295c4"));
+        assert!(same_reference("latest@31757ca295c4", "latest@31757ca2"));
+    }
+
+    #[test]
+    fn different_digests_are_different() {
+        assert!(!same_reference("latest@31757ca2", "latest@41757ca295c4"));
+        assert!(!same_reference(
+            "latest@31757ca295c4",
+            "latest@31757ca295c5"
+        ));
+    }
+
+    #[test]
+    fn a_prefix_shorter_than_eight_hex_characters_is_not_enough() {
+        assert!(!same_reference("latest@31757ca", "latest@31757ca295c4"));
+        assert!(!same_reference("latest@31757ca295c4", "latest@31757ca"));
+        assert!(!same_reference("latest@31757ca", "latest@31757ca"));
+    }
+
+    #[test]
+    fn a_reference_without_a_digest_is_only_the_same_as_another_without_one() {
+        assert!(same_reference("latest", "latest"));
+        assert!(!same_reference("latest", "latest@31757ca295c4"));
+        assert!(!same_reference("latest@31757ca295c4", "latest"));
+    }
+
+    #[test]
+    fn different_tags_are_different() {
+        assert!(!same_reference("latest@31757ca2", "stable@31757ca2"));
+        assert!(!same_reference("1.0.0@31757ca295c4", "1.0.1@31757ca295c4"));
     }
 }

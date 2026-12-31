@@ -922,6 +922,8 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
                 service: info.clone(),
                 health: paapeos_core::model::Health::Unknown,
                 found: Default::default(),
+                checked_at: None,
+                on_purpose: false,
             })
             .collect()
     });
@@ -938,6 +940,8 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     let installed = installed.unwrap_or_default();
     let i18n = &state.i18n;
     let overview = overview.ok();
+    let marks = overview.as_ref().map_or(&[][..], |all| &all.on_purpose);
+    let apps = state.service.calm(apps, marks);
     let mut home = home::build(
         &home::Sources {
             lang: lang.code(),

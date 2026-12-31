@@ -7,16 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-31
+
+The menu is six groups by what one does, arranged by each person, the same on
+the page, the phone and the terminal. Every moment is told in the reader's own
+hour, an alert says since when, what failed comes first, and the search finds
+the settings and every result.
+
 ### Added
 
-- **The menu can be arranged, in the menu** ([ADR 92](docs/adr/0092-one-place-each.md#the-menu-in-groups-that-a-person-arranges)): *Organize*, in "All apps", lists every group with every place. A switch turns a module off: it leaves the menu, the search and the home, with what is a part of it, and comes back where it was when it is turned on. Two buttons move a group or a place up and down, and a list moves a place to another group: nothing needs to be dragged. *Restore* gives the order of the system again. Settings > Home screen and Dock leads to the same place. It is each person's own arrangement (`arrangement.menu` in [their preferences](docs/reference/theme-format.md)); what was arranged before stays as it was.
-- `GET /api/v1/menu` ([reference](docs/reference/api.md)): the caller's menu, with its groups, their names, the places in order and which are off. It is what every front end draws; `paapeos_core::shell::menu` holds the rule, and the client has `menu()`.
+- **What you stopped on purpose does not alarm** ([how](docs/how-to/follow-events-and-notifications.md#something-you-stopped-on-purpose), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-is-old-is-not-told-as-of-now)): on the alert itself, **Stopped on purpose** (until it is back), **Stopped for 1 hour** or **Stopped for 1 day**. It stands apart with who said so, and **Alarm again** takes it back. Also `attention_stop` and `attention_resume` in the API and for agents.
+- **Every reading says when it was taken** ([reference](docs/reference/api.md#when-something-was-read)): `read` in each module of the API, `checked_at` in apps, agents and services. A screen whose reading is older than its period says so beside its headline.
 
 ### Changed
 
+- **Study cards open on their front and back, with Edit and Remove**: editing a card changes what it asks and answers and keeps its review schedule and history; removing a card asks first.
+- **A study deck is removed in a menu of its own**, away from its cards, and still asks first.
+- `PUT /api/v1/study/cards/{id}`, the action `study_update_card`, the MCP tool `study_update_card` and `paapeos study update-card` (also `edit-card`) change a card's front and back, keeping its schedule and its owner check.
+- **Workloads puts what failed first**: owner apps stand together in cards by app name, with stopped apps told apart by shape, and the cluster's own parts are one counted group.
+- **On a narrow screen a table with a state column keeps the name and state together on the first line**, with the other fields below and no sideways scroll.
+- **The menu can be arranged, in the menu** ([ADR 92](docs/adr/0092-one-place-each.md#the-menu-in-groups-that-a-person-arranges)): *Organize*, in "All apps", lists every group with every place. A switch turns a module off: it leaves the menu, the search and the home, with what is a part of it, and comes back where it was when it is turned on. Two buttons move a group or a place up and down, and a list moves a place to another group: nothing needs to be dragged. *Restore* gives the order of the system again. Settings > Home screen and Dock leads to the same place. It is each person's own arrangement (`arrangement.menu` in [their preferences](docs/reference/theme-format.md)); what was arranged before stays as it was.
+- `GET /api/v1/menu` ([reference](docs/reference/api.md)): the caller's menu, with its groups, their names, the places in order and which are off. It is what every front end draws; `paapeos_core::shell::menu` holds the rule, and the client has `menu()`.
 - **The menu is in few groups, by what a person comes to do**, where it had a shelf of every day and a long one of the system: Media, Files, Personal, Work, Network and security, System. Each place is there once. The program that plays the libraries and the ones that obtain what is missing stand beside the media, with the word of what each does, and are no longer in the folder of the tools as well. The dock and the home of a phone have the places of every day in the order of the menu, and the order does not depend on what answers or is stopped. The entries that led to each shelf are gone.
 - **The terminal interface and `paapeos sections` follow the person's menu**: the tabs are in its order, the list of the search says the group of each, a module turned off is in neither, and `paapeos sections` lists the menu after the sections. With a server from before the menu they are as they were.
 - **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
+- Scheduled jobs show their schedule in words ("Todo dia às 04:23", "Toda segunda às 03:00") in the web interface, the shell and the command line, in English, Spanish and Portuguese; a schedule that cannot be said exactly stays in cron syntax.
+- **Updates shows and counts one row per product** — a Helm release or chart, a common label of the workload, else the namespace and registry owner — with its current and new version; tapping it shows its pieces, and the technical names are only there.
+- **Breaking (Rust API):** `InstalledItem` has the field `product`, and `paapeos_core::updates::products` groups items into the products counted by the screen, notices and command.
+- **Study shows each deck as a card and a review as one large card**: the deck's card opens its review, with the cards due, the total and when the next review is ("today", "tomorrow" or the day in the reader's language), and a smaller way to manage it; a review shows the front, then the answer in the same card and the four grades in one row with when each card comes back; space shows the answer and 1 to 4 grade it on the page and in the command.
+- **Settings > History** writes each moment in the reader's words, names what changed instead of leaving internal keys, and asks for confirmation with the list of what going back undoes.
+- Every section of Settings has an icon of its own, and the account shows the person's initial.
+- Appearance marks "From the theme" in color, wallpaper and transparency when nothing personal is chosen, and choosing it returns to the theme; theme names wrap instead of being cut.
+- **Projects shows a finished milestone as "Completed"**, even when the host leaves it open, and its title names the latest published release and the work in progress instead of that milestone.
+- Search in the shell finds the sections and appearance options of Settings, applies a theme from its result, and offers "Show more" to grow each kind of result in place; the terminal interface search finds the settings too.
+
+### Fixed
+
+- **An image is no longer shown as an update when it already runs the same tag and digest**, even when one side writes the digest cut short (the same digest of at least eight hexadecimal characters): it is up to date in the list, the totals, the notices, the API and the command line alike. An item whose vulnerabilities were not checked says "not checked" on its page and in the command line, never "0 vulnerabilities".
+- **Charts with bars below zero** draw them downward from a visible, labelled zero line, in another colour and outlined with a dashed edge so the sign is read without colour; the web page, the visual shell and the command line draw them the same.
+- **Times are shown in the reader's own hour and language** on Media, Monitoring, Infrastructure, Updates, Projects, tasks, the shell and `paapeos`, with the full date on hover or tap; a recent one says how many minutes ago.
+- A film's release date is shown as a day only.
+- **A bar of progress no longer takes the alert colour or the word of a full disk** — a completed project milestone, reading, title or model says 100% plainly on the page, the shell, the terminal and the television.
+- A name of six letters or more with one letter off still finds the app in the shell and terminal interface search, and an app and a group of the same name appear once.
+- **Pending sectors are no longer called bad sectors.** A disk says how many sectors it could not read and will try again, and for how long they are that many. They reach the headline only when their number grows, when the pool of the machine is not well, or with replaced sectors or a failed self-test.
+- **One failure is one alert**: a service that does not answer, its failing check and the alert about it are one item, with the names each source gave it, and one notice for each person.
+- An alert is called by what stopped, with the name of its rule under it. The checks that have not run for two of their periods, and the alerts of a source that does not answer, are "not known", neither failing nor fine.
+- `GET /api/v1/monitoring` is of the same reading as the overview: what is over leaves both at once.
+- **The buttons of the settings say what they do**: Test, Save and Confirm, on the page and in the command, where they said "Then" and "Go".
+- **Breaking (Rust API):** `Alert`, `Check`, `Disk`, `Attention`, `App`, `Agent`, `ServiceStatus`, `Overview`, `Monitoring` and the other modules of `paapeos_core::api`, `Card` and `EventKind::AttentionChanged` have new fields. The JSON only gains some.
+- **An alert says how long it lasts, and not what its text said when it began**: one of six hours read "failing for 3 min". The time is counted from its start and written in your time zone; the durations in the text of the source are left out.
+- After hours without a visit, two pages opened together could both show what was read hours before.
+- The window of the network on a computer drew its tabs twice once a tab was read again.
+- Whoever was sent an alert by a route for alerts only was never sent that it was over.
+- The drawing of Security writes no name over another: one that has no room is in the list, where every name is.
 
 ## [0.26.0] - 2026-12-30
 
@@ -1458,7 +1501,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/Mpaape/paapeos/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/Mpaape/paapeos/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/Mpaape/paapeos/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/Mpaape/paapeos/compare/v0.23.0...v0.24.0

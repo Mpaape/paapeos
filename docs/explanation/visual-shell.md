@@ -229,8 +229,10 @@ the bar of the system and over the dock. A window comes forward when clicked, mi
 and goes back one view at a time. A menu is of the glass of a sheet. On a phone the same
 app fills the screen: the icon of its app and its name at the top, in 52 pixels, and at the foot,
 under the thumb, a back button of 56, which goes up one view or, at the first,
-closes the app; the back gesture does the same. A table wider than
-the phone scrolls sideways, with a shade on the edge that hides columns.
+closes the app; the back gesture does the same. On a phone a table with a
+state column puts the name and the state together on the first line and the
+other fields below; another table wider than the phone scrolls sideways, with
+a shade on the edge that hides columns.
 On a phone, the parts of Settings and the filters of Services are a row of
 chips above what they show.
 

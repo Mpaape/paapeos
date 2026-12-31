@@ -281,7 +281,7 @@ fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Html {
             a href=(url) rel="noopener noreferrer" { (text) }
         },
         Cell::Status { health, label } => status_pill(*health, label),
-        Cell::Meter { percent, .. } => usage_bar(cx, Some(*percent)),
+        Cell::Meter { percent, limit, .. } => usage_bar(cx, Some(*percent), *limit),
         Cell::Tags { tags } => html! {
             span class="tags" {
                 @for tag in tags { span class="tag" { (tag) } }
@@ -302,7 +302,10 @@ fn cell(cx: &Ctx, cell: &Cell, subject: Option<&str>) -> Html {
     }
 }
 
-fn cell_class(cell: &Cell, numeric: bool) -> Option<&'static str> {
+fn cell_class(cell: &Cell, numeric: bool, state: bool) -> Option<&'static str> {
+    if state {
+        return Some("st");
+    }
     match cell {
         Cell::Meter { .. } => Some("wide"),
         Cell::Command { .. } => Some("act"),
@@ -433,7 +436,9 @@ fn poster(card: &Card) -> Html {
 }
 
 fn panel(cx: &Ctx, card: &Card) -> Html {
-    panel_with(cx, card, false, |item| meter(cx, &item.label, item.percent))
+    panel_with(cx, card, false, |item| {
+        meter(cx, &item.label, item.percent, item.limit)
+    })
 }
 
 /// A row (ADR 87): its mark by name before its title, and its value at the
@@ -478,6 +483,7 @@ fn panel_with(
             @if let Some(eyebrow) = &card.eyebrow { p class="card-kind" { (eyebrow) } }
             @if let Some(subtitle) = &card.subtitle { p { (subtitle) } }
             @for line in &card.lines { p { (line) } }
+            (since(card, "card-since"))
             @if !card.meters.is_empty() {
                 div class="meters" {
                     @for item in &card.meters { (bar(item)) }
@@ -485,16 +491,44 @@ fn panel_with(
             }
             @if let Some(footer) = &card.footer { p class="card-foot" { (footer) } }
             @if let Some(action) = &card.action {
-                p { a class="button" href=(action.url) rel="noopener noreferrer" { (action.label) } }
+                p { a class="button small" href=(action.url) rel="noopener noreferrer" { (action.label) } }
             }
-            @if let Some(asked) = &card.command {
-                div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
-            }
+            (asked_of(cx, card))
         }
     }
 }
 
-fn alert(card: &Card) -> Html {
+/// Since when it is so: the page's script writes the moment in the reader's
+/// time zone.
+fn since(card: &Card, class: &str) -> Html {
+    html! {
+        @if let Some(since) = &card.since {
+            time class=(class) datetime=(since.at) data-utc=(timestamp(&since.at)) { (since.text) }
+        }
+    }
+}
+
+/// The buttons of a card, the first one first.
+fn asked_of(cx: &Ctx, card: &Card) -> Html {
+    html! {
+        @for asked in card.command.iter().chain(&card.more) {
+            div class="card-act" { (command(cx, &asked.label, Some(&card.title), &asked.command)) }
+        }
+    }
+}
+
+/// Something that needs a person: it leads where it is looked at, and under
+/// it stand its buttons, which are no part of the link.
+fn alert(cx: &Ctx, card: &Card) -> Html {
+    if card.command.is_none() {
+        return alert_card(card);
+    }
+    html! {
+        div class="with-acts" { (alert_card(card)) div class="acts" { (asked_of(cx, card)) } }
+    }
+}
+
+fn alert_card(card: &Card) -> Html {
     let class = match &card.status {
         Some(status) => format!("card attention {}", status.health.slug()),
         None => "card attention".to_string(),
@@ -506,6 +540,7 @@ fn alert(card: &Card) -> Html {
             strong { (card.title) }
             @if let Some(subtitle) = &card.subtitle { span class="attention-detail" { (subtitle) } }
             @for line in &card.lines { span class="attention-detail" { (line) } }
+            (since(card, "attention-detail"))
         }
     };
     html! {
@@ -589,28 +624,45 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             note,
             columns,
             rows,
-        } => html! {
-            section class="shelf" {
-                (heading(title))
-                @if let Some(note) = note { p class="note" { (note) } }
-                div class="table-wrap" {
-                    table class="stack" {
-                        thead { tr {
-                            @for column in columns {
-                                th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
-                            }
-                        } }
-                        tbody {
-                            @for row in rows {
-                                tr {
-                                    @for (index, item) in row.iter().enumerate() {
-                                        @let label = columns.get(index).map(|column| column.label.as_str());
-                                        @let subject = row.first().and_then(cell_text);
-                                        @if index == 0 {
-                                            th scope="row" { (cell(cx, item, None)) }
-                                        } @else {
-                                            td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric))]
-                                                data-label=[label] { (cell(cx, item, subject)) }
+        } => {
+            let choices = !rows.is_empty()
+                && rows.iter().all(|row| {
+                    !row.is_empty() && row.iter().all(|cell| matches!(cell, Cell::Command { .. }))
+                });
+            let state = columns.iter().enumerate().find_map(|(at, _)| {
+                rows.iter()
+                    .any(|row| matches!(row.get(at), Some(Cell::Status { .. })))
+                    .then_some(at)
+            });
+            html! {
+                section class="shelf" {
+                    (heading(title))
+                    @if let Some(note) = note { p class="note" { (note) } }
+                    div class="table-wrap" {
+                        table class=(if choices {
+                            "stack choices"
+                        } else if state.is_some() {
+                            "stack state"
+                        } else {
+                            "stack"
+                        }) {
+                            thead { tr {
+                                @for column in columns {
+                                    th scope="col" class=[column.numeric.then_some("num")] { (column.label) }
+                                }
+                            } }
+                            tbody {
+                                @for row in rows {
+                                    tr {
+                                        @for (index, item) in row.iter().enumerate() {
+                                            @let label = columns.get(index).map(|column| column.label.as_str());
+                                            @let subject = row.first().and_then(cell_text);
+                                            @if index == 0 {
+                                                th scope="row" { (cell(cx, item, None)) }
+                                            } @else {
+                                                td class=[cell_class(item, columns.get(index).is_some_and(|column| column.numeric), state == Some(index))]
+                                                    data-label=[label] { (cell(cx, item, subject)) }
+                                            }
                                         }
                                     }
                                 }
@@ -619,7 +671,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     }
                 }
             }
-        },
+        }
         Block::Cards {
             title,
             style,
@@ -640,7 +692,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                         @match style {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) (covered(cx, item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
-                            CardStyle::Alert => { (alert(item)) },
+                            CardStyle::Alert => { (alert(cx, item)) },
                             CardStyle::Row => { (row(cx, item)) },
                             CardStyle::Feature | CardStyle::Still | CardStyle::News => {
                                 (watched(cx, item))
@@ -740,22 +792,14 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
 /// stretches it to its width.
 const PLOT: (f64, f64) = (300.0, 100.0);
 
-/// The path of the series `index` of `count`, whose times are `times`
-/// apart: a line, broken where nothing is known, or its bars.
-fn path(
-    points: &[Option<f64>],
-    (index, count): (usize, usize),
-    times: usize,
-    style: ChartStyle,
-    range: (f64, f64),
-) -> String {
+/// The path of a line series, whose times are `times` apart, broken where
+/// nothing is known.
+fn line_path(points: &[Option<f64>], times: usize, range: (f64, f64)) -> String {
     use std::fmt::Write as _;
     let (width, tall) = PLOT;
     let y = |value: f64| tall - height(value, range) * tall;
-    // A chart has at most 360 points of 4 series.
     #[allow(clippy::cast_precision_loss)]
-    let (index, count, times_f) = (index as f64, count as f64, times as f64);
-    let slot = width / times_f.max(1.0);
+    let times_f = times as f64;
     let mut out = String::new();
     let mut run = 0;
     for (at, point) in points.iter().enumerate() {
@@ -765,13 +809,6 @@ fn path(
             run = 0;
             continue;
         };
-        if style == ChartStyle::Bars {
-            let bar = slot * 0.8 / count;
-            let x = slot * (at_f + 0.1) + bar * index;
-            let (top, base) = (y(value), y(0.0));
-            let _ = write!(out, "M{x:.2} {base:.2}V{top:.2}h{bar:.2}V{base:.2}Z");
-            continue;
-        }
         let x = if times > 1 {
             at_f * width / (times_f - 1.0)
         } else {
@@ -785,6 +822,58 @@ fn path(
             out.push_str("h0");
         }
         run += 1;
+    }
+    out
+}
+
+/// Which side of zero a part of a bar chart holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BarSide {
+    /// Every bar, when values lie on one side of zero only.
+    All,
+    /// Bars at or above zero, in the part above the zero line.
+    Up,
+    /// Bars below zero, in the part below the zero line.
+    Down,
+}
+
+/// The path of the bars of `index` of `count`, whose times are `times`
+/// apart, on one side of zero; `base` is the height of that part's zero.
+fn bar_path(
+    points: &[Option<f64>],
+    (index, count): (usize, usize),
+    times: usize,
+    range: (f64, f64),
+    side: BarSide,
+    base: f64,
+) -> String {
+    use std::fmt::Write as _;
+    let (width, tall) = PLOT;
+    let y = |value: f64| tall - height(value, range) * tall - base;
+    // A chart has at most 360 points of 4 series.
+    #[allow(clippy::cast_precision_loss)]
+    let (index, count, times_f) = (index as f64, count as f64, times as f64);
+    let slot = width / times_f.max(1.0);
+    let zero = y(0.0);
+    let mut out = String::new();
+    for (at, point) in points.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)]
+        let at_f = at as f64;
+        let Some(value) = point.filter(|value| value.is_finite()) else {
+            continue;
+        };
+        let keep = match side {
+            BarSide::All => true,
+            BarSide::Up => value >= 0.0,
+            BarSide::Down => value < 0.0,
+        };
+        if !keep {
+            continue;
+        }
+        let bar = slot * 0.8 / count;
+        let x = slot * (at_f + 0.1) + bar * index;
+        let top = y(value);
+        let _ = write!(out, "M{x:.2} {zero:.2}V{top:.2}h{bar:.2}V{zero:.2}Z");
     }
     out
 }
@@ -809,8 +898,16 @@ fn plot(
         let seconds = (at as u64).saturating_mul(u64::from(step));
         timestamp(&time::rfc3339(start.saturating_add(seconds)))
     };
+    let bars = style == ChartStyle::Bars;
+    let mixed = bars && range.0 < 0.0 && range.1 > 0.0;
+    let down_only = bars && range.1 <= 0.0 && range.0 < 0.0;
+    // Where zero is, and the height of each part of the drawing, in its
+    // units: a slice above zero and one below meet at the zero line.
+    let zero = PLOT.1 - height(0.0, range) * PLOT.1;
+    let below = PLOT.1 - zero;
+    let zero_label = with_unit(lang, 0.0, unit);
     html! {
-        figure class="chart" {
+        figure class=(if bars { "chart bars" } else { "chart" }) {
             @if series.len() > 1 {
                 ul class="chart-key" {
                     @for (index, one) in series.iter().enumerate() {
@@ -819,12 +916,48 @@ fn plot(
                 }
             }
             span { (with_unit(lang, range.1, unit)) }
-            svg class=(if style == ChartStyle::Bars { "plot bars" } else { "plot" })
-                viewBox=(format!("0 0 {} {}", PLOT.0, PLOT.1)) preserveAspectRatio="none"
-                role="img" aria-label=(summary) {
-                @for (index, one) in series.iter().enumerate() {
-                    path class=(format!("ser{index}"))
-                        d=(path(&one.points, (index, series.len()), times, style, range)) {}
+            @if mixed {
+                div class="plot-area mixed" {
+                    svg class="plot bars"
+                        viewBox=(format!("0 0 {} {zero:.2}", PLOT.0))
+                        height=(format!("{:.2}%", zero / PLOT.1 * 100.0))
+                        preserveAspectRatio="none" role="img" aria-label=(summary) {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(bar_path(&one.points, (index, series.len()), times, range, BarSide::Up, 0.0)) {}
+                        }
+                    }
+                    div class="plot-zero" { span { (zero_label) } }
+                    svg class="plot bars down"
+                        viewBox=(format!("0 0 {} {below:.2}", PLOT.0))
+                        height=(format!("{:.2}%", below / PLOT.1 * 100.0))
+                        preserveAspectRatio="none" aria-hidden="true" {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(bar_path(&one.points, (index, series.len()), times, range, BarSide::Down, zero)) {}
+                        }
+                    }
+                }
+            } @else {
+                div class=(if down_only { "plot-area down" } else { "plot-area" }) {
+                    svg class=(if !bars {
+                            "plot"
+                        } else if down_only {
+                            "plot bars down"
+                        } else {
+                            "plot bars"
+                        })
+                        viewBox=(format!("0 0 {} {}", PLOT.0, PLOT.1)) height="100%"
+                        preserveAspectRatio="none" role="img" aria-label=(summary) {
+                        @for (index, one) in series.iter().enumerate() {
+                            path class=(format!("ser{index}"))
+                                d=(if bars {
+                                    bar_path(&one.points, (index, series.len()), times, range, BarSide::All, 0.0)
+                                } else {
+                                    line_path(&one.points, times, range)
+                                }) {}
+                        }
+                    }
                 }
             }
             span { (with_unit(lang, range.0, unit)) }
@@ -1133,7 +1266,7 @@ fn form(
         // With nothing to fill in it is a link.
         if let (true, None, Some(path)) = (fields.is_empty(), error, target_path(target)) {
             return html! {
-                section class="shelf" { (heading(title)) a class="button" href=(path) { (submit) } }
+                section class="shelf" { (heading(title)) a class="button primary" href=(path) { (submit) } }
             };
         }
         return search_form(cx, title, note, target, fields, submit, error);
@@ -1773,6 +1906,58 @@ mod tests {
         assert!(!html.contains("<svg") && html.contains("Now 3 Mbit/s"));
     }
 
+    #[test]
+    fn bars_below_zero_go_down_from_a_labelled_zero_line() {
+        let points = [Some(-2.0), Some(3.0), Some(-1.0)];
+        let bars = |points: &[Option<f64>]| {
+            let mut block = chart(
+                ChartStyle::Bars,
+                vec![Series {
+                    label: "Month".into(),
+                    points: points.to_vec(),
+                    ..Series::default()
+                }],
+            );
+            if let Block::Chart { unit, .. } = &mut block {
+                *unit = "€".into();
+            }
+            with_cx(None, |cx| super::block(cx, &block).into_string())
+        };
+        let html = bars(&points);
+        assert!(html.contains("class=\"chart bars\""), "{html}");
+        assert!(html.contains("class=\"plot-area mixed\""), "{html}");
+        assert!(html.contains("class=\"plot bars\""), "{html}");
+        assert!(html.contains("class=\"plot bars down\""), "{html}");
+        assert!(
+            html.contains("class=\"plot-zero\"><span>0 €</span>"),
+            "{html}"
+        );
+        // Above and below zero each have their own slice of the scale.
+        assert!(html.contains("viewBox=\"0 0 300 60.00\""), "{html}");
+        assert!(html.contains("viewBox=\"0 0 300 40.00\""), "{html}");
+        assert!(html.contains("height=\"60.00%\""), "{html}");
+        assert!(html.contains("height=\"40.00%\""), "{html}");
+        assert!(
+            html.contains("d=\"M110.00 60.00V0.00h80.00V60.00Z\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("d=\"M10.00 0.00V40.00h80.00V0.00ZM210.00 0.00V20.00h80.00V0.00Z\""),
+            "{html}"
+        );
+        assert!(!html.contains("style="), "{html}");
+
+        // Below zero alone is outlined and has no false line at its foot.
+        let down = bars(&[Some(-2.0), Some(-1.0)]);
+        assert!(down.contains("class=\"plot-area down\""), "{down}");
+        assert!(down.contains("class=\"plot bars down\""), "{down}");
+        assert!(
+            !down.contains("plot-zero") && !down.contains("plot-area mixed"),
+            "{down}"
+        );
+        assert!(!down.contains("style="), "{down}");
+    }
+
     /// What `draw` writes for a reader of `lang`.
     fn in_lang(lang: Lang, draw: impl FnOnce(&Ctx) -> Html) -> String {
         with_cx_in(lang, None, |cx| draw(cx).into_string())
@@ -1884,6 +2069,33 @@ mod tests {
     }
 
     #[test]
+    fn a_table_with_a_state_column_marks_it_to_stand_beside_the_name() {
+        let html = with_cx(None, |cx| {
+            block(
+                cx,
+                &Block::Table {
+                    title: "Things".to_string(),
+                    note: None,
+                    columns: vec![Column::text("Name"), Column::text("State")],
+                    rows: vec![vec![
+                        Cell::text("One"),
+                        Cell::Status {
+                            health: Health::Up,
+                            label: "Ready".to_string(),
+                        },
+                    ]],
+                },
+            )
+        })
+        .into_string();
+        assert!(html.contains("table class=\"stack state\""), "{html}");
+        assert!(
+            html.contains("<td class=\"st\" data-label=\"State\"><span class=\"pill up\""),
+            "{html}"
+        );
+    }
+
+    #[test]
     fn a_screen_with_a_form_never_reloads_by_itself() {
         let form = sample_form(None);
         for module in [Module::Apps, Module::Overview, Module::Media, Module::Infra] {
@@ -1909,15 +2121,15 @@ mod tests {
 
     #[test]
     fn an_alert_card_carries_its_severity_and_a_failed_notice_is_announced() {
-        let html = alert(&Card {
+        let card = Card {
             title: "Disk".to_string(),
             status: Some(Status {
                 health: Health::Down,
                 label: "critical".to_string(),
             }),
             ..Card::default()
-        })
-        .into_string();
+        };
+        let html = with_cx(None, |cx| alert(cx, &card)).into_string();
         assert!(html.contains("card attention down"));
         let html = with_cx(None, |cx| {
             block(
@@ -1978,7 +2190,7 @@ mod tests {
                         Cell::Meter {
                             percent: 91.0,
                             label: "Use".to_string(),
-                            limit: None,
+                            limit: Some(90.0),
                             usual: None,
                         },
                     ]],
@@ -1992,6 +2204,20 @@ mod tests {
             html.contains("high"),
             "the band is written, not only coloured"
         );
+    }
+
+    #[test]
+    fn a_progress_meter_never_names_or_colours_an_alarm() {
+        let progress = Cell::Meter {
+            percent: 100.0,
+            label: "Progress".to_string(),
+            limit: None,
+            usual: None,
+        };
+        let html = with_cx(None, |cx| cell(cx, &progress, None)).into_string();
+        assert!(!html.contains("high") && !html.contains("medium"), "{html}");
+        assert!(!html.contains("band"), "{html}");
+        assert!(html.contains("100%"), "{html}");
     }
 
     #[test]

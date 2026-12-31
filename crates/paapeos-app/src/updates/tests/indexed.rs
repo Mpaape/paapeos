@@ -126,6 +126,7 @@ impl Shelf {
             installed,
             traits: Traits::default(),
             health: None,
+            product: None,
         });
     }
 

@@ -989,6 +989,37 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             &format!("document.querySelector('#wins .tm[data-theme=\"{theme}\"][aria-pressed=\"true\"]')"),
         );
     }
+    // Colour, wallpaper and transparency start from the theme, and the person can return to it.
+    for (choice, theme, name) in [
+        (
+            "#wins [data-accent]:not([data-accent='theme'])",
+            "#wins [data-accent='theme']",
+            "color",
+        ),
+        (
+            "#wins [data-wall]:not([data-wall='theme'])",
+            "#wins [data-wall='theme']",
+            "wallpaper",
+        ),
+        (
+            "#wins [data-tr]:not([data-tr='theme'])",
+            "#wins [data-tr='theme']",
+            "transparency",
+        ),
+    ] {
+        let pressed = |selector: &str, on: bool| {
+            format!(
+                "document.querySelector({:?}).getAttribute('aria-pressed') === '{}'",
+                selector, on
+            )
+        };
+        browser.wait_for(&format!("{name} from the theme"), &pressed(theme, true));
+        browser.click(&format!("a {name} choice"), choice);
+        browser.wait_for(&format!("the {name} choice"), &pressed(choice, true));
+        browser.wait_for(&format!("{name} off the theme"), &pressed(theme, false));
+        browser.click("the theme's own choice", theme);
+        browser.wait_for(&format!("{name} back on the theme"), &pressed(theme, true));
+    }
     browser.nothing_went_wrong(&format!("{size}: Settings"));
 
     // Every part of the server's settings, each drawn in Settings' window.
@@ -2811,7 +2842,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
                 "(chart => {{ const now = Date.now(), last = Math.floor(now / 864e5) === {} ? '1' : '0'; \
                    return chart?.querySelector('svg.plot.bars path.ser0')?.getAttribute('d') \
                      && /\\D (\\d+), .+ 3\\.$/.exec(chart.parentElement.querySelector('.chart + p.note')?.textContent)?.[1] === last \
-                     && chart.querySelector('.chart-times span:last-child').textContent === new Date(now).toISOString().slice(0, 10) + ' 00:00 UTC'; }})\
+                     && (() => {{ const d = new Date(new Date(now).toISOString().slice(0, 10) + 'T00:00:00Z'), lang = document.documentElement.lang || 'en'; const t = new Intl.DateTimeFormat(lang, {{ hour: '2-digit', minute: '2-digit' }}).format(d), diff = now - d.getTime(); const label = diff >= 0 && diff < 3600000 ? new Intl.RelativeTimeFormat(lang, {{ style: 'short' }}).format(-Math.max(1, Math.floor(diff / 60000)), 'minute') : d.toDateString() === new Date(now).toDateString() ? new Intl.RelativeTimeFormat(lang, {{ style: 'short', numeric: 'auto' }}).format(0, 'day') + ' ' + t : new Intl.DateTimeFormat(lang, {{ day: 'numeric', month: 'short' }}).format(d) + ' ' + t; return chart.querySelector('.chart-times span:last-child').textContent === label; }})(); }})\
                  (document.querySelector('.scr .chart'))",
                 app.last
             ),
@@ -4726,6 +4757,134 @@ fn the_machines_are_drawn_against_their_limits() {
     }
 }
 
+/// A disk with sectors that wait to be read again, on a pool without errors,
+/// is a line of its row and not the headline.
+fn walk_aged_storage(browser: &mut Browser, size: &str) {
+    open_window(browser, "module:storage");
+    browser.wait_for(
+        "the storage",
+        "document.querySelector('#wins .fr .resp .s')?.textContent.startsWith('tank')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.shot(&format!("{size}-aged-storage"));
+    browser.click("the list of the storage", "#wins .fr .pe .lst");
+    browser.wait_for(
+        "the sectors in words",
+        "[...document.querySelectorAll('#wins .fr .rw')].some(row => row.textContent.includes('16 setores que não conseguiu ler aguardam nova leitura'))",
+    );
+    browser.shot(&format!("{size}-aged-storage-list"));
+}
+
+/// The drawing of Security with three programs to look at in its middle, where
+/// no name covers another.
+fn walk_names_of_security(browser: &mut Browser, size: &str) {
+    open_window(browser, "module:security");
+    browser.wait_for(
+        "the drawing of Security",
+        "document.querySelectorAll('#wins .fr .desenho text').length >= 3 && document.querySelectorAll('#wins .fr .alvos [role=button]').length === 3",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    browser.shot(&format!("{size}-aged-security"));
+    let covered = browser.eval(
+        "(() => { const names = [...document.querySelectorAll('#wins .fr .desenho text')].map(t => [t.textContent, t.getBoundingClientRect()]); \
+         return names.flatMap(([a, p], at) => names.slice(at + 1).filter(([, q]) => \
+             p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => a + ' / ' + b)) })()",
+    );
+    assert_eq!(covered, serde_json::json!([]), "{size}");
+}
+
+/// The two things that were told as of now and were not: an alert of six
+/// hours whose text still says three minutes, and a disk of a healthy pool.
+#[test]
+fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let mut browser = Browser::start(&chromium);
+    let lab = Lab::on_a_day("aged");
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.speak("pt");
+    // The reader is three hours from UTC, and the server is not.
+    browser.call(
+        "Emulation.setTimezoneOverride",
+        serde_json::json!({ "timezoneId": "America/Sao_Paulo" }),
+    );
+    for (size, width, height, phone) in [("1440", 1440, 900, false), ("393", 393, 851, true)] {
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        browser.shot(&format!("{size}-aged-home"));
+        browser.click("the state of the system", "#b-health");
+        browser.wait_for(
+            "the alert since when it began",
+            "[...document.querySelectorAll('.hb .hl')].some(row => row.textContent.includes('wiki') && row.querySelector('time').textContent)",
+        );
+        let told = browser.eval("document.querySelector('.hb').textContent");
+        assert!(!told.as_str().unwrap().contains("3 min"), "{told}");
+        browser.shot(&format!("{size}-aged-state"));
+
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        open_window(&mut browser, "module:monitoring");
+        browser.wait_for(
+            "the alerts with since when",
+            "document.querySelectorAll('#wins .card time[data-since]').length >= 2",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{size}-aged-alerts"));
+        let said = browser.eval(
+            "(() => { const card = [...document.querySelectorAll('#wins .card')].find(c => c.textContent.includes('wiki')), t = card.querySelector('time'); \
+             return [card.textContent.includes('3 min'), t.textContent.includes('6 h'), \
+                     t.textContent.includes(new Date(t.dateTime).toLocaleTimeString('pt', { hour: '2-digit', minute: '2-digit' })), \
+                     document.querySelectorAll('#wins .card time').length] })()",
+        );
+        assert_eq!(said, serde_json::json!([false, true, true, 2]), "{size}");
+        // The check that stopped running a day ago is neither well nor ill.
+        browser.wait_for(
+            "the check nobody ran",
+            "[...document.querySelectorAll('#wins tr')].some(row => row.textContent.includes('copies') && row.textContent.includes('Não se sabe há'))",
+        );
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        walk_aged_storage(&mut browser, size);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        walk_names_of_security(&mut browser, size);
+    }
+
+    // Said on the alert itself, and taken back.
+    browser.emulate(1440, 900, false, true);
+    browser.open(&format!("{}/shell", lab.url));
+    home(&mut browser);
+    open_window(&mut browser, "module:monitoring");
+    browser.click(
+        "the button on the alert",
+        "#wins .cw .btn[aria-label='Parado de propósito wiki']",
+    );
+    browser.click("yes", "#wins .confirm .acc");
+    browser.wait_for(
+        "the alert among what was stopped",
+        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
+    );
+    let bars = browser.eval("document.querySelectorAll('#wins .pbar').length");
+    assert_eq!(bars, 1, "read again, the window has its tabs once");
+    browser.shot("1440-aged-on-purpose");
+    let state = ask(&mut browser, "GET", "/api/v1/overview", "undefined");
+    let left = state["attention"].as_array().unwrap().iter();
+    assert!(!left.clone().any(|item| item["title"] == "wiki"), "{state}");
+    browser.click(
+        "alarm again",
+        "#wins .btn[aria-label='Voltar a alertar wiki']",
+    );
+    browser.wait_for(
+        "the alert again",
+        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\")",
+    );
+    browser.nothing_went_wrong("the aged day");
+    browser.leave();
+}
+
 /// The launcher at one size: over the whole window, by the keyboard alone and
 /// with less motion.
 fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
@@ -4986,6 +5145,109 @@ fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
         browser.emulate(width, height, phone, true);
         walk_launcher(&mut browser, &lab.url, size, phone);
     }
+}
+
+/// The search finds the settings and applies a theme, finds an app with one
+/// letter off, and shows every result of a kind when asked.
+#[test]
+fn the_search_finds_settings_every_result_and_a_letter_off() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    browser.emulate(1440, 900, false, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    browser.speak("pt");
+    browser.open(&format!("{}/shell", lab.url));
+    home(&mut browser);
+    let open = |browser: &mut Browser| {
+        browser.key("k", 75, 2);
+        browser.wait_for(
+            "the search field",
+            "document.querySelector('#layers input')",
+        );
+    };
+    let look = |browser: &mut Browser, text: &str| {
+        let text = serde_json::to_string(text).expect("a string");
+        browser.eval(&format!(
+            "(() => {{ const i = document.querySelector('#layers input'); i.value = {text}; i.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()"
+        ));
+    };
+    let row = |name: &str| {
+        format!(
+            "[...document.querySelectorAll('#search-res .r')].find(r => r.querySelector('b').textContent === {name:?})"
+        )
+    };
+    let close = |browser: &mut Browser| {
+        browser.click("closing the window", "#wins>.on .ctl2 .wc:last-child");
+        browser.wait_for("the window closed", "!document.querySelector('#wins > *')");
+    };
+    open(&mut browser);
+    look(&mut browser, "papel de parede");
+    browser.wait_for(
+        "the settings group",
+        "[...document.querySelectorAll('#search-res h3')].some(h => h.textContent === 'Ajustes')",
+    );
+    browser.wait_for("the wallpaper option", &row("Papel de parede"));
+    browser.eval(&format!("{}.click()", row("Papel de parede")));
+    browser.wait_for(
+        "settings at the wallpaper",
+        "document.querySelector('#wins [data-pane=\"appearance\"]:not([hidden])') && document.activeElement && document.activeElement.matches('[data-wall]')",
+    );
+    close(&mut browser);
+    open(&mut browser);
+    look(&mut browser, "pessoas");
+    browser.wait_for("the people part", &row("Pessoas"));
+    browser.eval(&format!("{}.click()", row("Pessoas")));
+    browser.wait_for(
+        "the people part open",
+        "document.querySelector('#wins .wb .scr')",
+    );
+    close(&mut browser);
+    open(&mut browser);
+    look(&mut browser, "synthwave");
+    browser.wait_for("the theme", &row("Synthwave"));
+    browser.eval(&format!("{}.click()", row("Synthwave")));
+    browser.wait_for(
+        "the theme applied",
+        "window.paapeosShell.prefs().theme === 'synthwave'",
+    );
+    open(&mut browser);
+    look(&mut browser, "qbitorrent");
+    browser.wait_for("qBittorrent", &row("qBittorrent"));
+    look(&mut browser, "a");
+    let initial = browser.eval("document.querySelectorAll('#search-res .r').length");
+    let more = "[...document.querySelectorAll('#search-res [role=option]')].find(b => b.textContent.startsWith('Mostrar mais'))";
+    browser.wait_for("the more button", more);
+    let at = browser.eval(&format!(
+        "[...document.querySelectorAll('#search-res [role=option]')].indexOf({more})"
+    ));
+    let at = at.as_u64().expect("an index");
+    // The first result is chosen already.
+    for _ in 0..at {
+        browser.key("ArrowDown", 40, 0);
+    }
+    let chosen = browser.eval(
+        "(r => r && r.textContent)(document.getElementById(document.querySelector('#layers input').getAttribute('aria-activedescendant')))",
+    );
+    assert!(
+        chosen
+            .as_str()
+            .is_some_and(|t| t.starts_with("Mostrar mais")),
+        "{chosen:?}"
+    );
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "the list grown",
+        &format!("document.querySelectorAll('#search-res .r').length > {initial}"),
+    );
+    browser.wait_for(
+        "all apps still offered",
+        "[...document.querySelectorAll('#search-res .lnk')].some(b => b.textContent === 'Ver todos os apps')",
+    );
+    browser.nothing_went_wrong("search: settings, all results and a letter off");
 }
 
 /// The files as one window: the shared folders, a folder, and what may be

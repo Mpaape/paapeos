@@ -264,7 +264,7 @@ fn machines_show_their_state_load_and_what_is_free() {
     let builder = shown.lines().find(|l| l.contains("builder")).unwrap();
     assert!(builder.contains("● Online"), "{builder}");
     assert!(
-        builder.contains("███░░░░░░░  25%"),
+        builder.contains("███░░░░░░│  25%"),
         "CPU 1 of 4 in use: {builder}"
     );
     assert!(

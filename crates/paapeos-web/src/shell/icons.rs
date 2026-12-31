@@ -712,9 +712,27 @@ mod tests {
 
     #[test]
     fn each_part_of_the_settings_has_a_glyph_of_its_own() {
-        for name in ["people", "history", "interface"] {
-            assert_eq!(glyph(name).0, name);
+        let mut seen = std::collections::BTreeSet::new();
+        for name in [
+            "studio",
+            "group",
+            "overview",
+            "services",
+            "network",
+            "security",
+            "people",
+            "vault",
+            "messages",
+            "interface",
+            "monitoring",
+            "history",
+        ] {
+            let (canonical, inside) = glyph(name);
+            assert_eq!(canonical, name);
+            assert_ne!(inside, glyph("neutral").1, "{name}");
+            assert!(seen.insert(canonical), "{name}");
         }
+        assert_eq!(glyph("palette").0, "studio");
     }
 
     #[test]

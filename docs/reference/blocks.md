@@ -190,7 +190,7 @@ no such table.
 
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">`, `<h2>` title, `<p class="note">`, then `<table class="stack">`. The first cell of a row is a `<th scope="row">`. Other cells carry `data-label` with their column, so a phone stacks each row as a card. Numeric cells get class `num`, meters `wide`, commands `act`. |
+| Web | `<section class="shelf">`, `<h2>` title, `<p class="note">`, then `<table class="stack">`. The first cell of a row is a `<th scope="row">`. Other cells carry `data-label` with their column, so a phone stacks each row as a card; a table with a state column adds class `state` and marks that cell `st`, so the name and state share the first line and the rest come below. Numeric cells get class `num`, meters `wide`, commands `act`. |
 | Text and TUI | Heading, note (muted), a muted header row, then aligned rows separated by two spaces. Each column is at most 48 columns wide (`MAX_COLUMN`) and cut with `…`; the last column is never cut. Numeric columns are padded on the left. |
 
 A row that holds a `command` cell carries that action in the terminal: the
@@ -466,11 +466,15 @@ length is what is read.
 
 A front end always shows the summary, and draws no picture without it.
 
+Bars go up or down from zero: those below zero have another colour and an
+outlined, dashed fill, so the sign is read without colour. When values lie on
+both sides of zero, a visible line at zero carries its value as a label.
+
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time in UTC; then the summary. No script. |
+| Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time, which the page's script shows in the reader's zone; then the summary. The chart itself holds no script. |
 | Visual shell | The same drawing as SVG nodes, the full width of the window and 150 pixels high. |
-| Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. `--json` prints the block as it is. |
+| Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. Bars with values below zero are drawn in rows around a labelled zero line, those below with a hatched fill and the bad role. `--json` prints the block as it is. |
 
 ### `places`
 
@@ -699,6 +703,8 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `target` | `Option<Target>` | A more precise place inside paapeOS the card leads to, such as a form. It wins over `module`; `url` wins over both. A front end that does not know the target falls back to `module`. |
 | `action` | `Option<Action>` | A button inside the card. |
 | `command` | `Option<CardCommand>` | A button beside the card that asks for something about it: `{ "label": String, "command": Command }`, drawn and confirmed as a `command` cell. Left out when there is none; the terminal interface draws the card alone, and an app's card loses it. |
+| `more` | `Vec<CardCommand>` | Other buttons beside it, after `command`. Left out when there are none; an app's card loses them. |
+| `since` | `Option<Since>` | Since when it is so: `{ "at": String, "pattern": String, "text": String }`. `at` is RFC 3339; `pattern` is the sentence with `{time}` for how far that is from now and `{at}` for the moment, which a front end writes in the reader's time zone and counts again while it is shown; `text` is the sentence as the server wrote it, for one that counts nothing. Left out when there is none; an app's card loses it. |
 | `image` | `Option<String>` | A picture of what the card is about: a path on this server, such as `/api/v1/games/games/7/cover`, never another site's address. A front end ignores anything else (`Card::own_image`), and draws a card without one as before. |
 | `icon` | `Option<String>` | Of a [row](#cards): one of the [names below](#the-icons-of-a-row), drawn before the title; the core also names the kind of a program there, whose own mark a front end that has it draws. Left out when there is none, as the three that follow. |
 | `mark` | `Option<Mark>` | Of a row: `"todo"`, `"done"`, `"active"` or `"waiting"`, the state of something a person does, in the place of the icon. The front end writes its name. |
@@ -756,11 +762,11 @@ terminal prints `alt`. The television draws none.
 
 `{ "label": String, "percent": Option<f64> }`: a bar from 0 to 100; `null`
 when the provider did not say. Two members may follow (ADR 88), each left out
-when absent and drawn by the visual shell: `limit`, the percent from 1 to 999
-from which it asks for attention, and `usual`, the two percents it usually is
-between. The web draws the label with a percentage and
-a band word (such as "high") above a bar, and `–` without a bar for `null`;
-the terminal draws `–`.
+when absent: `limit`, the percent from 1 to 999 from which it asks for
+attention, and `usual`, the two percents it usually is between. Without
+`limit` it is progress: no alert word or colour, even at 100%. With one, the
+web draws the label with a percentage and a band word (such as "high") above
+the bar; `null` is `–` without a bar, and the terminal draws `–`.
 
 ### `Action`
 
@@ -803,7 +809,7 @@ One cell of a table. Every cell has a `type`.
 | `code` | `text: String` | A path, an address, an identifier. | `<code>` | Code colour |
 | `link` | `text: String`, `url: String` | Text that leads somewhere. | `<a href rel="noopener noreferrer">` | The text only, accent colour; the URL is not printed |
 | `status` | `health: Health`, `label: String` | A state as a coloured label. | Pill | `● label`, `▲ label`, ... |
-| `meter` | `percent: f64`, `label: String`; `limit`, `usual` as a [`Meter`](#meter) | How full, as a bar. Always finite, 0 to 100. | Usage bar and percentage (the column heading names it) | `███░░░░░░░  30%`; amber from 75, red from 90 |
+| `meter` | `percent: f64`, `label: String`; `limit`, `usual` as a [`Meter`](#meter) | How full, as a bar. Always finite, 0 to 100. | Usage bar and percentage (the column heading names it); a band word and alert colour only with a `limit` | `███░░░░░░░  30%`; `│` at the limit and `▓` past it, plain without one |
 | `tags` | `tags: Vec<String>` | A few short words. | One `span.tag` each | Joined with `, `, muted |
 | `warning` | `text: String` | Something missing or wrong in this cell. | Alert icon and text | `▲ text`, warning colour |
 | `command` | `label: String`, `command: Command` | A button that asks the server to carry out an action. | A confirmation (`<details>`) with a form that posts with the session's CSRF token; `–` without a session | `↻ label`; the TUI asks to confirm, then calls the API |
@@ -921,7 +927,9 @@ never writes a route.
 | `media_ask` | `q: String?` | One search over what the house has and what can be asked for, with the button that asks. Members too. | `/media/ask[?q=]` |
 | `media_wanted` | `source: String`, `item: String` | One title of a request manager (`movie-<id>` or `tv-<id>`), with the seasons and the subtitle to choose before asking for it. Members too. | `/media/ask/{source}/{item}` |
 | `conversation` | `inbox: String`, `conversation: String` | One conversation of the reader's own inbox: its messages, mark read, reply ([ADR 32](../adr/0032-outbox-and-section-buttons.md)). | `/messages/{inbox}/thread?conversation=` |
-| `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, remove it. | `/study/decks/{deck}` |
+| `study_deck` | `deck: u64` | One of the reader's decks: what is due, add a card, its cards and the way to its menu. | `/study/decks/{deck}` |
+| `study_deck_manage` | `deck: u64` | One of the reader's decks in its own menu: remove it, asked first. | `/study/decks/{deck}/manage` |
+| `study_card` | `deck: u64`, `card: u64` | One card of the reader's deck: its front and back, change it or remove it. | `/study/decks/{deck}/cards/{card}` |
 | `study_review` | `deck: u64`, `card: u64?` | Reviewing: the next due card's front; with `card`, its answer and the grades. | `/study/decks/{deck}/review[?card=]` |
 | `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
 | `converter` | `converter: String` | One video converter, for whom the Games section is shown to: what it says of itself, its consoles and, for an operator, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)). | `/games/converters/{converter}` |

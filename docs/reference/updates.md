@@ -34,6 +34,13 @@ person updates it, and never the container this server runs in) or
 `ordered_start` (a StatefulSet whose `podManagementPolicy` is not
 `Parallel`: never updated by paapeOS).
 
+Items of one product are shown as one row and counted once: a Helm release
+or chart, else a common label of the workload (`app.kubernetes.io/part-of`,
+`app.kubernetes.io/instance`, `app.kubernetes.io/name`, `k8s-app`, `app`),
+else the namespace and registry owner; an item alone is a product of its
+own. Tapping a product shows its pieces, where the technical item references
+are.
+
 The agent asks the package manager what it would update, without root and
 changing nothing: `apt-get -s dist-upgrade` on Debian and Ubuntu, where an
 update from a security archive counts as a security one, and `apk version` on
@@ -106,7 +113,10 @@ is never offered to a stable tag; any other suffix is a variant (`alpine`,
 `bookworm`), compared only with the same variant. Tags compare only with
 tags of the same number of numbers and the same `v`. A tag that is not a
 version (`latest`) is floating: the offer is to pin it to the digest it
-runs. Every update is written as an exact tag and digest.
+runs. Every update is written as an exact tag and digest. Two image
+references are the same when their tags are equal and one digest begins the
+other with at least eight hexadecimal characters (a shortened digest is the
+same digest): such an item is up to date, not an update.
 
 An app or a program is offered its index's entry when that is a higher
 version ([SemVer](https://semver.org) order), whatever its size; of the
@@ -186,7 +196,9 @@ What `coverage` says about an item's vulnerabilities:
 | `failed` | checking failed, with the reason |
 | `partial` | checked, but not all of it, with the reason: the source had more than one scan reads (more than ten pages of one package, or 2000 advisories), a file of the image was too large to read, its system's packages could not be read or are not covered. What is listed is true, and there may be more |
 
-Only `checked` with no advisory means "none known". What an image holds
+Only `checked` with no advisory means "none known". An item whose flaws were
+not checked shows "not checked" on its page and in the command line, never
+"0 vulnerabilities". What an image holds
 is kept by digest (`updates.contents/v2/<digest>` in the state store) and read
 once; it is forgotten when no item runs or could become that digest.
 
