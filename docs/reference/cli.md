@@ -572,7 +572,7 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study new <name>`, `paapeos study add <deck> --front TEXT --back TEXT`: make a deck, add a card.
 - `paapeos study update-card <card> --front TEXT --back TEXT`: change a card's question and answer, keeping its review schedule and history (`edit-card` is accepted too).
 - `paapeos study cards <deck>`, `paapeos study due <deck>`: every card with its answer; the questions due now.
-- `paapeos study review <deck>`: in a terminal, each due card's question, Enter for the answer, then `1` again, `2` hard, `3` good or `4` easy (`q` stops); it says when the card comes back.
+- `paapeos study review <deck>`: in a terminal, each due card's question, Enter or Space for the answer, then `1` again, `2` hard, `3` good or `4` easy (`q` stops); it says when the card comes back.
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 

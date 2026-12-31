@@ -36,6 +36,7 @@ It speaks the same language as the shell ([ADR 88](../adr/0088-one-figure-a-scre
 - With a figure: its answer, the figure and, from **120 columns**, a second pane beside it: the chosen thing in a frame, with its name in the border, one number at the right and what may be done about it in the lower edge. What is drawn there is the figure of the thing's own screen, read when it is chosen. Without one, the pane is the list.
 - Under 120 columns there is one column, and `Tab` puts the list in the place of the figure. Under the figure one line says the chosen thing: its history and what fills it most.
 - The list is the screen's blocks as the command line prints them (`paapeos_cli::render`), without the answer that is drawn over it. A screen without a figure is its answer and its list.
+- A countdown counts by the computer's clock while its screen is open.
 - At most three frames a screen, and never one round a paragraph.
 
 | Figure (`kind`) | On its screen | As an area |
@@ -87,7 +88,8 @@ The foot shows five at most, those that act where one is.
 | Key | What it does |
 |---|---|
 | `0` to `9` | Open an area, from any screen: `1` to `9`, then `0` for the tenth. While none has a figure, the first ten tabs. |
-| `1` to `4` | On a screen of an app with places: its places ([ADR 87](../adr/0087-the-screen-language-of-an-app.md)). |
+| `1` to `4` | On a screen of an app with places: its places ([ADR 87](../adr/0087-the-screen-language-of-an-app.md)). On a study review: grade the card again, hard, good or easy. |
+| `Space` | On a study review card's front: show the answer. |
 | `↑` `↓`, `j` `k` | Choose an area, a thing of the figure or a line of the list. |
 | `Enter` | Open what is chosen. On a line with `↻` or `▶`, do it, after the question when it asks one. When the screen could not be loaded and the line does nothing of its own: what to do about it, the code and the cause (`r` tries again). |
 | `Tab`, `←` `→`, `h` `l` | From the figure to the list and back. |
@@ -117,7 +119,7 @@ On a terminal `paapeos status` prints the overview once: the answer, the day and
 
 ## Opened places
 
-A conversation, a deck and a review are screens the server draws for a place (`POST /api/v1/ui/open`), stacked over their tab: `Enter` goes on, `Esc` goes back one, `r` loads again and `y` copies `paapeos messages show` or `paapeos study cards` or `review`. A button that says where to go once done leads there, so a review runs card by card; one that leads nowhere, such as deleting the deck, goes back to where the place was opened; on a card's front the highlight starts on the way to the answer. A row with several buttons, such as the grades, is drawn one button a line. An answer that arrives for a place already left is ignored. A line longer than the panel, such as a message or a card's answer, goes on in the rows below it, between words, and again when the terminal is resized; in the tabs a line still ends at the edge. The interface has no text box: writing a reply or a card stays a command.
+A conversation, a deck and a review are screens the server draws for a place (`POST /api/v1/ui/open`), stacked over their tab: `Enter` goes on, `Esc` goes back one, `r` loads again and `y` copies `paapeos messages show` or `paapeos study cards` or `review`. A package, a package's ways, an update item, a project and Code open in the same place, with Code's tabs and its filter. A button that says where to go once done leads there, so a review runs card by card; one that leads nowhere, such as deleting the deck, goes back to where the place was opened; on a card's front the highlight starts on the way to the answer. A row with several buttons, such as the grades, is drawn one button a line. An answer that arrives for a place already left is ignored. A line longer than the panel, such as a message or a card's answer, goes on in the rows below it, between words, and again when the terminal is resized; in the tabs a line still ends at the edge. The interface has no text box: writing a reply or a card stays a command.
 
 ## Invariants
 

@@ -673,9 +673,9 @@ address or a place of the app; an `ends_at` that is no moment becomes a failed
 
 | Front end | Drawing |
 |---|---|
-| Web | `<section class="shelf countdown">`, `<h2>` title, the full duration as large figures, the end moment as text (`countdown.ends` in the reader's language, UTC without script), then the action as a link. Works without script. |
+| Web | `<section class="shelf countdown">`, `<h2>` title, the figures counted from `ends_at` by the device's clock while the page is open, the end moment as text (`countdown.ends` in the reader's language, UTC without script), `countdown.done` at the end, then the action as a link. |
 | Visual shell | A ring that empties with the time left, drawn in large figures; it counts by the device's clock every tick, so a telephone that was locked is right when it opens. With reduced motion only the figures change. At the end it says `countdown.done` in words and offers the action; it plays a sound or vibrates only when the person touched the screen before. |
-| Text and TUI | The heading, the duration in figures, the end moment on the reader's clock, `countdown.done` when it has passed, and the action. `--json` prints the block as it is. |
+| Text and TUI | The heading, the figures counted from `ends_at` by the computer's clock while the screen is open, the end moment on the reader's clock, `countdown.done` when it has passed, and the action; `--json` prints the block as it is. |
 | Television | A band with the title, the ring and the figures, the end moment and the action at the end; it counts by the television's own clock, and with reduced motion only the figures change. |
 
 ### `reading`

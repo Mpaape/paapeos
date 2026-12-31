@@ -30,6 +30,8 @@
 // 7. Shows the moments of the server in the reader's zone and language.
 // 8. Writes the moments a page tells in the time zone of its reader; without
 //    it they say that they are in UTC.
+// 9. Counts a countdown on a classic page by the device's clock while the
+//    page is open, and says when the time is up.
 "use strict";
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -475,6 +477,60 @@ if ("serviceWorker" in navigator) {
     if (link) {
       event.preventDefault();
       link.click();
+    }
+  });
+})();
+
+(function () {
+  // A countdown on a classic page: its figures count down by this device's
+  // clock from the moment it ends, as in the shell and the television.
+  var boxes = document.querySelectorAll("section.shelf.countdown[data-ends-at]");
+  if (!boxes.length) {
+    return;
+  }
+  function pad(value) {
+    return (value < 10 ? "0" : "") + value;
+  }
+  function figures(seconds) {
+    var hours = Math.floor(seconds / 3600);
+    var minutes = Math.floor(seconds % 3600 / 60);
+    var rest = seconds % 60;
+    return hours ? hours + ":" + pad(minutes) + ":" + pad(rest) : minutes + ":" + pad(rest);
+  }
+  function tell(box) {
+    var end = Date.parse(box.getAttribute("data-ends-at"));
+    if (isNaN(end)) {
+      return;
+    }
+    var total = Math.max(1, Number(box.getAttribute("data-seconds")) || 1);
+    var left = Math.min(total, Math.max(0, Math.ceil((end - Date.now()) / 1000)));
+    var fig = box.querySelector(".countdown-figures");
+    if (fig) {
+      var text = figures(left);
+      if (fig.textContent !== text) {
+        fig.textContent = text;
+      }
+    }
+    var done = box.querySelector(".countdown-done");
+    if (done) {
+      if (end <= Date.now()) {
+        if (!done.textContent) {
+          done.textContent = box.getAttribute("data-done") || "";
+        }
+        done.hidden = false;
+      } else {
+        done.hidden = true;
+      }
+    }
+  }
+  function all() {
+    Array.prototype.forEach.call(boxes, tell);
+  }
+  all();
+  window.setInterval(all, 250);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) {
+      all();
     }
   });
 })();

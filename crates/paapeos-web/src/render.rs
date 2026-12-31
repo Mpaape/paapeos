@@ -738,6 +738,16 @@ fn notice(
     }
 }
 
+/// The seconds left of a countdown at `now`, at most its duration, and
+/// whether its moment has passed.
+fn countdown_left(ends_at: &str, seconds: u32, now: u64) -> (u32, bool) {
+    let Some(end) = time::unix(ends_at) else {
+        return (seconds, false);
+    };
+    let left = u32::try_from(end.saturating_sub(now)).unwrap_or(u32::MAX);
+    (left.min(seconds), end <= now)
+}
+
 pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
     match block {
         Block::Hero {
@@ -938,12 +948,18 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             seconds,
             action,
         } => {
+            let (left, done) = countdown_left(ends_at, *seconds, time::now_unix());
             let ends = cx.t("countdown.ends").replace("{at}", &timestamp(ends_at));
+            let done_words = cx.t("countdown.done");
             html! {
-                section class="shelf countdown" data-ends-at=(ends_at) data-seconds=(seconds.to_string()) {
+                section class="shelf countdown" data-ends-at=(ends_at)
+                    data-seconds=(seconds.to_string()) data-done=(done_words) {
                     (heading(title))
-                    p class="countdown-figures" { (timer(*seconds)) }
+                    p class="countdown-figures" { (timer(left)) }
                     p class="note" { time datetime=(ends_at) { (ends) } }
+                    p class="countdown-done note" role="status" hidden[!done] {
+                        @if done { (done_words) }
+                    }
                     @if let Some(action) = action {
                         @let href = action.target.as_ref().and_then(target_path)
                             .or_else(|| (!action.url.is_empty()).then(|| action.url.clone()));
@@ -2185,7 +2201,7 @@ mod tests {
     fn a_countdown_is_text_without_script_with_its_figures_end_and_action() {
         let block = Block::Countdown {
             title: "Descanso".into(),
-            ends_at: "2027-01-01T00:01:30Z".into(),
+            ends_at: "2999-01-01T00:01:30Z".into(),
             seconds: 90,
             action: Some(paapeos_core::presentation::ui::Action {
                 label: "Série seguinte".into(),
@@ -2194,15 +2210,70 @@ mod tests {
             }),
         };
         let page = in_lang(Lang::Pt, |cx| super::block(cx, &block));
-        assert!(page.contains(r#"<section class="shelf countdown" data-ends-at="2027-01-01T00:01:30Z" data-seconds="90">"#), "{page}");
+        assert!(
+            page.contains(r#"data-ends-at="2999-01-01T00:01:30Z""#),
+            "{page}"
+        );
+        assert!(page.contains(r#"data-seconds="90""#), "{page}");
+        assert!(page.contains(r#"data-done="Tempo esgotado""#), "{page}");
         assert!(page.contains("<h2>Descanso</h2>"), "{page}");
         assert!(
             page.contains(r#"<p class="countdown-figures">1:30</p>"#),
             "{page}"
         );
-        assert!(page.contains("Termina às 2027-01-01 00:01 UTC"), "{page}");
+        assert!(page.contains("Termina às 2999-01-01 00:01 UTC"), "{page}");
+        assert!(
+            page.contains(r#"<p class="countdown-done note" role="status" hidden></p>"#),
+            "{page}"
+        );
         assert!(page.contains(r#"<a class="button small" href="https://gym.example.org/next" rel="noopener noreferrer">Série seguinte</a>"#), "{page}");
         assert!(!page.contains("<script"), "{page}");
+    }
+
+    #[test]
+    fn a_countdown_counts_left_and_says_when_it_is_over() {
+        let now = 2_000_000_000;
+        let block = |ends_at: String| Block::Countdown {
+            title: "Descanso".into(),
+            ends_at,
+            seconds: 90,
+            action: None,
+        };
+        let left = super::countdown_left(&time::rfc3339(now + 42), 90, now);
+        assert_eq!(left, (42, false));
+        assert_eq!(
+            super::countdown_left(&time::rfc3339(now + 2_000), 90, now),
+            (90, false)
+        );
+        assert_eq!(
+            super::countdown_left(&time::rfc3339(now), 90, now),
+            (0, true)
+        );
+        let page = in_lang(Lang::Pt, |cx| {
+            super::block(cx, &block(time::rfc3339(now - 1)))
+        });
+        assert!(
+            page.contains(r#"<p class="countdown-figures">0:00</p>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<p class="countdown-done note" role="status">Tempo esgotado</p>"#),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn the_page_script_counts_the_classic_countdowns() {
+        let script = include_str!("../assets/pwa.js");
+        for part in [
+            "section.shelf.countdown[data-ends-at]",
+            "countdown-figures",
+            "countdown-done",
+            "data-done",
+            "visibilitychange",
+        ] {
+            assert!(script.contains(part), "{part}");
+        }
     }
 
     #[test]

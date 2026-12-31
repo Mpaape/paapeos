@@ -65,6 +65,10 @@ pub struct Loaded {
     pub answer: Option<Answer>,
     /// Its figure.
     pub figure: Option<Figure>,
+    /// The blocks the lines were drawn from, for a countdown that moves.
+    pub(crate) blocks: Vec<Block>,
+    /// Whether the words of an app's rows and boards were said.
+    pub(crate) said: bool,
 }
 
 impl Loaded {
@@ -87,6 +91,8 @@ impl Loaded {
             lines,
             answer: Answer::of(blocks),
             figure: figures::of(blocks),
+            blocks: screen.blocks.clone(),
+            said: said.is_some(),
         }
     }
 
@@ -226,6 +232,33 @@ fn eased(from: &Figure, to: &Figure, t: f64) -> Figure {
 }
 
 impl Page {
+    /// Draws the lines again when a countdown on the screen moves at `now`,
+    /// keeping the wrap of an opened place.
+    pub(super) fn refresh_countdown(&mut self, texts: &Texts, now: u64) {
+        if !self
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::Countdown { .. }))
+        {
+            return;
+        }
+        let (first, rest) = Loaded::list_of(&self.blocks);
+        let drawn = render::blocks_at(&rest, self.said.then_some(texts), now);
+        let mut lines: Vec<Line> = first.into_iter().collect();
+        if !lines.is_empty() && !drawn.is_empty() {
+            lines.push(Line::blank());
+        }
+        lines.extend(drawn);
+        if let Some(wrapped) = &self.wrapped {
+            let columns = wrapped.columns;
+            let (rows, how) = Wrapped::new(lines, columns);
+            self.lines = rows;
+            self.wrapped = Some(how);
+        } else {
+            self.lines = lines;
+        }
+    }
+
     /// Its figure as it is drawn now: on its way to the last reading, or at
     /// it.
     #[must_use]
@@ -251,6 +284,8 @@ impl Page {
         self.lines = loaded.lines;
         self.answer = loaded.answer;
         self.figure = loaded.figure;
+        self.blocks = loaded.blocks;
+        self.said = loaded.said;
     }
 }
 

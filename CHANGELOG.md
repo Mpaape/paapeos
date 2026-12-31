@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The terminal opens a package, a package's ways, an update item, a project and Code from their lists with Enter and goes back with Esc**, with Code's tabs and its filter.
+- **Countdowns count down by the device's clock even in the command, the terminal interface and the classic web page**, and say when the time is up while the screen is open.
+- **The terminal study review shows the answer with Space and grades the card with 1 to 4**, for again, hard, good and easy.
 - **A service's screen on the Android client has a native bar above the page, 44 dp high, with Back to paapeOS and Close**, outside the page, so it never covers the page's own header and the page cannot remove it; Android's Back goes back through the service's own pages before returning to paapeOS.
 - **A service's window in the desktop client holds the bar in a web view of the client above the service's own**, 44 pixels high, with Back to paapeOS and Close, resized with the window, taking its own room and never covering the page.
 
