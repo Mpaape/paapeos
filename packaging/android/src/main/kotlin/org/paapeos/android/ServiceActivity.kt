@@ -20,7 +20,7 @@ class ServiceActivity : WryActivity() {
 
     // Wry creates the web view after the activity starts and hands it to
     // setContentView: the bar wraps it there, before it is laid on the screen.
-    override fun setContentView(view: View) {
+    override fun setContentView(view: View?) {
         if (view !is WebView) {
             super.setContentView(view)
             return
