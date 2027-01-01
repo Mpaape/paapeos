@@ -257,17 +257,15 @@ pub enum BarAction {
 #[must_use]
 pub fn bar_action(text: &str) -> Option<BarAction> {
     #[derive(Deserialize)]
-    #[serde(tag = "kind", deny_unknown_fields)]
-    enum Wire {
-        #[serde(rename = "service_back")]
-        Back,
-        #[serde(rename = "service_close")]
-        Close,
+    #[serde(deny_unknown_fields)]
+    struct Wire {
+        kind: String,
     }
-    Some(match serde_json::from_str::<Wire>(text).ok()? {
-        Wire::Back => BarAction::Back,
-        Wire::Close => BarAction::Close,
-    })
+    match serde_json::from_str::<Wire>(text).ok()?.kind.as_str() {
+        "service_back" => Some(BarAction::Back),
+        "service_close" => Some(BarAction::Close),
+        _ => None,
+    }
 }
 
 /// Height of the slim bar above a declared service's page, in logical pixels.
