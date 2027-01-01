@@ -147,15 +147,15 @@ class Page:
     def is_it(self, page):
         return page["type"] == "page"
 
-    def look(self):
+    def look(self, service=True):
         """What is in sight. Nothing, while the client starts or one page gives way to another."""
         try:
-            return self.ask()
+            return self.ask(service)
         except (OSError, ValueError, LookupError, HTTPException, websocket.WebSocketException):
             self.tools = None
             return []
 
-    def ask(self):
+    def ask(self, service=True):
         if not self.tools:
             name = self.socket()
             adb("forward", "--remove-all")
@@ -163,8 +163,13 @@ class Page:
         with urllib.request.urlopen(f"http://127.0.0.1:{self.tools}/json/list", timeout=5) as answer:
             pages = [page for page in json.load(answer) if self.is_it(page)]
         # A service's screen is a web view of its own over the shell: it is the
-        # one that is not on the client's private `.localhost` origin.
-        page = next((one for one in reversed(pages) if ".localhost" not in one.get("url", "")), pages[-1])
+        # one that is not on the client's private `.localhost` origin. Its page
+        # can linger after its activity closes, so the shell's is chosen when no
+        # service's bar is in front.
+        if service:
+            page = next((one for one in reversed(pages) if ".localhost" not in one.get("url", "")), pages[-1])
+        else:
+            page = next((one for one in pages if ".localhost" in one.get("url", "")), pages[-1])
         x, y = self.corner(page)
         link = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
         try:
@@ -211,7 +216,8 @@ def look():
         # The client's pages answer themselves (_page.js); its native views
         # with words or names, such as a service's bar, come from the tree.
         native = [node for node in nodes if node.package != PACKAGE or node.text or node.name]
-        nodes = native + PAGE.look()
+        service = any(node.package == PACKAGE and (node.text or node.name) for node in nodes)
+        nodes = native + PAGE.look(service=service)
     return nodes
 
 
@@ -875,20 +881,22 @@ def service_screen(w):
     until("the service's first page again", lambda: seen(find(look(), "Second page", kind="Button")), 30)
     back, _ = until("the service's bar", w.service_bar, 20)
     tap(back)
-    until("the shell behind the service", w.list_open, 30)
+    until("the shell behind the service", w.all_applications, 30)
     if w.service_bar():
         raise Failed("the service's bar is still on the screen")
     _, close = open_service()
     tap(close)
-    until("the shell behind the service", w.list_open, 30)
+    until("the shell behind the service", w.all_applications, 30)
     if w.service_bar():
         raise Failed("the service's bar is still on the screen")
     open_service()
     w.back()
-    until("the shell behind the service", w.list_open, 30)
+    until("the shell behind the service", w.all_applications, 30)
     if w.service_bar():
         raise Failed("the service's bar is still on the screen")
     w.picture("service-closed")
+    tap(w.all_applications())
+    until("the list of applications to open", w.list_open, 20)
     w.back()
     until("the list to close", lambda: (nodes := look()) and not w.list_open(nodes), 20)
     w.home(20)
