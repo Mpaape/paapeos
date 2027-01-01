@@ -1110,7 +1110,7 @@ mod tests {
     #[test]
     fn the_grant_line_keeps_the_other_grants_and_grants_every_action() {
         let manifest = Manifest::from_toml(
-            "manifest_version = 1\n[app]\nid = \"notes\"\nversion = \"1.2.0\"\nname = \"Notes\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\", \"actions\"]\n[entry]\nkind = \"link\"\nurl = \"https://example.org\"\n[[actions]]\nid = \"wave\"\nlabel = \"Wave\"\nrole = \"member\"\naudit = { verb = \"wave\" }\n[[actions]]\nid = \"unwave\"\nlabel = \"Unwave\"\nrole = \"member\"\naudit = { verb = \"unwave\" }\n",
+            "manifest_version = 1\n[app]\nid = \"notes\"\nversion = \"1.2.0\"\nname = \"Notes\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\", \"actions\"]\n[entry]\nkind = \"http\"\nprotocol = \"paapeos-app/1\"\n[[actions]]\nid = \"wave\"\nlabel = \"Wave\"\nrole = \"member\"\naudit = { verb = \"wave\" }\n[[actions]]\nid = \"unwave\"\nlabel = \"Unwave\"\nrole = \"member\"\naudit = { verb = \"unwave\" }\n",
         )
         .unwrap();
         let app = InstalledApp {
