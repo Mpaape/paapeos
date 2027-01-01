@@ -2181,14 +2181,33 @@ fn the_home_keeps_the_measures_it_was_approved_with() {
     for rule in [
         // A phone: 16 at each side, 58 for the search under the thumb, 64 for a group with 8 between.
         "left:16px;right:16px;width:auto;--group:64px}",
-        "#os.mobile #dock{left:16px;right:16px;bottom:18px;",
-        "#os.mobile .drop{width:58px;height:58px}",
+        "#os.mobile #dock{left:16px;right:16px;bottom:calc(28px + env(safe-area-inset-bottom));",
+        "#os.mobile .drop{width:58px;height:58px;flex:none}",
         "--group-gap:8px}",
+        // The home on a phone has two zones: the name and the glasses at the top, the groups over the dock, and the picture between them.
+        "#os.mobile:not(.told)[data-home=\"groups\"] #workspace{top:calc(56px + env(safe-area-inset-top))}",
+        "#os.mobile:not(.told)[data-home=\"groups\"] #workspace .page-heading{margin-top:auto}",
+        "#os.mobile #dots button{width:44px}",
+        "#os.mobile .caps{height:auto;min-height:62px;flex:1;min-width:0;overflow:auto hidden;",
         // Four groups to a page on a short telephone, as high as on any other.
         "#os.mobile .pg{grid-template-rows:repeat(2,var(--group))}",
         // A computer: a window between the bar and the dock, 8 from each side, and two with 8 between.
         "--top:52px;--foot:96px;--side:8px;",
         ".win[data-place=\"left\"]{right:calc(50% + 4px)}.win[data-place=\"right\"]{left:calc(50% + 4px)}",
+    ] {
+        assert!(sheet.contains(rule), "{rule}");
+    }
+}
+
+#[test]
+fn the_launcher_on_a_phone_keeps_its_touch_targets() {
+    let sheet = include_str!("../assets/shell/launcher.css").replace("\r\n", "\n");
+    for rule in [
+        // The launcher clears the bar's safe area, and Organize has a target of 44 pixels.
+        "#os.mobile .lpw{padding-top:calc(48px + env(safe-area-inset-top))}",
+        "min-height:44px;padding:0 14px 0 12px;font-size:13.5px;",
+        // A phone's names in All apps are read at 13.5 pixels on 17-pixel lines.
+        "#os.mobile .lpw .gi .nm{font-size:13.5px;line-height:17px;",
     ] {
         assert!(sheet.contains(rule), "{rule}");
     }

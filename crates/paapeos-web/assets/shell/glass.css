@@ -64,7 +64,7 @@
 .isl span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .eq{flex:none;display:flex;align-items:flex-end;gap:2px;height:11px}.eq i{width:2.5px;height:6px;border-radius:1px;background:var(--acc-hi)}.eq i:nth-child(2){height:11px}.eq i:nth-child(3){height:8px}
 #os:not(.busy) .isl{display:none}
-#os.mobile #bar{inset:0 0 auto;height:48px;gap:0;padding:0 12px 0 24px;font-size:15.5px;color:var(--on-wall)}
+#os.mobile #bar{inset:0 0 auto;height:calc(48px + env(safe-area-inset-top));gap:0;padding:env(safe-area-inset-top) 12px 0 24px;font-size:15.5px;color:var(--on-wall)}
 #os.mobile #bar:has(~#wins>.mapp){color:var(--ink)}
 #os.mobile #pil-l{display:none}
 #os.mobile #bar>.sp{display:none}
@@ -98,13 +98,16 @@
 .dsep{flex:none;width:1.5px;height:34px;margin:0 3px;border-radius:1px;background:rgb(var(--edge-l)/.24)}.dsep:last-child{display:none}
 #os[data-base="light"] .dsep{background:rgb(var(--shade)/.2)}
 .caps:not(:has(.di)){display:none}
-#os.mobile #dock{left:16px;right:16px;bottom:18px;max-width:none;transform:none;justify-content:space-between}
-#os.mobile .drop{width:58px;height:58px}#os.mobile .drop[data-sys="search"]{order:-1}
-#os.mobile .caps{height:auto;min-height:66px;gap:12px;align-items:flex-start;padding:7px 14px 5px}
+#os.mobile #dock{left:16px;right:16px;bottom:calc(28px + env(safe-area-inset-bottom));max-width:none;transform:none;justify-content:space-between;gap:10px}
+#os.mobile .drop{width:58px;height:58px;flex:none}#os.mobile .drop[data-sys="search"]{order:-1}#os.mobile .drop .ic{--s:32px}
+/* what the person pinned to the dock scrolls under the thumb, never off the screen */
+#os.mobile .caps{height:auto;min-height:62px;flex:1;min-width:0;overflow:auto hidden;overscroll-behavior:contain;scrollbar-width:none;gap:12px;align-items:flex-start;padding:5px 10px 4px}
+#os.mobile .caps::-webkit-scrollbar{display:none}
 #os.mobile .caps .di{width:46px;height:auto;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px;border-radius:16px}#os.mobile .caps .di.day{display:none}#os.mobile .caps .di .ic{--s:46px}
-#os.mobile .caps .di .nm{display:block;overflow:visible;text-overflow:clip;width:56px;min-height:0;margin-left:-5px;font-size:10.5px;line-height:12px;font-weight:650;text-align:center;white-space:normal;overflow-wrap:anywhere;text-shadow:none;color:var(--ink)}
+#os.mobile .caps .di .nm{display:block;overflow:visible;text-overflow:clip;width:56px;min-height:0;margin-left:-5px;font-size:11.5px;line-height:13px;font-weight:650;text-align:center;white-space:normal;overflow-wrap:anywhere;text-shadow:none;color:var(--ink)}
 #os.mobile .caps .di .run{display:none}
-#os.mobile .drop{position:relative}#os.mobile .drop>.tip{display:block;position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);padding:0;background:none;box-shadow:none;font-size:10.5px;line-height:12px;white-space:nowrap}
+#os.mobile .drop{position:relative}#os.mobile .drop>.tip{display:block;position:absolute;top:calc(100% + 3px);left:50%;transform:translateX(-50%);padding:0;background:none;box-shadow:none;font-size:11.5px;line-height:14px;white-space:nowrap}
+#os.mobile #dock:not(:has(.caps .di:not(.day))) .drop[data-sys="search"]{margin-right:0}
 /* with nothing of the person's in it the search takes its place, as wide as in the launcher */
 #os.mobile .caps:not(:has(.di:not(.day))){display:none}
 #os.mobile #dock:not(:has(.caps .di:not(.day))) .drop[data-sys="search"]{--rd:29px;flex:1;width:auto;margin-right:12px;border-radius:29px;display:flex;align-items:center;gap:8px;padding:0 16px;font-size:16px;color:var(--ink)}
@@ -175,10 +178,10 @@
 /* a phone: 16 at each side; from the dock up, the places of every day, the glasses and the wordmark */
 #os.mobile #workspace{top:auto;bottom:calc(92px + env(safe-area-inset-bottom));left:16px;right:16px;width:auto;--group:64px}
 #os.mobile .finder{display:none}
-#os.mobile #workspace .wordmark{margin:0 8px 14px;font-size:44px}
-#os.mobile #glasses{gap:10px;margin:0}
-#os.mobile .wdg{height:98px;padding:12px 14px;--rd:calc(24px*var(--r,1))}
-#os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:16px}#os.mobile .wdg:has(.long) .wd-f .ic{--s:26px}#os.mobile .wd-n{font-size:12.5px}
+#os.mobile #workspace .wordmark{margin:0 6px 16px;font-size:48px}
+#os.mobile #glasses{gap:12px;margin:0}
+#os.mobile .wdg{height:112px;padding:13px 15px;--rd:calc(24px*var(--r,1))}
+#os.mobile .wd-l{font-size:13px;line-height:17px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:26px}#os.mobile .wd-v.long{font-size:17px}#os.mobile .wdg:has(.long) .wd-f .ic{--s:26px}#os.mobile .wd-n{font-size:13px;line-height:17px}
 #os.mobile[data-base="light"] .wdg{--a:calc(var(--ga) + .14)}#os.mobile[data-base="light"] .wd-n{color:var(--ink)}
 #os.mobile .wd-f{right:11px;top:10px}#os.mobile .wd-f>svg{width:36px;height:36px}#os.mobile .wd-f .ic{--s:32px}
 #os.mobile #everyday{--rd:calc(30px*var(--r,1));position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0;margin-top:10px;padding:10px 8px 8px}
@@ -192,6 +195,11 @@
 #os.mobile .group-entry.long .nm{font-size:14px;font-stretch:88%}#os.mobile .group-entry.long:has(.dl) .nm{font-stretch:78%}
 #os.mobile .open-section{display:none}
 #os.mobile #hint{margin-top:8px;font-size:12px;line-height:16px}
+/* On a phone the home has two zones: the name and what was read at the top, the groups over the dock, and the picture between them. */
+#os.mobile:not(.told) #workspace{bottom:calc(116px + env(safe-area-inset-bottom))}
+#os.mobile:not(.told)[data-home="groups"] #workspace{top:calc(56px + env(safe-area-inset-top))}
+#os.mobile:not(.told)[data-home="groups"] #workspace .page-heading{margin-top:auto}
+#os.mobile #dots button{width:44px}
 /* one row of glasses where two, the places and the wordmark would cover the moon */
 @media (max-height:779px){#os.mobile #glasses .wdg:nth-child(n+3){display:none}}
 #os.mobile:is(.told,[data-home="groups"]) #glasses .wdg:nth-child(n+3){display:none}
@@ -244,7 +252,7 @@
 
 /* ---------- a full screen on a phone: the picture blurred beforehand, under a tint. Nothing is blurred while it moves ---------- */
 .mapp{background:linear-gradient(180deg,transparent 40px,rgb(var(--edge-l)/.09) 48px,transparent 240px),linear-gradient(rgb(var(--surf)/.62),rgb(var(--surf)/.8)),var(--wall-soft,none) 60% 0/cover no-repeat,var(--bg)}
-.mapp::before{content:"";position:absolute;inset:48px 0 auto;height:60px;border-radius:26px 26px 0 0;box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34);pointer-events:none}
+.mapp::before{content:"";position:absolute;inset:calc(48px + env(safe-area-inset-top)) 0 auto;height:60px;border-radius:26px 26px 0 0;box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34);pointer-events:none}
 .mapp .pf{background:linear-gradient(180deg,transparent,rgb(var(--surf)/.9) 30%)}
 /* what scrolls under the button is seen through glass, never as words behind words, and with no box around it */
 :is(.panel-in,.appw:not(.mapp) .place)>.pf::before,.panel-in .pf::before{content:"";position:absolute;inset:-26px -20px 0;z-index:-1;pointer-events:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);-webkit-mask-image:linear-gradient(transparent,#000 26px);mask-image:linear-gradient(transparent,#000 26px)}

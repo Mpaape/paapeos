@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The home on a phone is laid out in two zones**: the name and the glasses of what was read stand at the top, the groups stand over the dock with the picture between them, the dock keeps its names and pinned apps under the thumb and scrolls never off the screen, the dots of the pages and the launcher's Organize have a target of 44 pixels, and the bar, the app screens, the launcher and the dock respect the notch and the safe areas at the top and bottom.
+
 ## [0.31.0] - 2026-12-31
 
 ### Changed

@@ -133,7 +133,7 @@
 @media (hover:none){.lp-keys{display:none}}
 
 /* ---------- on a phone ---------- */
-#os.mobile .lpw{padding-top:48px}
+#os.mobile .lpw{padding-top:calc(48px + env(safe-area-inset-top))}
 #os.mobile .lpw .grab{height:20px;margin:0}
 #os.mobile .lp-top{position:absolute;z-index:3;left:12px;right:12px;bottom:calc(18px + env(safe-area-inset-bottom));width:auto;max-width:none;gap:10px}
 #os.mobile .lp-top h2{left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -148,13 +148,13 @@
 #os.mobile .shelves{display:flex;flex-direction:column;gap:0;padding:0}
 #os.mobile .lpw .shelf{padding:0;border-radius:0;background:none;box-shadow:none}
 #os.mobile .folder{margin:8px 10px 0}
-#os.mobile .lp-org{right:2px;bottom:calc(100vh - 104px);bottom:calc(100dvh - 104px);min-height:36px;padding:0 13px 0 11px;font-size:13px;background:var(--body),rgb(var(--surf)/var(--ga))}
+#os.mobile .lp-org{right:2px;bottom:calc(100vh - 112px);bottom:calc(100dvh - 112px);min-height:44px;padding:0 14px 0 12px;font-size:13.5px;background:var(--body),rgb(var(--surf)/var(--ga))}
 #os.mobile .lp-org svg{width:15px;height:15px}
-#os.mobile .lpw .shelf h3{margin:8px 14px 2px}
+#os.mobile .lpw .shelf h3{margin:10px 14px 3px;font-size:14px;line-height:22px}
 #os.mobile .lpw .shelf>.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
-#os.mobile .lpw .gi{gap:7px;padding:9px 2px 8px;border-radius:22px}
+#os.mobile .lpw .gi{gap:8px;padding:10px 2px 9px;border-radius:22px}
 #os.mobile .lpw .gi:not(.lpm) .ic:not(.pack>.ic){--s:62px}
-#os.mobile .lpw .gi .nm{font-size:12.5px;line-height:15px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;display:block}
+#os.mobile .lpw .gi .nm{font-size:13.5px;line-height:17px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;display:block}
 #os.mobile .lpw .gi .nm.long{font-stretch:78%}
 @media (max-width:379px){#os.mobile .lpw .gi .nm.long{font-stretch:64%}#os.mobile .folder-h .lnk{order:4;margin-left:-6px}}
 #os.mobile .lpw .gi .bdg{left:calc(50% + 15px);top:3px;width:22px;height:22px}
