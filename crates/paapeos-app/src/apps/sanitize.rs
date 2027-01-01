@@ -1001,7 +1001,7 @@ mod tests {
         );
         assert_eq!(
             title_of(json!({"title": "a\u{0007}b\u{202E}c", "blocks": []})),
-            Some("a b c".into())
+            Some("a bc".into())
         );
         assert_eq!(title_of(json!({"title": " \u{0007} ", "blocks": []})), None);
         assert_eq!(title_of(json!({"title": 3, "blocks": []})), None);

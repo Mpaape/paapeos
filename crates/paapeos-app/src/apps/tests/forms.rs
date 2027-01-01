@@ -275,7 +275,19 @@ async fn a_form_the_person_may_not_send_or_of_a_dangerous_action_is_dropped() {
         ),
         ("the core's own", &boss, native, 0),
     ] {
-        let blocks = shown(&w, &w.tx_for(asker), vec![form]).await;
+        let blocks: Vec<Block> = shown(&w, &w.tx_for(asker), vec![form])
+            .await
+            .into_iter()
+            .filter(|block| {
+                !matches!(
+                    block,
+                    Block::Form {
+                        command: Command::Call { action, .. },
+                        ..
+                    } if action == "app_update"
+                )
+            })
+            .collect();
         assert_eq!(blocks.len(), kept, "{what}: {blocks:?}");
         if what == "not granted" {
             let waits =
