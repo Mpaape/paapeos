@@ -686,3 +686,84 @@ async fn a_copied_cookie_does_not_become_an_operators_credential() {
     let issued = call(&server, "POST", "/credentials", &headers, &form).await;
     assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
 }
+
+async fn issue_with_cookie(server: &Router, cookie: &str, name: &str) -> Answer {
+    let page = super::password_tests::page(server, "/credentials", cookie).await;
+    let csrf = csrf_in(&page.body);
+    let headers = [
+        ("cookie", cookie),
+        ("content-type", "application/json"),
+        ("x-csrf-token", csrf.as_str()),
+    ];
+    let body = format!(r#"{{"name":"{name}","kind":"agent","role":"operator"}}"#);
+    call(server, "POST", "/api/v1/credentials", &headers, &body).await
+}
+
+/// A browser that signed out and came back with the one button typed nothing:
+/// what its password confirmed before does not issue a program that acts
+/// (ADR 86, 89).
+#[tokio::test]
+async fn a_browser_reopened_by_its_button_types_its_password_again() {
+    let store = Arc::new(MemoryStore::default());
+    let server = super::password_tests::lab(&store).await;
+    super::password_tests::give(&server, "bo", super::password_tests::GOOD).await;
+    let entered = super::password_tests::types(
+        &server,
+        super::password_tests::NEAR,
+        "bo",
+        super::password_tests::GOOD,
+    )
+    .await;
+    let (cookie, _) = entered
+        .cookie(auth::SESSION_COOKIE)
+        .expect("signed in with the password");
+    // A moment after the password, it confirms who is there.
+    let issued = issue_with_cookie(&server, &cookie, "first").await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+
+    // Sign out: the remembered browser is kept for the button.
+    let csrf = csrf_in(
+        &super::password_tests::page(&server, "/sessions", &cookie)
+            .await
+            .body,
+    );
+    let out = call_from(
+        &server,
+        super::password_tests::NEAR,
+        "POST",
+        "/logout",
+        &[("cookie", cookie.as_str()), FORM],
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(out.location(), "/login", "{}", out.body);
+    let (kept, _) = out.cookie(auth::SESSION_COOKIE).expect("kept");
+    let known = super::password_tests::page(&server, "/login", &kept).await;
+    let sent = super::connecting_tests::drawn(&known.body, "/login/known", "", "");
+    let back = call_from(
+        &server,
+        super::password_tests::NEAR,
+        "POST",
+        "/login/known",
+        &[("cookie", kept.as_str()), FORM],
+        &sent,
+    )
+    .await;
+    let (cookie, _) = back.cookie(auth::SESSION_COOKIE).expect("open again");
+
+    // Nothing typed after signing out: the page asks for the password, and a
+    // program that acts is not issued.
+    let page = super::password_tests::page(&server, "/credentials", &cookie).await;
+    assert!(
+        page.body.contains("Confirm with your password"),
+        "{}",
+        page.body
+    );
+    let refused = issue_with_cookie(&server, &cookie, "second").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert!(
+        refused.body.contains("prove first who you are"),
+        "{}",
+        refused.body
+    );
+}

@@ -242,9 +242,12 @@ impl Visit<'_> {
         sent: &Sent,
         inside: &Inside<'_>,
     ) -> Result<(u64, bool), Response> {
-        let opened = self.state.auth.age_of(inside.session).await;
-        // One whose age nobody can tell is as old as can be.
-        let opened = opened.map_or(0, |age| self.now.saturating_sub(age));
+        let opened = self
+            .state
+            .auth
+            .age_of(inside.session)
+            .await
+            .map(|age| self.now.saturating_sub(age));
         let code = self.openid.proved_at(inside.session);
         let wants_code = asked.client.second_factor;
         let second = if wants_code {
@@ -261,7 +264,10 @@ impl Visit<'_> {
             // was another telephone's, proves nothing any more.
             code.filter(|at| second.is_some_and(|second| *at >= second.since))
         } else {
-            Some(code.unwrap_or(opened).max(opened))
+            match (code, opened) {
+                (Some(code), Some(opened)) => Some(code.max(opened)),
+                (code, opened) => code.or(opened),
+            }
         };
         let lasts = asked.client.proof_lasts(asked).map(|lasts| lasts.max(JUST));
         let good = last.filter(|at| {

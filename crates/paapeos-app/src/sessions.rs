@@ -711,6 +711,7 @@ impl Sessions {
             last_used_at: now,
             expires_at: 0,
             locked_at: None,
+            reopened_at: None,
             approval: new.approval,
             password_of: new.password_of,
             unproven: new.unproven,
@@ -966,6 +967,7 @@ impl Sessions {
             }
             let mut next = replaced(&next, fresh, now);
             next.locked_at = None;
+            next.reopened_at = Some(now);
             next.last_used_at = now.max(record.last_used_at);
             next.expires_at = self.policy.expiry(&next);
             if !self.save_over(&next, &record).await? {
@@ -975,6 +977,7 @@ impl Sessions {
             if let Err(error) = self.told(UNLOCK_ACTION, &next, now).await {
                 let mut back = next.clone();
                 back.locked_at = record.locked_at;
+                back.reopened_at = record.reopened_at;
                 back.expires_at = record.expires_at;
                 let _ = self.save_over(&back, &next).await;
                 return Err(error);
@@ -1680,6 +1683,7 @@ mod tests {
             last_used_at,
             expires_at,
             locked_at: None,
+            reopened_at: None,
             approval: None,
             password_of: None,
             unproven: false,

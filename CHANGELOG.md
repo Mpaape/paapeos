@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A browser reopened with its button asks for a password again before it issues a program credential that acts**, or does anything else that needs a fresh proof; signing out ends what the password confirmed before.
+
 ## [0.31.0] - 2026-12-31
 
 ### Changed

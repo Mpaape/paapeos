@@ -345,6 +345,11 @@ pub struct SessionRecord {
     /// it is opened again on that same device (ADR 86).
     #[serde(default)]
     pub locked_at: Option<u64>,
+    /// When it was opened again on that device by its button, in unix
+    /// seconds: reopening proves nothing, so what proved who holds it when
+    /// the session was opened no longer counts (ADR 86, 89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopened_at: Option<u64>,
     /// How it was let in, when somebody approved or invited it (ADR 86).
     #[serde(default)]
     pub approval: Option<Approval>,
@@ -1069,6 +1074,7 @@ mod tests {
             last_used_at: 60,
             expires_at: 86_400,
             locked_at: None,
+            reopened_at: None,
             approval: None,
             password_of: None,
             unproven: false,
