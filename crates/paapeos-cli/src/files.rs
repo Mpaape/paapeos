@@ -326,7 +326,7 @@ async fn save(
     let mut writer = std::io::BufWriter::new(file);
     let downloaded = match &what {
         Download::File { source, path, part } => {
-            download(client, *source, *path, *part, &mut writer).await
+            download(client, source, path, *part, &mut writer).await
         }
         Download::Archive(places) => client.files_archive(places, &mut writer).await,
     };
