@@ -155,7 +155,7 @@ jobs:
       - name: Install musl tools
         if: matrix.builder == 'cargo'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         if: matrix.builder == 'cross'
         with:
           tool: cross@${{ env.CROSS_VERSION }}
@@ -204,7 +204,7 @@ jobs:
       - name: Install musl tools
         if: matrix.builder == 'cargo' && contains(matrix.target, 'linux-musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         if: matrix.builder == 'cross'
         with:
           tool: cross@${{ env.CROSS_VERSION }}
@@ -968,7 +968,7 @@ jobs:
             echo "This release has no Android package, for phones or for Android TV: the repository has no key to sign it with." >> notes.md
           fi
           echo END >> "$GITHUB_OUTPUT"
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         if: needs.meta.outputs.program == 'all'
         with:
           body_path: notes.md
@@ -1008,7 +1008,7 @@ jobs:
             echo
             echo "What changed: [CHANGELOG.md](https://github.com/$REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
           } > notes.md
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         if: needs.meta.outputs.program == 'android'
         with:
           name: paapeOS for Android ${{ needs.meta.outputs.version }}
