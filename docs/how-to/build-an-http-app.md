@@ -36,6 +36,19 @@ and drops anything that is neither data nor a button or a form of your own
 actions (other commands, links that are not `http` or `https`), so send data,
 not markup.
 
+A detail may also carry `"title"`, in place of the widget's title in the
+manifest:
+
+```json
+{"title": "Add account", "blocks": [
+  {"type": "notice", "title": "", "tone": "good",
+   "text": "Ready to add the account.", "detail": null, "code": null}
+]}
+```
+
+paapeOS cleans it as other texts and cuts it to 120 characters; without it, the
+manifest's title stands. An older paapeOS ignores the field.
+
 ```json
 {"blocks": [
   {"type": "notice", "title": "", "tone": "good",
@@ -257,7 +270,10 @@ paapeos app update personal-finance
 ```
 
 An update keeps the grants the new manifest still asks for, and grants
-nothing new unless the operator names it (`--grant-...`).
+nothing new unless the operator names it (`--grant-...`). It names the actions
+left without a grant and the line that grants them; the app's screen lists
+them with one button that grants them, and a form or button dropped for want
+of a grant says the action waits for the permission of the administrator.
 
 ## Troubleshooting
 

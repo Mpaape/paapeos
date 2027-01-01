@@ -238,6 +238,27 @@ fn say(webview: &wry::WebView, text: String) {
         .exec(move |env, activity, _| toast(env, activity, &text));
 }
 
+/// Names the two buttons of the native bar above the web view of a service's
+/// screen, so that they say in the person's language what they do.
+fn name_service_bar(screen: &wry::WebView, back: String, close: String) {
+    screen.handle().exec(move |env, activity, _| {
+        let named: jni::errors::Result<()> = env.with_local_frame(8, |env| {
+            let back = env.new_string(back.as_str())?;
+            let close = env.new_string(close.as_str())?;
+            env.call_method(
+                activity,
+                "setServiceBar",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(&back), JValue::Object(&close)],
+            )?;
+            Ok(())
+        });
+        if named.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    });
+}
+
 /// Sends the screen of a service on to where it is let in. When it is not, and
 /// it has shown nothing yet, the page the person touched is opened in the
 /// phone's browser, where they may sign in, and the empty screen goes; one that
@@ -1506,6 +1527,11 @@ fn run_shell() {
                         })
                         .build(&window)
                         .map_err(|error| error.to_string())?;
+                    name_service_bar(
+                        &screen,
+                        state.text("desktop.play.back"),
+                        state.text("shell.close"),
+                    );
                     Ok((window, screen, shown))
                 });
             match opened {

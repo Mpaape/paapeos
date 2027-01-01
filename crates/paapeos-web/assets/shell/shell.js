@@ -1646,6 +1646,145 @@
     return el;
   }
   setInterval(() => document.querySelectorAll('time[data-since]').forEach(tellSince), 30000);
+  /* A countdown: the ring empties with the time left, and the figures count by this device's clock from the
+     moment the answer was written, so it is right after the telephone was locked. At the end it says so in
+     words, with a sound or a vibration only when the person has touched the screen. */
+  const cdTime = seconds => {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+  };
+  let cdTouched = false;
+  for (const kind of ['pointerdown', 'touchstart']) {
+    addEventListener(kind, () => { cdTouched = true; }, { capture: true, passive: true });
+  }
+  let cdAudio = null;
+  function cdChime() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      cdAudio = cdAudio || new AC();
+      if (cdAudio.state === 'suspended') cdAudio.resume().catch(() => { });
+      const osc = cdAudio.createOscillator(), gain = cdAudio.createGain();
+      osc.type = 'sine'; osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, cdAudio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.2, cdAudio.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, cdAudio.currentTime + 0.45);
+      osc.connect(gain).connect(cdAudio.destination);
+      osc.start(); osc.stop(cdAudio.currentTime + 0.5);
+    } catch (e) { }
+  }
+  function tellCountdown(el) {
+    if (el._cdEnd == null) el._cdEnd = Date.parse(el.dataset.endsAt);
+    const end = el._cdEnd, total = Math.max(1, Number(el.dataset.seconds) || 1);
+    if (!Number.isFinite(end)) return;
+    const leftMs = Math.max(0, end - Date.now());
+    const left = Math.min(total, Math.ceil(leftMs / 1000));
+    const fig = el.querySelector('.cd-fig'), text = cdTime(left);
+    if (fig && fig.textContent !== text) fig.textContent = text;
+    const still = mqStill.matches || os.dataset.motion === 'none' || !!SHELL.still;
+    const arc = el.querySelector('.cd-arc');
+    if (arc && !still && el._cdArc != null) {
+      const frac = Math.min(1, Math.max(0, leftMs / (total * 1000)));
+      arc.setAttribute('stroke-dashoffset', String(el._cdArc * (1 - frac)));
+    }
+    if (leftMs <= 0 && !el._cdDone) {
+      el._cdDone = true;
+      el.classList.add('done');
+      const done = el.querySelector('.cd-done');
+      if (done) done.textContent = T.countdown_done;
+      const act = el.querySelector('.cd-act');
+      if (act) act.hidden = false;
+      if (cdTouched) {
+        if (navigator.vibrate) { try { navigator.vibrate(120); } catch (e) { } }
+        cdChime();
+      }
+    }
+  }
+  function countdown(b, ctx) {
+    const total = Math.max(1, Number(b.seconds) || 1), end = Date.parse(b.ends_at);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 120 120'); svg.setAttribute('class', 'cd-ring'); svg.setAttribute('aria-hidden', 'true');
+    const C = 2 * Math.PI * 54;
+    const circle = cls => {
+      const c = document.createElementNS(ns, 'circle');
+      for (const [k, v] of Object.entries({ cx: 60, cy: 60, r: 54, class: cls })) c.setAttribute(k, v);
+      return c;
+    };
+    const arc = circle('cd-arc');
+    arc.setAttribute('stroke-dasharray', String(C)); arc.setAttribute('stroke-dashoffset', '0');
+    svg.append(circle('cd-track'), arc);
+    const face = h('div', { class: 'cd-face' }, svg, h('strong', { class: 'cd-fig' }, cdTime(total)));
+    const note = Number.isFinite(end)
+      ? h('p', { class: 'note' }, T.countdown_ends.replace('{at}', TM.format(new Date(end))))
+      : null;
+    const done = h('p', { class: 'cd-done', role: 'status', 'aria-live': 'polite' });
+    const act = b.action ? actionLink(b.action, ctx, 'btn sm acc') : null;
+    const actBox = act ? h('div', { class: 'cd-act', hidden: true }, act) : null;
+    const root = h('section', { class: 'blk countdown cd', 'data-ends-at': b.ends_at || '', 'data-seconds': String(total) },
+      heading(b.title), face, note, done, actBox);
+    root._cdEnd = end; root._cdArc = C;
+    if (Number.isFinite(end)) {
+      const leftMs = Math.max(0, end - Date.now());
+      const frac = Math.min(1, Math.max(0, leftMs / (total * 1000)));
+      arc.setAttribute('stroke-dashoffset', String(C * (1 - frac)));
+    }
+    tellCountdown(root);
+    return root;
+  }
+  const tellCountdowns = () => $$('.cd').forEach(tellCountdown);
+  setInterval(tellCountdowns, 250);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tellCountdowns(); });
+  /* A reading block: running text, a reading over each word in ruby, and a
+     word with a place opens it when touched and stays marked while it is open.
+     Punctuation stays joined to the word before it, and no space is added. */
+  const readingPunctuation = text => !!text && !/[\p{L}\p{N}]/u.test(text);
+  function readingLabel(sentence) {
+    let out = '';
+    for (const piece of sentence.pieces || []) {
+      if (!piece || typeof piece.text !== 'string') continue;
+      const word = piece.text.trimEnd();
+      out += !readingPunctuation(piece.text) && piece.reading ? word + ' (' + piece.reading + ')' + piece.text.slice(word.length) : piece.text;
+    }
+    return out;
+  }
+  function readingBlock(b, ctx) {
+    const root = h('section', { class: 'blk reading' }, heading(b.title));
+    for (const sentence of b.sentences || []) {
+      const p = h('p', { class: 'reading-sentence', lang: b.language || null, 'aria-label': readingLabel(sentence) });
+      for (const piece of sentence.pieces || []) {
+        if (!piece || typeof piece.text !== 'string') continue;
+        if (readingPunctuation(piece.text)) { p.append(document.createTextNode(piece.text)); continue; }
+        let word = document.createTextNode(piece.text);
+        if (piece.reading) {
+          const ruby = document.createElement('ruby'), rt = document.createElement('rt');
+          rt.append(document.createTextNode(piece.reading));
+          ruby.append(word, rt);
+          word = ruby;
+        }
+        if (piece.target) {
+          const btn = h('button', { class: 'reading-word', type: 'button', 'data-kind': piece.target.kind });
+          btn.append(word);
+          btn.place = piece.target;
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            root.querySelectorAll('.reading-word[aria-current]').forEach(w => w.removeAttribute('aria-current'));
+            btn.setAttribute('aria-current', 'true');
+            openPlace(piece.target, ctx);
+          });
+          p.append(btn);
+        } else p.append(word);
+      }
+      root.append(p);
+      if (sentence.sense) {
+        const sense = h('p', { class: 'reading-sense' });
+        sense.append(document.createTextNode(sentence.sense));
+        root.append(sense);
+      }
+    }
+    return root;
+  }
   /* A card's commands: the first is a small button, the others stand in a menu of the shell. */
   function cardCommands(c, ctx, host, marked) {
     const all = [marked ? null : c.command, ...(c.more || [])].filter(one => one && one.command);
@@ -2200,6 +2339,8 @@
         return h('section', { class: drawn ? 'blk cq' : 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (drawn ? 'line' : b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx, drawn))));
       }
       case 'days': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, days(b));
+      case 'countdown': return countdown(b, ctx);
+      case 'reading': return readingBlock(b, ctx);
       case 'notice': {
         const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
         if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }
@@ -3077,9 +3218,11 @@
   const under = win => win.views.filter(v => !v.over).pop();
   const rowTo = (win, target) => [...win.body.querySelectorAll('[data-kind=app_screen]')].find(row => samePlace(row.place, target));
   function markRow(win, target) {
-    win.body.querySelectorAll('[data-kind=app_screen][aria-current]').forEach(row => row.removeAttribute('aria-current'));
+    win.body.querySelectorAll('[data-kind=app_screen][aria-current],.reading-word[aria-current]').forEach(row => row.removeAttribute('aria-current'));
     const row = target && rowTo(win, target);
     if (row) row.setAttribute('aria-current', 'true');
+    const word = target && [...win.body.querySelectorAll('.reading-word')].find(w => w.place && (samePlace(w.place, target) || JSON.stringify(w.place) === JSON.stringify(target)));
+    if (word) word.setAttribute('aria-current', 'true');
   }
   /* Tab stays inside a sheet */
   function hold(e, el) {
@@ -4729,6 +4872,40 @@
             return out;
           };
           const groups = Array.isArray(r.body.groups) && r.body.groups.length ? r.body.groups : grouped(sessions);
+          const revoke = async (ids, button) => {
+            button.disabled = true;
+            for (const id of ids) {
+              const answer = await api('DELETE', '/api/v1/sessions/' + encodeURIComponent(id)).catch(() => null);
+              if (!answer || !answer.ok) {
+                button.disabled = false;
+                S.toast((answer && answer.body && answer.body.error) || T.sessions_revoke_failed);
+                return false;
+              }
+            }
+            return true;
+          };
+          const idle = sessions.filter(session => {
+            const at = Date.parse(session.last_used_at);
+            return !session.current && !Number.isNaN(at) && Date.now() - at >= 7 * 86400000;
+          });
+          if (idle.length) {
+            const question = T.sessions_revoke_idle_question.replace('{count}', String(idle.length));
+            const open = h('button', { class: 'btn danger', type: 'button' }, T.sessions_revoke_idle);
+            const yes = h('button', { class: 'btn danger', type: 'button' }, T.sessions_revoke_yes);
+            const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
+            const box = h('div', { class: 'confirm', role: 'alertdialog', hidden: true, 'aria-label': question },
+              h('p', { class: 'cq' }, question),
+              h('div', { class: 'acts' }, yes, no));
+            open.addEventListener('click', () => { box.hidden = false; open.disabled = true; yes.focus(); });
+            no.addEventListener('click', () => { box.hidden = true; open.disabled = false; open.focus(); });
+            yes.addEventListener('click', async () => {
+              yes.disabled = true;
+              no.disabled = true;
+              if (await revoke(idle.map(session => session.id), yes)) load();
+              else { yes.disabled = false; no.disabled = false; }
+            });
+            section.append(h('div', { class: 'idle' }, open, box));
+          }
           const rows = h('div', { class: 'rows' });
           for (const group of groups) {
             const one = (group.sessions || [])[0] || {};
@@ -4745,20 +4922,11 @@
               acts.append(out);
             }
             if (others.length) {
-              const revoke = h('button', { class: 'btn', type: 'button' }, T.sessions_revoke);
-              revoke.addEventListener('click', async () => {
-                revoke.disabled = true;
-                for (const session of others) {
-                  const answer = await api('DELETE', '/api/v1/sessions/' + encodeURIComponent(session.id)).catch(() => null);
-                  if (!answer || !answer.ok) {
-                    revoke.disabled = false;
-                    S.toast((answer && answer.body && answer.body.error) || T.sessions_revoke_failed);
-                    return;
-                  }
-                }
-                load();
+              const button = h('button', { class: 'btn', type: 'button' }, T.sessions_revoke);
+              button.addEventListener('click', async () => {
+                if (await revoke(others.map(session => session.id), button)) load();
               });
-              acts.append(revoke);
+              acts.append(button);
             }
             rows.append(h('div', { class: 'rw' }, info, acts));
           }

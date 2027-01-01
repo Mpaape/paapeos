@@ -115,9 +115,9 @@ What needs a person, grouped as in the overview (stopped first), and how many he
 
 Media libraries, what is playing, downloads, missing items and requests waiting for approval. `--json`: `/api/v1/media`.
 
-### `paapeos code`
+### `paapeos code [--tab projects|repositories] [--filter TEXT]`
 
-Repositories on each code host. `--json`: `/api/v1/code`.
+Repositories on each code host. With `--tab` or `--filter`, draws the code's tab as the web page does: projects, or every repository, filtered by `--filter` when given (which selects the repositories tab when `--tab` is left out). `--json`: `/api/v1/code`, or the tab's screen.
 
 ### `paapeos ml`
 
@@ -215,11 +215,15 @@ Use `--remember` to keep a browser signed in and `--name` to name a program.
 
 Running `paapeos devices` also lists devices. `sessions` remains an alias for `devices`.
 
-The browsers and devices signed in to the server that the token may see: every one for an operator token, the token's own otherwise. Each row has the session's id, the device (marked when it is this device, a program signed in with `paapeos login`, or remembered), who it signed in as, when it was last used and when it ends unless it is used again. A note says so when the server keeps sessions in memory, where they end with the server. Never a secret. `--json` prints `GET /api/v1/sessions`.
+The browsers and devices signed in to the server that the token may see: every one for an operator token, the token's own otherwise. Sessions of one person and device are one row, with every session's id, the device (marked when it is this device, a program signed in with `paapeos login`, or remembered), who it signed in as, when it was last used and when it ends unless it is used again. When some are not used for seven days, it says how many and how to sign them out. A note says so when the server keeps sessions in memory, where they end with the server. Never a secret. `--json` prints `GET /api/v1/sessions`.
 
 ### `paapeos devices revoke <id>`
 
 Signs one browser or device out at its next request; the others stay signed in. The server audits it (`session.revoke`). Exit code 4 for a session that does not exist or that the token may not see. See [stay signed in on your devices](../how-to/stay-signed-in.md).
+
+### `paapeos devices revoke-idle [--yes]`
+
+Signs out every session that has not been used for seven days, keeping this device signed in. Asks first; `--yes` skips the question, which a script without a terminal needs. Each revocation is audited (`session.revoke`).
 
 ### `paapeos routes`
 
@@ -302,7 +306,8 @@ before `settings`, in the environment or in the configuration.
   files_dir`.
 - A new service is private to you, or to `--private-to NAME`;
   `paapeos people access` lets others.
-- `remove` and `restore` ask first; `--yes` skips it.
+- `history` shows the same list by day as the History part of Settings, naming what changed in words and the versions to go back to.
+- `remove` and `restore` ask first; `--yes` skips it. The question of `restore` lists what going back undoes.
 
 ### `paapeos people [list|show|add|rename|role|sees|accounts|remove|invite|sign-out|link|from-file|access|programs]`
 
@@ -463,14 +468,18 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
 - `paapeos tasks artifacts <id> [GENERATION/NAME] [--out FILE]`: the files the task's attempts left ([ADR 29](../adr/0029-studio.md)), with their size and SHA-256; with a file, saves it (to its own name here, or `--out`).
 - `paapeos tasks cancel <id> [--yes]`: cancels it; one that runs stops when its machine confirms. `paapeos tasks retry <id> [--yes]` runs again a task that waits for an operator, knowing that its last attempt may have done its work. Both ask `[y/N]` first; `--json` prints the task.
 
-### `paapeos app [list|show|install|update|remove|enable|disable|screen|run|search]`
+### `paapeos requests`
+
+The requests of installed apps that wait for you: the app, what it asks and since when, and where it opens in the app. Nothing is approved here. `paapeos app requests` is the same. `--json` prints `GET /api/v1/apps/requests`.
+
+### `paapeos app [list|show|requests|install|update|remove|enable|disable|screen|run|search]`
 
 Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)). Installing is off unless the server's configuration turns it on (`[app_platform] enabled = true`). Reading needs a viewer token; everything that changes an app, or runs one of its actions, needs an operator token, and the server audits it. A first walk through: [install your first app](../tutorials/install-an-app.md).
 
 - `paapeos app list` (`ls`): every installed app: id, name, version, entry kind (`http`, `link`, `native`), section, enabled or disabled, health. `--json`: `/api/v1/apps/installed`.
 - `paapeos app show <id>`: the app, what it was granted (what it reads, which actions, whether it notifies), every manifest it was installed with, and what it asks for, with each action's id and label: what may be granted with `app update`. `--json`: `/api/v1/apps/installed/{id}`.
 - `paapeos app install (--endpoint URL | --manifest FILE) [--grant-read CAP]... [--grant-action ID]... [--grant-notify] [--grant-all] [--service ID] [--disabled] [--yes]`: an app served over HTTP is installed from its address, and the server reads the manifest the app serves; a link or native app from its manifest file. Nothing is granted unless named; `--grant-all` grants everything the manifest asks for. For an app served over HTTP it asks first: the app is installed disabled and granted nothing, its actions are listed with their labels beside what else it asks for, and after a yes exactly that is granted and the app enabled; a no removes it again. `--yes` skips the question and is needed with `--json` or without a terminal. Prints the app's secret once: give it to the app, which checks it on every call of the server. `--json`: `{"app", "secret"}`.
-- `paapeos app update <id> [--manifest FILE] [--grant-...] [--set-grants]`: reads an HTTP app's manifest again (or takes the new file of a link or native app); a newer version replaces the installed one and keeps the grants it still asks for. With grants named (or `--set-grants` and none), the grants are replaced.
+- `paapeos app update <id> [--manifest FILE] [--grant-...] [--set-grants]`: reads an HTTP app's manifest again (or takes the new file of a link or native app); a newer version replaces the installed one and keeps the grants it still asks for. With grants named (or `--set-grants` and none), the grants are replaced. After an update it names the actions left without a grant and prints the exact `paapeos app update` line that grants them; `--json` carries their ids as `ungranted`.
 - `paapeos app remove <id> [--yes]`: removes the app and its manifests; asks `[y/N]` first. `paapeos app enable <id>` and `paapeos app disable <id>`: a disabled app is kept, but never contacted nor shown.
 - `paapeos app screen <id> [widget]`: draws one widget from the blocks the app sends, after the server read them as untrusted data; without a widget, the app's first screen of its own.
 - `paapeos app run <id> <action> [--param NAME=VALUE]... [--yes]`: runs an action the app was granted. A value is read as JSON when it can be (`5`, `true`, `"5"`), as text otherwise. Asks `[y/N]` first; exits with 6 unless the app says it succeeded.
@@ -568,7 +577,7 @@ Your own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messag
 - `paapeos study new <name>`, `paapeos study add <deck> --front TEXT --back TEXT`: make a deck, add a card.
 - `paapeos study update-card <card> --front TEXT --back TEXT`: change a card's question and answer, keeping its review schedule and history (`edit-card` is accepted too).
 - `paapeos study cards <deck>`, `paapeos study due <deck>`: every card with its answer; the questions due now.
-- `paapeos study review <deck>`: in a terminal, each due card's question, Enter for the answer, then `1` again, `2` hard, `3` good or `4` easy (`q` stops); it says when the card comes back.
+- `paapeos study review <deck>`: in a terminal, each due card's question, Enter or Space for the answer, then `1` again, `2` hard, `3` good or `4` easy (`q` stops); it says when the card comes back.
 - `paapeos study answer <card> <grade>`: the same for one card, for scripts.
 - `paapeos study delete-deck <deck> [--yes]`, `paapeos study delete-card <card> [--yes]`: remove; ask first.
 
@@ -606,7 +615,7 @@ Your folders and the ones shared with you ([ADR 36](../adr/0036-files.md)): the 
 - `paapeos files` or `paapeos files ls`: your roots, yours first, then the shared ones; a source that did not answer says so.
 - `paapeos files ls <source>[:<path>] [--offset N]`: one page of a folder (100 entries), folders first: a name, an icon and when it changed. Names with a line break or other control characters are shown escaped.
 - `paapeos files find <text>`: files and folders whose name contains the text, case ignored, within the server's limits of depth, entries, results and time; it says when it stopped early.
-- `paapeos files get <source>:<path>... [-o FILE|-] [--force]` (also `download`): downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. With several places or a folder, each file is saved one at a time in `--output` (the current folder by default), keeping its path from the source. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole. `--offset BYTES` and `--length BYTES` download only a part of one file.
+- `paapeos files get <source>:<path>... [-o FILE|-] [--force] [--zip]` (also `download`): downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. With several places or a folder, each file is saved one at a time in `--output` (the current folder by default), keeping its path from the source. With `--zip`, the chosen files and folders are streamed as one zip to `--output` (or `files.zip` in this folder), written whole or not at all. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole. `--offset BYTES` and `--length BYTES` download only a part of one file.
 
 What changes something ([ADR 93](../adr/0093-writing-files.md)) needs the source's `writers` to let you do it ([who writes](adapters.md#who-writes)); otherwise the command says which option would. Nothing is replaced unless you say so: `--if-exists keep-both` takes the next free name, `--if-exists replace` sends what is there to the trash.
 
@@ -686,12 +695,13 @@ The certificate comes from the public `GET /api/v1/trust`; a server this machine
 - `paapeos trust install [--dry-run] [--fingerprint FP] [--yes]`: `--dry-run` prints every step and does nothing; a step that fails undoes the files already written. `--yes` needs `--fingerprint`. When the configuration file names this server, its `ca_cert` is set too: this command does not read the system's store.
 - `paapeos trust remove [--dry-run] [--yes]`: takes it out again.
 
-### `paapeos notifications [list|read|clear|subscriptions|subscribe]`
+### `paapeos notifications [list|read|not-me|clear|subscriptions|subscribe]`
 
 Your own notifications: the events of the topics you subscribed to, what became of the films and series you asked for, and what an app told you alone, once you said yes to it. Nobody is subscribed to anything until they choose.
 
-- `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
+- `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread. A notice of a new access offers **Not me** on a line of its own, with the id of the approval.
 - `paapeos notifications read [<id>]`: marks one read, or every one.
+- `paapeos notifications not-me <id> [--yes]`: ends the access of a device approval, and what came from it. Asks first; the server answers it only for a browser session of a person.
 - `paapeos notifications clear [<group>]`: removes your notifications of one group (`asking`, `access`, `account`, `upkeep`, `services`, `network`, `tasks`, `media`, `messages`, `app_news`, `apps`, `actions`, `other`), or every one. What happened stays in the event log.
 - `paapeos notifications subscriptions`: your topics.
 - `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`), or `mine:<id>` for [what an app tells you alone](app-manifest.md#a-notice-for-one-user). None subscribes to nothing. A topic whose events you could not read is refused by name.

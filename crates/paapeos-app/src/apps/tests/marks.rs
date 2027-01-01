@@ -12,6 +12,7 @@ fn read(lang: Lang, blocks: Value) -> Vec<Block> {
         manifest: Manifest::from_toml(HTTP).unwrap(),
         state: AppState::Enabled,
         grants: Grants::default(),
+        ungranted: Vec::new(),
         endpoint: None,
         service: None,
         installed_at: 0,
@@ -38,7 +39,7 @@ fn read(lang: Lang, blocks: Value) -> Vec<Block> {
     };
     let allowed = [BlockKind::Cards, BlockKind::Days, BlockKind::Chart];
     let bytes = serde_json::to_vec(&json!({ "blocks": blocks })).unwrap();
-    screen_blocks(&bytes, &allowed, &reader).unwrap()
+    screen_answer(&bytes, &allowed, &reader).unwrap().blocks
 }
 
 #[test]

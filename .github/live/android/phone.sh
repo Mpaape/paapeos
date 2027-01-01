@@ -196,6 +196,11 @@ id = "certificates"
 adapter = "certificate-files"
 [services.options]
 authority_file = "$tls/ca.pem"
+[[services]]
+id = "example"
+adapter = "web"
+name = "Example service"
+url = "http://$name/service/"
 CONF
 "$paaped" > "$out/server.log" 2>&1 &
 live_wait http://127.0.0.1:18751/healthz 60
@@ -204,6 +209,34 @@ for person in ana bo; do
   live_keep "$person" "$(openssl rand -hex 8)"
   "$paaped" password --user "$person" < "$LIVE_DIR/$person"
 done
+
+# The service a person opens from the shell: two pages of its own, to try the
+# bar of the client and the system's Back in a service's screen.
+mkdir -p "$LIVE_DIR/service"
+cat > "$LIVE_DIR/service/index.html" <<'HTML'
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example service</title>
+<style>
+body { font: 20px/1.4 system-ui, sans-serif; background: #fff; color: #111; padding: 1rem; }
+a { display: inline-block; padding: .75rem 1rem; }
+</style>
+<h1>Example service</h1>
+<p><a href="/service/second.html">Second page</a></p>
+HTML
+cat > "$LIVE_DIR/service/second.html" <<'HTML'
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Second page</title>
+<style>
+body { font: 20px/1.4 system-ui, sans-serif; background: #fff; color: #111; padding: 1rem; }
+a { display: inline-block; padding: .75rem 1rem; }
+</style>
+<h1>Second page</h1>
+<p><a href="/service/">Back to first</a></p>
+HTML
 
 # The proxy before the server, which holds the certificate, passes plain http on
 # (docs/how-to/trust-the-house.md) and says who asked for what. It has ports of
@@ -222,11 +255,17 @@ https://$name:18443 {
 }
 http://$name:18080 {
 	log
-	reverse_proxy 127.0.0.1:18751
+	handle_path /service/* {
+		root * /srv
+		file_server
+	}
+	handle {
+		reverse_proxy 127.0.0.1:18751
+	}
 }
 CADDY
 python3 "$here/_phone.py" between 18752 18751 "$LIVE_DIR" > "$LIVE_DIR/log/between" 2>&1 &
-docker run -d --name phone-proxy --network host -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/tls:ro" \
+docker run -d --name phone-proxy --network host -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/tls:ro" -v "$LIVE_DIR/service:/srv:ro" \
   caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7 > /dev/null
 sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-ports 18443
 sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 80 -j REDIRECT --to-ports 18080

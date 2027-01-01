@@ -9,11 +9,15 @@
 //! done on a television, and the rest of paapeOS is on its other clients.
 
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Screen, Tone};
+use paapeos_core::presentation::ui::{
+    Action, Block, Card, CardStyle, Cell, ReadingSentence, Screen, Tone,
+};
 
 /// A screen as the television draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
+    /// The screen's own title, in place of the place's name.
+    pub title: String,
     /// What it shows, top to bottom.
     pub parts: Vec<Part>,
 }
@@ -31,6 +35,27 @@ pub enum Part {
         tone: Tone,
         /// The sentence.
         text: String,
+    },
+    /// A countdown to a moment, counted by the television's own clock.
+    Countdown {
+        /// The heading.
+        title: String,
+        /// When it ends, RFC 3339.
+        ends_at: String,
+        /// How long it lasts, in seconds.
+        seconds: u32,
+        /// What is offered once it ends.
+        action: Option<Action>,
+    },
+    /// Running text to read, with a sense below each sentence. The television
+    /// has no touch: a reading stands in parentheses after its word.
+    Reading {
+        /// The heading.
+        title: String,
+        /// The language of the text, as a BCP 47 tag.
+        language: String,
+        /// The sentences, in order.
+        sentences: Vec<ReadingSentence>,
     },
 }
 
@@ -276,11 +301,13 @@ impl Page {
     ///     }],
     /// };
     /// let page = Page::from_screen(&screen);
+    /// assert_eq!(page.title, "Games");
     /// assert!(matches!(&page.parts[0], Part::Row(row) if row.items[0].title == "Saturday"));
     /// ```
     #[must_use]
     pub fn from_screen(screen: &Screen) -> Page {
         Page {
+            title: screen.title.clone(),
             parts: screen.blocks.iter().filter_map(part).collect(),
         }
     }
@@ -323,6 +350,26 @@ fn part(block: &Block) -> Option<Part> {
             title: title.clone(),
             tone: *tone,
             text: text.clone(),
+        }),
+        Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        } => Some(Part::Countdown {
+            title: title.clone(),
+            ends_at: ends_at.clone(),
+            seconds: *seconds,
+            action: action.clone(),
+        }),
+        Block::Reading {
+            title,
+            language,
+            sentences,
+        } => Some(Part::Reading {
+            title: title.clone(),
+            language: language.clone(),
+            sentences: sentences.clone(),
         }),
         _ => None,
     }
@@ -406,6 +453,7 @@ mod tests {
              "text": "No library.", "detail": "in the file", "code": "[[services]]"},
             {"type": "future_block", "anything": 1},
         ])));
+        assert_eq!(page.title, "Games");
         assert_eq!(page.parts.len(), 2);
         assert!(matches!(
             &page.parts[0],
@@ -419,6 +467,49 @@ mod tests {
                 text: "No library.".into(),
             }
         );
+    }
+
+    #[test]
+    fn a_countdown_is_drawn_with_its_end_and_action() {
+        let page = Page::from_screen(&screen(json!([
+            {"type": "countdown", "title": "Rest", "ends_at": "2027-01-01T00:01:30Z",
+             "seconds": 90, "action": {"label": "Next set", "url": "https://gym.example.org/next"}}
+        ])));
+        assert_eq!(
+            page.parts,
+            [Part::Countdown {
+                title: "Rest".into(),
+                ends_at: "2027-01-01T00:01:30Z".into(),
+                seconds: 90,
+                action: Some(Action {
+                    label: "Next set".into(),
+                    url: "https://gym.example.org/next".into(),
+                    target: None,
+                }),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_reading_is_drawn_with_its_sentences_and_language() {
+        let page = Page::from_screen(&screen(json!([
+            {"type": "reading", "title": "Lesson", "language": "ja",
+             "sentences": [{"pieces": [
+                 {"text": "こんにちは", "reading": "konnichiwa"},
+                 {"text": "。"}
+             ], "sense": "Hello."}]}
+        ])));
+        let [Part::Reading {
+            title,
+            language,
+            sentences,
+        }] = &page.parts[..]
+        else {
+            panic!("reading: {:?}", page.parts);
+        };
+        assert_eq!((title.as_str(), language.as_str()), ("Lesson", "ja"));
+        assert_eq!(sentences[0].pieces.len(), 2);
+        assert_eq!(sentences[0].sense.as_deref(), Some("Hello."));
     }
 
     #[test]

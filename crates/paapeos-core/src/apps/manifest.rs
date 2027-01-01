@@ -291,6 +291,10 @@ pub enum BlockKind {
     Form,
     /// Days, each done, of rest or without a record (ADR 87).
     Days,
+    /// A countdown to a moment, with what can be done once it ends.
+    Countdown,
+    /// Running text to read, with a reading over a word and where it opens.
+    Reading,
     /// One this build does not know, read from a newer server; refused in
     /// a manifest.
     #[serde(other)]

@@ -18,7 +18,9 @@
 //!
 //! Whose screen it is, the app never says: the frame of a place is the
 //! core's, and one an app sends is dropped. Under that frame its tables and
-//! forms keep the titles it gave them. Nor does it say which figure its
+//! forms keep the titles it gave them. A screen may give its own title,
+//! cleaned as other texts and cut to the length of a widget's manifest title;
+//! without one, the manifest's stands. Nor does it say which figure its
 //! screen has: the core reads one from the pieces (ADR 88), and a figure an
 //! app sends is dropped too.
 
@@ -27,13 +29,17 @@ use super::{asks, forms, Question};
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
 pub use paapeos_core::apps::{BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
+use paapeos_core::model::time;
 use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::days::Days;
 pub use paapeos_core::presentation::format::clean_to;
+use paapeos_core::presentation::format::shortened;
 use paapeos_core::presentation::icons::{icon_name, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Column, Command, DaySeries,
-    Fact, Mark, Meter, Named, Picture, Series, SeriesKind, Status, Target, Tone,
+    Fact, Mark, Meter, Named, Picture, ReadingPiece, ReadingSentence, Series, SeriesKind, Status,
+    Target, Tone, COUNTDOWN_SECONDS_MAX, COUNTDOWN_SECONDS_MIN, READING_PIECES_MAX,
+    READING_SENSE_MAX, READING_SENTENCES_MAX, READING_TEXT_MAX,
 };
 use serde_json::{Map, Value};
 
@@ -43,6 +49,9 @@ pub const SCREEN_MAX_BYTES: usize = 256 * 1024;
 pub const CARDS_MAX: usize = 64;
 /// The most bytes of one text.
 pub const TEXT_MAX_BYTES: usize = 2048;
+/// The most characters of a screen's own title, the limit of a widget's
+/// title in the manifest.
+pub const TITLE_MAX: usize = 120;
 /// The most facts of a hero, lines or meters of a card, tags of a cell.
 pub const SMALL_LIST_MAX: usize = 16;
 /// The most points of a trend.
@@ -129,6 +138,8 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
         Block::Chart { .. } => Some(BlockKind::Chart),
         Block::Form { .. } => Some(BlockKind::Form),
         Block::Days { .. } => Some(BlockKind::Days),
+        Block::Countdown { .. } => Some(BlockKind::Countdown),
+        Block::Reading { .. } => Some(BlockKind::Reading),
         _ => None,
     }
 }
@@ -140,6 +151,16 @@ fn own_place(target: &Target, reader: &Reader<'_>) -> Option<Target> {
     Some(place)
 }
 
+/// What became of a call of one of an app's own actions on its screen.
+pub(super) enum OwnCall<'a> {
+    /// The reader may run it, and the core's call is kept.
+    Ready(&'a ActionDeclaration, Command),
+    /// The manifest declares the action, but the app was not granted it.
+    NeedsGrant(&'a ActionDeclaration),
+    /// Undeclared, malformed, or not this reader's to run.
+    Dropped,
+}
+
 /// `command` as the core sends it, when the app may name it on this screen:
 /// a call of one of its own declared actions, that this reader may run, with
 /// arguments that match their declaration. With it, that declaration, for the
@@ -147,14 +168,19 @@ fn own_place(target: &Target, reader: &Reader<'_>) -> Option<Target> {
 /// danger the declaration's; where to go afterwards is kept when it is a
 /// screen of the app. A question that names what a form still asks for is
 /// the one made of the label: the values are in the form, above it.
-pub(super) fn own_call<'a>(
+pub(super) fn own_call_state<'a>(
     command: &Command,
     which: Given,
     reader: &Reader<'a>,
-) -> Option<(&'a ActionDeclaration, Command)> {
-    let (declared, arguments) = reader.app.manifest.own_call(command, which).ok()?;
+) -> OwnCall<'a> {
+    let Ok((declared, arguments)) = reader.app.manifest.own_call(command, which) else {
+        return OwnCall::Dropped;
+    };
+    if !reader.app.grants.may_run(declared.id.as_str()) {
+        return OwnCall::NeedsGrant(declared);
+    }
     if !(reader.may_run)(declared) {
-        return None;
+        return OwnCall::Dropped;
     }
     let confirm = asks(declared, &reader.app.grants).map(|question| {
         let mut text = question.text(reader.tx);
@@ -165,7 +191,7 @@ pub(super) fn own_call<'a>(
         format!("{}: {question}", reader.name())
     });
     let Command::Call { action, then, .. } = command else {
-        return None;
+        return OwnCall::Dropped;
     };
     let call = Command::Call {
         action: action.clone(),
@@ -177,7 +203,19 @@ pub(super) fn own_call<'a>(
             .and_then(|target| own_place(target, reader))
             .map(Box::new),
     };
-    Some((declared, call))
+    OwnCall::Ready(declared, call)
+}
+
+/// The same, when it is ready to send.
+pub(super) fn own_call<'a>(
+    command: &Command,
+    which: Given,
+    reader: &Reader<'a>,
+) -> Option<(&'a ActionDeclaration, Command)> {
+    match own_call_state(command, which, reader) {
+        OwnCall::Ready(declared, call) => Some((declared, call)),
+        OwnCall::NeedsGrant(_) | OwnCall::Dropped => None,
+    }
 }
 
 /// Whether `question` names a parameter of `declared` that is not `given`.
@@ -241,26 +279,62 @@ pub(super) fn label_of(declared: &ActionDeclaration, reader: &Reader<'_>) -> Str
     declared.labels.pick(&declared.label, lang).to_string()
 }
 
-/// A button of the app, with the label its manifest declares; `None` when the
-/// core drops it. `buttons` counts the ones the screen kept, for tables and
-/// cards alike.
-fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Option<CardCommand> {
-    if *buttons >= BUTTONS_MAX {
-        return None;
+/// The sentence shown where a form or button of `declared` was dropped for
+/// want of a grant.
+pub(super) fn waits_for_grant(declared: &ActionDeclaration, reader: &Reader<'_>) -> String {
+    let action = clean(&label_of(declared, reader));
+    reader
+        .tx
+        .t("apps.action_waits")
+        .replace("{action}", &action)
+}
+
+/// The notice in place of a form dropped for want of a grant.
+fn waiting_notice(declared: &ActionDeclaration, reader: &Reader<'_>) -> Block {
+    Block::Notice {
+        title: String::new(),
+        tone: Tone::NotConfigured,
+        text: waits_for_grant(declared, reader),
+        detail: None,
+        code: None,
     }
-    let (declared, command) = own_call(command, Given::All, reader)?;
-    *buttons += 1;
-    Some(CardCommand {
-        label: label_of(declared, reader),
-        command,
-    })
+}
+
+/// What became of a button of the app.
+enum Buttoned {
+    /// Kept with the label its manifest declares.
+    Ready(CardCommand),
+    /// Dropped because the app was not granted its action.
+    NeedsGrant(String),
+    /// Dropped for another reason.
+    Dropped,
+}
+
+/// A button of the app, with the label its manifest declares. `buttons`
+/// counts the ones the screen kept, for tables and cards alike.
+fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Buttoned {
+    if *buttons >= BUTTONS_MAX {
+        return Buttoned::Dropped;
+    }
+    match own_call_state(command, Given::All, reader) {
+        OwnCall::Ready(declared, command) => {
+            *buttons += 1;
+            Buttoned::Ready(CardCommand {
+                label: label_of(declared, reader),
+                command,
+            })
+        }
+        OwnCall::NeedsGrant(declared) => Buttoned::NeedsGrant(waits_for_grant(declared, reader)),
+        OwnCall::Dropped => Buttoned::Dropped,
+    }
 }
 
 fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
     match cell {
         Cell::Command { command, .. } => match button(&command, reader, buttons) {
-            Some(CardCommand { label, command }) => Cell::Command { label, command },
-            None => Cell::Empty,
+            Buttoned::Ready(CardCommand { label, command }) => Cell::Command { label, command },
+            Buttoned::NeedsGrant(text) => Cell::Warning { text },
+            Buttoned::Dropped => Cell::Empty,
         },
         Cell::Text { text } => Cell::Text { text: clean(&text) },
         Cell::Code { text } => Cell::Code { text: clean(&text) },
@@ -344,25 +418,48 @@ fn picture(sent: Option<&Picture>, reader: &Reader<'_>, pictures: &mut usize) ->
 
 fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize, buttons: &mut usize) -> Card {
     let picture = picture(card.picture.as_ref(), reader, pictures);
-    let command = card
-        .command
-        .as_ref()
-        .and_then(|asked| button(&asked.command, reader, buttons));
+    let mut waiting = Vec::new();
+    let command =
+        card.command
+            .as_ref()
+            .and_then(|asked| match button(&asked.command, reader, buttons) {
+                Buttoned::Ready(done) => Some(done),
+                Buttoned::NeedsGrant(text) => {
+                    waiting.push(text);
+                    None
+                }
+                Buttoned::Dropped => None,
+            });
     let more = card
         .more
         .iter()
-        .filter_map(|asked| button(&asked.command, reader, buttons))
+        .filter_map(|asked| match button(&asked.command, reader, buttons) {
+            Buttoned::Ready(done) => Some(done),
+            Buttoned::NeedsGrant(text) => {
+                waiting.push(text);
+                None
+            }
+            Buttoned::Dropped => None,
+        })
         .collect();
+    let mut lines: Vec<String> = card
+        .lines
+        .iter()
+        .take(SMALL_LIST_MAX)
+        .map(|l| clean(l))
+        .collect();
+    for text in waiting {
+        if lines.len() < SMALL_LIST_MAX {
+            lines.push(text);
+        } else if let Some(last) = lines.last_mut() {
+            *last = text;
+        }
+    }
     Card {
         title: clean(&card.title),
         eyebrow: card.eyebrow.as_deref().map(clean),
         subtitle: card.subtitle.as_deref().map(clean),
-        lines: card
-            .lines
-            .iter()
-            .take(SMALL_LIST_MAX)
-            .map(|l| clean(l))
-            .collect(),
+        lines,
         status: card.status.map(|status| Status {
             health: status.health,
             label: clean(&status.label),
@@ -554,7 +651,13 @@ fn block(
             };
             let form = match &command {
                 Command::Open { target } if main => forms::opens(target, reader)?,
-                _ => forms::form(&sent, reader)?,
+                _ => match forms::form(&sent, reader) {
+                    Ok(form) => form,
+                    Err(forms::Refused::NeedsGrant(declared)) => {
+                        return Some(waiting_notice(declared, reader));
+                    }
+                    Err(forms::Refused::Dropped) => return None,
+                },
             };
             kept.forms += 1;
             form
@@ -635,6 +738,78 @@ fn block(
             i18n: reader.tx.i18n,
             lang: reader.tx.lang,
         }),
+        Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        } => {
+            let Some(ends) = time::unix(&ends_at) else {
+                return Some(Block::Notice {
+                    title: clean(&title),
+                    tone: Tone::Failed,
+                    text: reader.tx.t("apps.block_broken").to_string(),
+                    detail: None,
+                    code: None,
+                });
+            };
+            let action = action.and_then(|action| {
+                let label = clean_to(&action.label, 120);
+                if label.is_empty() {
+                    return None;
+                }
+                let url = web(&action.url);
+                let target = action.target.as_ref().and_then(|t| own_place(t, reader));
+                if url.is_none() && target.is_none() {
+                    return None;
+                }
+                Some(Action {
+                    label,
+                    url: url.unwrap_or_default(),
+                    target,
+                })
+            });
+            Block::Countdown {
+                title: clean(&title),
+                ends_at: time::rfc3339(ends),
+                seconds: seconds.clamp(COUNTDOWN_SECONDS_MIN, COUNTDOWN_SECONDS_MAX),
+                action,
+            }
+        }
+        Block::Reading {
+            title,
+            language,
+            sentences,
+        } => Block::Reading {
+            title: clean(&title),
+            language: clean(&language),
+            sentences: sentences
+                .into_iter()
+                .take(READING_SENTENCES_MAX)
+                .map(|sentence| ReadingSentence {
+                    pieces: sentence
+                        .pieces
+                        .into_iter()
+                        .take(READING_PIECES_MAX)
+                        .map(|piece| ReadingPiece {
+                            text: clean_to(&piece.text, READING_TEXT_MAX),
+                            reading: piece
+                                .reading
+                                .map(|reading| clean_to(&reading, READING_TEXT_MAX))
+                                .filter(|reading| !reading.is_empty()),
+                            target: piece
+                                .target
+                                .as_ref()
+                                .and_then(|target| own_place(target, reader)),
+                        })
+                        .collect(),
+                    sense: sentence
+                        .sense
+                        .map(|sense| clean_to(&sense, READING_SENSE_MAX))
+                        .filter(|sense| !sense.is_empty()),
+                })
+                .collect(),
+        },
         _ => return None,
     })
 }
@@ -643,34 +818,51 @@ fn block(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable(pub String);
 
-/// The blocks of an app's screen answer, cleaned and limited, keeping only
-/// the `allowed` types, and only the buttons and the forms `reader` may send.
-/// A block that cannot be read is replaced by a notice saying so. A
-/// chart without a summary has one written in the reader's language. The mark
-/// of the main button (ADR 87) is kept once, with the form directly after it.
+/// What an app answered for one screen: its own title, when it gave one,
+/// cleaned and limited, and its blocks, also cleaned and limited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenRead {
+    /// The title the app gave, or `None` to use the widget's manifest title.
+    pub title: Option<String>,
+    /// The blocks, top to bottom.
+    pub blocks: Vec<Block>,
+}
+
+/// The title and blocks of an app's screen answer, cleaned and limited,
+/// keeping only the `allowed` block types, and only the buttons and the forms
+/// `reader` may send. The title is cleaned as other texts and cut to
+/// [`TITLE_MAX`] characters; a missing or blank one is `None`. A block that
+/// cannot be read is replaced by a notice saying so. A chart without a
+/// summary has one written in the reader's language. The mark of the main
+/// button (ADR 87) is kept once, with the form directly after it.
 ///
 /// # Errors
 ///
 /// [`Unreadable`] when the answer is larger than [`SCREEN_MAX_BYTES`] or is
 /// not a JSON object with a list of blocks.
-pub fn screen_blocks(
+pub fn screen_answer(
     bytes: &[u8],
     allowed: &[BlockKind],
     reader: &Reader<'_>,
-) -> Result<Vec<Block>, Unreadable> {
+) -> Result<ScreenRead, Unreadable> {
     if bytes.len() > SCREEN_MAX_BYTES {
         return Err(Unreadable(format!(
             "the answer is larger than {SCREEN_MAX_BYTES} bytes"
         )));
     }
     let not_a_screen = |why: &str| Unreadable(format!("the answer is not a screen: {why}"));
-    // Only `blocks` is read: the module, the title and anything else an app
+    // Only `blocks` and `title` are read: the module and anything else an app
     // sends are the core's to set.
     let value: Value =
         serde_json::from_slice(bytes).map_err(|error| not_a_screen(&error.to_string()))?;
     let Value::Object(mut object) = value else {
         return Err(not_a_screen("not a JSON object"));
     };
+    let title = object
+        .remove("title")
+        .and_then(|value| value.as_str().map(str::to_string))
+        .map(|text| shortened(&clean(&text), TITLE_MAX))
+        .filter(|title| !title.is_empty());
     let Some(Value::Array(incoming)) = object.remove("blocks") else {
         return Err(not_a_screen("no list of blocks"));
     };
@@ -700,7 +892,7 @@ pub fn screen_blocks(
             }),
         }
     }
-    Ok(blocks)
+    Ok(ScreenRead { title, blocks })
 }
 
 #[cfg(test)]
@@ -710,7 +902,7 @@ mod tests {
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
 
-    const ALL: [BlockKind; 7] = [
+    const ALL: [BlockKind; 9] = [
         BlockKind::Hero,
         BlockKind::Table,
         BlockKind::Cards,
@@ -718,21 +910,25 @@ mod tests {
         BlockKind::Chart,
         BlockKind::Form,
         BlockKind::Days,
+        BlockKind::Countdown,
+        BlockKind::Reading,
     ];
 
     /// What a reader reads of an app, granted nothing unless `may` says who
     /// may run an action.
-    fn sanitized_by(
+    fn read_by(
         bytes: &[u8],
         allowed: &[BlockKind],
         may: &dyn Fn(&ActionDeclaration) -> bool,
-    ) -> Result<Vec<Block>, Unreadable> {
+    ) -> Result<ScreenRead, Unreadable> {
         let i18n = I18n::load().unwrap();
         let manifest = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
+        let manifest = Manifest::from_toml(manifest).unwrap();
         let app = InstalledApp {
-            manifest: Manifest::from_toml(manifest).unwrap(),
+            grants: Grants::all(&manifest),
+            manifest,
             state: AppState::Enabled,
-            grants: Grants::default(),
+            ungranted: Vec::new(),
             endpoint: None,
             service: None,
             installed_at: 0,
@@ -757,7 +953,15 @@ mod tests {
             may_run: may,
             own_screen: false,
         };
-        screen_blocks(bytes, allowed, &reader)
+        screen_answer(bytes, allowed, &reader)
+    }
+
+    fn sanitized_by(
+        bytes: &[u8],
+        allowed: &[BlockKind],
+        may: &dyn Fn(&ActionDeclaration) -> bool,
+    ) -> Result<Vec<Block>, Unreadable> {
+        read_by(bytes, allowed, may).map(|read| read.blocks)
     }
 
     /// What anybody reads of an app that was granted nothing.
@@ -782,6 +986,33 @@ mod tests {
         assert_eq!(blocks.len(), 1);
         assert!(matches!(blocks[0], Block::Notice { .. }));
         assert_eq!(read(screen, &ALL).len(), 2);
+    }
+
+    #[test]
+    fn a_screen_may_give_its_own_title() {
+        let title_of = |value: Value| {
+            let bytes = serde_json::to_vec(&value).unwrap();
+            read_by(&bytes, &ALL, &|_| false).unwrap().title
+        };
+        assert_eq!(title_of(json!({"blocks": []})), None);
+        assert_eq!(
+            title_of(json!({"title": "  Add account  ", "blocks": []})),
+            Some("Add account".into())
+        );
+        assert_eq!(
+            title_of(json!({"title": "a\u{0007}b\u{202E}c", "blocks": []})),
+            Some("a bc".into())
+        );
+        assert_eq!(title_of(json!({"title": " \u{0007} ", "blocks": []})), None);
+        assert_eq!(title_of(json!({"title": 3, "blocks": []})), None);
+        let long = "é".repeat(150);
+        let title = title_of(json!({"title": long, "blocks": []})).unwrap();
+        assert_eq!(title.chars().count(), TITLE_MAX);
+        assert!(title.ends_with('…'));
+        assert_eq!(
+            title_of(json!({"module": "vault", "title": "Mine", "blocks": []})),
+            Some("Mine".into())
+        );
     }
 
     #[test]
@@ -1040,6 +1271,114 @@ mod tests {
         assert_eq!(series[1].kind, SeriesKind::Measured);
         assert_eq!(*range, Some([1.0, 3.0]));
         assert_eq!(named[0].text, "Rent  of the mo…");
+    }
+
+    #[test]
+    fn a_countdown_is_cleaned_checked_and_kept_only_when_declared() {
+        let sent = json!({"blocks": [
+            {"type": "countdown", "title": "Rest\u{0007}", "ends_at": "2027-01-01T00:01:30-03:00",
+             "seconds": 0, "action": {"label": "Next\u{202E}", "url": "https://gym.example.org/next",
+             "target": {"kind": "task_form"}}},
+            {"type": "countdown", "title": "Bad", "ends_at": "tomorrow", "seconds": 90, "action": null},
+            {"type": "countdown", "title": "Long", "ends_at": "2027-01-01T00:01:30Z",
+             "seconds": 999_999, "action": {"label": "x", "url": "javascript:alert(1)"}}
+        ]});
+        let bytes = serde_json::to_vec(&sent).unwrap();
+        assert!(sanitized(&bytes, &[BlockKind::Notice]).unwrap().is_empty());
+        let blocks = read(sent, &[BlockKind::Countdown]);
+        let [Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        }, Block::Notice { tone, .. }, Block::Countdown {
+            seconds: long,
+            action: none,
+            ..
+        }] = &blocks[..]
+        else {
+            panic!("countdowns: {blocks:?}");
+        };
+        assert_eq!(title, "Rest ");
+        assert_eq!(ends_at, "2027-01-01T03:01:30Z");
+        assert_eq!(*seconds, 1);
+        let action = action.as_ref().expect("an action");
+        assert_eq!(action.label, "Next");
+        assert_eq!(action.url, "https://gym.example.org/next");
+        assert!(action.target.is_none());
+        assert_eq!(*tone, Tone::Failed);
+        assert_eq!(*long, COUNTDOWN_SECONDS_MAX);
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn a_reading_is_cleaned_limited_and_keeps_only_the_app_s_own_places() {
+        let long = "é".repeat(300);
+        let mut pieces = vec![json!({
+            "text": "Olá\u{0007}",
+            "reading": "o\u{202E}la",
+            "target": {"kind": "app_screen", "app": "personal-finance", "screen": "bills", "item": "power-7"}
+        })];
+        pieces.push(json!({"text": long.clone(), "reading": long.clone()}));
+        pieces.extend((0..READING_PIECES_MAX + 5).map(|n| json!({"text": format!("w{n}")})));
+        let mut sentences: Vec<Value> = (0..READING_SENTENCES_MAX + 5)
+            .map(|_| json!({"pieces": [], "sense": long.clone()}))
+            .collect();
+        sentences[0] = json!({
+            "pieces": pieces,
+            "sense": long.clone()
+        });
+        let sent = json!({"blocks": [{
+            "type": "reading",
+            "title": "Li\u{0007}ção",
+            "language": "pt-BR",
+            "sentences": sentences
+        }]});
+        let bytes = serde_json::to_vec(&sent).unwrap();
+        assert!(sanitized(&bytes, &[BlockKind::Notice]).unwrap().is_empty());
+        let blocks = read(sent, &[BlockKind::Reading]);
+        let [Block::Reading {
+            title,
+            language,
+            sentences,
+        }] = &blocks[..]
+        else {
+            panic!("reading: {blocks:?}");
+        };
+        assert_eq!(title, "Li ção");
+        assert_eq!(language, "pt-BR");
+        assert_eq!(sentences.len(), READING_SENTENCES_MAX);
+        let first = &sentences[0];
+        assert_eq!(first.pieces.len(), READING_PIECES_MAX);
+        assert_eq!(first.pieces[0].text, "Olá ");
+        assert_eq!(first.pieces[0].reading.as_deref(), Some("ola"));
+        assert_eq!(
+            first.pieces[0].target,
+            Some(Target::AppScreen {
+                app: "personal-finance".into(),
+                screen: "bills".into(),
+                item: Some("power-7".into()),
+            })
+        );
+        let cut = &first.pieces[1];
+        assert!(cut.text.len() <= READING_TEXT_MAX && cut.text.ends_with('…'));
+        let reading = cut.reading.as_deref().unwrap();
+        assert!(reading.len() <= READING_TEXT_MAX && reading.ends_with('…'));
+        let sense = first.sense.as_deref().unwrap();
+        assert!(sense.len() <= READING_SENSE_MAX && sense.ends_with('…'));
+        // A target that is not a screen of the app is dropped; the word stays.
+        let other = read(
+            json!({"blocks": [{
+                "type": "reading", "title": "", "language": "en",
+                "sentences": [{"pieces": [{"text": "hi", "target": {"kind": "task_form"}}]}]
+            }]}),
+            &[BlockKind::Reading],
+        );
+        let [Block::Reading { sentences, .. }] = &other[..] else {
+            panic!("reading: {other:?}");
+        };
+        assert_eq!(sentences[0].pieces[0].text, "hi");
+        assert!(sentences[0].pieces[0].target.is_none());
     }
 
     #[test]

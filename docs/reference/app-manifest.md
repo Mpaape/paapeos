@@ -161,7 +161,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a [screen of its own](#places)). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms) and [`days`](blocks.md#days). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, and one older than 0.17.0 a manifest that lists `days`: say so in `app.paapeos`. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms), [`days`](blocks.md#days), [`countdown`](blocks.md#countdown) and [`reading`](blocks.md#reading). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, one older than 0.17.0 a manifest that lists `days`, and one older than 0.31.0 a manifest that lists `countdown` or `reading`: say so in `app.paapeos`. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -301,7 +301,7 @@ At most 32.
 | `title`, `titles` | yes, no | 1 to 120 characters. |
 | `severity` | yes | `info`, `warning` or `critical`. |
 | `notify` | no | `off` (the default: recorded only) or `opt_in` (a person may subscribe, and [one person may be told](#a-notice-for-one-user)), which needs `permissions.notify = true`. |
-| `attention` | no | Whether an unresolved event needs attention. |
+| `attention` | no | Whether an unresolved event is a request that waits for the person: it appears in the panel of app requests on the overview, in the shell and in `paapeos requests`, until an event with the same `id` and `key` (and `person`, when it was for one) is sent with `resolved = true`. A program's credential reads none. |
 
 ## `[search]`
 
@@ -378,30 +378,35 @@ devices of one person share it, and nobody else does.
 |---|---|---|
 | `GET /.well-known/paapeos/manifest` | always | The manifest as JSON: the same keys as the TOML file. |
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
-| `GET /paapeos/v1/screens/{screen}[?item={item}]` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). `item` is [which thing of a list](#places) it is about; answer without one too. Anything else in the object (`module`, `title`) is ignored. |
+| `GET /paapeos/v1/screens/{screen}[?item={item}]` | `overview`, `screen` | `{"title"?, "blocks": [...]}`: [screen blocks](blocks.md). `title` is optional: the title of this screen, in place of the widget's manifest title, cleaned and cut to 120 characters; without it the manifest's title stands, and an older paapeOS ignores it. `item` is [which thing of a list](#places) it is about; answer without one too. Anything else in the object (`module`) is ignored. |
 | `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message", "param"?}`; `param` is [the parameter a failure is about](#forms). Carry out one `request_id` at most once; [two presses have two](#buttons). |
 | `POST /paapeos/v1/files/{action}/{param}` | `actions` | A file a person sends for a `photo` or a `file`, [before the action](#bytes); the bytes are the body. Answer `{"file": "<your name for it>"}`. |
 | `GET /paapeos/v1/pictures/{id}` | `overview`, `screen` | The bytes of [a picture a card names](#bytes). |
-| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?, "person"?, "screen"?, "item"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
+| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "at"?, "url"?, "resolved"?, "person"?, "screen"?, "item"?}], "next": "<cursor>"}`. `at` is when it began, in RFC 3339; absent, when the server read it. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
 | `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?, "item"?}]}`. One whose `screen` is a [screen of the app's own](#places) opens it, about `item`. |
 
 ### What the core does with an answer
 
 Everything is untrusted data:
 
-- **Screens.** Each block is read on its own; one that cannot be read
-  becomes a notice. Only the widget's declared block types are kept, at most
+- **Screens.** An optional `title` is cleaned as other texts and cut to 120
+  characters; without one the widget's manifest title stands. Each block is
+  read on its own; one that cannot be read becomes a notice. Only the widget's
+  declared block types are kept, at most
   32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
   columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
   points, 4 series of 360 points per chart (and 32 bytes of its unit), 92 days
-  of one series or 7 of eight per board of days, 48 bytes of a row's `value`,
+  of one series or 7 of eight per board of days, 60 sentences of 60 pieces per
+  reading block (200 bytes of a piece's text or reading, 500 of a sense),
+  48 bytes of a row's `value`,
   2 KiB per text, control characters removed. A row's `icon` is kept when it
   has the form of a name, its `mark` when it is one of the four. The labels of
   a chart's `axis` are the core's, whatever the app sent. A link, a card's
   address or a card's action is kept only when `http` or `https`. Of the
   commands only [the app's own buttons](#buttons) are kept, and of the forms
   only [the ones for its own actions](#forms), written again. An internal
-  target (an `open` cell, a card's `target`) is kept when it is
+  target (an `open` cell, a card's `target`, a reading piece's `target`) is
+  kept when it is
   [a screen of the app's own](#places); any other becomes text. Logs, module
   links and a `places` block are dropped. Of a card's `picture` the `id`, `alt`
   and `private` are read, at most 12 a screen; `path` and `image` are the
@@ -487,7 +492,8 @@ blocks = ["cards", "form"]
 ```
 
 A place is named by a [target](blocks.md#target), in a card's `target`, an `open`
-cell, or the `then` of a button or a form, which is where to go once it is done:
+cell, a [`reading`](blocks.md#reading) piece's `target`, or the `then` of a
+button or a form, which is where to go once it is done:
 
 ```json
 {"kind": "app_screen", "app": "bookmarks", "screen": "one", "item": "b1"}

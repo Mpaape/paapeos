@@ -95,6 +95,22 @@ fn named(args: &GrantArgs) -> bool {
     args.all || args.notify || !args.reads.is_empty() || !args.actions.is_empty()
 }
 
+/// The command line that grants `app` every action it declares, keeping the
+/// rest of its grants.
+fn grant_line(app: &InstalledApp) -> String {
+    let mut line = format!("paapeos app update {}", app.id());
+    for read in &app.grants.reads {
+        line.push_str(&format!(" --grant-read {}", read.slug()));
+    }
+    for action in &app.manifest.actions {
+        line.push_str(&format!(" --grant-action {}", action.id));
+    }
+    if app.grants.notify {
+        line.push_str(" --grant-notify");
+    }
+    line
+}
+
 fn health_cell(ctx: &Ctx<'_>, health: Option<Health>) -> Cell {
     match health {
         Some(health) => Cell::Status {
@@ -407,6 +423,9 @@ pub(crate) async fn app(
             let app = client
                 .update_app(id, &UpdateRequest { manifest, grants })
                 .await?;
+            if ctx.json {
+                return ctx.json_value(&json_of(&app));
+            }
             let line = ctx.texts.fill(
                 "cli.app.updated",
                 &[
@@ -414,7 +433,25 @@ pub(crate) async fn app(
                     ("version", &app.manifest.app.version.to_string()),
                 ],
             );
-            done(ctx, &json_of(&app), line)
+            let mut lines = vec![Line::of(line, Role::Good)];
+            if !app.ungranted.is_empty() {
+                let actions = app
+                    .ungranted
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let missing = ctx
+                    .texts
+                    .fill("cli.app.ungranted", &[("actions", &actions)]);
+                lines.push(Line::of(missing, Role::Warn));
+                let command = grant_line(&app);
+                let grant = ctx
+                    .texts
+                    .fill("cli.app.grant_them", &[("command", &command)]);
+                lines.push(Line::of(grant, Role::Plain));
+            }
+            ctx.lines(&lines)
         }
         AppCommand::Remove { id, yes } => {
             ask(
@@ -438,6 +475,7 @@ pub(crate) async fn app(
             let line = ctx.texts.fill(key, &[("id", app.id().as_str())]);
             done(ctx, &json_of(&app), line)
         }
+        AppCommand::Requests => requests(client, ctx).await,
         AppCommand::Screen { id, widget } => {
             let widget = match widget {
                 Some(widget) => widget.clone(),
@@ -565,6 +603,49 @@ pub(crate) async fn app(
             draw(ctx, blocks)
         }
     }
+}
+
+/// Runs `paapeos requests` and `paapeos app requests`: the installed apps'
+/// requests that wait for a person.
+pub(crate) async fn requests(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let list = client.app_requests().await?;
+    if ctx.json {
+        return ctx.json_value(&json_of(&list));
+    }
+    if list.requests.is_empty() {
+        return ctx.lines(&[Line::of(ctx.t("cli.requests.none"), Role::Muted)]);
+    }
+    let rows = list
+        .requests
+        .iter()
+        .map(|one| {
+            let since = format::timestamp(&one.since);
+            let open = match one.url.as_deref() {
+                Some(url) => {
+                    Cell::link(format!("{} · {url}", ctx.t("cli.requests.open")), Some(url))
+                }
+                None => Cell::Empty,
+            };
+            vec![
+                Cell::text(format!("{} ({})", one.name, one.app)),
+                Cell::text(one.text.clone()),
+                Cell::code(since),
+                open,
+            ]
+        })
+        .collect();
+    let block = table(
+        ctx,
+        "cli.requests.title",
+        &[
+            "cli.requests.app",
+            "cli.requests.ask",
+            "cli.requests.since",
+            "cli.requests.open",
+        ],
+        rows,
+    );
+    draw(ctx, vec![block])
 }
 
 /// Runs `paapeos sections [ID]`.
@@ -841,6 +922,31 @@ pub(crate) async fn events(
     }
 }
 
+/// The approval an access notice may undo, when it offers "not me".
+fn undo_approval(event: &Event) -> Option<&str> {
+    match &event.kind {
+        EventKind::DeviceAdmitted {
+            approval: Some(id),
+            person: None,
+            ..
+        } if !id.is_empty() => Some(id.as_str()),
+        _ => None,
+    }
+}
+
+/// The line that runs the "not me" action a new-access notice offers.
+fn action_line(ctx: &Ctx<'_>, event: &Event) -> Option<Line> {
+    let id = undo_approval(event)?;
+    Some(Line::of(
+        format!(
+            "  {}: paapeos notifications not-me {}",
+            ctx.t("notices.not_me"),
+            clean(id)
+        ),
+        Role::Accent,
+    ))
+}
+
 /// Runs `paapeos notifications ...`.
 pub(crate) async fn notifications(
     client: &Client,
@@ -870,6 +976,9 @@ pub(crate) async fn notifications(
                     }
                 }
                 lines.push(line);
+                if let Some(action) = action_line(ctx, &notification.event) {
+                    lines.push(action);
+                }
             }
             ctx.lines(&lines)
         }
@@ -880,6 +989,25 @@ pub(crate) async fn notifications(
                 .texts
                 .fill("cli.notifications.marked", &[("count", &count)]);
             done(ctx, &json_of(&marked), line)
+        }
+        NotificationsCommand::NotMe { id, yes } => {
+            if !*yes {
+                if !std::io::stdin().is_terminal() {
+                    return Err(CliError::Usage(ctx.t("cli.notifications.not_me_needs_tty")));
+                }
+                let question = ctx
+                    .texts
+                    .fill("cli.notifications.not_me_ask", &[("id", &clean(id))]);
+                if !confirm(&question)? {
+                    return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+                }
+            }
+            let command = paapeos_core::presentation::ui::Command::call(
+                "device_access_undo",
+                json!({ "id": id }),
+            );
+            let encoded = serde_json::to_string(&command).unwrap_or_default();
+            crate::comms::run_screen_command(client, &encoded, &[], ctx).await
         }
         NotificationsCommand::Clear { group } => {
             let options = crate::actions::RunOptions {
@@ -980,6 +1108,37 @@ mod tests {
     }
 
     #[test]
+    fn the_grant_line_keeps_the_other_grants_and_grants_every_action() {
+        let manifest = Manifest::from_toml(
+            "manifest_version = 1\n[app]\nid = \"notes\"\nversion = \"1.2.0\"\nname = \"Notes\"\nsection = \"apps\"\nicon = \"apps\"\nlevels = [\"shortcut\", \"actions\"]\n[entry]\nkind = \"http\"\nprotocol = \"paapeos-app/1\"\n[[actions]]\nid = \"wave\"\nlabel = \"Wave\"\nrole = \"member\"\nconfirm = \"Wave?\"\naudit = { verb = \"wave\" }\n[[actions]]\nid = \"unwave\"\nlabel = \"Unwave\"\nrole = \"member\"\nconfirm = \"Unwave?\"\naudit = { verb = \"unwave\" }\n",
+        )
+        .unwrap();
+        let app = InstalledApp {
+            manifest,
+            state: paapeos_core::apps::AppState::Enabled,
+            grants: Grants {
+                reads: vec![Capability::Machines],
+                actions: vec![LocalId::new("wave").unwrap()],
+                notify: true,
+            },
+            ungranted: vec![LocalId::new("unwave").unwrap()],
+            endpoint: None,
+            service: None,
+            installed_by: "owner".into(),
+            installed_at: 0,
+            updated_at: 0,
+            revision: 1,
+            health: None,
+            events_cursor: None,
+            origin: None,
+        };
+        assert_eq!(
+            grant_line(&app),
+            "paapeos app update notes --grant-read machines --grant-action wave --grant-action unwave --grant-notify"
+        );
+    }
+
+    #[test]
     fn grants_are_read_as_typed() {
         let args = GrantArgs {
             reads: vec!["machines".into()],
@@ -1021,5 +1180,50 @@ mod tests {
         let line = event_line(&event);
         assert_eq!(line.spans[0].role, Role::Bad);
         assert!(line.spans[0].text.contains("wiki: up → down"));
+    }
+
+    #[test]
+    fn a_new_access_notice_has_the_not_me_line() {
+        let admitted = Event {
+            seq: 4,
+            at: "2026-12-15T10:00:00Z".into(),
+            kind: EventKind::DeviceAdmitted {
+                subject: "New access".into(),
+                text: "A device was let in".into(),
+                by: "ana".into(),
+                device: "Chrome".into(),
+                from: "192.0.2.10".into(),
+                approval: Some("appr-1".into()),
+                person: None,
+            },
+        };
+        assert_eq!(undo_approval(&admitted), Some("appr-1"));
+        let texts = crate::Texts::new(crate::Lang::En);
+        let mut out = Vec::new();
+        let ctx = Ctx {
+            texts: &texts,
+            paint: crate::render::Paint { color: false },
+            json: false,
+            out: &mut out,
+        };
+        let line = action_line(&ctx, &admitted).unwrap();
+        let text: String = line.spans.iter().map(|span| span.text.as_str()).collect();
+        assert!(
+            text.contains("Not me") && text.contains("not-me appr-1"),
+            "{text}"
+        );
+        let other = Event {
+            kind: EventKind::DeviceAdmitted {
+                subject: String::new(),
+                text: String::new(),
+                by: String::new(),
+                device: String::new(),
+                from: String::new(),
+                approval: Some("appr-1".into()),
+                person: Some("bo".into()),
+            },
+            ..admitted
+        };
+        assert_eq!(undo_approval(&other), None);
     }
 }

@@ -324,6 +324,10 @@ pub struct Page {
     /// The places of the app it is a screen of (ADR 87), in order: `1` to
     /// `4` open them.
     pub places: Vec<Target>,
+    /// The blocks the lines were drawn from, for a countdown that moves.
+    blocks: Vec<Block>,
+    /// Whether the words of an app's rows and boards were said.
+    said: bool,
 }
 
 /// The lines of an opened place before they were wrapped to the panel, to
@@ -410,6 +414,8 @@ fn place_command(target: &Target) -> String {
         Target::StudyDeckManage { deck } => format!("paapeos study cards {deck}"),
         Target::StudyCard { deck, .. } => format!("paapeos study cards {deck}"),
         Target::StudyReview { deck, .. } => format!("paapeos study review {deck}"),
+        Target::UpdatesItem { item } => format!("paapeos updates show {}", word(item)),
+        Target::Project { project } => format!("paapeos projects show {}", word(project)),
         Target::Converter { .. } => "paapeos games".to_string(),
         Target::Code { .. } => "paapeos code".to_string(),
         Target::GamePlay { game, computer } => {
@@ -460,6 +466,17 @@ fn place_command(target: &Target) -> String {
         }
         _ => View::Opened(0).command(),
     }
+}
+
+/// Whether `command` grades a study review card with `grade`.
+fn is_study_grade(command: &serde_json::Value, grade: &str) -> bool {
+    command.get("action").and_then(serde_json::Value::as_str) == Some("call")
+        && command.get("id").and_then(serde_json::Value::as_str) == Some("study_review")
+        && command
+            .get("arguments")
+            .and_then(|arguments| arguments.get("grade"))
+            .and_then(serde_json::Value::as_str)
+            == Some(grade)
 }
 
 /// A restart waiting for a yes.
@@ -915,6 +932,15 @@ impl App {
         self.filter.clear();
     }
 
+    /// Moves every countdown drawn on a screen to the present.
+    fn refresh_countdowns(&mut self) {
+        let now = self.now;
+        let texts = &self.texts;
+        for page in self.pages.values_mut() {
+            page.refresh_countdown(texts, now);
+        }
+    }
+
     fn select(&mut self, index: usize) -> Vec<Effect> {
         if index == self.selected && self.detail.is_none() && self.page().is_some() {
             return Vec::new();
@@ -1308,7 +1334,10 @@ impl App {
         match msg {
             Msg::Key(key) => self.key(key),
             Msg::Mouse(mouse) => self.mouse(mouse),
-            Msg::Tick => Vec::new(),
+            Msg::Tick => {
+                self.refresh_countdowns();
+                Vec::new()
+            }
             Msg::Frame => {
                 self.step();
                 Vec::new()
@@ -1439,6 +1468,7 @@ impl App {
                     lines: pool::view::overview_lines(&self.texts, &data),
                     answer: Answer::of(&data.screen),
                     figure: super::figures::of(&data.screen),
+                    ..Loaded::default()
                 });
                 self.loaded(View::Pool, result);
                 Vec::new()
@@ -1650,6 +1680,14 @@ impl App {
             self.offset = 0;
             return Vec::new();
         }
+        if matches!(
+            self.opened_target(self.view()),
+            Some(Target::StudyReview { .. })
+        ) {
+            if let Some(effects) = self.review_key(key.code) {
+                return effects;
+            }
+        }
         match key.code {
             KeyCode::Char('q') => return vec![Effect::Quit],
             KeyCode::Esc => {
@@ -1728,6 +1766,45 @@ impl App {
             _ => {}
         }
         Vec::new()
+    }
+
+    /// Space shows a review card's answer, and `1` to `4` grade it, pressing
+    /// the line of the command that does it. `None` for any other key.
+    fn review_key(&mut self, code: KeyCode) -> Option<Vec<Effect>> {
+        let action = match code {
+            KeyCode::Char(' ') => self.visible().iter().find_map(|line| {
+                let action = line.action.as_ref()?;
+                match action {
+                    LineAction::Place(Target::StudyReview { card: Some(_), .. }) => {
+                        Some(action.clone())
+                    }
+                    _ => None,
+                }
+            }),
+            KeyCode::Char(digit @ '1'..='4') => {
+                let grade = match digit {
+                    '1' => "again",
+                    '2' => "hard",
+                    '3' => "good",
+                    '4' => "easy",
+                    _ => return None,
+                };
+                self.visible().iter().find_map(|line| {
+                    let action = line.action.as_ref()?;
+                    match action {
+                        LineAction::Call { command, .. } if is_study_grade(command, grade) => {
+                            Some(action.clone())
+                        }
+                        _ => None,
+                    }
+                })
+            }
+            _ => return None,
+        };
+        Some(match action {
+            Some(action) => self.act(action),
+            None => Vec::new(),
+        })
     }
 
     /// What failed, when what is shown could not be loaded and the

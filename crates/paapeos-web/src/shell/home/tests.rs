@@ -140,6 +140,7 @@ fn installed(id: &str, screen: bool) -> InstalledApp {
         manifest,
         state: AppState::Enabled,
         grants: paapeos_core::apps::Grants::default(),
+        ungranted: Vec::new(),
         endpoint: None,
         service: None,
         installed_by: "owner".into(),

@@ -20,12 +20,13 @@
 //! - **Time** ([`Apps::tick`]) checks the health of each app that offers it
 //!   and reads the events of each app that declares them.
 //!
-//! Everything an app sends is untrusted data: see [`screen_blocks`].
+//! Everything an app sends is untrusted data: see [`screen_answer`].
 
 mod acts;
 mod files;
 mod forms;
 mod notices;
+mod requests;
 mod sanitize;
 #[cfg(test)]
 mod tests;
@@ -35,8 +36,9 @@ pub use files::{AppPicture, FileFor, FILES_AT_A_TIME, PICTURE_MAX, PIECE_MAX};
 pub use forms::{exact_text, sent_values, Filled};
 pub use notices::{AppChoice, PersonalNotices, PERSONAL_NOTICES_MAX};
 pub use sanitize::{
-    clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
-    COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
+    clean, clean_to, screen_answer, Reader, ScreenRead, Unreadable, BLOCKS_MAX, BUTTONS_MAX,
+    CARDS_MAX, COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX,
+    TEXT_MAX_BYTES, TITLE_MAX,
 };
 
 use crate::access::Visible;
@@ -60,11 +62,11 @@ use paapeos_core::events::EventKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Health, Module, Principal, Role};
 use paapeos_core::people::{person_key, Asker, Own};
 use paapeos_core::ports::{
-    AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
+    AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError, StateStore,
 };
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, PlaceLink, Screen, Status, Tone,
+    Block, Card, CardStyle, Cell, Column, Command, PlaceLink, Screen, Status, Tone,
 };
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::service::{AdapterInfo, Capability};
@@ -207,6 +209,10 @@ pub struct Apps {
     seen_only: bool,
     /// Files and pictures on their way.
     passing: files::Passing,
+    /// Unresolved app events declared with `attention`, waiting for people.
+    requests: Arc<tokio::sync::Mutex<requests::RequestsData>>,
+    /// Where those requests are kept, when the server has a state store.
+    state: Option<Arc<dyn StateStore>>,
 }
 
 /// Who a widget's answer was made for, as far as the app was told.
@@ -265,7 +271,7 @@ type WidgetKey = (
     Option<Reach>,
 );
 /// Widgets' answers, each with when it expires.
-type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
+type Answers = HashMap<WidgetKey, (Instant, ScreenRead)>;
 
 /// An app to install from an index (ADR 59). Its manifest was checked
 /// against the index's entry; nothing is granted to it.
@@ -326,6 +332,8 @@ impl Apps {
             salt: Arc::default(),
             seen_only: false,
             passing: files::Passing::default(),
+            requests: Arc::new(tokio::sync::Mutex::new(requests::RequestsData::default())),
+            state: None,
         }
     }
 
@@ -365,6 +373,14 @@ impl Apps {
     #[must_use]
     pub fn with_personal_notices(mut self, notices: PersonalNotices) -> Apps {
         self.private = Some(Arc::new(notices));
+        self
+    }
+
+    /// Keeps the requests that wait for people in `state`, so they outlive a
+    /// restart of the server.
+    #[must_use]
+    pub fn with_state(mut self, state: Arc<dyn StateStore>) -> Apps {
+        self.state = Some(state);
         self
     }
 
@@ -1086,6 +1102,7 @@ impl Apps {
         self.requested(actor, actions::INSTALL, &target).await?;
         let now = self.clock.now_unix();
         let secret = new_secret().map_err(AppError::Unavailable)?;
+        let ungranted = placed.grants.ungranted(&manifest);
         let record = AppRecord {
             app: InstalledApp {
                 manifest,
@@ -1095,6 +1112,7 @@ impl Apps {
                     AppState::Enabled
                 },
                 grants: placed.grants,
+                ungranted,
                 endpoint: placed.endpoint,
                 service: placed.service,
                 installed_by: actor.name.clone(),
@@ -1304,6 +1322,7 @@ impl Apps {
         // left ungranted: nobody may be looking (ADR 59).
         let by_itself = asked.is_none();
         let grants = asked.unwrap_or_else(|| old.grants.kept_for(&old.manifest, &manifest));
+        let ungranted = grants.ungranted(&manifest);
         let fallen: Vec<&str> = old
             .grants
             .actions
@@ -1329,6 +1348,7 @@ impl Apps {
         let mut record = current.clone();
         record.app.manifest = manifest;
         record.app.grants = grants;
+        record.app.ungranted = ungranted.clone();
         if origin.is_some() {
             record.app.origin = origin;
         }
@@ -1361,7 +1381,8 @@ impl Apps {
             Err(error) => return Err(unavailable(error)),
         }
         self.forget(record.app.id());
-        if from != to {
+        let updated = from != to;
+        if updated {
             self.publish(EventKind::AppUpdated {
                 app: record.app.id().clone(),
                 from,
@@ -1369,6 +1390,20 @@ impl Apps {
                 actor: actor.name.clone(),
             })
             .await;
+        }
+        if updated && !ungranted.is_empty() {
+            if let Some(private) = &self.private {
+                if let Err(error) = private
+                    .ungranted(&record.app, &ungranted, self.clock.now_unix())
+                    .await
+                {
+                    tracing::warn!(
+                        app = %record.app.id(),
+                        %error,
+                        "the operators could not be told of the actions left without permission"
+                    );
+                }
+            }
         }
         Ok(record.app)
     }
@@ -1407,8 +1442,10 @@ impl Apps {
                 .await);
         }
         self.requested(actor, actions::UPDATE, &target).await?;
+        let ungranted = grants.ungranted(&current.app.manifest);
         let mut record = current.clone();
         record.app.grants = grants;
+        record.app.ungranted = ungranted;
         record.app.updated_at = self.clock.now_unix();
         record.app.revision += 1;
         let written = self
@@ -1491,6 +1528,9 @@ impl Apps {
         match removed {
             Ok(true) => {
                 self.forget(current.app.id());
+                if let Err(error) = self.forget_requests(current.app.id()).await {
+                    tracing::warn!(app = %current.app.id(), %error, "the requests of a removed app are still kept");
+                }
                 if let Some(private) = &self.private {
                     if let Err(error) = private.forget(current.app.id()).await {
                         tracing::warn!(app = %current.app.id(), %error, "who chose the notices of a removed app is still kept");
@@ -1699,15 +1739,15 @@ impl Apps {
             })
     }
 
-    /// The cleaned blocks of one widget, about `item` when it is one of a
-    /// list, reused for its `refresh_seconds` by who asked for them.
-    async fn widget_blocks(
+    /// The cleaned title and blocks of one widget, about `item` when it is
+    /// one of a list, reused for its `refresh_seconds` by who asked for them.
+    async fn widget_answer(
         &self,
         record: &AppRecord,
         widget: &Widget,
         item: Option<&str>,
         tx: &Texts<'_>,
-    ) -> Result<Vec<Block>, AppError> {
+    ) -> Result<ScreenRead, AppError> {
         let asked_for = AskedFor::of(tx);
         let key = (
             record.app.id().clone(),
@@ -1717,9 +1757,9 @@ impl Apps {
             asked_for.clone(),
             self.visible.app(record.app.id().as_str()),
         );
-        if let Some((until, blocks)) = lock(&self.screens).get(&key) {
+        if let Some((until, answer)) = lock(&self.screens).get(&key) {
             if *until > Instant::now() {
-                return Ok(blocks.clone());
+                return Ok(answer.clone());
             }
         }
 
@@ -1749,25 +1789,29 @@ impl Apps {
             may_run: &may_run,
             own_screen: widget.placement == Placement::Screen,
         };
-        let blocks =
-            screen_blocks(&bytes, &widget.blocks, &reader).map_err(|Unreadable(message)| {
+        let read =
+            screen_answer(&bytes, &widget.blocks, &reader).map_err(|Unreadable(message)| {
                 AppError::refused(
                     AppRefusalKind::Unreachable,
                     format!("{}: {message}", record.app.id()),
                 )
             })?;
-        let blocks: Vec<Block> = if widget.placement == Placement::Overview {
-            blocks.into_iter().take(1).collect()
+        let blocks = if widget.placement == Placement::Overview {
+            read.blocks.into_iter().take(1).collect()
         } else {
-            blocks
+            read.blocks
+        };
+        let answer = ScreenRead {
+            title: read.title,
+            blocks,
         };
         let until = Instant::now() + Duration::from_secs(u64::from(widget.refresh()));
         let mut screens = lock(&self.screens);
         if screens.len() > 1024 {
             screens.clear();
         }
-        screens.insert(key, (until, blocks.clone()));
-        Ok(blocks)
+        screens.insert(key, (until, answer.clone()));
+        Ok(answer)
     }
 
     fn module_of(&self, section: &str) -> Module {
@@ -1800,6 +1844,58 @@ impl Apps {
                 })
                 .collect(),
         }
+    }
+
+    /// The actions of `record` waiting for an operator's permission, listed
+    /// with one button that grants them all after one question.
+    fn waiting_actions(&self, record: &AppRecord, tx: &Texts<'_>) -> Option<Block> {
+        let ungranted = record.app.grants.ungranted(&record.app.manifest);
+        if ungranted.is_empty() || !tx.caller.is_some_and(|caller| caller.role.may_act()) {
+            return None;
+        }
+        let lang = tx.lang.code();
+        let labels: Vec<String> = ungranted
+            .iter()
+            .filter_map(|id| {
+                record
+                    .app
+                    .manifest
+                    .action(id.as_str())
+                    .map(|action| format!("{} ({id})", action.labels.pick(&action.label, lang)))
+            })
+            .collect();
+        let ids: Vec<&str> = ungranted.iter().map(LocalId::as_str).collect();
+        let ids = ids.join(", ");
+        let info = &record.app.manifest.app;
+        let name = info.names.pick(&info.name, lang);
+        let mut grants = record.app.grants.clone();
+        grants.actions = record
+            .app
+            .manifest
+            .actions
+            .iter()
+            .map(|action| action.id.clone())
+            .collect();
+        let confirm = tx
+            .t("apps.ungranted.confirm")
+            .replace("{app}", name)
+            .replace("{actions}", &ids);
+        let command = Command::call(
+            "app_update",
+            serde_json::json!({ "id": record.app.id().as_str(), "grants": grants }),
+        )
+        .confirmed(confirm);
+        Some(Block::Form {
+            title: tx.t("apps.ungranted.title"),
+            note: Some(
+                tx.t("apps.ungranted.list")
+                    .replace("{actions}", &labels.join(", ")),
+            ),
+            command,
+            fields: Vec::new(),
+            submit: tx.t("apps.ungranted.grant"),
+            error: None,
+        })
     }
 
     /// The screen `target` names, of an app the reader sees (ADR 87). To
@@ -1850,16 +1946,22 @@ impl Apps {
             ));
         };
         let item = item.and_then(paapeos_core::apps::item);
-        let mut blocks = self.widget_blocks(&record, widget, item, tx).await?;
+        let answer = self.widget_answer(&record, widget, item, tx).await?;
+        let mut blocks = answer.blocks;
         if widget.placement == Placement::Screen {
             blocks.insert(0, self.places(&record, widget, tx.lang.code()));
         }
+        if let Some(block) = self.waiting_actions(&record, tx) {
+            blocks.push(block);
+        }
         Ok(Screen {
             module: self.module_of(record.app.manifest.app.section.as_str()),
-            title: widget
-                .titles
-                .pick(&widget.title, tx.lang.code())
-                .to_string(),
+            title: answer.title.unwrap_or_else(|| {
+                widget
+                    .titles
+                    .pick(&widget.title, tx.lang.code())
+                    .to_string()
+            }),
             blocks,
         })
     }
@@ -2086,8 +2188,8 @@ impl Apps {
                 .filter(|widget| widget.placement == Placement::Section)
             {
                 // On the heap: every screen of a module holds this one.
-                match Box::pin(self.widget_blocks(record, widget, None, tx)).await {
-                    Ok(found) => blocks.extend(found),
+                match Box::pin(self.widget_answer(record, widget, None, tx)).await {
+                    Ok(found) => blocks.extend(found.blocks),
                     Err(error) => blocks.push(Block::Notice {
                         title: widget.titles.pick(&widget.title, lang).to_string(),
                         tone: Tone::Failed,
@@ -2544,6 +2646,10 @@ impl Apps {
             self.change(id, |app| app.events_cursor.clone_from(&page.next))
                 .await?;
         }
+        let now = self.clock.now_unix();
+        if let Err(error) = self.remember_requests(&record, &page.attention, now).await {
+            tracing::warn!(app = %id, %error, "the requests of an app were not kept");
+        }
         for event in page.events {
             self.publish(event).await;
         }
@@ -2816,11 +2922,13 @@ struct AppEvents {
     next: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct AppEventIn {
     id: LocalId,
     key: String,
     text: String,
+    #[serde(default)]
+    at: Option<String>,
     #[serde(default)]
     url: Option<String>,
     #[serde(default)]
@@ -2847,6 +2955,9 @@ struct EventsRead {
     events: Vec<EventKind>,
     /// Those for one person, as they came.
     personal: Vec<AppEventIn>,
+    /// Those whose declaration says an unresolved event needs attention, as
+    /// they came: the requests that wait for people.
+    attention: Vec<AppEventIn>,
     /// The cursor to ask with next.
     next: Option<String>,
 }
@@ -2869,10 +2980,14 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
         .take(EVENTS_PER_CALL)
         .filter_map(|value| serde_json::from_value::<AppEventIn>(value).ok())
         .partition(|event| event.person.is_some());
+    let mut attention: Vec<AppEventIn> = Vec::new();
     let events: Vec<EventKind> = events
         .into_iter()
         .filter_map(|event| {
             let declared = app.manifest.event(event.id.as_str())?;
+            if declared.attention {
+                attention.push(event.clone());
+            }
             Some(EventKind::AppEvent {
                 app: app.id().clone(),
                 event: event.id,
@@ -2884,6 +2999,15 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
             })
         })
         .collect();
+    for event in &personal {
+        if app
+            .manifest
+            .event(event.id.as_str())
+            .is_some_and(|declared| declared.attention)
+        {
+            attention.push(event.clone());
+        }
+    }
     // Events come with a cursor that moves past them; without one, the same
     // page would be read, and published, again every minute.
     let some = !events.is_empty() || !personal.is_empty();
@@ -2893,6 +3017,7 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
     Some(EventsRead {
         events,
         personal,
+        attention,
         next: next.or_else(|| app.events_cursor.clone()),
     })
 }

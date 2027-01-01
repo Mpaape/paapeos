@@ -147,21 +147,29 @@ class Page:
     def is_it(self, page):
         return page["type"] == "page"
 
-    def look(self):
+    def look(self, service=True):
         """What is in sight. Nothing, while the client starts or one page gives way to another."""
         try:
-            return self.ask()
+            return self.ask(service)
         except (OSError, ValueError, LookupError, HTTPException, websocket.WebSocketException):
             self.tools = None
             return []
 
-    def ask(self):
+    def ask(self, service=True):
         if not self.tools:
             name = self.socket()
             adb("forward", "--remove-all")
             self.tools = int(adb("forward", "tcp:0", f"localabstract:{name}"))
         with urllib.request.urlopen(f"http://127.0.0.1:{self.tools}/json/list", timeout=5) as answer:
-            page = [page for page in json.load(answer) if self.is_it(page)][0]
+            pages = [page for page in json.load(answer) if self.is_it(page)]
+        # A service's screen is a web view of its own over the shell: it is the
+        # one that is not on the client's private `.localhost` origin. Its page
+        # can linger after its activity closes, so the shell's is chosen when no
+        # service's bar is in front.
+        if service:
+            page = next((one for one in reversed(pages) if ".localhost" not in one.get("url", "")), pages[-1])
+        else:
+            page = next((one for one in pages if ".localhost" in one.get("url", "")), pages[-1])
         x, y = self.corner(page)
         link = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
         try:
@@ -205,7 +213,11 @@ def look():
     """What is on the screen now; empty while one page gives way to another."""
     nodes = EYES.look()[1]
     if any(node.package == PACKAGE for node in nodes):
-        nodes = [node for node in nodes if node.package != PACKAGE] + PAGE.look()
+        # The client's pages answer themselves (_page.js); its native views
+        # with words or names, such as a service's bar, come from the tree.
+        native = [node for node in nodes if node.package != PACKAGE or node.text or node.name]
+        service = any(node.package == PACKAGE and (node.text or node.name) for node in nodes)
+        nodes = native + PAGE.look(service=service)
     return nodes
 
 
@@ -622,6 +634,13 @@ class Walk:
         drag(0.001, 0.5, 0.65, 0.5, steps=5)
         time.sleep(1)
 
+    def service_bar(self):
+        """The bar above a service's page: Back to paapeOS and Close, both in sight."""
+        nodes = look()
+        back = seen(find(nodes, self.t("desktop.play.back"), kind="Button"))
+        close = seen(find(nodes, self.t("shell.close"), kind="Button"))
+        return (back, close) if back and close else None
+
     def type_password(self, person, password, press=True):
         """The name and the password, with the button in sight at each. A password is not read back."""
         fill(lambda: (page := self.sign_in()) and page[0], person)
@@ -812,6 +831,74 @@ def going_home(w):
     swipe(0.5, 0.999, 0.5, 0.47, 120)
     until("the launcher", lambda: front() == LAUNCHER, 20)
     w.open_from_the_launcher()
+    w.home(20)
+
+
+@step("a service's screen, with the way back and close")
+def service_screen(w):
+    service = "Example service"
+    w.home()
+    tap(w.all_applications())
+    until("the list of applications to open", w.list_open, 20)
+
+    def open_service():
+        if not w.list_open():
+            tap(w.all_applications())
+            until("the list of applications to open", w.list_open, 20)
+        fill(lambda: w.list_open(), service)
+        warned = False
+
+        def opened():
+            nonlocal warned
+            bar = w.service_bar()
+            if bar:
+                return bar
+            nodes = look()
+            if not warned and (anyway := find(nodes, w.t("shell.open_anyway"), kind="Button")):
+                warned = True
+                tap(anyway)
+            return None
+
+        def result():
+            return next(
+                (node for node in look() if node.kind == "Button" and service.casefold() in node.text.casefold()),
+                None,
+            )
+
+        tap(until("the service in the search", lambda: seen(result()), 30))
+        return until("the service's bar", opened, 60)
+
+    back, close = open_service()
+    inside(back, close)
+    w.picture("service")
+    # A link of the service stays inside its screen, and Android's Back goes
+    # back in its own pages before it returns to paapeOS.
+    tap(until("the service's second page link", lambda: seen(find(look(), "Second page", kind="Button")), 30))
+    until("the service's second page", lambda: seen(find(look(), "Back to first")), 30)
+    inside(*until("the service's bar", w.service_bar, 20))
+    w.picture("service-second-page")
+    w.back()
+    until("the service's first page again", lambda: seen(find(look(), "Second page", kind="Button")), 30)
+    back, _ = until("the service's bar", w.service_bar, 20)
+    tap(back)
+    until("the shell behind the service", w.all_applications, 30)
+    if w.service_bar():
+        raise Failed("the service's bar is still on the screen")
+    _, close = open_service()
+    tap(close)
+    until("the shell behind the service", w.all_applications, 30)
+    if w.service_bar():
+        raise Failed("the service's bar is still on the screen")
+    open_service()
+    w.back()
+    until("the shell behind the service", w.all_applications, 30)
+    if w.service_bar():
+        raise Failed("the service's bar is still on the screen")
+    w.picture("service-closed")
+    tap(w.all_applications())
+    until("the list of applications to open", w.list_open, 20)
+    w.back()
+    until("the list to close", lambda: (nodes := look()) and not w.list_open(nodes), 20)
     w.home(20)
 
 

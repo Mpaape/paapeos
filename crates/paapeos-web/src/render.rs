@@ -15,13 +15,13 @@ use paapeos_core::apps::exact::{Decimal, PLACES_MAX};
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
 use paapeos_core::presentation::days::{day_names, state_key, weeks, SHORT_DAYS};
-use paapeos_core::presentation::format::timestamp;
+use paapeos_core::presentation::format::{timer, timestamp};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
     Axis, Block, Card, CardCommand, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries,
-    DayState, Field, FieldKind, FileKind, LogLine, Mark, Picture, Screen, Series, Stream, Target,
-    Tone,
+    DayState, Field, FieldKind, FileKind, LogLine, Mark, Picture, ReadingPiece, ReadingSentence,
+    Screen, Series, Stream, Target, Tone,
 };
 
 /// The currencies that have a sign in the reader's language; any other shows
@@ -738,6 +738,16 @@ fn notice(
     }
 }
 
+/// The seconds left of a countdown at `now`, at most its duration, and
+/// whether its moment has passed.
+fn countdown_left(ends_at: &str, seconds: u32, now: u64) -> (u32, bool) {
+    let Some(end) = time::unix(ends_at) else {
+        return (seconds, false);
+    };
+    let left = u32::try_from(end.saturating_sub(now)).unwrap_or(u32::MAX);
+    (left.min(seconds), end <= now)
+}
+
 pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
     match block {
         Block::Hero {
@@ -932,8 +942,94 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                 p class="note" { (summary) }
             }
         },
+        Block::Countdown {
+            title,
+            ends_at,
+            seconds,
+            action,
+        } => {
+            let (left, done) = countdown_left(ends_at, *seconds, time::now_unix());
+            let ends = cx.t("countdown.ends").replace("{at}", &timestamp(ends_at));
+            let done_words = cx.t("countdown.done");
+            html! {
+                section class="shelf countdown" data-ends-at=(ends_at)
+                    data-seconds=(seconds.to_string()) data-done=(done_words) {
+                    (heading(title))
+                    p class="countdown-figures" { (timer(left)) }
+                    p class="note" { time datetime=(ends_at) { (ends) } }
+                    p class="countdown-done note" role="status" hidden[!done] {
+                        @if done { (done_words) }
+                    }
+                    @if let Some(action) = action {
+                        @let href = action.target.as_ref().and_then(target_path)
+                            .or_else(|| (!action.url.is_empty()).then(|| action.url.clone()));
+                        @if let Some(href) = href {
+                            p { a class="button small" href=(href) rel="noopener noreferrer" { (action.label) } }
+                        } @else {
+                            p { span class="button small" { (action.label) } }
+                        }
+                    }
+                }
+            }
+        }
+        Block::Reading {
+            title,
+            language,
+            sentences,
+        } => html! {
+            section class="shelf reading" {
+                (heading(title))
+                @for sentence in sentences {
+                    @let label = reading_sentence_label(sentence);
+                    p class="reading-sentence" lang=(language) aria-label=(label) {
+                        @for piece in &sentence.pieces {
+                            (reading_piece(piece))
+                        }
+                    }
+                    @if let Some(sense) = sentence.sense.as_deref().filter(|sense| !sense.is_empty()) {
+                        p class="reading-sense" { (sense) }
+                    }
+                }
+            }
+        },
         // A kind of block this front end does not know yet draws nothing.
         _ => html! {},
+    }
+}
+
+/// The whole sentence in words, with each reading in parentheses, for a
+/// screen reader and for a text-only answer.
+fn reading_sentence_label(sentence: &ReadingSentence) -> String {
+    let mut out = String::new();
+    for piece in &sentence.pieces {
+        out.push_str(&piece.in_text());
+    }
+    out
+}
+
+/// One piece of a sentence on the page: punctuation is plain text, a word
+/// with a reading is a `<ruby>`, and a word that opens a place is a link
+/// around it, marked when that place is the page being read.
+fn reading_piece(piece: &ReadingPiece) -> Html {
+    if piece.is_punctuation() {
+        return html! { (piece.text) };
+    }
+    let reading = piece
+        .reading
+        .as_deref()
+        .filter(|reading| !reading.is_empty());
+    let word = match reading {
+        Some(reading) => html! { ruby { (piece.text) rt { (reading) } } },
+        None => html! { (piece.text) },
+    };
+    let Some(href) = piece.target.as_ref().and_then(target_path) else {
+        return word;
+    };
+    let here = crate::views::asked().path == href;
+    html! {
+        a class="reading-word" href=(href) aria-current=[here.then_some("page")] {
+            (word)
+        }
     }
 }
 
@@ -2099,6 +2195,147 @@ mod tests {
         assert!(page.contains("<th scope=\"row\">Walk</th>"));
         assert!(page.contains("<th scope=\"col\">sáb</th><th scope=\"col\">dom</th><th"));
         assert!(!board(vec![one("", &[])]).contains("<table"));
+    }
+
+    #[test]
+    fn a_countdown_is_text_without_script_with_its_figures_end_and_action() {
+        let block = Block::Countdown {
+            title: "Descanso".into(),
+            ends_at: "2999-01-01T00:01:30Z".into(),
+            seconds: 90,
+            action: Some(paapeos_core::presentation::ui::Action {
+                label: "Série seguinte".into(),
+                url: "https://gym.example.org/next".into(),
+                target: None,
+            }),
+        };
+        let page = in_lang(Lang::Pt, |cx| super::block(cx, &block));
+        assert!(
+            page.contains(r#"data-ends-at="2999-01-01T00:01:30Z""#),
+            "{page}"
+        );
+        assert!(page.contains(r#"data-seconds="90""#), "{page}");
+        assert!(page.contains(r#"data-done="Tempo esgotado""#), "{page}");
+        assert!(page.contains("<h2>Descanso</h2>"), "{page}");
+        assert!(
+            page.contains(r#"<p class="countdown-figures">1:30</p>"#),
+            "{page}"
+        );
+        assert!(page.contains("Termina às 2999-01-01 00:01 UTC"), "{page}");
+        assert!(
+            page.contains(r#"<p class="countdown-done note" role="status" hidden></p>"#),
+            "{page}"
+        );
+        assert!(page.contains(r#"<a class="button small" href="https://gym.example.org/next" rel="noopener noreferrer">Série seguinte</a>"#), "{page}");
+        assert!(!page.contains("<script"), "{page}");
+    }
+
+    #[test]
+    fn a_countdown_counts_left_and_says_when_it_is_over() {
+        let now = 2_000_000_000;
+        let block = |ends_at: String| Block::Countdown {
+            title: "Descanso".into(),
+            ends_at,
+            seconds: 90,
+            action: None,
+        };
+        let left = super::countdown_left(&time::rfc3339(now + 42), 90, now);
+        assert_eq!(left, (42, false));
+        assert_eq!(
+            super::countdown_left(&time::rfc3339(now + 2_000), 90, now),
+            (90, false)
+        );
+        assert_eq!(
+            super::countdown_left(&time::rfc3339(now), 90, now),
+            (0, true)
+        );
+        let page = in_lang(Lang::Pt, |cx| {
+            super::block(cx, &block("2000-01-01T00:00:00Z".into()))
+        });
+        assert!(
+            page.contains(r#"<p class="countdown-figures">0:00</p>"#),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"<p class="countdown-done note" role="status">Tempo esgotado</p>"#),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn the_page_script_counts_the_classic_countdowns() {
+        let script = include_str!("../assets/pwa.js");
+        for part in [
+            "section.shelf.countdown[data-ends-at]",
+            "countdown-figures",
+            "countdown-done",
+            "data-done",
+            "visibilitychange",
+        ] {
+            assert!(script.contains(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn a_reading_is_running_text_with_ruby_touchable_words_and_a_sense_below() {
+        let block = Block::Reading {
+            title: "Lição".into(),
+            language: "ja".into(),
+            sentences: vec![ReadingSentence {
+                pieces: vec![
+                    ReadingPiece {
+                        text: "こんにちは".into(),
+                        reading: Some("konnichiwa".into()),
+                        target: Some(Target::AppScreen {
+                            app: "bookmarks".into(),
+                            screen: "one".into(),
+                            item: Some("word".into()),
+                        }),
+                    },
+                    ReadingPiece {
+                        text: "。".into(),
+                        reading: Some("ignored".into()),
+                        target: None,
+                    },
+                    ReadingPiece {
+                        text: " world".into(),
+                        reading: Some("world".into()),
+                        target: None,
+                    },
+                ],
+                sense: Some("Hello world.".into()),
+            }],
+        };
+        let page = in_lang(Lang::Pt, |cx| super::block(cx, &block));
+        assert!(
+            page.contains(r#"<section class="shelf reading">"#),
+            "{page}"
+        );
+        assert!(page.contains("<h2>Lição</h2>"), "{page}");
+        assert!(
+            page.contains(
+                r#"<p class="reading-sentence" lang="ja" aria-label="こんにちは (konnichiwa)。 world (world)">"#
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains(
+                r#"<a class="reading-word" href="/apps/bookmarks/screens/one?item=word">"#
+            ),
+            "{page}"
+        );
+        assert!(
+            page.contains("<ruby>こんにちは<rt>konnichiwa</rt></ruby>"),
+            "{page}"
+        );
+        assert!(page.contains("</a>。"), "{page}");
+        assert!(page.contains("<ruby> world<rt>world</rt></ruby>"), "{page}");
+        assert!(
+            page.contains(r#"<p class="reading-sense">Hello world.</p>"#),
+            "{page}"
+        );
+        assert!(!page.contains("ignored"), "{page}");
+        assert!(!page.contains("<script"), "{page}");
     }
 
     #[test]

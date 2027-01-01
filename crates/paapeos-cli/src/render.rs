@@ -15,15 +15,16 @@ use crate::Texts;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use paapeos_core::apps::{is_app_action, FIELD_PREFIX};
-use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
+use paapeos_core::model::{time, Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
 use paapeos_core::presentation::days::{state_key, weeks};
-use paapeos_core::presentation::format::timestamp;
+use paapeos_core::presentation::format::{timer, timestamp};
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
-    Mark, PlaceLink, Screen, Series, Since, Target, Tone,
+    Action, Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field,
+    FieldKind, Mark, PlaceLink, Screen, Series, Since, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -185,6 +186,11 @@ pub fn opens(target: &Target) -> bool {
             | Target::Workload { .. }
             | Target::Topology
             | Target::Checks { .. }
+            | Target::Packages { .. }
+            | Target::PackageWays { .. }
+            | Target::UpdatesItem { .. }
+            | Target::Project { .. }
+            | Target::Code { .. }
     )
 }
 
@@ -600,6 +606,45 @@ fn day_sign(state: DayState) -> (&'static str, Role) {
         DayState::Rest => ("▬", Role::Plain),
         _ => ("□", Role::Muted),
     }
+}
+
+/// The seconds left of a countdown at `now`, at most its duration, and
+/// whether its moment has passed.
+fn countdown_left(ends_at: &str, seconds: u32, now: u64) -> (u32, bool) {
+    let Some(end) = time::unix(ends_at) else {
+        return (seconds, false);
+    };
+    let left = u32::try_from(end.saturating_sub(now)).unwrap_or(u32::MAX);
+    (left.min(seconds), end <= now)
+}
+
+/// One of paapeOS's words for a countdown in `texts`, or in English when
+/// the screen was not given them (a screen of the core).
+fn countdown_word(texts: Option<&Texts>, key: &str) -> String {
+    match texts {
+        Some(texts) => texts.t(key),
+        None => I18n::load()
+            .map(|i18n| i18n.t(Lang::En, key).to_string())
+            .unwrap_or_default(),
+    }
+}
+
+/// The action offered at the end of a countdown, as text and, when it leads
+/// to a place this terminal opens, with Enter.
+fn countdown_action(action: &Action) -> Line {
+    let label = clean(&action.label);
+    if let Some(target) = action.target.as_ref().filter(|target| opens(target)) {
+        return Line {
+            spans: vec![Span::new(format!("↗ {label}"), Role::Accent)],
+            action: Some(LineAction::Place(target.clone())),
+        };
+    }
+    let said = if action.url.starts_with('/') || action.url.is_empty() {
+        format!("↗ {label}")
+    } else {
+        format!("↗ {label}: {}", clean(&action.url))
+    };
+    Line::of(said, Role::Accent)
 }
 
 /// A board of days: seven to a line, a line for each series when there are
@@ -1208,7 +1253,17 @@ pub fn blocks_said(blocks: &[Block], texts: &Texts) -> Vec<Line> {
     drawn(blocks, terminal_columns(), Some(texts))
 }
 
+/// As [`blocks_said`], with a countdown's figures at `now`, so that an open
+/// screen can draw it again as the time passes.
+pub(crate) fn blocks_at(blocks: &[Block], texts: Option<&Texts>, now: u64) -> Vec<Line> {
+    drawn_at(blocks, terminal_columns(), texts, now)
+}
+
 fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
+    drawn_at(blocks, columns, texts, time::now_unix())
+}
+
+fn drawn_at(blocks: &[Block], columns: usize, texts: Option<&Texts>, now: u64) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     // On a screen of an app the main button stands first, whatever place its
     // form has. Among the core's own blocks the form stays where it is, under
@@ -1359,6 +1414,78 @@ fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
                     out.push(Line::of(clean(note), Role::Muted));
                 }
                 days(first, series, summary, texts, &mut out);
+            }
+            Block::Countdown {
+                title,
+                ends_at,
+                seconds,
+                action,
+            } => {
+                heading(title, &mut out);
+                let (left, done) = countdown_left(ends_at, *seconds, now);
+                out.push(Line::of(timer(left), Role::Strong));
+                let at = here(ends_at).unwrap_or_else(|| timestamp(ends_at));
+                out.push(Line::of(
+                    countdown_word(texts, "countdown.ends").replace("{at}", &at),
+                    Role::Muted,
+                ));
+                if done {
+                    out.push(Line::of(
+                        countdown_word(texts, "countdown.done"),
+                        Role::Accent,
+                    ));
+                }
+                if let Some(action) = action {
+                    out.push(countdown_action(action));
+                }
+            }
+            Block::Reading {
+                title, sentences, ..
+            } => {
+                heading(title, &mut out);
+                let mut first_target = None;
+                for sentence in sentences {
+                    let mut line = Line::default();
+                    for piece in &sentence.pieces {
+                        let (word, reading, space) = piece.beside();
+                        line.spans.push(Span::new(clean(word), Role::Plain));
+                        if let Some(reading) = reading {
+                            let reading = format!(" ({})", clean(reading));
+                            line.spans.push(Span::new(reading, Role::Muted));
+                        }
+                        line.spans.push(Span::new(space.to_string(), Role::Plain));
+                        if first_target.is_none() {
+                            if let Some(target) = &piece.target {
+                                if opens(target) {
+                                    first_target = Some(target.clone());
+                                }
+                            }
+                        }
+                    }
+                    line.action = first_target.take().map(LineAction::Place);
+                    out.push(line);
+                    if let Some(sense) = &sentence.sense {
+                        let sense = clean(sense);
+                        if !sense.is_empty() {
+                            out.push(Line::of(sense, Role::Muted));
+                        }
+                    }
+                }
+            }
+            // The main button of a core screen that opens a place, with no
+            // field to fill in: Enter opens it.
+            Block::Form {
+                title,
+                command: Command::Open { target },
+                fields,
+                submit,
+                ..
+            } if fields.is_empty() && opens(target) => {
+                heading(title, &mut out);
+                out.push(Line {
+                    spans: vec![Span::new(format!("▶ {}", clean(submit)), Role::Accent)],
+                    action: Some(LineAction::Place((**target).clone())),
+                });
             }
             // A search: the terminal does not fill it in, so it says which
             // command does.
@@ -1756,6 +1883,174 @@ pub(crate) mod tests {
             shown(vec![one("Walk", &[Done, Done]), one("Read", &[Rest])]),
             "Walks\n  Walk  ■  ■\n  Read  ▬\n  ■ Done  ▬ Rest  □ No record\nSaid in words.\n"
         );
+    }
+
+    #[test]
+    fn a_countdown_is_its_figures_its_end_and_the_action_at_the_end() {
+        let texts = Texts::new(Lang::En);
+        let block = |ends_at: &str, action: Option<Action>| Block::Countdown {
+            title: "Rest".into(),
+            ends_at: ends_at.into(),
+            seconds: 90,
+            action,
+        };
+        let action = Action {
+            label: "Next set".into(),
+            url: "https://gym.example.org/next".into(),
+            target: None,
+        };
+        let shown = |block: &Block| {
+            Paint { color: false }.lines(&drawn(std::slice::from_ref(block), 80, Some(&texts)))
+        };
+        let future = shown(&block("2999-01-01T00:00:00Z", Some(action.clone())));
+        assert!(future.starts_with("Rest\n1:30\n"), "{future}");
+        assert!(future.contains("Ends at "), "{future}");
+        assert!(
+            future.contains("↗ Next set: https://gym.example.org/next"),
+            "{future}"
+        );
+        assert!(!future.contains("Time is up"), "{future}");
+        let past = shown(&block("2000-01-01T00:00:00Z", None));
+        assert!(
+            past.contains("0:00\n") && past.contains("Time is up"),
+            "{past}"
+        );
+        // A screen of the core without texts still says the end in words.
+        let core =
+            Paint { color: false }.lines(&blocks_in(&[block("2000-01-01T00:00:00Z", None)], 80));
+        assert!(core.contains("Time is up"), "{core}");
+    }
+
+    #[test]
+    fn a_countdown_counts_the_time_left_from_its_end() {
+        let now = 2_000_000_000;
+        let block = Block::Countdown {
+            title: "Rest".into(),
+            ends_at: time::rfc3339(now + 42),
+            seconds: 90,
+            action: None,
+        };
+        let shown = Paint { color: false }.lines(&drawn_at(&[block], 80, None, now));
+        assert!(shown.starts_with("Rest\n0:42\n"), "{shown}");
+        assert!(!shown.contains("Time is up"), "{shown}");
+        // Beyond its duration, the full duration is shown; at its moment it
+        // is over.
+        let long = Block::Countdown {
+            title: "Rest".into(),
+            ends_at: time::rfc3339(now + 2_000),
+            seconds: 90,
+            action: None,
+        };
+        assert_eq!(drawn_at(&[long], 80, None, now)[1].plain(), "1:30");
+        let over = Block::Countdown {
+            title: "Rest".into(),
+            ends_at: time::rfc3339(now),
+            seconds: 90,
+            action: None,
+        };
+        let shown = Paint { color: false }.lines(&drawn_at(&[over], 80, None, now));
+        assert!(
+            shown.contains("0:00\n") && shown.contains("Time is up"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn the_terminal_opens_details_and_code() {
+        for target in [
+            Target::Packages {
+                repository: Some("lab".into()),
+                package: Some("image:site".into()),
+            },
+            Target::PackageWays {
+                repository: "lab".into(),
+                package: None,
+            },
+            Target::UpdatesItem {
+                item: "apt:example/scope/site".into(),
+            },
+            Target::Project {
+                project: "github/example/site".into(),
+            },
+            Target::Code {
+                tab: paapeos_core::shell::launcher::CodeTab::Projects,
+                q: None,
+            },
+        ] {
+            assert!(opens(&target), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn a_main_button_with_nothing_to_fill_in_opens_on_enter() {
+        let target = Target::StudyReview {
+            deck: 3,
+            card: Some(7),
+        };
+        let screen = Screen {
+            module: Module::Apps,
+            title: "Verbs".into(),
+            blocks: vec![
+                Block::Main,
+                Block::Form {
+                    title: String::new(),
+                    note: None,
+                    command: Command::Open {
+                        target: Box::new(target.clone()),
+                    },
+                    fields: Vec::new(),
+                    submit: "Show the answer".into(),
+                    error: None,
+                },
+            ],
+        };
+        let lines = blocks(&screen.blocks);
+        let line = lines
+            .iter()
+            .find(|line| line.action.is_some())
+            .expect("the main button has an action");
+        assert_eq!(line.plain(), "▶ Show the answer");
+        assert_eq!(line.action, Some(LineAction::Place(target)));
+    }
+
+    #[test]
+    fn a_reading_is_running_text_with_readings_in_parentheses_and_its_sense_below() {
+        use paapeos_core::presentation::ui::{ReadingPiece, ReadingSentence};
+        let block = Block::Reading {
+            title: "Lesson".into(),
+            language: "ja".into(),
+            sentences: vec![ReadingSentence {
+                pieces: vec![
+                    ReadingPiece {
+                        text: "こんにちは".into(),
+                        reading: Some("konnichiwa".into()),
+                        target: Some(Target::AppScreen {
+                            app: "bookmarks".into(),
+                            screen: "one".into(),
+                            item: Some("word".into()),
+                        }),
+                    },
+                    ReadingPiece {
+                        text: "。".into(),
+                        reading: Some("ignored".into()),
+                        target: None,
+                    },
+                    ReadingPiece {
+                        text: " world".into(),
+                        reading: None,
+                        target: None,
+                    },
+                ],
+                sense: Some("Hello world.".into()),
+            }],
+        };
+        let lines = drawn(std::slice::from_ref(&block), 80, None);
+        let text = Paint { color: false }.lines(&lines);
+        assert_eq!(
+            text,
+            "Lesson\nこんにちは (konnichiwa)。 world\nHello world.\n"
+        );
+        assert!(matches!(lines[1].action, Some(LineAction::Place(_))));
     }
 
     #[test]

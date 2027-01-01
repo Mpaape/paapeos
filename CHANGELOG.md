@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-31
+
+### Changed
+
+- **Screens can hold running text to read** (`reading` block, also offered by the app kit): an app gives sentences of pieces with an optional reading over each word and an optional place a word opens, and a sense below; the page, the shell, the command, the terminal and the television show the same text, with ruby over each word in the page and shell (26 px on a computer, 24 px on a telephone, a subtle underline and 44 px of touch height for a word with a place, marked while open), readings in parentheses where there is no touch, punctuation joined and the sentence read whole by screen readers; it keeps up to 60 sentences of 60 pieces, 200 bytes a text or reading and 500 a sense, and an app that lists it needs a paapeOS newer than 0.30.0.
+- **Screens can hold a live countdown** (`countdown` block, also offered by the app kit): an app gives the moment it ends as RFC 3339 and how long it lasts, and the page, the shell, the television and the command count by their own clock; at the end it says so in words and offers the action, with a sound or vibration only after a touch, and with reduced motion only the figures change.
+- **An app's screen may give its own title** (`ScreenAnswer::title` in the app kit, `"title"` in the screen answer): it replaces the widget's manifest title on the page, the shell, the command and the television, cleaned and cut to 120 characters; without it the manifest title stands, and older servers ignore it.
+- **`paapeos files get --zip`** downloads the chosen files and folders as one zip, streamed to the target file.
+- **Devices are grouped** in `paapeos devices list`, `paapeos devices revoke-idle` signs out sessions unused for seven days after a question, and the shell's Devices window offers the same idle action after a question.
+- **`paapeos code` takes `--tab` and `--filter`** to open the projects or repositories tab, filtered, as a screen.
+- **`paapeos settings history` names changes in words** and `settings restore` asks with the list of changes it undoes.
+- **`paapeos notifications list` offers "Not me"** on the line of a new-access notice, with `paapeos notifications not-me` asking once before ending the access.
+
+### Fixed
+
+- **The television shows the title an app's screen gives** in the place of the fixed name.
+- **The terminal opens a package, a package's ways, an update item, a project and Code from their lists with Enter and goes back with Esc**, with Code's tabs and its filter.
+- **Countdowns count down by the device's clock even in the command, the terminal interface and the classic web page**, and say when the time is up while the screen is open.
+- **The terminal study review shows the answer with Space and grades the card with 1 to 4**, for again, hard, good and easy.
+- **A service's screen on the Android client has a native bar above the page, 44 dp high, with Back to paapeOS and Close**, outside the page, so it never covers the page's own header and the page cannot remove it; Android's Back goes back through the service's own pages before returning to paapeOS.
+- **A service's window in the desktop client holds the bar in a web view of the client above the service's own**, 44 pixels high, with Back to paapeOS and Close, resized with the window, taking its own room and never covering the page.
+
 ## [0.30.0] - 2026-12-31
 
 What needs a person is said in the same words everywhere, with what stopped and
@@ -56,6 +78,11 @@ last copies and a day of the checks are in sight, and the names are whole.
 - **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
 - **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.
 - **Models, Storage and Updates explain their errors and internal names in the reader's language**, keeping technical words in Details: a lost worker lease or a stalled download is a sentence, volumes and claims in storage have readable states and no `pvc-` names, and an update's image reference is behind Details.
+- **An updated app tells which actions lost their grant or never had one**: the update answer carries their ids, the command prints them with the exact line that grants them, the app's screen lists them with one button that grants them after one question, and operators get one notice.
+- **A form or button of an app dropped for want of a grant says in its place that the action waits for the permission of the administrator.**
+### Added
+
+- **App requests**: an unresolved event declared with `attention = true` waits in a panel on the overview, in the shell and in `paapeos requests` — the app, what it asks, since when, and a button that opens it in the app; nothing is approved from the panel, and a program's credential reads none. Also `GET /api/v1/apps/requests`.
 
 ## [0.29.0] - 2026-12-31
 
@@ -1614,7 +1641,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/Mpaape/paapeos/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/Mpaape/paapeos/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/Mpaape/paapeos/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/Mpaape/paapeos/compare/v0.27.0...v0.28.0

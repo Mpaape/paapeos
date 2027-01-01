@@ -265,7 +265,7 @@ async fn a_form_the_person_may_not_send_or_of_a_dangerous_action_is_dropped() {
             0,
         ),
         ("dangerous", &boss, sent("archive", json!({}), json!([])), 0),
-        ("not granted", &kid, sent("water", json!({}), json!([])), 0),
+        ("not granted", &kid, sent("water", json!({}), json!([])), 1),
         ("undeclared", &boss, sent("fly", json!({}), json!([])), 0),
         (
             "a fixed value out of bounds",
@@ -275,8 +275,28 @@ async fn a_form_the_person_may_not_send_or_of_a_dangerous_action_is_dropped() {
         ),
         ("the core's own", &boss, native, 0),
     ] {
-        let blocks = shown(&w, &w.tx_for(asker), vec![form]).await;
+        let blocks: Vec<Block> = shown(&w, &w.tx_for(asker), vec![form])
+            .await
+            .into_iter()
+            .filter(|block| {
+                !matches!(
+                    block,
+                    Block::Form {
+                        command: Command::Call { action, .. },
+                        ..
+                    } if action == "app_update"
+                )
+            })
+            .collect();
         assert_eq!(blocks.len(), kept, "{what}: {blocks:?}");
+        if what == "not granted" {
+            let waits =
+                "The action \"Water the plants\" waits for the permission of the administrator.";
+            assert!(
+                matches!(&blocks[0], Block::Notice { text, .. } if text == waits),
+                "{blocks:?}"
+            );
+        }
     }
     let nobody = Asker::nobody();
     assert!(shown(&w, &w.tx_for(&nobody), vec![plan()]).await.is_empty());

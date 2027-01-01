@@ -1,6 +1,7 @@
 //! The interactive terminal interface (`paapeos tui`).
 //!
 //! Keys: `0` to `9` open an area · `↑↓` `j k` choose · `Enter` open or act ·
+//! `Space` shows a review card's answer and `1` to `4` grade it ·
 //! `Tab` `←→` `h l` the figure or the list · `[` `]` the thing before or
 //! after · `Esc` `Backspace` up one level · `/` search · `f` filter the list ·
 //! `x` actions · `PgUp` `PgDn` `g` `G` scroll · `r` refresh · `R` refresh all ·
@@ -532,6 +533,7 @@ async fn event_loop(
             _ = refresh.tick() => Msg::Refresh,
             _ = clock.tick() => Msg::Tick,
         };
+        app.now = paapeos_core::model::time::now_unix();
         pending = app.update(message);
         keeping.note(&app);
     };

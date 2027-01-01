@@ -226,6 +226,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/apps/installed/{id}/pictures/{picture}` | — | Gap | a terminal draws no images and says their words; paapeos actions run --file sends an app a file |
 | `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | `paapeos app run` | Gap | the interface lists installed apps and draws their screens; installing and managing them is the command, which asks first where it is destructive |
 | `GET` | `/api/v1/apps/search` | `paapeos app search` | Gap | the search of the interface (/) finds tabs, things and actions; the global search is the command |
+| `GET` | `/api/v1/apps/requests` | `paapeos requests` | TUI | module **overview**, as the panel of app requests |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | none | Gap | called by an installed app, with its own secret |
 | `GET` | `/api/v1/events` | `paapeos events` | Gap | a feed to follow, for a terminal of its own: paapeos events --follow |
 | `GET` | `/api/v1/events/stream` | `paapeos events --follow` | Gap | a feed to follow, for a terminal of its own: paapeos events --follow |

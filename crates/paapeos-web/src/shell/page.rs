@@ -15,6 +15,7 @@ use super::launcher;
 use super::state::{ring_states, sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
+use paapeos_core::api::apps::AppRequest;
 use paapeos_core::api::{Attention, Overview};
 use paapeos_core::exposure::{Certificates, IssuerSource};
 use paapeos_core::model::{Health, Module, ScheduledJob};
@@ -45,6 +46,8 @@ pub(crate) struct PageInput<'a> {
     pub health: Option<Health>,
     /// What needs a person, worst first.
     pub attention: &'a [Attention],
+    /// Requests of installed apps that wait for the person.
+    pub app_requests: &'a [AppRequest],
     /// The overview, for who reads the lab.
     pub overview: Option<&'a Overview>,
     /// The cluster's scheduled jobs, for who reads the lab.
@@ -597,6 +600,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("days_done", "days.done"),
         ("days_rest", "days.rest"),
         ("days_none", "days.none"),
+        ("countdown_done", "countdown.done"),
+        ("countdown_ends", "countdown.ends"),
         ("add_device", "shell.add_device"),
         ("add_open", "add.open"),
         ("add_qr_only", "add.qr_only"),
@@ -643,6 +648,12 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("sessions_expires", "sessions.expires"),
         ("sessions_revoke", "sessions.revoke"),
         ("sessions_revoke_failed", "sessions.revoke_failed"),
+        ("sessions_revoke_idle", "sessions.revoke_idle"),
+        (
+            "sessions_revoke_idle_question",
+            "sessions.revoke_idle_question",
+        ),
+        ("sessions_revoke_yes", "sessions.revoke_yes"),
         ("sessions_this", "sessions.this_device"),
         ("sessions_unknown", "sessions.unknown_device"),
         ("sessions_none", "sessions.none"),
@@ -891,6 +902,22 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             kbd { "Ctrl K" }
                         }
                         (glasses::draw(&glasses))
+                        @if !input.app_requests.is_empty() {
+                            section class="app-requests" id="app-requests" aria-label=(tx.t("apps.requests")) {
+                                h2 { (tx.t("apps.requests")) }
+                                ul class="app-requests-list" {
+                                    @for request in input.app_requests {
+                                        li class="app-request" data-app=(request.app.as_str()) {
+                                            span class="app-request-app" { (request.name) }
+                                            span class="app-request-text" { (request.text) }
+                                            @if let Some(url) = &request.url {
+                                                a class="app-request-open" href=(url) { (tx.t("apps.requests.open")) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         // On a phone the places of every day are here; on a
                         // computer they are in the dock.
                         @if !today.is_empty() {

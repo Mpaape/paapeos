@@ -17,7 +17,7 @@ use paapeos_core::ports::{
     AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
 };
 use paapeos_core::presentation::i18n::Lang;
-use paapeos_core::presentation::ui::Screen;
+use paapeos_core::presentation::ui::{Block, Screen};
 use paapeos_core::read_at::ReadAt;
 use paapeos_core::section::{join, Failure, FailureKind, Joinable, SourceOutcome};
 use paapeos_core::service::{Capability, ServiceInfo, ServiceStatus};
@@ -942,6 +942,30 @@ impl Service {
     #[must_use]
     pub fn installed_apps(&self) -> Option<&Arc<apps::Apps>> {
         self.apps.as_ref()
+    }
+
+    /// The installed apps' requests that wait for the reader `tx` is for.
+    /// A program's credential reads none.
+    pub async fn app_requests(
+        &self,
+        tx: &screens::Texts<'_>,
+    ) -> Vec<paapeos_core::api::apps::AppRequest> {
+        let Some(apps) = &self.apps else {
+            return Vec::new();
+        };
+        apps.requests(tx)
+            .await
+            .map(|list| list.requests)
+            .unwrap_or_default()
+    }
+
+    /// The requests of installed apps waiting for the reader as one panel
+    /// of blocks; nothing when no app has one.
+    pub async fn app_request_blocks(&self, tx: &screens::Texts<'_>) -> Vec<Block> {
+        let Some(apps) = &self.apps else {
+            return Vec::new();
+        };
+        apps.request_blocks(tx).await
     }
 
     /// What each person keeps of the visual shell (ADR 27). Without it,
@@ -2667,6 +2691,9 @@ impl Service {
         }
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
+            if module == Module::Overview {
+                screen.blocks.extend(apps.request_blocks(tx).await);
+            }
         }
         screen
     }

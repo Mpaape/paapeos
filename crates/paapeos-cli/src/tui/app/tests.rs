@@ -1008,6 +1008,269 @@ fn a_restart_is_sent_once_too() {
 }
 
 #[test]
+fn package_update_and_project_details_open_and_escape_returns() {
+    let cases = [
+        (
+            Place::Packages,
+            Target::Packages {
+                repository: Some("lab".into()),
+                package: Some("image:site".into()),
+            },
+            "paapeos packages show lab image:site",
+        ),
+        (
+            Place::Packages,
+            Target::PackageWays {
+                repository: "lab".into(),
+                package: Some("image:site".into()),
+            },
+            "paapeos packages use lab image:site",
+        ),
+        (
+            Place::Updates,
+            Target::UpdatesItem {
+                item: "apt:lab/site".into(),
+            },
+            "paapeos updates show 'apt:lab/site'",
+        ),
+        (
+            Place::Updates,
+            Target::Project {
+                project: "example/site".into(),
+            },
+            "paapeos projects show 'example/site'",
+        ),
+    ];
+    for (place, target, command) in cases {
+        let mut app = list_app(place, vec![link("Detail", target.clone())]);
+        highlight(&mut app, "Detail");
+        assert_eq!(app.equivalent_command(), command);
+        assert_eq!(
+            app.update(key(KeyCode::Enter)),
+            vec![Effect::Load(View::Opened(0))]
+        );
+        assert_eq!(app.opened_target(View::Opened(0)), Some(target.clone()));
+        app.update(Msg::Opened(
+            0,
+            target,
+            Ok(table(vec![vec![Cell::text("Opened")]])),
+        ));
+        assert!(app
+            .page()
+            .unwrap()
+            .lines
+            .iter()
+            .any(|line| line.plain().contains("Opened")));
+        app.update(key(KeyCode::Esc));
+        assert_eq!(app.view(), View::Place(place));
+        assert!(app.opened.is_empty());
+    }
+}
+
+#[test]
+fn code_place_opens_with_its_tabs_and_filter() {
+    use paapeos_core::presentation::ui::{Field, FieldKind, PlaceLink};
+    use paapeos_core::shell::launcher::CodeTab;
+    let code = |tab| Target::Code { tab, q: None };
+    let target = code(CodeTab::Projects);
+    let mut app = list_app(Place::Packages, vec![link("Code", target.clone())]);
+    highlight(&mut app, "Code");
+    assert_eq!(app.equivalent_command(), "paapeos code");
+    assert_eq!(
+        app.update(key(KeyCode::Enter)),
+        vec![Effect::Load(View::Opened(0))]
+    );
+    assert_eq!(app.opened_target(View::Opened(0)), Some(target.clone()));
+    let title = |tab: CodeTab| match tab {
+        CodeTab::Projects => "Projects",
+        CodeTab::Repositories => "Repositories",
+        CodeTab::Unknown => "Unknown",
+    };
+    let link = |tab: CodeTab, current: CodeTab| PlaceLink {
+        title: title(tab).into(),
+        target: code(tab),
+        current: tab == current,
+    };
+    let screen = |current: CodeTab| Screen {
+        module: Module::Code,
+        title: title(current).into(),
+        blocks: vec![
+            Block::Places {
+                app: "code".into(),
+                name: "Code".into(),
+                icon: "code".into(),
+                section: "code".into(),
+                places: vec![
+                    link(CodeTab::Projects, current),
+                    link(CodeTab::Repositories, current),
+                ],
+            },
+            Block::Form {
+                title: String::new(),
+                note: None,
+                command: Command::Open {
+                    target: Box::new(code(CodeTab::Repositories)),
+                },
+                fields: vec![Field::new("q", "Filter", FieldKind::Text)],
+                submit: "Filter".into(),
+                error: None,
+            },
+        ],
+    };
+    let shown = |app: &App| {
+        app.visible()
+            .iter()
+            .map(|line| line.plain())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    app.update(Msg::Opened(0, target, Ok(screen(CodeTab::Projects))));
+    let text = shown(&app);
+    assert!(
+        text.contains("[Projects]") && text.contains("Repositories"),
+        "{text}"
+    );
+    assert!(text.contains("Filter:"), "{text}");
+    // The second tab replaces the first one in the same opened place.
+    assert_eq!(
+        app.update(key(KeyCode::Char('2'))),
+        vec![Effect::Load(View::Opened(0))]
+    );
+    assert_eq!(
+        app.opened_target(View::Opened(0)),
+        Some(code(CodeTab::Repositories))
+    );
+    app.update(Msg::Opened(
+        0,
+        code(CodeTab::Repositories),
+        Ok(screen(CodeTab::Repositories)),
+    ));
+    let text = shown(&app);
+    assert!(
+        text.contains("[Repositories]") && text.contains("Projects"),
+        "{text}"
+    );
+    assert!(text.contains("Filter:"), "{text}");
+    app.update(key(KeyCode::Esc));
+    assert_eq!(app.view(), View::Place(Place::Packages));
+    assert!(app.opened.is_empty());
+}
+
+#[test]
+fn countdowns_move_with_the_clock_on_an_open_screen() {
+    use paapeos_core::model::time;
+    let now = time::now_unix();
+    let ends = now + 1_000;
+    let mut app = App::new(
+        Texts::new(Lang::En),
+        "https://lab.example".into(),
+        Tab::Place(Place::Updates),
+    );
+    app.start();
+    app.update(Msg::Place(
+        Place::Updates,
+        Ok(Screen {
+            module: Module::Apps,
+            title: "Rest".into(),
+            blocks: vec![Block::Countdown {
+                title: "Rest".into(),
+                ends_at: time::rfc3339(ends),
+                seconds: 90,
+                action: None,
+            }],
+        }),
+    ));
+    let text = |app: &App| {
+        app.visible()
+            .iter()
+            .map(|line| line.plain())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(text(&app).contains("1:30"), "{}", text(&app));
+    app.now = ends - 42;
+    assert!(app.update(Msg::Tick).is_empty());
+    assert!(text(&app).contains("0:42"), "{}", text(&app));
+    app.now = ends + 1;
+    app.update(Msg::Tick);
+    assert!(
+        text(&app).contains("0:00") && text(&app).contains("Time is up"),
+        "{}",
+        text(&app)
+    );
+}
+
+#[test]
+fn a_study_review_takes_space_and_the_four_grades() {
+    let mut app = list_app(Place::Study, vec![link("Verbs", DECK)]);
+    highlight(&mut app, "Verbs");
+    app.update(key(KeyCode::Enter));
+    app.update(Msg::Opened(
+        0,
+        DECK,
+        Ok(table(vec![link("Start", front())])),
+    ));
+    highlight(&mut app, "Start");
+    app.update(key(KeyCode::Enter));
+    let front_screen = Screen {
+        module: Module::Apps,
+        title: "Verbs".into(),
+        blocks: vec![
+            Block::Main,
+            Block::Form {
+                title: String::new(),
+                note: None,
+                command: Command::Open {
+                    target: Box::new(answer(7)),
+                },
+                fields: Vec::new(),
+                submit: "Show the answer".into(),
+                error: None,
+            },
+        ],
+    };
+    app.update(Msg::Opened(1, front(), Ok(front_screen)));
+    app.cursor = 0;
+    assert_eq!(
+        app.update(key(KeyCode::Char(' '))),
+        vec![Effect::Load(View::Opened(1))]
+    );
+    assert_eq!(app.opened_target(View::Opened(1)), Some(answer(7)));
+    let grade = |label: &str, grade: &str| Cell::Command {
+        label: label.into(),
+        command: Command::call(
+            "study_review",
+            serde_json::json!({"card": 7, "grade": grade}),
+        )
+        .then(front()),
+    };
+    let screen = || {
+        table(vec![vec![
+            grade("Again", "again"),
+            grade("Hard", "hard"),
+            grade("Good", "good"),
+            grade("Easy", "easy"),
+        ]])
+    };
+    for (digit, label, name) in [
+        ('1', "Again", "again"),
+        ('2', "Hard", "hard"),
+        ('3', "Good", "good"),
+        ('4', "Easy", "easy"),
+    ] {
+        app.update(Msg::Opened(1, answer(7), Ok(screen())));
+        app.sending = false;
+        app.cursor = 0;
+        let effects = app.update(key(KeyCode::Char(digit)));
+        let [Effect::Call(call)] = effects.as_slice() else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(call.label, label);
+        assert_eq!(call.command["arguments"]["grade"], serde_json::json!(name));
+    }
+}
+
+#[test]
 fn the_places_of_an_app_open_by_number_and_a_row_opens_its_detail() {
     let target = |screen: &str, item: Option<&str>| Target::AppScreen {
         app: "bookmarks".into(),

@@ -244,6 +244,35 @@ pub enum Block {
         /// The same content in words.
         summary: String,
     },
+    /// A countdown to a moment: the rest between sets. It carries the
+    /// moment it ends as RFC 3339 and how long it lasts; each front end
+    /// counts by its own clock from the time of the answer, so a telephone
+    /// that was locked is right when it opens. At the end it says so in
+    /// words; when there is an `action`, it is offered then. A front end
+    /// that does not know it draws nothing.
+    Countdown {
+        /// The heading.
+        title: String,
+        /// When it ends, RFC 3339; a moment to come for what lasts until then.
+        ends_at: String,
+        /// How long it lasts, in seconds, from 1 to [`COUNTDOWN_SECONDS_MAX`].
+        seconds: u32,
+        /// What can be done once it ends. Left out of the JSON when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<Action>,
+    },
+    /// Running text to read, for a language: a title, the language of the
+    /// text as a BCP 47 tag, and sentences whose pieces can show a reading
+    /// over the word and open a place when touched.
+    Reading {
+        /// The heading.
+        title: String,
+        /// The language of the text, as a BCP 47 tag; set as `lang` on the
+        /// element that holds it.
+        language: String,
+        /// The sentences, in order.
+        sentences: Vec<ReadingSentence>,
+    },
     /// The one picture that answers the screen's question, said as data
     /// (ADR 88): at most one a screen, before the blocks that hold the same
     /// content as a list. Only the kernel builds one, with
@@ -275,6 +304,71 @@ pub const DISK_TEMPERATURE_MARK: f64 = 50.0;
 pub const DISK_TEMPERATURE_ATTENTION: f64 = 55.0;
 /// Above this temperature, a disk is a failure.
 pub const DISK_TEMPERATURE_FAILURE: f64 = 60.0;
+/// The least a [`Block::Countdown`] lasts, in seconds.
+pub const COUNTDOWN_SECONDS_MIN: u32 = 1;
+/// The most a [`Block::Countdown`] lasts, in seconds: one day.
+pub const COUNTDOWN_SECONDS_MAX: u32 = 86_400;
+/// The most sentences a [`Block::Reading`] keeps.
+pub const READING_SENTENCES_MAX: usize = 60;
+/// The most pieces a sentence of a [`Block::Reading`] keeps.
+pub const READING_PIECES_MAX: usize = 60;
+/// The most bytes of a piece's text or reading in a [`Block::Reading`].
+pub const READING_TEXT_MAX: usize = 200;
+/// The most bytes of a sentence's sense in a [`Block::Reading`].
+pub const READING_SENSE_MAX: usize = 500;
+
+/// One sentence of a [`Block::Reading`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ReadingSentence {
+    /// The pieces, in order; no space is added between them.
+    pub pieces: Vec<ReadingPiece>,
+    /// A translation or sense of the whole sentence, shown below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sense: Option<String>,
+}
+
+/// One piece of a sentence of a [`Block::Reading`]: a word or a punctuation
+/// mark the application placed in the text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ReadingPiece {
+    /// The text, with any spaces the language needs before or after it.
+    pub text: String,
+    /// An optional reading over the word, such as pinyin, kana or phonetics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<String>,
+    /// A place to open when the word is touched; left out of the JSON when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+}
+
+impl ReadingPiece {
+    /// Whether the piece is only punctuation, joined to the word before it
+    /// rather than drawn as a word of its own.
+    #[must_use]
+    pub fn is_punctuation(&self) -> bool {
+        !self.text.is_empty() && !self.text.chars().any(char::is_alphanumeric)
+    }
+
+    /// The word, the reading said after it and the space that ends the piece,
+    /// for a client that writes the reading beside the word.
+    #[must_use]
+    pub fn beside(&self) -> (&str, Option<&str>, &str) {
+        let word = self.text.trim_end();
+        let reading = self.reading.as_deref().filter(|said| !said.is_empty());
+        let reading = reading.filter(|_| !self.is_punctuation());
+        (word, reading, &self.text[word.len()..])
+    }
+
+    /// The piece in a line of plain text: `word (reading) `.
+    #[must_use]
+    pub fn in_text(&self) -> String {
+        match self.beside() {
+            (word, Some(reading), space) => format!("{word} ({reading}){space}"),
+            _ => self.text.clone(),
+        }
+    }
+}
 
 /// How a [`Block::Chart`] is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1780,6 +1874,37 @@ mod tests {
                     detail: None,
                     code: Some("[[services]]".to_string()),
                 },
+                Block::Countdown {
+                    title: "Rest".to_string(),
+                    ends_at: "2027-01-01T00:01:30Z".to_string(),
+                    seconds: 90,
+                    action: Some(Action {
+                        label: "Next set".to_string(),
+                        url: "https://gym.example.org/next".to_string(),
+                        target: None,
+                    }),
+                },
+                Block::Reading {
+                    title: "Lesson".to_string(),
+                    language: "ja".to_string(),
+                    sentences: vec![ReadingSentence {
+                        pieces: vec![
+                            ReadingPiece {
+                                text: "こんにちは".to_string(),
+                                reading: Some("konnichiwa".to_string()),
+                                target: Some(Target::Module {
+                                    module: Module::Overview,
+                                }),
+                            },
+                            ReadingPiece {
+                                text: "。".to_string(),
+                                reading: None,
+                                target: None,
+                            },
+                        ],
+                        sense: Some("Hello.".to_string()),
+                    }],
+                },
             ],
         }
     }
@@ -2063,6 +2188,92 @@ mod tests {
         assert_eq!(json["blocks"][1]["rows"][0][8]["type"], "empty");
         assert_eq!(json["blocks"][2]["cards"][0]["module"], "infra");
         assert_eq!(json["blocks"][3]["tone"], "failed");
+        assert_eq!(json["blocks"][4]["type"], "countdown");
+        assert_eq!(json["blocks"][4]["ends_at"], "2027-01-01T00:01:30Z");
+        assert_eq!(json["blocks"][4]["seconds"], 90);
+        assert_eq!(json["blocks"][4]["action"]["label"], "Next set");
+        assert_eq!(json["blocks"][5]["type"], "reading");
+        assert_eq!(json["blocks"][5]["language"], "ja");
+        assert_eq!(
+            json["blocks"][5]["sentences"][0]["pieces"][0]["text"],
+            "こんにちは"
+        );
+        assert_eq!(
+            json["blocks"][5]["sentences"][0]["pieces"][0]["reading"],
+            "konnichiwa"
+        );
+        assert_eq!(json["blocks"][5]["sentences"][0]["sense"], "Hello.");
+    }
+
+    #[test]
+    fn a_reading_without_optional_fields_leaves_them_out_and_a_newer_one_still_reads() {
+        let block = Block::Reading {
+            title: "Lesson".to_string(),
+            language: "pt-BR".to_string(),
+            sentences: vec![ReadingSentence {
+                pieces: vec![ReadingPiece {
+                    text: "Olá".to_string(),
+                    reading: None,
+                    target: None,
+                }],
+                sense: None,
+            }],
+        };
+        let json = serde_json::to_value(&block).unwrap();
+        assert!(json["sentences"][0].get("sense").is_none(), "{json}");
+        assert!(
+            json["sentences"][0]["pieces"][0].get("reading").is_none(),
+            "{json}"
+        );
+        assert!(
+            json["sentences"][0]["pieces"][0].get("target").is_none(),
+            "{json}"
+        );
+        let newer = serde_json::json!({
+            "type": "reading", "title": "Lesson", "language": "pt-BR",
+            "sentences": [{"pieces": [{"text": "Olá", "stress": 1}], "audio": "a.mp3"}],
+            "note": "future"
+        });
+        assert_eq!(serde_json::from_value::<Block>(newer).unwrap(), block);
+    }
+
+    #[test]
+    fn punctuation_is_joined_and_words_are_not() {
+        let punctuation = |text: &str| ReadingPiece {
+            text: text.to_string(),
+            reading: None,
+            target: None,
+        };
+        assert!(punctuation("。").is_punctuation());
+        assert!(punctuation(", ").is_punctuation());
+        assert!(!punctuation("word").is_punctuation());
+        assert!(!punctuation("こんにちは").is_punctuation());
+        assert!(!punctuation("").is_punctuation());
+    }
+
+    #[test]
+    fn a_countdown_without_an_action_leaves_it_out_and_a_newer_one_still_reads() {
+        let block = Block::Countdown {
+            title: "Rest".to_string(),
+            ends_at: "2027-01-01T00:01:30Z".to_string(),
+            seconds: 90,
+            action: None,
+        };
+        let json = serde_json::to_value(&block).unwrap();
+        assert!(json.get("action").is_none(), "{json}");
+        let newer = serde_json::json!({
+            "type": "countdown", "title": "Rest", "ends_at": "2027-01-01T00:01:30Z",
+            "seconds": 90, "audio": "bell"
+        });
+        assert_eq!(
+            serde_json::from_value::<Block>(newer).unwrap(),
+            Block::Countdown {
+                title: "Rest".into(),
+                ends_at: "2027-01-01T00:01:30Z".into(),
+                seconds: 90,
+                action: None,
+            }
+        );
     }
 
     #[test]

@@ -1853,17 +1853,58 @@ fn on_frame(at: f64) {
     }
 }
 
-/// Keeps the clock beside the bar of places.
+/// Keeps the clock beside the bar of places and the countdowns of a screen,
+/// each counted by this television's own clock.
 async fn tell_the_time() {
     loop {
         let time = js_sys::Date::new_0();
+        let now = (js_sys::Date::now() / 1000.0) as u64;
         with(|app| {
             if let Some(clock) = app.element("clock") {
                 let text = format!("{:02}:{:02}", time.get_hours(), time.get_minutes());
                 clock.set_text_content(Some(&text));
             }
+            let mut shown = Vec::new();
+            for (row, band) in app.bands.iter().enumerate() {
+                if let Band::Part(Part::Countdown {
+                    ends_at, seconds, ..
+                }) = band
+                {
+                    let Some(end) = paapeos_core::model::time::unix(ends_at) else {
+                        continue;
+                    };
+                    let total = u64::from((*seconds).max(1));
+                    let left = end.saturating_sub(now).min(total);
+                    let done = end <= now;
+                    let fig = paapeos_core::presentation::format::timer(
+                        u32::try_from(left).unwrap_or(u32::MAX),
+                    );
+                    shown.push((row, fig, left, total, done));
+                }
+            }
+            for (row, fig, left, total, done) in shown {
+                if let Some(action) = app.element(&format!("cd-fig-{row}")) {
+                    if action.text_content().as_deref() != Some(fig.as_str()) {
+                        action.set_text_content(Some(&fig));
+                    }
+                }
+                let offset = 339.292 * (1.0 - left as f64 / total as f64);
+                if let Some(arc) = app.document.get_element_by_id(&format!("cd-arc-{row}")) {
+                    let _ = arc.set_attribute("stroke-dashoffset", &format!("{offset:.3}"));
+                }
+                if done {
+                    if let Some(words) = app.element(&format!("cd-done-{row}")) {
+                        if words.text_content().is_none_or(|said| said.is_empty()) {
+                            words.set_text_content(Some(tr().time_is_up));
+                        }
+                    }
+                    if let Some(act) = app.element(&format!("cd-act-{row}")) {
+                        let _ = act.remove_attribute("hidden");
+                    }
+                }
+            }
         });
-        js::sleep(5_000).await;
+        js::sleep(1_000).await;
     }
 }
 

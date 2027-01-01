@@ -722,7 +722,7 @@ async fn enable_disable_and_remove_are_audited_and_published() {
 }
 
 fn bills_screen() -> Value {
-    json!({"module": "vault", "title": "ignored", "blocks": [
+    json!({"module": "vault", "blocks": [
         {"type": "hero", "eyebrow": "Dec", "headline": "Two bills", "health": "degraded", "facts": []},
         {"type": "cards", "title": "c", "style": "panel", "cards": []},
         {"type": "table", "title": "Due", "note": null,
@@ -816,7 +816,7 @@ async fn an_app_screen_is_read_as_untrusted_data() {
         .await
         .unwrap();
     assert_eq!(screen.module, Module::Apps, "the core sets the module");
-    assert_eq!(screen.title, "Bills", "the manifest's title, not the app's");
+    assert_eq!(screen.title, "Bills", "the manifest's title, without one");
     let blocks = unframed(screen.blocks);
     assert_eq!(blocks.len(), 2, "cards are not declared for this widget");
     let Block::Table { rows, .. } = &blocks[1] else {
@@ -861,6 +861,44 @@ async fn an_app_screen_is_read_as_untrusted_data() {
             .unwrap_err(),
     );
     assert_eq!(disabled.kind, AppRefusalKind::Disabled);
+}
+
+#[tokio::test]
+async fn a_screen_can_give_its_own_title() {
+    let w = world().await;
+    w.install_http(Grants::default()).await;
+    w.app.json(
+        "/paapeos/v1/screens/bills",
+        json!({ "title": "  Add account  ", "blocks": [] }),
+    );
+    let screen = w
+        .apps
+        .screen("personal-finance", "bills", None, &w.tx())
+        .await
+        .unwrap();
+    assert_eq!(screen.title, "Add account");
+    // A detail of the same widget gives its own, and not the manifest's.
+    lock(&w.apps.screens).clear();
+    w.app.json(
+        "/paapeos/v1/screens/bills",
+        json!({ "title": "Add account", "blocks": [] }),
+    );
+    let detail = w
+        .apps
+        .place_screen(("personal-finance", "bills", Some("p-7")), &w.tx())
+        .await
+        .unwrap();
+    assert_eq!(detail.title, "Add account");
+    // Without a title of its own, the widget's manifest title stands.
+    lock(&w.apps.screens).clear();
+    w.app
+        .json("/paapeos/v1/screens/bills", json!({ "blocks": [] }));
+    let plain = w
+        .apps
+        .screen("personal-finance", "bills", None, &w.tx())
+        .await
+        .unwrap();
+    assert_eq!(plain.title, "Bills");
 }
 
 #[tokio::test]

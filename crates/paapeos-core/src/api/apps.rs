@@ -184,6 +184,34 @@ pub struct AppDetail {
     pub manifests: Vec<ManifestRevision>,
 }
 
+/// One request of an installed app waiting for the person (ADR 87): an
+/// unresolved event declared with `attention = true`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppRequest {
+    /// The app that asks.
+    pub app: AppId,
+    /// Its name in the reader's language.
+    pub name: String,
+    /// What is asked, as clean text.
+    pub text: String,
+    /// Since when, as an RFC 3339 timestamp in UTC.
+    pub since: String,
+    /// Where it opens in the app, when it has a screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+    /// The address of that place, for front ends that follow no target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// `GET /api/v1/apps/requests`: the installed apps' requests that wait for
+/// the caller, in the reader's language.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppRequestList {
+    /// The requests, oldest first.
+    pub requests: Vec<AppRequest>,
+}
+
 /// `POST /api/v1/apps/installed/{id}/actions/{action}`: the parameters.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

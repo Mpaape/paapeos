@@ -25,7 +25,8 @@ front end draws it. Why the contract exists is in
 > `drain_machine`. The machine pool's page is built from them. Later, the
 > `secret` block, `Card::image`, the commands `network` and `network_form` and the places
 > `network_filter`, `network_access` and `network_firewall` (ADR 28), and
-> `settings` (ADR 30), and the `chart` block with `ChartStyle` and `Series`.
+> `settings` (ADR 30), the `chart` block with `ChartStyle` and `Series`, the
+> `countdown` block, and the `reading` block.
 
 ## Where screens come from
 
@@ -637,6 +638,96 @@ A front end tells the three states apart by shape, and always shows the summary.
 | Web | A `<table class="days">` of seven columns, headed by the short names of the days, each cell with its word for a reader; then what each shape is, and the summary. |
 | Visual shell | A grid of discs, `role="img"` named by the summary and not focusable: full, with a line through it, and an outline; then what each is, and the summary. |
 | Text and TUI | `■` done, `▬` rest, `□` no record, seven to a line; then what each is, and the summary. |
+
+### `countdown`
+
+A countdown to a moment: the rest between sets. It carries the moment it ends
+as RFC 3339 and how long it lasts, never a number the server updates: each
+front end counts by its own clock from the time of the answer, so a telephone
+that was locked is right when it opens. At the end it says so in words, and
+`action`, when present, is offered then. A front end that does not know it
+draws nothing.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. |
+| `ends_at` | `String` | When it ends, RFC 3339; a moment to come for what lasts until then. |
+| `seconds` | `u32` | How long it lasts, in seconds, from 1 to 86 400. |
+| `action` | `Option<Action>` | What can be done once it ends, offered then; left out of the JSON when there is none. |
+
+```json
+{
+  "type": "countdown",
+  "title": "Rest",
+  "ends_at": "2027-01-01T00:01:30Z",
+  "seconds": 90,
+  "action": { "label": "Next set", "url": "https://gym.example.org/next", "target": null }
+}
+```
+
+An app lists `countdown` in a widget's `blocks` for a `section` or a `screen`.
+The core checks that `ends_at` is RFC 3339, writes it in UTC, clamps `seconds`
+to 1 to 86 400, cleans the texts, and keeps `action` only when it is a web
+address or a place of the app; an `ends_at` that is no moment becomes a failed
+`notice` saying the block could not be read.
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf countdown">`, `<h2>` title, the figures counted from `ends_at` by the device's clock while the page is open, the end moment as text (`countdown.ends` in the reader's language, UTC without script), `countdown.done` at the end, then the action as a link. |
+| Visual shell | A ring that empties with the time left, drawn in large figures; it counts by the device's clock every tick, so a telephone that was locked is right when it opens. With reduced motion only the figures change. At the end it says `countdown.done` in words and offers the action; it plays a sound or vibrates only when the person touched the screen before. |
+| Text and TUI | The heading, the figures counted from `ends_at` by the computer's clock while the screen is open, the end moment on the reader's clock, `countdown.done` when it has passed, and the action; `--json` prints the block as it is. |
+| Television | A band with the title, the ring and the figures, the end moment and the action at the end; it counts by the television's own clock, and with reduced motion only the figures change. |
+
+### `reading`
+
+Running text to read, for a language: a title, the language as a BCP 47 tag,
+and sentences in order. Each sentence has pieces in order; each piece has its
+text, an optional reading (pinyin, kana or phonetics) and an optional place to
+open when the word is touched. A sentence may have a sense (a translation),
+shown below it. No space is added between pieces: the application puts the
+spaces in their texts. A piece that is only punctuation stays joined to the
+word before it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. |
+| `language` | `String` | The language of the text, as a BCP 47 tag; set as `lang` on the element that holds it. |
+| `sentences` | `Vec<ReadingSentence>` | The sentences, in order. |
+
+`ReadingSentence` is `{ "pieces": [ReadingPiece], "sense": String? }`, and
+`ReadingPiece` is `{ "text": String, "reading": String?, "target": Target? }`.
+`target` is the same place a row opens; a target that is not a screen of the
+app itself is dropped, and the word stays.
+
+```json
+{
+  "type": "reading",
+  "title": "Lesson",
+  "language": "ja",
+  "sentences": [
+    {
+      "pieces": [
+        { "text": "こんにちは", "reading": "konnichiwa",
+          "target": { "kind": "app_screen", "app": "language", "screen": "word", "item": "hello" } },
+        { "text": "。" }
+      ],
+      "sense": "Hello."
+    }
+  ]
+}
+```
+
+An app lists `reading` in a widget's `blocks` for a `section` or a `screen`.
+The core cleans the texts, keeps at most 60 sentences of 60 pieces, cuts a
+piece's text and reading to 200 bytes and a sense to 500, and keeps a piece's
+`target` only where a row would keep it.
+
+| Front end | Drawing |
+|---|---|
+| Web | `<section class="shelf reading">`, `<h2>` title, one `<p class="reading-sentence" lang="...">` per sentence: running text at 26 px on a computer and 24 px on a telephone, `<ruby>word<rt>reading</rt></ruby>` over a word, no space added between pieces and punctuation joined; a word with a target is a link without a box, underlined discreetly and at least 44 px high, marked while its place is open. The whole sentence is read by a screen reader; a sense is below it. |
+| Visual shell | The same text in one block: a paragraph per sentence with `lang`, ruby over a word, a target word as a button without a box, underlined discreetly and 44 px high, marked while its place is open; a sense below. Same 26 px on a computer and 24 px on a telephone. |
+| Text and TUI | The heading, each sentence as running text with each reading in parentheses after its word, punctuation joined, and the sense on the next line. `--json` prints the block as it is. |
+| Television | A band with the title, the sentence in running text with each reading in parentheses (no touch) and the sense below. |
 
 ### `secret`
 

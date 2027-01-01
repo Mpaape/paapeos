@@ -14,11 +14,13 @@ use paapeos_client::reports::Shelf;
 use paapeos_client::{Client, ClientConfig, ClientError, PasswordAnswer, RestartOutcome, ToolInfo};
 use paapeos_core::contract::feature;
 use paapeos_core::games::{GameQuery, PAGE};
-use paapeos_core::model::{AuditOutcome, Health, Module};
+use paapeos_core::model::{time, AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
 use paapeos_core::session::{
-    CodeSignIn, DeviceCredential, DeviceInvitation, PasswordRefusal, PasswordSignIn, SessionKind,
+    group_sessions, left_behind, CodeSignIn, DeviceCredential, DeviceInvitation, PasswordRefusal,
+    PasswordSignIn, SessionGroup, SessionInfo, SessionKind,
 };
+use paapeos_core::shell::launcher::CodeTab;
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
@@ -219,6 +221,26 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         let text = crate::tui::status::status(&client, &texts, palette.as_ref(), ctx.paint).await?;
         return ctx.write(&text);
     }
+    match command {
+        Command::Code { tab, filter } if tab.is_some() || filter.is_some() => {
+            let tab = match tab {
+                Some(tab) => *tab,
+                None if filter.is_some() => CodeTab::Repositories,
+                None => CodeTab::Projects,
+            };
+            let opened = client
+                .open(&paapeos_core::presentation::ui::Target::Code {
+                    tab,
+                    q: filter.clone(),
+                })
+                .await?;
+            if ctx.json {
+                return ctx.json_value(&crate::apps::json_of(&opened.screen));
+            }
+            return ctx.lines(&render::screen(&opened.screen));
+        }
+        _ => {}
+    }
     if let Some(module) = command.module() {
         return module_view(&client, module, &module_api_path(module), &mut ctx).await;
     }
@@ -311,6 +333,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             }
             SessionsAction::List => sessions(&client, &mut ctx).await,
             SessionsAction::Revoke { id } => revoke_session(&client, id, &mut ctx).await,
+            SessionsAction::RevokeIdle { yes } => revoke_idle(&client, *yes, &mut ctx).await,
         },
         Command::Version => version(&client, &mut ctx).await,
         Command::Schema => {
@@ -341,6 +364,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::pool::commands::tasks(&client, command, &mut ctx).await
         }
         Command::App { command } => crate::apps::app(&client, command, &mut ctx).await,
+        Command::Requests => crate::apps::requests(&client, &mut ctx).await,
         Command::Sections { id, data } => {
             crate::apps::sections(&client, id.as_deref(), *data, &mut ctx).await
         }
@@ -1603,6 +1627,82 @@ pub(crate) fn show_invitation(
     ctx.write(&format!("{heading}\n{}\n{qr}", clean(&invitation.url)))
 }
 
+/// The sessions not used for seven days, except the one that asks.
+fn idle_ids(sessions: &[SessionInfo], now: u64) -> Vec<&str> {
+    sessions
+        .iter()
+        .filter(|session| !session.current)
+        .filter(|session| time::unix(&session.last_used_at).is_some_and(|at| left_behind(at, now)))
+        .map(|session| session.id.as_str())
+        .collect()
+}
+
+/// The sessions of one person and device as a row, with each session's id.
+fn session_rows(ctx: &Ctx<'_>, groups: &[SessionGroup]) -> Vec<Vec<Cell>> {
+    groups
+        .iter()
+        .filter_map(|group| {
+            let lead = group.sessions.first()?;
+            let title = group.device_title();
+            let mut device = if title.trim().is_empty() {
+                ctx.t("sessions.unknown_device")
+            } else {
+                clean(&title)
+            };
+            let mut tags = Vec::new();
+            if group.current {
+                tags.push(ctx.t("sessions.this_device"));
+            }
+            if group.kind() == SessionKind::Device {
+                tags.push(ctx.t("sessions.program"));
+            }
+            if group.remembered() {
+                tags.push(ctx.t("cli.remembered"));
+            }
+            if group.signed_out() {
+                tags.push(ctx.t("out.title"));
+            }
+            if !tags.is_empty() {
+                device = format!("{device} ({})", tags.join(", "));
+            }
+            if group.len() > 1 {
+                let count = ctx.texts.count("sessions.accesses", group.len() as u64);
+                device = format!("{device} · {count}");
+            }
+            // What of their own a program's approver let it read (ADR 52).
+            if !lead.reads.is_empty() {
+                let what: Vec<String> = lead
+                    .reads
+                    .iter()
+                    .map(|own| ctx.t(&format!("own.{}", own.slug())))
+                    .collect();
+                let reads = ctx
+                    .t("sessions.reads")
+                    .replace("{person}", paapeos_core::credentials::holder(&lead.name))
+                    .replace("{what}", &what.join(", "));
+                device = format!("{device} · {reads}");
+            }
+            let ids = group
+                .sessions
+                .iter()
+                .map(|session| clean(&session.id))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(vec![
+                Cell::code(ids),
+                Cell::text(device),
+                Cell::text(format!(
+                    "{} · {}",
+                    clean(group.name()),
+                    ctx.t(&format!("role.{}", lead.role.slug()))
+                )),
+                Cell::code(&group.last_used_at),
+                Cell::code(&group.expires_at),
+            ])
+        })
+        .collect()
+}
+
 /// `paapeos devices list`.
 async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     if ctx.json {
@@ -1613,54 +1713,14 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     if let Some(notice) = section_notice(ctx, "cli.sessions", &list.sessions) {
         return ctx.blocks(&[notice]);
     }
+    let persistent = list.persistent;
     let sessions = list.sessions.ready().cloned().unwrap_or_default();
-    let rows = sessions
-        .iter()
-        .map(|session| {
-            let mut device = if session.device.is_empty() {
-                ctx.t("sessions.unknown_device")
-            } else {
-                session.device.clone()
-            };
-            let mut tags = Vec::new();
-            if session.current {
-                tags.push(ctx.t("sessions.this_device"));
-            }
-            if session.kind == SessionKind::Device {
-                tags.push(ctx.t("sessions.program"));
-            }
-            if session.remember {
-                tags.push(ctx.t("cli.remembered"));
-            }
-            if !tags.is_empty() {
-                device = format!("{device} ({})", tags.join(", "));
-            }
-            // What of their own a program's approver let it read (ADR 52).
-            if !session.reads.is_empty() {
-                let what: Vec<String> = session
-                    .reads
-                    .iter()
-                    .map(|own| ctx.t(&format!("own.{}", own.slug())))
-                    .collect();
-                let reads = ctx
-                    .t("sessions.reads")
-                    .replace("{person}", paapeos_core::credentials::holder(&session.name))
-                    .replace("{what}", &what.join(", "));
-                device = format!("{device} · {reads}");
-            }
-            vec![
-                Cell::code(&session.id),
-                Cell::text(device),
-                Cell::text(format!(
-                    "{} · {}",
-                    session.name,
-                    ctx.t(&format!("role.{}", session.role.slug()))
-                )),
-                Cell::code(&session.last_used_at),
-                Cell::code(&session.expires_at),
-            ]
-        })
-        .collect();
+    let groups = if list.groups.is_empty() {
+        group_sessions(&sessions)
+    } else {
+        list.groups
+    };
+    let rows = session_rows(ctx, &groups);
     let block = table(
         ctx,
         "cli.sessions",
@@ -1673,8 +1733,20 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
         ],
         rows,
     );
-    let mut blocks = vec![empty_or(ctx, block, sessions.is_empty())];
-    if !list.persistent {
+    let mut blocks = vec![empty_or(ctx, block, groups.is_empty())];
+    let idle = idle_ids(&sessions, time::now_unix()).len();
+    if idle > 0 {
+        blocks.push(Block::Notice {
+            title: ctx.t("cli.sessions"),
+            tone: Tone::Empty,
+            text: ctx
+                .texts
+                .fill("cli.sessions.idle", &[("count", &idle.to_string())]),
+            detail: None,
+            code: None,
+        });
+    }
+    if !persistent {
         blocks.push(Block::Notice {
             title: ctx.t("cli.sessions"),
             tone: Tone::Empty,
@@ -1684,6 +1756,61 @@ async fn sessions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
         });
     }
     ctx.blocks(&blocks)
+}
+
+/// `paapeos devices revoke-idle`.
+async fn revoke_idle(client: &Client, yes: bool, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let list = client.sessions().await?;
+    if let Some(notice) = section_notice(ctx, "cli.sessions", &list.sessions) {
+        return ctx.blocks(&[notice]);
+    }
+    let sessions = list.sessions.ready().cloned().unwrap_or_default();
+    let ids: Vec<String> = idle_ids(&sessions, time::now_unix())
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if ids.is_empty() {
+        if ctx.json {
+            return ctx.json_value(&json!({ "revoked": [], "count": 0 }));
+        }
+        return ctx.lines(&[Line::of(
+            ctx.t("cli.sessions.revoke_idle_none"),
+            Role::Muted,
+        )]);
+    }
+    let count = ids.len();
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(CliError::Usage(ctx.t("cli.sessions.needs_tty")));
+        }
+        let question = format!(
+            "{} {} [y/N] ",
+            ctx.texts.count("sessions.revoke_idle_ask", count as u64),
+            ctx.t("sessions.revoke_idle_hint")
+        );
+        if !confirm(&question)? {
+            return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
+        }
+    }
+    let mut revoked = Vec::with_capacity(ids.len());
+    for id in ids {
+        let event = client.revoke_session(id.as_str()).await?;
+        if event.outcome != AuditOutcome::Succeeded {
+            return Err(CliError::NotDone(format!(
+                "the revocation {}: {id}",
+                event.outcome.slug()
+            )));
+        }
+        revoked.push(id);
+    }
+    if ctx.json {
+        return ctx.json_value(&json!({ "revoked": revoked, "count": revoked.len() }));
+    }
+    let done = ctx.texts.fill(
+        "cli.sessions.revoke_idle_done",
+        &[("count", &revoked.len().to_string())],
+    );
+    ctx.lines(&[Line::of(done, Role::Good)])
 }
 
 /// `paapeos agents new|list|revoke`: credentials of programs (ADR 22).
@@ -1949,5 +2076,59 @@ mod tests {
     fn a_service_id_is_one_path_segment() {
         assert_eq!(escape_segment("a/b c"), "a%2Fb%20c");
         assert_eq!(escape_segment("node-1.lab"), "node-1.lab");
+    }
+
+    fn session(id: &str, current: bool, last_used_at: &str) -> SessionInfo {
+        SessionInfo {
+            id: id.into(),
+            name: "ana".into(),
+            role: paapeos_core::model::Role::Member,
+            kind: SessionKind::Browser,
+            device: "Chrome · Linux".into(),
+            approved_from: None,
+            reads: Vec::new(),
+            remember: false,
+            created_at: "2026-12-01T00:00:00Z".into(),
+            last_used_at: last_used_at.into(),
+            expires_at: "2027-01-08T00:00:00Z".into(),
+            signed_out: false,
+            never_approves: false,
+            current,
+        }
+    }
+
+    #[test]
+    fn idle_sessions_skip_the_current_one_and_the_recent_ones() {
+        let now = time::unix("2026-12-31T10:00:00Z").unwrap();
+        let sessions = [
+            session("old", false, "2026-12-20T10:00:00Z"),
+            session("recent", false, "2026-12-30T10:00:00Z"),
+            session("this", true, "2026-12-01T10:00:00Z"),
+        ];
+        assert_eq!(idle_ids(&sessions, now), vec!["old"]);
+    }
+
+    #[test]
+    fn sessions_of_one_device_are_one_row_with_each_id() {
+        let texts = Texts::new(crate::Lang::En);
+        let mut out = Vec::new();
+        let ctx = Ctx {
+            texts: &texts,
+            paint: Paint { color: false },
+            json: false,
+            out: &mut out,
+        };
+        let sessions = [
+            session("one", true, "2026-12-31T09:00:00Z"),
+            session("two", false, "2026-12-30T09:00:00Z"),
+        ];
+        let groups = group_sessions(&sessions);
+        assert_eq!(groups.len(), 1);
+        let rows = session_rows(&ctx, &groups);
+        assert_eq!(rows.len(), 1);
+        let Cell::Code { text } = &rows[0][0] else {
+            panic!("an id cell");
+        };
+        assert!(text.contains("one") && text.contains("two"), "{text}");
     }
 }

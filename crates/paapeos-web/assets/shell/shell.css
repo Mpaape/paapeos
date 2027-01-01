@@ -358,6 +358,25 @@ code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:1
 .trend{width:100px;height:24px}.trend polyline{fill:none;stroke:var(--acc-hi);stroke-width:2}
 /* A chart block: the full width of its window, a fixed height. */
 .chart{margin:0 0 8px;display:flex;flex-direction:column;gap:4px;color:var(--ink2s);font-size:12.5px;font-variant-numeric:tabular-nums}
+.countdown .cd-face{position:relative;display:grid;place-items:center;width:164px;height:164px;margin:6px 0}
+.countdown .cd-ring{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.countdown .cd-track{fill:none;stroke:var(--line);stroke-width:6}
+.countdown .cd-arc{fill:none;stroke:var(--acc-hi);stroke-width:6;stroke-linecap:round;transition:stroke-dashoffset .25s linear}
+.countdown .cd-fig{font:830 34px/1 var(--sans);font-stretch:120%;letter-spacing:-.02em;font-variant-numeric:tabular-nums lining-nums}
+.countdown .cd-done{font-weight:700}
+.countdown .cd-done:empty{display:none}
+.countdown .cd-act{margin-top:8px}
+/* A reading block: running text, a reading over each word in ruby, no box
+   around a word, and 44 px of touch height per line. */
+.reading{max-width:72ch}
+.reading .reading-sentence{font-size:26px;line-height:44px;color:var(--ink)}
+#os.mobile .reading .reading-sentence{font-size:24px}
+.reading .reading-sense{margin:0 0 12px;color:var(--ink2s);font-size:15px;line-height:1.45}
+.reading ruby{ruby-position:over;ruby-align:center}
+.reading rt{color:var(--ink2s);font-size:.46em;line-height:1.05}
+.reading .reading-word{display:inline-block;white-space:pre;min-height:44px;color:inherit;line-height:44px;--rule:color-mix(in srgb,currentColor 45%,transparent);background:linear-gradient(var(--rule),var(--rule)) no-repeat 2px calc(100% - 4px)/calc(100% - 6px) 1px;vertical-align:top}
+.reading .reading-word:hover{--rule:var(--link)}
+.reading .reading-word[aria-current]{color:var(--acc-hi);--rule:var(--acc-hi);background-size:calc(100% - 6px) 2px}
 .plot-area{position:relative;height:150px}
 .plot-area:not(.mixed):not(.down)::after{content:"";position:absolute;left:0;right:0;bottom:0;border-top:1px solid var(--fill2)}
 .plot{width:100%;overflow:visible}
@@ -859,6 +878,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .place .c-row .card .cs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .place .c-row button.card:hover{background:var(--hover)}
 .place [data-kind=app_screen][aria-current]{background:var(--sel);box-shadow:inset 3px 0 var(--acc-hi)}
+/* the words of a row without an icon keep clear of the mark, and stay where they were */
+:is(.c-row,.c-line) .card[data-kind=app_screen][aria-current]:not(:has(.ci)){width:calc(100% + 12px);margin-left:-12px;padding-left:12px}
 /* a detail over its list */
 .pveil{position:absolute;inset:0 0 var(--keys,0px);z-index:3;background:rgb(8 7 15/.66);animation:pfade .2s var(--ease)}
 .psheet{position:absolute;inset:auto 0 0;display:flex;flex-direction:column;min-height:50%;max-height:calc(100% - 64px);animation:prise .26s cubic-bezier(.2,.8,.2,1)}

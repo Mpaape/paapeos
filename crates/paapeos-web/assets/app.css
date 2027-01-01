@@ -370,6 +370,18 @@ table.days { width: auto; }
 .day { display: inline-block; vertical-align: middle; width: 22px; height: 22px; border-radius: 50%; border: 1.5px dashed var(--soft); }
 .day.done { border: 0; background: var(--accent); }
 .day.rest { border: 0; background: linear-gradient(var(--soft), var(--soft)) 50% / 100% 2.5px no-repeat, var(--surface-2); }
+.countdown-figures { font: 800 var(--fs-2xl)/1 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+/* A reading block: running text that wraps on its own, a reading over each
+   word in ruby, no box around a word, and 44 px of touch height per line. */
+.reading { max-width: 72ch; }
+.reading-sentence { font-size: 26px; line-height: 44px; color: var(--ink); }
+.reading-sense { margin: 0 0 var(--sp-3); color: var(--soft); font-size: var(--fs-md); line-height: 1.45; }
+.reading ruby { ruby-position: over; ruby-align: center; }
+.reading rt { color: var(--soft); font-size: .46em; line-height: 1.05; }
+.reading-word { display: inline-block; white-space: pre; min-height: var(--touch); color: inherit; line-height: var(--touch); text-decoration: none; --rule: color-mix(in srgb, currentColor 45%, transparent); background: linear-gradient(var(--rule), var(--rule)) no-repeat 2px calc(100% - 4px) / calc(100% - 6px) 1px; vertical-align: top; }
+.reading-word:hover { --rule: var(--link); }
+.reading-word[aria-current] { color: var(--link); --rule: var(--link); background-size: calc(100% - 6px) 2px; }
+@media (max-width: 720px) { .reading-sentence { font-size: 24px; } }
 .days-key { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: var(--sp-3) 0; padding: 0; list-style: none; color: var(--soft); font-size: var(--fs-sm); }
 .days-key .day { width: 16px; height: 16px; margin-right: var(--sp-2); }
 

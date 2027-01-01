@@ -23,8 +23,10 @@
 //! a [`form()`] asks a person for the values of one: text, a choice, a day, an
 //! exact number, an amount, a photograph or a file. A card may show a
 //! [`picture()`]. A [`row()`] says at a glance what it is, how it stands and
-//! how far it is; [`days()`] is a board of a person's days, and [`chart_by()`]
-//! a chart of them. An [`AppEvent`] may be for one person.
+//! how far it is; [`days()`] is a board of a person's days, [`chart_by()`]
+//! a chart of them, [`countdown()`] a rest counted on the screen, and
+//! [`reading()`] text to read with a reading over each word. An
+//! [`AppEvent`] may be for one person.
 //! A row, a cell or a button leads to another screen of the app by a
 //! [`place()`], and one form of a screen may be its [`main_button()`].
 //!
@@ -63,17 +65,20 @@
 
 mod button;
 mod bytes;
+mod countdown;
 mod events;
 mod form;
 mod marks;
 mod place;
 mod protocol;
+mod reading;
 #[cfg(feature = "router")]
 mod router;
 mod secret;
 
 pub use button::{button, UndeclaredAction};
 pub use bytes::{picture, FileAnswer, FileSent};
+pub use countdown::countdown;
 pub use events::{EventLog, EVENTS_PER_PAGE};
 pub use form::form;
 pub use marks::{chart_by, days, row, utc_day, RowExt};
@@ -83,6 +88,7 @@ pub use protocol::{
     ScreenAnswer, SearchAnswer, SearchResult, HEADER_ACTOR, HEADER_PERSON, HEADER_REQUEST,
     HEADER_ROLE, HEADER_VERSION, PROTOCOL,
 };
+pub use reading::reading;
 #[cfg(feature = "router")]
 pub use router::{router, run, App};
 pub use secret::Secret;

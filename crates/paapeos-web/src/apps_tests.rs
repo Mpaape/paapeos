@@ -158,7 +158,7 @@ impl AppClient for Quests {
             AppRequest::Screen {
                 screen: "one",
                 item,
-            } => json!({ "blocks": [
+            } => json!({ "title": "One quest", "blocks": [
                 { "type": "notice", "title": "", "tone": "good", "text": format!("about {item:?}"),
                   "detail": null, "code": null }
             ] }),
@@ -1557,10 +1557,12 @@ async fn a_place_of_an_app_is_a_page_in_a_frame() {
     assert!(html.contains("Pantallas de Quests"), "{html}");
     assert!(html.contains("<h1>Esta semana</h1>"), "{html}");
 
-    // A detail is none of the places, and goes back to the first one.
+    // A detail is none of the places, takes its own title and goes back to the
+    // first one.
     let (status, html) = read("/apps/quests/screens/one?item=run", "en").await;
     assert_eq!(status, StatusCode::OK);
     let main = main_of(&html);
+    assert!(main.contains("<h1>One quest</h1>"), "{main}");
     assert!(main.contains("about Some(&quot;run&quot;)"), "{main}");
     assert!(!main.contains("aria-current"), "{main}");
     let back = r#"<p class="place-app"><a href="/apps/quests/screens/week">"#;
@@ -1601,6 +1603,9 @@ async fn a_place_of_an_app_opens_for_whom_the_app_is_for() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["blocks"][0]["type"], "places");
     assert_eq!(body["blocks"][0]["places"][0]["current"], true);
+    let (status, detail) = open(MEMBER, "quests", "one").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["title"], "One quest");
     let missing = open(VIEWER, "nothing", "week").await;
     assert_eq!(missing.0, StatusCode::NOT_FOUND);
     for (token, app, screen) in [

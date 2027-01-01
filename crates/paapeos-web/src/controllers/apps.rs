@@ -19,10 +19,11 @@ use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER
 use paapeos_app::updates::told_app;
 use paapeos_core::access::Subject;
 use paapeos_core::api::apps::{
-    ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
-    NotificationList, Sections, Subscriptions, UpdateRequest,
+    ActionRequest, AppList, AppRefusal, AppRefusalKind, AppRequestList, InstallRequest, MarkRead,
+    Marked, NotificationList, Sections, Subscriptions, UpdateRequest,
 };
 use paapeos_core::apps::FILE_MEGABYTES_MAX;
+use paapeos_core::credentials::ActorKind;
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Principal;
 use paapeos_core::ports::{Pieces, ProviderError, ProviderResult};
@@ -743,6 +744,28 @@ pub(crate) async fn stream(
     Ok(Sse::new(stream.flatten())
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response())
+}
+
+/// `GET /api/v1/apps/requests`: the installed apps' requests that wait for
+/// the caller. Only a person reads them; a program's credential gets none.
+pub(crate) async fn requests(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Answer {
+    if caller.kind != Some(ActorKind::Person) || !caller.is_person() {
+        return Err(refusal(AppRefusal::new(
+            AppRefusalKind::Forbidden,
+            "only a person reads the requests of installed apps",
+        )));
+    }
+    let lang = lang_from(&headers, state.server.default_lang);
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let Some(apps) = state.service.installed_apps() else {
+        return Ok(ok(AppRequestList::default()));
+    };
+    apps.requests(&texts).await.map(ok).map_err(failure)
 }
 
 // ----------------------------------------------------------- notifications

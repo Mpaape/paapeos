@@ -1006,6 +1006,7 @@ async fn installed_apps(audience: &str) -> Arc<Apps> {
             manifest: Manifest::from_toml(&manifest).unwrap(),
             state: AppState::Enabled,
             grants: Grants::default(),
+            ungranted: Vec::new(),
             endpoint: None,
             service: None,
             installed_by: "ana".into(),

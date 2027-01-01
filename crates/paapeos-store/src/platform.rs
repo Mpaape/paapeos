@@ -484,6 +484,7 @@ pub(crate) mod contract {
                 manifest,
                 state: AppState::Enabled,
                 grants: Grants::default(),
+                ungranted: Vec::new(),
                 endpoint: None,
                 service: None,
                 installed_by: "owner".to_string(),
