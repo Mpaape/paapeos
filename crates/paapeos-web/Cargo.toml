@@ -33,7 +33,7 @@ getrandom.workspace = true
 # The address a browser goes to once another device approved it, in a cookie.
 percent-encoding = "2"
 # Where the parts of a figure lie, remembered by their shares (ADR 88).
-lru = { version = "0.18", default-features = false }
+lru = { version = "0.19", default-features = false }
 qrcodegen = "1.8"
 # Whether a link and a service are at one address.
 url = "2"

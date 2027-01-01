@@ -33,7 +33,7 @@ jiff = { version = "1", default-features = false }
 # draws of the error, and the hardware address of a device.
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 fastrand = { version = "2", default-features = false, features = ["alloc"] }
-mac-addr = { version = "0.3", features = ["serde"] }
+mac-addr = { version = "0.4", features = ["serde"] }
 serde.workspace = true
 sha2.workspace = true
 subtle = { version = "2.6", default-features = false }

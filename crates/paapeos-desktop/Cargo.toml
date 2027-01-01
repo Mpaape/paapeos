@@ -77,7 +77,7 @@ keyring-core = "1"
 # WebView2's own events, for what `wry` does not pass on: whether a person
 # started a navigation or a new window (`IsUserInitiated`).
 webview2-com = { version = "0.39", optional = true }
-windows = { version = "0.62", optional = true }
+windows = { version = "0.101", optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
