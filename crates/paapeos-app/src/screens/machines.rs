@@ -583,15 +583,21 @@ fn answer(tx: &Texts, known: &[Known], kept: &Kept) -> Block {
         let (headline, note) = (tx.t("figure.none"), tx.t("figure.none_note"));
         return hero(Health::Unknown, Vec::new(), headline, note);
     }
-    if let Some(first) = known.iter().find(|known| {
-        let state = known.state();
-        state.health == Health::Up && state.unmeasured
-    }) {
+    let silent = known.iter().filter(|known| known.state().unmeasured);
+    let silent = silent.count() as u64;
+    if silent > 0 {
+        // Only those that were measured are within a limit.
+        let measured = count - silent;
+        let headline = if measured > 0 {
+            "figure.within"
+        } else {
+            "figure.up_unmeasured"
+        };
         return hero(
             Health::Up,
-            vec![(count.to_string(), tx.count("figure.machines", count))],
-            tx.t("figure.within"),
-            state_words(tx, first).1,
+            vec![(measured.to_string(), tx.count("figure.machines", measured))],
+            tx.t(headline),
+            tx.count("figure.up_silent", silent),
         );
     }
     hero(

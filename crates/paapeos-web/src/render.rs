@@ -2836,7 +2836,9 @@ mod tests {
         };
         assert_eq!(
             poster,
+            // The picture stands in the place of the icon, not over it.
             bare.0
+                .replace(&icon, "")
                 .replace(&format!("poster {hue}"), &format!("poster {hue} has-art"))
                 .replace(
                     "<span class=\"poster-name\"",

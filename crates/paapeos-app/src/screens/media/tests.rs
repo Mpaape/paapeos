@@ -627,7 +627,8 @@ fn a_server_that_does_not_answer_is_the_sentence_only_when_nothing_else_is_there
     assert_eq!(answer_of(&blocks).0, "The media server does not answer");
     let json = serde_json::to_string(&blocks).unwrap();
     assert_eq!(json.matches("timed out").count(), 1, "{json}");
-    // Something arrives: that is the screen, and the server is one of its rows.
+    // Something arrives: that is the screen, and that the server does not
+    // answer is said beside it, once.
     let followed = [Some(vec![request(
         "Line 9",
         Progress::Downloading,
@@ -635,7 +636,13 @@ fn a_server_that_does_not_answer_is_the_sentence_only_when_nothing_else_is_there
     )])];
     let blocks = drawn(Lang::En, &data, &followed, None);
     assert_eq!(answer_of(&blocks).2.as_deref(), Some("1"));
-    assert_eq!(cards(&blocks)[1].title, "Films does not answer");
+    let silent = blocks.iter().filter(|block| {
+        matches!(block, Block::Notice { tone: Tone::Failed, text, .. }
+            if text == "Films does not answer")
+    });
+    assert_eq!(silent.count(), 1);
+    let json = serde_json::to_string(&blocks).unwrap();
+    assert_eq!(json.matches("does not answer").count(), 1, "{json}");
     // Nothing is configured: how to add it, and no failure.
     let blocks = drawn(Lang::En, &nothing(), &[], None);
     assert!(matches!(

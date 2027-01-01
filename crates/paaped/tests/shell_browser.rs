@@ -980,6 +980,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "[...document.querySelectorAll('#wins .wc')].some(b => !b.hidden && b.offsetParent !== null)",
     );
     assert_eq!(back, true, "{size}: the window has no way out");
+    browser.wait_for("the window at rest", AT_REST);
     let small_win = browser.eval(
         "[...document.querySelectorAll('#wins .wc, #wins .bk, #wins .cab .bk')].filter(b => b.offsetParent !== null && getComputedStyle(b).visibility !== 'hidden') \
            .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
@@ -1211,11 +1212,17 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             assert_eq!(
                 browser.eval(
                     "(() => { const mark = document.querySelector('#wins .on .tb').firstElementChild.getBoundingClientRect(); \
-                     const first = document.querySelector('#wins .cfg .side .sdh').getBoundingClientRect(); \
-                     return first.top >= mark.bottom || first.left >= mark.right; })()"
+                     const side = document.querySelector('#wins .cfg .side'), room = side.getBoundingClientRect(); \
+                     const first = side.querySelector('.sdh').getBoundingClientRect(), on = side.querySelector('[aria-current=true]').getBoundingClientRect(); \
+                     const inside = getComputedStyle(side).overflowY === 'auto'; \
+                     const top = inside ? Math.max(room.top, first.top) : first.top; \
+                     return [top >= mark.bottom || first.left >= mark.right, on.top >= room.top - 1 && on.bottom <= room.bottom + 1, \
+                       room.bottom <= document.querySelector('#wins .on').getBoundingClientRect().bottom, \
+                       document.querySelector('#wins .on .wb').scrollTop]; })()"
                 ),
-                true,
-                "{size}: the mark of the window covers no menu in {part}"
+                serde_json::json!([true, true, true, 0]),
+                "{size}: the menu of Settings beside {part}: under the mark of the window, \
+                 with the chosen part in sight, inside the window, and the part from its title"
             );
         }
         shot(browser, &format!("6-settings-{part}"));
@@ -1292,6 +1299,8 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
             1,
             "{size}: {module} opened a window of its own"
         );
+        // A window opens from nine tenths of its size: measured when it stands.
+        browser.wait_for("the window at rest", AT_REST);
         let small_tab = browser.eval(
             "[...document.querySelectorAll('#wins .netw .pbar button')].filter(b => b.offsetParent !== null) \
                .filter(b => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).length",
@@ -2614,10 +2623,14 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     walk_as_a_program(browser, base, token);
 }
 
-/// From the bell's foot to the place of one's notifications, on a phone too:
-/// each subject with both its answers in sight, and what is pressed is kept.
+/// From the bell's foot to the switches of what to be told of, in Settings, on
+/// a phone too: each subject has its switch, and what is pressed is kept at
+/// once. The place of the notices has the news first and the same switches.
 fn walk_choices(browser: &mut Browser, base: &str) {
-    for (phone, topic) in [(false, "attention"), (true, "media")] {
+    for (phone, topic, name) in [
+        (false, "attention", "Maintenance"),
+        (true, "media", "Films and series"),
+    ] {
         let (width, height) = if phone { (390, 844) } else { (1440, 900) };
         browser.emulate(width, height, phone, true);
         clear_windows(browser);
@@ -2629,41 +2642,42 @@ fn walk_choices(browser: &mut Browser, base: &str) {
             "document.querySelector('#layers .nl .n') && document.querySelector('#layers .nts>div>.lnk')",
         );
         browser.click("choosing what to be told", "#layers .nts>div>.lnk");
-        browser.wait_for(
-            "the news and the choices",
-            "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
+        // The switch of the subject, by the name that stands beside it.
+        let switch = format!(
+            "[...document.querySelectorAll('#wins .wb .tgb')].find(b => document.getElementById(b.getAttribute('aria-labelledby'))?.textContent === '{name}')"
         );
+        browser.wait_for(
+            "the choices in Settings",
+            &format!("document.querySelector('#wins .cfg .tgs') && {switch}"),
+        );
+        browser.wait_for("the window at rest", AT_REST);
         browser.shot(if phone {
             "blocks-choices-phone"
         } else {
             "blocks-choices"
         });
         assert_eq!(
-            browser.eval("[...document.querySelectorAll('#wins .frm .seg')].every(s => s.querySelectorAll('input[type=radio]').length === 2 && s.querySelectorAll(':checked').length === 1)"),
+            browser.eval("[...document.querySelectorAll('#wins .tgb')].every(b => b.getAttribute('role') === 'switch' && ['true', 'false'].includes(b.getAttribute('aria-checked')) \
+                 && document.getElementById(b.getAttribute('aria-labelledby')).textContent.trim() !== '' && b.getBoundingClientRect().height >= 43.5)"),
             true,
-            "a subject without its two answers"
+            "a subject without its switch, its name or room for a finger"
         );
-        // What is shown is read already, so nothing asks to mark it.
+        // What is pressed is sent as it is: there is nothing to save.
         assert_eq!(
             browser.eval(
-                "[...document.querySelectorAll('#wins .btn')].filter(b => b.offsetParent).length"
+                "document.querySelectorAll('#wins .blk:has(.tgs) button[type=submit]').length"
             ),
-            1,
-            "a button beside the one that saves"
+            0,
+            "a button that saves beside the switches"
         );
-        browser.click(
-            "the answer yes",
-            &format!("#wins .frm .seg input[name='{topic}'][value='yes']"),
+        assert_eq!(
+            browser.eval(&format!("{switch}.getAttribute('aria-checked')")),
+            "false",
+            "{topic}"
         );
-        browser.shot(if phone {
-            "blocks-chosen-phone"
-        } else {
-            "blocks-chosen"
-        });
-        browser.click(
-            "saving the choices",
-            "#wins .frm:has(.seg) button[type='submit']",
-        );
+        browser.eval(&format!(
+            "(b => {{ b.scrollIntoView({{ block: 'center' }}); b.click(); }})({switch})"
+        ));
         eventually("the choice kept", || {
             let kept = ask(
                 browser,
@@ -2673,6 +2687,47 @@ fn walk_choices(browser: &mut Browser, base: &str) {
             );
             let kept = kept["topics"].as_array()?.clone();
             (kept.contains(&topic.into()) && kept.contains(&"tasks".into())).then_some(())
+        });
+        browser.shot(if phone {
+            "blocks-chosen-phone"
+        } else {
+            "blocks-chosen"
+        });
+        // The place of the notices: the news, then the same choices as kept.
+        clear_windows(browser);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        // Looked at in the bell, what is new is read.
+        browser.click("the bell", "#b-bell");
+        browser.wait_for("the notices", "document.querySelector('#layers .nl .n')");
+        eventually("what was shown is read", || {
+            let new = "/api/v1/notifications?unread=true&limit=1";
+            let left = ask(browser, "GET", new, "undefined");
+            left["notifications"].as_array()?.is_empty().then_some(())
+        });
+        browser.key("Escape", 27, 0);
+        open_window(browser, "place:notifications");
+        browser.wait_for(
+            "the news and the choices",
+            &format!(
+                "document.querySelector('#wins .c-news .card .ct') && {switch}?.getAttribute('aria-checked') === 'true'"
+            ),
+        );
+        assert_eq!(
+            browser.eval("!!(document.querySelector('#wins .c-news').compareDocumentPosition(document.querySelector('#wins .tgs')) & Node.DOCUMENT_POSITION_FOLLOWING)"),
+            true,
+            "the choices before the news"
+        );
+        // What is shown is read already, so nothing asks to mark it.
+        assert_eq!(
+            browser.eval("[...document.querySelectorAll('#wins .btn')].filter(b => b.textContent.trim() === 'Mark all as read').length"),
+            0,
+            "a button to mark what was read"
+        );
+        browser.shot(if phone {
+            "blocks-news-phone"
+        } else {
+            "blocks-news"
         });
         browser.nothing_went_wrong("choosing what to be told");
     }
@@ -3586,7 +3641,22 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
             walk(&mut browser, &lab.url, &name, phone);
         }
     }
+}
+
+/// What stands inside the windows: the blocks, an app's screens, the ways
+/// back, the forms and the figures, with a mouse and with a finger.
+#[test]
+fn what_the_windows_hold_answers_to_a_mouse_and_to_a_finger() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let app = bookmarks();
+    let lab = Lab::start(Some(&app.authority));
+    let mut browser = Browser::start(&chromium);
     browser.emulate(1440, 900, false, false);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    arrange_by_hand(&mut browser, &lab.url);
     walk_blocks(&mut browser, &lab.url, &lab.token);
     walk_chart(&mut browser, &lab.url, &lab.token, &app);
 
@@ -4461,12 +4531,12 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     browser.enter();
     browser.wait_for(
         "the place in the same window",
-        "document.querySelectorAll('#wins>*').length === 1 && !document.querySelector('.fw') && document.querySelector('#wins table')",
+        "document.querySelectorAll('#wins>*').length === 1 && document.querySelector('#wins .fr .cab .h')?.textContent === 'Mapa' && document.querySelector('#wins .fr .resp').textContent.includes('máquinas respondem') && document.activeElement.matches('.fr .cab .h')",
     );
     browser.key("Escape", 27, 0);
     browser.wait_for(
         "the figure again, and the focus on its part",
-        "document.activeElement.getAttribute('aria-label') === 'fotos'",
+        "document.activeElement.getAttribute('aria-label') === 'fotos' && document.querySelector('#wins .fr .cab .h').textContent === 'Monitoramento'",
     );
 
     // One stop of Tab; the arrows go from part to part, and Enter follows one.
@@ -5250,14 +5320,26 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
         "the menu closed",
         "!document.querySelector('#layers .menu')",
     );
+    // The button is in sight on the alert, and is told by what the alert says:
+    // measured when the window that opened over the home stands.
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(
+        browser.eval(
+            "(b => { b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); \
+               return [r.height >= 43.5, b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))]; }) \
+             (document.querySelector(\"#wins .cw .btn[aria-label='Parado de propósito Verificação wiki falhando']\"))",
+        ),
+        serde_json::json!([true, true]),
+        "the stop of the alert is in reach"
+    );
     browser.click(
         "the button on the alert",
-        "#wins .cw .btn[aria-label='Parado de propósito wiki']",
+        "#wins .cw .btn[aria-label='Parado de propósito Verificação wiki falhando']",
     );
     browser.click("yes", "#wins .confirm .acc");
     browser.wait_for(
         "the alert among what was stopped",
-        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
+        "!document.querySelector(\"#wins .btn[aria-label='Parado de propósito Verificação wiki falhando']\") && document.querySelector(\"#wins .btn[aria-label='Voltar a alertar wiki']\")",
     );
     let bars = browser.eval("document.querySelectorAll('#wins .pbar').length");
     assert_eq!(bars, 1, "read again, the window has its tabs once");
@@ -5271,7 +5353,7 @@ fn what_is_old_is_told_with_its_age_and_what_stands_still_is_no_headline() {
     );
     browser.wait_for(
         "the alert again",
-        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito wiki']\")",
+        "document.querySelector(\"#wins .btn[aria-label='Parado de propósito Verificação wiki falhando']\")",
     );
     browser.nothing_went_wrong("the aged day");
     browser.leave();
@@ -6641,8 +6723,8 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
         browser.wait_for("a list", "document.querySelector('#wins .svg.as-list')");
         browser.shot(&format!("{size}-places-list"));
         let said = browser.eval(
-            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:copies', 'web:charts'] \
-               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent]))",
+            "Object.fromEntries(['svc:wiki', 'svc:board', 'svc:queue', 'svc:scanner', 'svc:copies', 'web:charts'] \
+               .map(key => [key, document.querySelector(`#wins .sv[data-key='${key}'] .svm`)?.textContent ?? null]))",
         );
         assert_eq!(
             said,
@@ -6650,12 +6732,24 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
                 "svc:wiki": "node-1, node-2 \u{b7} wiki.homelab.example",
                 "svc:board": "node-3 \u{b7} board.homelab.example",
                 "svc:queue": "node-2",
-                "svc:copies": "backup-1 \u{b7} 192.0.2.30:8080",
+                "svc:scanner": "backup-1 \u{b7} 192.0.2.30:8081",
+                // The program of the copies is no tool: Storage has it.
+                "svc:copies": null,
                 "web:charts": "node-2 \u{b7} charts.homelab.example",
             }),
             "{size}"
         );
         assert_eq!(sticking_out(browser), "", "{size}");
+        let stored = ask(
+            browser,
+            "POST",
+            "/api/v1/ui/open",
+            r#"{ kind: 'module', module: 'storage' }"#,
+        );
+        assert!(
+            stored.to_string().contains("http://192.0.2.30:8080"),
+            "{size}: Storage leads to the program of the copies: {stored}"
+        );
         for (id, opens) in [
             ("wiki", Some("https://wiki.homelab.example")),
             ("queue", None),

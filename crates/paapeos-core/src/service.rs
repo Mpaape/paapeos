@@ -466,14 +466,25 @@ pub struct AdapterInfo {
 
 /// Whether a name, label or address says it is about backups, in the
 /// languages the owner may write it in.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::service::says_backup;
+///
+/// assert!(says_backup("NightlyBackups"));
+/// assert!(says_backup("offsite-copies"));
+/// assert!(says_backup("Cópias"));
+/// // A name that only begins with the word is another thing.
+/// assert!(!says_backup("Copyshop"));
+/// ```
 #[must_use]
 pub fn says_backup(text: &str) -> bool {
     let lower = text.to_lowercase();
-    [
-        "backup", "copia", "cópia", "copias", "cópias", "copy", "copie",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
+    lower.contains("backup")
+        || lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| ["copia", "cópia", "copias", "cópias", "copy", "copies"].contains(&word))
 }
 
 /// Whether `service` is a program whose icon opens a backup page and not a

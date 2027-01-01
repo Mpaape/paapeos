@@ -60,7 +60,12 @@ pub(super) fn sentences(input: &PageInput<'_>) -> Html {
     }
     let t = |key: &str| input.i18n.t(input.lang, key).to_string();
     let lines = paapeos_core::attention::lines(input.attention);
-    let more = lines.len().saturating_sub(STATE_SHOWN);
+    // A line may stand for several: what is folded is counted by thing.
+    let folded = lines.iter().skip(STATE_SHOWN);
+    let more: usize = folded.map(paapeos_core::attention::Line::count).sum();
+    // It stands apart, at the end of its line: without the dot that joins it
+    // to a sentence.
+    let apart = |said: String| said.trim_start_matches([' ', '\u{b7}']).to_string();
     html! {
         @if lines.is_empty() {
             p class="none" { (t(if input.health.is_none() { "shell.no_health" } else { "shell.all_good" })) }
@@ -77,6 +82,7 @@ pub(super) fn sentences(input: &PageInput<'_>) -> Html {
                         .replace("{when}", &format::timestamp(at)),
                     None => t("attention.when_unknown"),
                 };
+                @let when = apart(when);
                 @let titles = line.titles().join("|");
                 a class="hl" href=(link) data-open=(opens(&open)) hidden[n >= STATE_SHOWN]
                     data-title=(first.title.as_str()) data-titles=(titles) data-module=(first.module.slug())
@@ -130,7 +136,7 @@ fn home_sentences(input: &PageInput<'_>) -> Html {
             @let (link, outside) = href(one.open);
             a class="hl" href=(link) data-open=(opens(one.open)) hidden[n >= STATE_SHOWN]
                 target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
-                (sign(one.state)) b { (one.text) } time { (t("attention.when_unknown")) }
+                (sign(one.state)) b { (one.text) } time { (t("attention.when_unknown").trim_start_matches([' ', '\u{b7}'])) }
             }
         }
         @if let Some(age) = input.overview.and_then(|all| all.read.as_ref()?.old(time::now_unix())) {

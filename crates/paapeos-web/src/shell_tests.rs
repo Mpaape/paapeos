@@ -274,10 +274,12 @@ async fn the_menu_is_served_as_each_person_arranged_it() {
 async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
     let lab = shell_lab(true, false);
     let auth = bearer(OPERATOR);
-    let page = |auth: String| {
+    // A browser, whose session is what signing out ends.
+    let (_, cookie) = signs_in(&lab, OPERATOR).await;
+    let page = |cookie: String| {
         let lab = lab.clone();
         async move {
-            let headers = [("authorization", auth.as_str()), ("accept-language", "pt")];
+            let headers = [("cookie", cookie.as_str()), ("accept-language", "pt")];
             call(&lab, "GET", "/overview", &headers, "").await
         }
     };
@@ -287,8 +289,11 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
         let rail = &rail[..rail.find("</nav>").expect("the end of the rail")];
         assert!(rail.contains("class=\"rail-foot\""));
         assert!(rail.contains("action=\"/logout\""));
-        assert!(rail.contains("class=\"ic sys g-"));
-        assert!(!rail.contains("class=\"icon\""));
+        // The places have the icons of the shell. The account under them has
+        // the small signs of its buttons.
+        let places = &rail[..rail.find("class=\"rail-foot\"").unwrap()];
+        assert!(places.contains("class=\"ic sys g-"));
+        assert!(!places.contains("class=\"icon\""));
         rail.split("<details class=\"nav-group\"")
             .skip(1)
             .map(|chunk| {
@@ -303,11 +308,17 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
             })
             .collect()
     };
-    let first = page(auth.clone()).await;
+    let first = page(cookie.clone()).await;
     assert_eq!(first.status, StatusCode::OK, "{}", first.body);
     assert_eq!(
         groups(&first.body),
-        ["Mídia", "Trabalho", "Rede e segurança", "Sistema"],
+        [
+            "Mídia",
+            "Arquivos",
+            "Trabalho",
+            "Rede e segurança",
+            "Sistema"
+        ],
         "{}",
         first.body
     );
@@ -323,11 +334,17 @@ async fn the_classic_pages_have_the_groups_and_order_of_the_shell_menu() {
     )
     .await;
     assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
-    let second = page(auth).await;
+    let second = page(cookie).await;
     assert_eq!(second.status, StatusCode::OK, "{}", second.body);
     assert_eq!(
         groups(&second.body),
-        ["Sistema", "Trabalho", "Mídia", "Rede e segurança"],
+        [
+            "Sistema",
+            "Trabalho",
+            "Mídia",
+            "Arquivos",
+            "Rede e segurança"
+        ],
         "{}",
         second.body
     );

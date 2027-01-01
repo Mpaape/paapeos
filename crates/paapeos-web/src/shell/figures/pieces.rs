@@ -181,7 +181,9 @@ pub(super) fn wrap_words(words: &str, room: usize) -> Vec<String> {
             continue;
         }
         let distance = split.abs_diff(target);
-        if distance > allowed {
+        // Where both lines hold their part, a break between words is better
+        // than an even one.
+        if distance > allowed && total > 2 * room {
             continue;
         }
         if best.is_none_or(|(_, was)| distance < was) {

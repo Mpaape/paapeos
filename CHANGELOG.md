@@ -52,7 +52,7 @@ last copies and a day of the checks are in sight, and the names are whole.
 - **Updates and About show the same server version**, an update item says what changes in one sentence and keeps the image reference in Details, and `paapeos` warns how to update when the command is older than the server.
 - **A machine's page names its three largest consumers of memory and of processor by app**, with their share, and the network's Machines window is called **Machines**, not Network.
 - **Storage has a Backups block** with each machine's last copy, a warning when it is older than twice its period, and the link to the backup program; its icon leaves the tools.
-- **Monitoring opens on the last 24 hours with each failure cut out**, lists failed checks with their start, end and duration in the reader's hour, and counts the checks in order by group, each count opening its list.
+- **Monitoring opens on the last 24 hours with each failure cut out**, lists failed checks with their start, end and duration in the reader's hour, and counts the checks in order by group, each count opening its list; how many things need attention is said large, with their list beside the day on a computer.
 - **The command and the terminal interface use the names of the web** for machines, network, alerts and tools, keeping the old words as hidden aliases; installed apps open by their id in the command (`paapeos app screen`), and the television no longer offers a player of its own.
 - **Settings has Devices and Approve a device on a phone and on a computer**, and the first-day notice says which application is available and for which device.
 - **Missing media is one shelf of covers**: one card for each series or film, with how many episodes or films are missing and how much has arrived; its episodes open with the title, and a title without a cover is drawn as a card with its name.
@@ -68,6 +68,10 @@ last copies and a day of the checks are in sight, and the names are whole.
 - **The network tabs, Media and Projects explain in the reader's language which service stopped**, since when and what stops appearing, once for each service or cause, with **Try again** and the technical text behind **Details**; with the NAS off, Media shows one notice for the NAS and lists the services it affects.
 - **The connection tab shows one row for each machine**, with its main network interface and the total received and sent; internal interfaces are behind **Show internal**, an interface with traffic is not shown as down, and the block is called by its subject.
 - **The old `/infra/topology` page opens on the physical view**, with its controls styled, its connections in a collapsed table of pages, and the diagram readable without being squeezed to the screen.
+- **The menu of Settings scrolls by itself**: every part stays in reach beside the one that is open, a part begins at its title, and the mark of the window covers no name.
+- **A health check speaks only of the service it names**: one called as the adapter of several services no longer gives them all its state.
+- **The state panel counts what is folded by thing, not by line**, and a card of what needs attention says its kind once.
+- **The page of an update shows an image's digest in Details alone**, with the name of the item there too.
 - **Internal links of paapeOS screens open in the same tab**, while other sites keep their new tab.
 - **The home says in words how many need attention** and opens the list with one tap, and the machines card no longer says "Within the limit" while a machine asks for attention.
 - **The Alerts tab of the network lists what needs attention**, failed scheduled jobs included, with the same count as the ring and the state panel; the health checks in order are one number instead of a row each.

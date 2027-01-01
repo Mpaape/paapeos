@@ -226,6 +226,7 @@ pub const ROUTES: &[Entry] = &[
         "monitoring",
         Tui::Module("monitoring"),
     ),
+    entry("GET", "/monitoring/checks", "open", Tui::Opened),
     entry("GET", "/ml", "ml", Tui::Module("ml")),
     entry("GET", "/vault", "vault", Tui::Module("vault")),
     entry("GET", "/services", "tools", Tui::Module("services")),

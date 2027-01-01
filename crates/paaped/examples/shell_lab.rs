@@ -2656,7 +2656,7 @@ async fn machine(dir: &Path, url: &str, client: &Client) -> anyhow::Result<paape
                 })
                 .await?;
             let mut options = JoinOptions::new(url, &enrolment.token);
-            options.name = Some("lab-machine".into());
+            options.name = Some(day::own_name().unwrap_or("lab-machine").into());
             options.labels = vec!["lab=shell".into()];
             setup::join(&paths, options).await?
         }

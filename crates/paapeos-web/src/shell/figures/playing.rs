@@ -487,13 +487,12 @@ mod tests {
         let stage = named(long, (22.0, 4.0, 346.0, 206.0), 20.0, 21.0);
         assert_eq!(stage.matches("</text>").count(), 2, "{stage}");
         assert!(!stage.contains('\u{2026}'), "{stage}");
-        let shown: String = stage
+        let shown: Vec<&str> = stage
             .split("</text>")
             .filter_map(|part| part.rsplit('>').next())
-            .filter(|part| !part.is_empty())
             .collect();
         assert_eq!(
-            shown.split_whitespace().collect::<Vec<_>>(),
+            shown.join(" ").split_whitespace().collect::<Vec<_>>(),
             long.split_whitespace().collect::<Vec<_>>(),
             "{stage}"
         );

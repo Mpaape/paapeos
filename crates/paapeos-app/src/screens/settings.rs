@@ -1980,7 +1980,12 @@ mod tests {
             let screen = history(tx, &basis, &versions);
             let text = serde_json::to_string(&screen).unwrap();
             assert!(text.contains("2026-12-25 23:54 UTC"), "{text}");
-            assert!(!text.contains("2026-12-25T23:54:52Z"), "{text}");
+            // The instant is there once a version, for the reader's hour, and
+            // in no text that is read.
+            let instant = "\"at\":\"2026-12-25T23:54:52Z\"";
+            assert_eq!(text.matches(instant).count(), 2, "{text}");
+            let read = text.replace(instant, "");
+            assert!(!read.contains("2026-12-25T23:54:52Z"), "{text}");
             assert!(text.contains("Service Sonarr"), "{text}");
             assert!(text.contains("Appearance"), "{text}");
             assert!(text.contains("This undoes: Appearance"), "{text}");

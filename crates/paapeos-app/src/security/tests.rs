@@ -315,7 +315,13 @@ async fn an_address_only_the_cluster_reaches_is_a_note_and_no_concern() {
         let entries = toml::from_str(
             "[apps.player]\nhost = \"player.home.example.org\"\nname = \"Player\"\nlink = \"player\"\n",
         );
-        let mut part = SecurityPart::new(Settings::default());
+        // The route is of the house: what is open to the internet is another
+        // concern, with its own test.
+        let mut part = SecurityPart::new(Settings {
+            house_domains: vec!["home.example.org".into()],
+            house_networks: vec![Network::parse("192.0.2.0/24").unwrap()],
+            ..Settings::default()
+        });
         part.prober = Some(Arc::new(Pages::default()));
         let service = Service::new(providers, vec![link], Duration::from_millis(500))
             .with_security(part)

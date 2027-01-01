@@ -61,9 +61,9 @@ fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
     let lines = text(&shown.stdout);
     for line in [
         "Application: Terminal",
-        "Place: infra",
+        "Place: machines",
         "Code: C-NET-000",
-        "Steps: infra",
+        "Steps: machines",
         "Note: twice today",
     ] {
         assert!(lines.contains(line), "{line} in {lines}");
@@ -74,7 +74,7 @@ fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
     assert_eq!(unsent.status.code(), Some(5));
     let waiting = paapeos(&home, &["report", "--json"]);
     let waiting: serde_json::Value = serde_json::from_slice(&waiting.stdout).unwrap();
-    assert_eq!(waiting["waiting"][0]["place"], "infra");
+    assert_eq!(waiting["waiting"][0]["place"], "machines");
 
     let discarded = paapeos(&home, &["report", "--discard"]);
     assert_eq!(text(&discarded.stdout), "Discarded: C-NET-000\n");

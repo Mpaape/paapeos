@@ -744,13 +744,29 @@ fn folded_name(name: &str) -> String {
         .collect()
 }
 
-/// How well `candidate` names `service`: its id, its name or its adapter.
-fn service_name_rank(service: &ServiceInfo, candidate: &str, offset: u8) -> Option<u8> {
+/// The adapter of a program known by its page alone: it names no product.
+const PAGE_ADAPTER: &str = "web";
+
+/// How well `candidate` names `service`, one of `all`: its id, its name, or
+/// its adapter when no other service has the same one.
+fn service_name_rank(
+    all: &[ServiceInfo],
+    service: &ServiceInfo,
+    candidate: &str,
+    offset: u8,
+) -> Option<u8> {
     let candidate = folded_name(candidate);
     if candidate.is_empty() {
         return None;
     }
-    for (at, own) in [&service.id, &service.name, &service.adapter]
+    let alike = all.iter().filter(|one| one.adapter == service.adapter);
+    let own_adapter = service.adapter != PAGE_ADAPTER && alike.count() < 2;
+    let adapter = if own_adapter {
+        service.adapter.as_str()
+    } else {
+        ""
+    };
+    for (at, own) in [service.id.as_str(), &service.name, adapter]
         .into_iter()
         .enumerate()
     {
@@ -762,15 +778,15 @@ fn service_name_rank(service: &ServiceInfo, candidate: &str, offset: u8) -> Opti
 }
 
 /// How well a check of monitoring names `service`: its name, then its group.
-fn check_rank(service: &ServiceInfo, check: &Check) -> Option<u8> {
-    service_name_rank(service, &check.name, 0)
-        .or_else(|| service_name_rank(service, &check.group, 10))
+fn check_rank(all: &[ServiceInfo], service: &ServiceInfo, check: &Check) -> Option<u8> {
+    service_name_rank(all, service, &check.name, 0)
+        .or_else(|| service_name_rank(all, service, &check.group, 10))
 }
 
 /// How well a workload names `service`: its name, then its scope.
-fn workload_rank(service: &ServiceInfo, workload: &Workload) -> Option<u8> {
-    service_name_rank(service, &workload.name, 0)
-        .or_else(|| service_name_rank(service, &workload.scope, 10))
+fn workload_rank(all: &[ServiceInfo], service: &ServiceInfo, workload: &Workload) -> Option<u8> {
+    service_name_rank(all, service, &workload.name, 0)
+        .or_else(|| service_name_rank(all, service, &workload.scope, 10))
 }
 
 impl Service {
@@ -2954,12 +2970,14 @@ impl Service {
         let probes = self.services.iter().map(|service| {
             let check = checks
                 .iter()
-                .filter_map(|check| Some((check_rank(service, check)?, check)))
+                .filter_map(|check| Some((check_rank(&self.services, service, check)?, check)))
                 .min_by_key(|(rank, _)| *rank)
                 .map(|(_, check)| check);
             let workload = workloads
                 .iter()
-                .filter_map(|workload| Some((workload_rank(service, workload)?, workload)))
+                .filter_map(|workload| {
+                    Some((workload_rank(&self.services, service, workload)?, workload))
+                })
                 .min_by_key(|(rank, _)| *rank)
                 .map(|(_, workload)| workload);
             async move {
@@ -4439,6 +4457,40 @@ mod tests {
         assert_eq!(source, "metrics");
     }
 
+    #[test]
+    fn a_check_speaks_of_the_service_it_names_and_of_no_other_with_its_adapter() {
+        let of = |id: &str, adapter: &str| ServiceInfo {
+            adapter: adapter.into(),
+            ..info(id, None)
+        };
+        let check = |name: &str| Check {
+            group: "apps".into(),
+            name: name.into(),
+            healthy: true,
+            response_ms: None,
+            checked_at: None,
+            every_seconds: None,
+        };
+        let all = [
+            of("wiki", "web"),
+            of("films", "library"),
+            of("songs", "library"),
+            of("names", "resolver"),
+        ];
+        let named = |name: &str| -> Vec<&str> {
+            let named = all
+                .iter()
+                .filter(|one| check_rank(&all, one, &check(name)).is_some());
+            named.map(|one| one.id.as_str()).collect()
+        };
+        assert_eq!(named("Wiki"), ["wiki"]);
+        // A check called as the adapter of many, or as that of any page, is
+        // of none of them; as that of one alone, it is of that one.
+        assert_eq!(named("web"), [""; 0]);
+        assert_eq!(named("library"), [""; 0]);
+        assert_eq!(named("resolver"), ["names"]);
+    }
+
     #[tokio::test]
     async fn the_outage_of_a_sampled_service_is_told_as_its_health_alone() {
         let failing = || {
@@ -4468,13 +4520,19 @@ mod tests {
                 sample_now(&service).await;
             }
             let shown = service.overview().await.attention;
-            assert_eq!(shown.len(), 1, "one card for the service: {shown:?}");
-            assert_eq!(shown[0].title, "metrics");
-            assert!(shown[0].symptoms.contains(&"machines".to_string()));
-            published(&store).await
+            let (of_it, others): (Vec<_>, Vec<_>) =
+                shown.into_iter().partition(|one| one.title == "metrics");
+            let [card] = &of_it[..] else {
+                panic!("one card for the service: {of_it:?} {others:?}");
+            };
+            assert!(card.symptoms.contains(&"machines".to_string()), "{card:?}");
+            let others: Vec<String> = others.into_iter().map(|one| one.title).collect();
+            (others, published(&store).await)
         };
+        let (others, events) = told(info("metrics", Some(url)), app.clone()).await;
+        assert_eq!(others, [""; 0]);
         assert_eq!(
-            told(info("metrics", Some(url)), app.clone()).await,
+            events,
             [EventKind::HealthChanged {
                 subject: "metrics".into(),
                 from: Health::Unknown,
@@ -4488,8 +4546,9 @@ mod tests {
             url: "https://wiki.example.org".into(),
             category: "docs".into(),
         };
-        let mut whats: Vec<(AttentionKind, Option<String>)> = told(info("metrics", None), other)
-            .await
+        let (others, events) = told(info("metrics", None), other).await;
+        assert_eq!(others, ["Wiki"]);
+        let mut whats: Vec<(AttentionKind, Option<String>)> = events
             .into_iter()
             .map(|kind| match kind {
                 EventKind::AttentionChanged { what, source, .. } => (what, source),

@@ -483,3 +483,35 @@ fn no_word_is_missing_in_any_language() {
         assert!(!texts.contains("{name}") && !texts.contains("{limit}"));
     }
 }
+
+/// A machine that the monitor, the cluster and the pool all name is one, and
+/// one that only its agent names is there without measures.
+#[test]
+fn a_machine_that_several_sources_name_is_there_once() {
+    let agent = |name: &str| AgentState {
+        name: name.into(),
+        connectivity: Connectivity::Online,
+    };
+    let agents = [agent("ECO"), agent("workshop")];
+    let known = gather(&machines(), &[], &agents, &Kept::default());
+    let names: Vec<&str> = known.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["alfa", "beta", "gama", "delta", "eco", "workshop"]);
+    assert_eq!(known[4].agent, Some(Connectivity::Online));
+    assert!(known[4].values().iter().all(Option::is_some));
+    let state = known[5].state();
+    assert_eq!((state.health, state.unmeasured), (Health::Up, true));
+    assert_eq!(known[5].values(), [None; 3]);
+    // Only what was measured is counted as measured.
+    let calm: Vec<Known> = known.into_iter().filter(|one| one.name != "gama").collect();
+    let answer = with(Lang::Pt, |tx| {
+        said(&overview_known(tx, &calm, &Kept::default()))
+    });
+    assert_eq!(
+        answer,
+        is(
+            "4 máquinas medidas",
+            "Dentro do limite",
+            "1 no ar, sem medidas."
+        )
+    );
+}
