@@ -853,7 +853,13 @@ def service_screen(w):
                 tap(anyway)
             return None
 
-        tap(until("the service in the search", lambda: seen(find(look(), service, kind="Button")), 30))
+        def result():
+            return next(
+                (node for node in look() if node.kind == "Button" and service.casefold() in node.text.casefold()),
+                None,
+            )
+
+        tap(until("the service in the search", lambda: seen(result()), 30))
         return until("the service's bar", opened, 60)
 
     back, close = open_service()
