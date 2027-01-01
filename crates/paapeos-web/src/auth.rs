@@ -1521,9 +1521,14 @@ impl Auth {
         self.sessions.as_ref()?.session(id).await.ok()?
     }
 
-    /// How many seconds ago the session `id` was opened.
+    /// How many seconds ago the session `id` was opened with a proof of who
+    /// holds it; `None` when there is no such session, or when it signed out
+    /// and was opened again with its button, which proves nothing (ADR 86).
     pub(crate) async fn age_of(&self, id: &str) -> Option<u64> {
         let record = self.record_of(id).await?;
+        if record.reopened_at.is_some() {
+            return None;
+        }
         Some(time::now_unix().saturating_sub(record.created_at))
     }
 
@@ -2123,7 +2128,12 @@ impl Auth {
     /// are just now, in this browser itself: at the identity provider, with
     /// their password (ADR 89), or by the server's own command, which let
     /// this browser in (ADR 86). An administrator may have one proof alone.
+    /// Opening a signed-out browser again with its button proves nothing, so
+    /// the proof it was opened with no longer counts (ADR 86, 89).
     fn proved_there(&self, record: &SessionRecord, now: u64) -> bool {
+        if record.reopened_at.is_some() {
+            return false;
+        }
         let itself = record.approved_from.is_none();
         let there = itself
             && self
@@ -2149,6 +2159,9 @@ impl Auth {
     /// [`proved_there`](Self::proved_there). A copy of an older cookie is none
     /// of them, and signing in again replaces it.
     fn just_proved(&self, record: &SessionRecord, now: u64) -> bool {
+        if record.reopened_at.is_some() {
+            return false;
+        }
         self.proved_there(record, now)
             || (record.kind == SessionKind::Browser
                 && record.approved_from.is_none()
@@ -4583,6 +4596,7 @@ mod tests {
             last_used_at: 0,
             expires_at: u64::MAX,
             locked_at: None,
+            reopened_at: None,
             approval: None,
             password_of: None,
             unproven: false,

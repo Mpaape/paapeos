@@ -237,6 +237,7 @@ mod tests {
             expires_at: 100,
             secrets: SessionSecrets::new(SecretDigest([1; 32]), 0),
             locked_at: None,
+            reopened_at: None,
             approval: None,
             password_of: None,
             unproven: false,

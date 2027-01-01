@@ -477,6 +477,7 @@ pub(crate) mod contract {
             last_used_at: 100,
             expires_at,
             locked_at: None,
+            reopened_at: None,
             approval: None,
             password_of: None,
             unproven: false,
