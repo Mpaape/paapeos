@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-31
+
 ### Changed
 
 - **Screens can hold running text to read** (`reading` block, also offered by the app kit): an app gives sentences of pieces with an optional reading over each word and an optional place a word opens, and a sense below; the page, the shell, the command, the terminal and the television show the same text, with ruby over each word in the page and shell (26 px on a computer, 24 px on a telephone, a subtle underline and 44 px of touch height for a word with a place, marked while open), readings in parentheses where there is no touch, punctuation joined and the sentence read whole by screen readers; it keeps up to 60 sentences of 60 pieces, 200 bytes a text or reading and 500 a sense, and an app that lists it needs a paapeOS newer than 0.30.0.
@@ -1639,7 +1641,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/Mpaape/paapeos/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/Mpaape/paapeos/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/Mpaape/paapeos/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/Mpaape/paapeos/compare/v0.27.0...v0.28.0
