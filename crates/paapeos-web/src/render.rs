@@ -2250,7 +2250,7 @@ mod tests {
             (0, true)
         );
         let page = in_lang(Lang::Pt, |cx| {
-            super::block(cx, &block(time::rfc3339(now - 1)))
+            super::block(cx, &block("2000-01-01T00:00:00Z".into()))
         });
         assert!(
             page.contains(r#"<p class="countdown-figures">0:00</p>"#),
