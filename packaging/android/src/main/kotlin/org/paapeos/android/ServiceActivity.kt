@@ -1,7 +1,6 @@
 package org.paapeos.android
 
 import android.graphics.Color
-import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,11 +18,14 @@ class ServiceActivity : WryActivity() {
     private var backLabel = ""
     private var closeLabel = ""
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val content = findViewById<ViewGroup>(android.R.id.content) ?: return
-        val webView = findWebView(content) ?: return
-        (webView.parent as? ViewGroup)?.removeView(webView)
+    // Wry creates the web view after the activity starts and hands it to
+    // setContentView: the bar wraps it there, before it is laid on the screen.
+    override fun setContentView(view: View) {
+        if (view !is WebView) {
+            super.setContentView(view)
+            return
+        }
+        (view.parent as? ViewGroup)?.removeView(view)
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -50,14 +52,14 @@ class ServiceActivity : WryActivity() {
         bar.addView(close)
         column.addView(bar)
         column.addView(
-            webView,
+            view,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f,
             ),
         )
-        setContentView(column)
+        super.setContentView(column)
         applyServiceBar()
     }
 
@@ -93,16 +95,6 @@ class ServiceActivity : WryActivity() {
             )
             setOnClickListener { click() }
         }
-
-    private fun findWebView(view: View): WebView? {
-        if (view is WebView) return view
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                findWebView(view.getChildAt(index))?.let { return it }
-            }
-        }
-        return null
-    }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

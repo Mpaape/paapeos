@@ -99,6 +99,8 @@ fn a_change_of_the_screen_or_of_the_theme_does_not_start_the_client_over() {
 fn a_services_screen_lays_its_bar_above_the_web_view() {
     let activity = SERVICE_ACTIVITY.replace("\r\n", "\n");
     for part in [
+        "override fun setContentView(view: View)",
+        "view !is WebView",
         "orientation = LinearLayout.VERTICAL",
         "dp(44)",
         "LinearLayout.HORIZONTAL",
