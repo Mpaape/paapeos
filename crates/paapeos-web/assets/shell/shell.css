@@ -189,7 +189,7 @@ template{display:none}
 .grab{display:none}.grab i{width:40px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--ink2) 50%,transparent)}
 #os.mobile .grab{flex:none;display:grid;place-items:center;width:100%;height:24px;margin:-8px 0 0}
 #os.mobile .lay{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;max-height:88%;padding:10px 0 calc(16px + env(safe-area-inset-bottom));animation-name:lay-foot}
-#os.mobile .lay.from-top{top:0;bottom:auto;padding:48px 0 0;animation-name:lay-top}
+#os.mobile .lay.from-top{top:0;bottom:auto;padding:calc(48px + env(safe-area-inset-top)) 0 0;animation-name:lay-top}
 .from-top .grab{order:9}#os.mobile .from-top .grab{margin:0;height:28px}
 @keyframes lay-foot{from{transform:translateY(100%)}}
 @keyframes lay-top{from{transform:translateY(-100%)}}
@@ -260,12 +260,12 @@ template{display:none}
 #os[data-motion="glitch"] .panel,#os[data-motion="glitch"] .menu{animation:gl .22s steps(1,end)}
 
 /* full-screen app (phone) */
-.mapp{position:absolute;inset:0;display:flex;flex-direction:column;padding-top:48px;pointer-events:auto;animation:rise .26s var(--ease)}
+.mapp{position:absolute;inset:0;display:flex;flex-direction:column;padding-top:calc(48px + env(safe-area-inset-top));pointer-events:auto;animation:rise .26s var(--ease)}
 .mapp .tb{cursor:default;height:52px;padding:0 120px 0 24px}
 .mapp .tt{position:static;text-align:left;color:var(--ink);font:760 24px/32px var(--sans);font-stretch:102%;letter-spacing:-.022em}
 /* when the view was read, quietly, under what it shows */
 .foot{flex:none;margin:0;padding:2px 20px 6px;text-align:right;font-size:13px;color:var(--ink2s)}
-.mapp .foot{position:absolute;top:48px;right:24px;padding:0;line-height:52px}
+.mapp .foot{position:absolute;top:calc(48px + env(safe-area-inset-top));right:24px;padding:0;line-height:52px}
 /* the title ends before the time of the reading, in any language */
 .mapp:has(>.foot:not([hidden])) .tb{padding-right:136px}
 .mapp .wb{padding:8px 24px 24px}
